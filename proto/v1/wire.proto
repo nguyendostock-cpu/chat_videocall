@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package chat.v1;
+
+import "v1/common.proto";
+import "v1/messaging.proto";
+import "v1/signaling.proto";
+
+// Khung bao cấp cao nhất cho mọi Binary WebSocket Frame
+message WireEnvelope {
+    uint64 correlation_id = 1;  // 0 đối với server-push không cần ghép cặp request
+    int64 sent_at_ms = 2;
+    oneof transport {
+        WirePayload payload = 3;  // Không nén (< 1 KiB)
+        bytes zstd_payload = 4;   // WirePayload nén Zstd mức 3 (>= 1 KiB, max giải nén 1 MiB)
+    }
+}
+
+message WirePayload {
+    oneof body {
+        // Lifecycle & Control (1..19)
+        ClientHello client_hello = 1;
+        ServerHello server_hello = 2;
+        Ping ping = 3;
+        Pong pong = 4;
+        ErrorFrame error_frame = 5;
+        ServerDraining server_draining = 6;
+        ForceLogout force_logout = 7;
+
+        // Messaging & Sync (20..49)
+        SyncWatermarksRequest sync_watermarks_request = 20;
+        SyncWatermarksResponse sync_watermarks_response = 21;
+        FetchDeltaRangeRequest fetch_delta_range_request = 22;
+        DeltaBatch delta_batch = 23;
+        SendMessageRequest send_message_request = 24;
+        SendMessageAck send_message_ack = 25;
+        MessageDeliver message_deliver = 26;
+        EditMessageRequest edit_message_request = 27;
+        EditMessageAck edit_message_ack = 28;
+        MessageEditedEvent message_edited_event = 29;
+        RevokeMessageRequest revoke_message_request = 30;
+        RevokeMessageAck revoke_message_ack = 31;
+        MessageRevokedEvent message_revoked_event = 32;
+        BatchReadAck batch_read_ack = 33;
+        ReadReceiptBroadcast read_receipt_broadcast = 34;
+        ConversationEvent conversation_event = 35;
+        UserBlockSyncEvent user_block_sync_event = 36;
+        TypingIndicator typing_indicator = 37;
+
+        // Call Signaling P2P & SFU (50..79)
+        CallInvite call_invite = 50;
+        CallRinging call_ringing = 51;
+        CallAnswer call_answer = 52;
+        CallReject call_reject = 53;
+        CallCancel call_cancel = 54;
+        CallHangup call_hangup = 55;
+        CallAnsweredElsewhere call_answered_elsewhere = 56;
+        CallBusy call_busy = 57;
+        CallTimeout call_timeout = 58;
+        CallIceCandidate call_ice_candidate = 59;
+        CallIceRestart call_ice_restart = 60;
+        CallMediaStateUpdate call_media_state_update = 61;
+        CallInviteThirdParty call_invite_third_party = 62;
+        CallUpgradeToSfu call_upgrade_to_sfu = 63;
+        SfuControlRequest sfu_control_request = 64;
+        SfuControlResponse sfu_control_response = 65;
+        SfuEvent sfu_event = 66;
+        ReconnectMedia reconnect_media = 67;
+    }
+}
+
+message ClientHello {
+    uint32 protocol_version = 1;      // Hiện tại = 1 (US-007 AC#3)
+    string access_token = 2;          // Ed25519 JWT ngắn hạn 15 phút
+    string device_id = 3;             // UUID thiết bị
+    Platform platform = 4;
+    string app_version = 5;
+    bool supports_zstd = 6;
+    repeated string capabilities = 7; // Dự phòng GĐ4: "E2EE_V1", "SMART_HEARTBEAT"
+}
+
+message ServerHello {
+    uint32 negotiated_version = 1;
+    int64 server_time_ms = 2;
+    uint32 heartbeat_interval_secs = 3; // Mặc định 45s Foreground
+    uint32 max_text_bytes = 4;          // 16384
+    uint32 max_ws_frame_bytes = 5;      // 262144
+    uint32 server_ttl_days = 6;         // 14 (7..30)
+}
+
+message Ping {
+    uint64 seq = 1;
+}
+
+message Pong {
+    uint64 seq = 1;
+    int64 server_time_ms = 2;
+}
+
+message ErrorFrame {
+    ErrorCode code = 1;
+    string message = 2;
+    uint64 retry_after_ms = 3;    // > 0 khi RATE_LIMITED hoặc SERVICE_UNAVAILABLE
+    bool is_retryable = 4;
+}
+
+message ServerDraining {
+    uint32 reconnect_jitter_min_ms = 1; // Mặc định 1000 ms
+    uint32 reconnect_jitter_max_ms = 2; // Mặc định 15000 ms
+    uint32 shutdown_deadline_ms = 3;    // Mặc định 25000 ms
+    string reason = 4;
+}
+
+message ForceLogout {
+    ErrorCode code = 1;                 // SESSION_REVOKED hoặc SESSION_COMPROMISED
+    uint32 revoked_session_ver = 2;
+    string reason = 3;
+}

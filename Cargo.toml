@@ -1,0 +1,126 @@
+[workspace]
+resolver = "3"
+members = [
+    "proto",
+    "server/common",
+    "server/sync-engine",
+    "server/gateway",
+    "server/admin-cli",
+    "core-sdk",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+await_holding_lock = "deny"
+large_futures = "warn"
+# Reduce unnecessary pedantic noise per coding-standards.md §3.1
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[workspace.dependencies]
+# Internal workspace crates
+chat-proto = { path = "proto" }
+chat-common = { path = "server/common" }
+chat-sync-engine = { path = "server/sync-engine" }
+
+# Async & Web/WS
+tokio = { version = "1.54.1", default-features = false }
+axum = { version = "0.8.9", default-features = false, features = ["ws", "http2", "macros", "multipart", "json", "query", "tokio"] }
+tower = { version = "0.5.3", features = ["util", "timeout", "limit"] }
+tower-http = { version = "0.7.1", features = ["trace", "limit", "timeout", "cors", "set-header"] }
+http = "1.5.0"
+futures-util = "0.3.34"
+bytes = "1.12.2"
+async-trait = "0.1.92"
+
+# Wire & Compression
+prost = "0.14.6"
+prost-build = "0.14.6"
+protoc-bin-vendored = "3.3.0"
+zstd = "0.14.4"
+
+# Server Database (PostgreSQL 18.7)
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "uuid", "chrono", "migrate"] }
+
+# Security, Auth & Crypto (Ed25519 + Argon2id + Zeroize)
+argon2 = "0.6.0"
+jsonwebtoken = { version = "11.1.0", default-features = false, features = ["rust_crypto", "use_pem"] }
+ed25519-dalek = { version = "3.0.0", features = ["fast"] }
+rand = "0.10.4"
+sha2 = "0.11.1"
+hmac = "0.13.0"
+base64 = "0.23.1"
+hex = "0.4.3"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+# In-Memory Cache & Rate Limit
+moka = { version = "0.12.16", default-features = false, features = ["sync"] }
+governor = "0.10.4"
+
+# Media Object Storage & HTTP Client (Pure-Rust TLS, NO aws-sdk-s3, NO openssl)
+rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "stream", "json"] }
+infer = "0.22.0"
+url = "2.5.9"
+
+# Observability, Config & CLI
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter", "fmt"] }
+metrics = "0.24.6"
+metrics-exporter-prometheus = "0.18.3"
+arc-swap = "1.9.5"
+clap = { version = "4.6.9", features = ["derive"] }
+
+# Core Utilities
+thiserror = "2.0.21"
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std", "serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+# Client core-sdk (5 OS, NO r2d2/r2d2_sqlite)
+rusqlite = { version = "0.43.0", features = ["bundled", "modern_sqlite", "limits"] }
+unicode-normalization = "0.1.26"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+keyring = { version = "4.2.0", features = ["v1"] }
+flutter_rust_bridge = "2.13.0"
+
+# Dev / Test
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.release.package.chat-gateway]
+opt-level = 3
+
+[profile.release.package.chat-sync-engine]
+opt-level = 3

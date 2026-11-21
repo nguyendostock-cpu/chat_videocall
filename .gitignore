@@ -8,6 +8,8 @@
 # Dart & Flutter
 **/.dart_tool/
 **/build/
+**/ephemeral/
+**/.plugin_symlinks/
 **/.flutter-plugins
 **/.flutter-plugins-dependencies
 **/.packages

@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package chat.v1;
+
+// Khớp 100% với enum Rust `ErrorCode` trong coding-standards.md §4.1 và api-design.md §5
+enum ErrorCode {
+    ERROR_CODE_UNSPECIFIED = 0;
+    ERROR_CODE_INVALID_INPUT = 1;
+    ERROR_CODE_UNAUTHENTICATED = 2;
+    ERROR_CODE_SESSION_REVOKED = 3;
+    ERROR_CODE_SESSION_COMPROMISED = 4;
+    ERROR_CODE_FORBIDDEN = 5;
+    ERROR_CODE_NOT_FOUND = 6;
+    ERROR_CODE_CONFLICT = 7;
+    ERROR_CODE_RATE_LIMITED = 8;
+    ERROR_CODE_PAYLOAD_TOO_LARGE = 9;
+    ERROR_CODE_QUOTA_EXCEEDED = 10;
+    ERROR_CODE_MEDIA_EXPIRED = 11;
+    ERROR_CODE_SYNC_GAP_EXPIRED = 12;
+    ERROR_CODE_TIMELINE_EPOCH_RESET = 13;
+    ERROR_CODE_UPGRADE_REQUIRED = 14;
+    ERROR_CODE_ROOM_CAPACITY_REACHED = 15;
+    ERROR_CODE_SERVICE_UNAVAILABLE = 16;
+    ERROR_CODE_INTERNAL = 17;
+}
+
+enum Platform {
+    PLATFORM_UNSPECIFIED = 0;
+    PLATFORM_WINDOWS = 1;
+    PLATFORM_MACOS = 2;
+    PLATFORM_LINUX = 3;
+    PLATFORM_ANDROID = 4;
+    PLATFORM_IOS = 5;
+}
+
+enum ConversationType {
+    CONVERSATION_TYPE_UNSPECIFIED = 0;
+    CONVERSATION_TYPE_DIRECT = 1;
+    CONVERSATION_TYPE_GROUP = 2;
+}
+
+enum MemberRole {
+    MEMBER_ROLE_UNSPECIFIED = 0;
+    MEMBER_ROLE_OWNER = 1;
+    MEMBER_ROLE_ADMIN = 2;
+    MEMBER_ROLE_MEMBER = 3;
+}
+
+enum MessageType {
+    MESSAGE_TYPE_UNSPECIFIED = 0;
+    MESSAGE_TYPE_TEXT = 1;
+    MESSAGE_TYPE_MEDIA = 2;
+    MESSAGE_TYPE_CALL_EVENT = 3;
+    MESSAGE_TYPE_SYSTEM_GROUP = 4;
+}
+
+message MediaMetadata {
+    string media_id = 1;
+    string file_name = 2;
+    string mime_type = 3;
+    uint64 size_bytes = 4;
+    uint32 width = 5;           // 0 nếu không phải ảnh/video; tối đa 8192
+    uint32 height = 6;          // 0 nếu không phải ảnh/video; tối đa 8192
+    bool has_thumbnail = 7;
+}

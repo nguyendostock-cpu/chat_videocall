@@ -1,0 +1,201 @@
+syntax = "proto3";
+
+package chat.v1;
+
+import "v1/common.proto";
+
+// GUARDRAIL #1: Gộp trạng thái watermark tối đa 500 phòng vào DUY NHẤT 1 khung nén zstd!
+message RoomWatermark {
+    string conversation_id = 1;
+    uint32 client_epoch = 2;
+    uint64 local_last_seq = 3;
+}
+
+message SyncWatermarksRequest {
+    repeated RoomWatermark rooms = 1;
+    uint64 last_tombstone_id = 2;      // Khóa tăng dần BIGINT IDENTITY `message_tombstones.id` (chống sót MVCC)
+    uint32 inline_delta_threshold = 3; // Mặc định 20; Server chỉ inline tối đa 10 phòng hoạt động gần nhất bằng 1 câu JOIN LATERAL (MED-G2-03)
+    int64 last_edit_cursor_ms = 4;     // Mốc đồng bộ tin sửa (Server áp cửa sổ lùi an toàn >= 5s chống lệch commit, BLK-G2-03)
+}
+
+enum SyncDirective {
+    SYNC_DIRECTIVE_UNSPECIFIED = 0;
+    SYNC_DIRECTIVE_UP_TO_DATE = 1;           // local_last_seq == head_seq_id (0 báo động giả!)
+    SYNC_DIRECTIVE_DELTA_AVAILABLE = 2;      // Có tin mới & không mất tin trong TTL
+    SYNC_DIRECTIVE_SYNC_GAP_EXPIRED = 3;     // local_last_seq < head && local_last_seq + 1 < min_retained
+    SYNC_DIRECTIVE_TIMELINE_EPOCH_RESET = 4; // server_epoch > client_epoch || local_last_seq > head
+}
+
+message RoomSyncStatus {
+    string conversation_id = 1;
+    SyncDirective directive = 2;
+    uint32 server_epoch = 3;
+    uint64 server_head_seq = 4;
+    uint64 min_retained_seq = 5;
+    uint64 last_read_seq_id = 6;
+    uint32 unread_count = 7;
+    repeated MessageItem inline_messages = 8; // Tối đa inline_delta_threshold tin, chỉ cho <= 10 phòng nóng nhất (1 JOIN LATERAL)
+    bool has_more_delta = 9;
+}
+
+message RevocationTombstone {
+    string conversation_id = 1;
+    string server_msg_id = 2;
+    uint32 timeline_epoch = 3;
+    uint64 seq_id = 4;
+    string revoked_by = 5;
+    int64 revoked_at_ms = 6;
+    uint64 tombstone_id = 7; // Khớp `message_tombstones.id` (BIGINT IDENTITY)
+}
+
+message SyncWatermarksResponse {
+    repeated RoomSyncStatus statuses = 1;
+    repeated RevocationTombstone tombstones = 2;
+    uint64 server_tombstone_id = 3;              // Con trỏ tombstone lớn nhất trả về (Client lưu vào local_meta)
+    repeated string discovered_conversation_ids = 4;
+    repeated string removed_conversation_ids = 5; // Phòng user đã rời/bị xóa khỏi nhóm khi offline (HRK-G2-02)
+    repeated MessageItem edited_messages = 6;     // Tin nhắn đã sửa từ (last_edit_cursor_ms - 5000ms) (BLK-G2-03)
+    int64 server_edit_cursor_ms = 7;
+}
+
+message FetchDeltaRangeRequest {
+    string conversation_id = 1;
+    uint32 timeline_epoch = 2;
+    uint64 from_seq_inclusive = 3;
+    uint64 to_seq_inclusive = 4; // 0 = đến server_head_seq
+    uint32 limit = 5;            // Tối đa 200 tin/lô
+}
+
+message DeltaBatch {
+    string conversation_id = 1;
+    uint32 timeline_epoch = 2;
+    repeated MessageItem messages = 3;
+    uint64 next_from_seq = 4;
+    bool has_more = 5;
+}
+
+message MessageItem {
+    string server_msg_id = 1;
+    string client_msg_id = 2;
+    string conversation_id = 3;
+    uint32 timeline_epoch = 4;
+    uint64 seq_id = 5;
+    string sender_id = 6;
+    MessageType msg_type = 7;
+    string body_text = 8;                // Rỗng nếu đã thu hồi hoặc thuần media
+    MediaMetadata media = 9;
+    string reply_to_msg_id = 10;
+    int64 created_at_ms = 11;
+    int64 edited_at_ms = 12;             // 0 nếu chưa sửa
+    int64 revoked_at_ms = 13;            // > 0 nếu đã thu hồi
+    bytes e2ee_ciphertext = 14;          // Dự phòng GĐ4 (US-033)
+    ConversationEvent system_event = 15; // Có giá trị khi msg_type == MESSAGE_TYPE_SYSTEM_GROUP (HRK-G2-02)
+}
+
+message SendMessageRequest {
+    string conversation_id = 1;
+    string client_msg_id = 2; // UUIDv7 bắt buộc cho Idempotency
+    MessageType msg_type = 3;
+    string body_text = 4;     // <= 16.384 bytes UTF-8
+    string media_id = 5;      // Đã hoàn tất bước /media/{id}/complete
+    string reply_to_msg_id = 6;
+    bytes e2ee_ciphertext = 7; // Dự phòng GĐ4
+}
+
+message SendMessageAck {
+    string conversation_id = 1;
+    string client_msg_id = 2;
+    string server_msg_id = 3;
+    uint32 timeline_epoch = 4;
+    uint64 seq_id = 5;
+    int64 created_at_ms = 6;
+    bool is_duplicate = 7;
+}
+
+message MessageDeliver {
+    MessageItem message = 1;
+}
+
+// Cho phép tác giả sửa tin nhắn văn bản trong cửa sổ edit_window_secs (mặc định 86400s = 24h)
+// Client điền đủ (timeline_epoch, seq_id, original_created_at_ms) để đánh thẳng PK phân vùng (BLK-G2-03)
+message EditMessageRequest {
+    string conversation_id = 1;
+    string server_msg_id = 2;
+    int64 original_created_at_ms = 3; // Partition Pruning biên ngày [ts - 1d .. ts + 2d)
+    string new_body_text = 4;         // <= 16.384 bytes
+    uint32 timeline_epoch = 5;
+    uint64 seq_id = 6;
+}
+
+message EditMessageAck {
+    string conversation_id = 1;
+    string server_msg_id = 2;
+    int64 edited_at_ms = 3;
+}
+
+message MessageEditedEvent {
+    string conversation_id = 1;
+    string server_msg_id = 2;
+    string new_body_text = 3;
+    int64 edited_at_ms = 4;
+}
+
+// Client điền đủ (timeline_epoch, seq_id, original_created_at_ms) để đánh thẳng PK phân vùng < 0.1 ms (BLK-G2-03)
+message RevokeMessageRequest {
+    string conversation_id = 1;
+    string server_msg_id = 2;
+    int64 original_created_at_ms = 3;
+    uint32 timeline_epoch = 4;
+    uint64 seq_id = 5;
+}
+
+message RevokeMessageAck {
+    string conversation_id = 1;
+    string server_msg_id = 2;
+    int64 revoked_at_ms = 3;
+}
+
+message MessageRevokedEvent {
+    RevocationTombstone tombstone = 1;
+}
+
+// Gom nhiều ACK đã đọc theo cửa sổ 50-150 ms phía Client (US-013 AC#2)
+message ReadCursor {
+    string conversation_id = 1;
+    uint32 timeline_epoch = 2;
+    uint64 last_read_seq_id = 3;
+}
+
+message BatchReadAck {
+    repeated ReadCursor cursors = 1;
+}
+
+message ReadReceiptBroadcast {
+    string conversation_id = 1;
+    string user_id = 2;
+    uint32 timeline_epoch = 3;
+    uint64 last_read_seq_id = 4;
+}
+
+message ConversationEvent {
+    string conversation_id = 1;
+    string event_kind = 2; // CREATED, UPDATED, MEMBER_ADDED, MEMBER_REMOVED, ROLE_CHANGED
+    string actor_user_id = 3;
+    string target_user_id = 4;
+    MemberRole new_role = 5;
+    string new_title = 6;
+    uint32 timeline_epoch = 7;
+    uint64 seq_id = 8;
+}
+
+message UserBlockSyncEvent {
+    string blocked_user_id = 1;
+    bool is_blocked = 2;
+    int64 updated_at_ms = 3;
+}
+
+message TypingIndicator {
+    string conversation_id = 1;
+    string user_id = 2;
+    bool is_typing = 3;
+}

@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package chat.v1;
+
+enum CallMediaKind {
+    CALL_MEDIA_KIND_UNSPECIFIED = 0;
+    CALL_MEDIA_KIND_AUDIO = 1;
+    CALL_MEDIA_KIND_VIDEO = 2;
+}
+
+message CallInvite {
+    string call_id = 1;
+    string conversation_id = 2;
+    string caller_user_id = 3;
+    string caller_device_id = 4;
+    CallMediaKind media_kind = 5;
+    string sdp_offer = 6; // Không log nội dung SDP (Zero-PII!)
+    int64 created_at_ms = 7;
+}
+
+message CallRinging {
+    string call_id = 1;
+    string callee_device_id = 2;
+}
+
+message CallAnswer {
+    string call_id = 1;
+    string callee_device_id = 2;
+    string sdp_answer = 3;
+}
+
+message CallReject {
+    string call_id = 1;
+    string reason = 2; // DECLINED, DND
+}
+
+message CallCancel {
+    string call_id = 1;
+    string reason = 2;
+}
+
+message CallHangup {
+    string call_id = 1;
+    string reason = 2; // NORMAL, NETWORK_LOST, MEDIA_ERROR
+}
+
+message CallAnsweredElsewhere {
+    string call_id = 1;
+    string winning_device_id = 2;
+}
+
+message CallBusy {
+    string call_id = 1;
+}
+
+message CallTimeout {
+    string call_id = 1;
+}
+
+message CallIceCandidate {
+    string call_id = 1;
+    string candidate = 2;
+    string sdp_mid = 3;
+    uint32 sdp_mline_index = 4;
+}
+
+message CallIceRestart {
+    string call_id = 1;
+    string sdp_offer = 2;
+    bool is_answer = 3;
+}
+
+message CallMediaStateUpdate {
+    string call_id = 1;
+    bool mic_muted = 2;
+    bool camera_enabled = 3;
+    bool screen_share_active = 4;
+    bool audio_first_fallback_active = 5;
+}
+
+// Client mời thêm người thứ 3 khi đang gọi 1-1 P2P (kích hoạt Make-Before-Break sang SFU ở GĐ3, US-026)
+message CallInviteThirdParty {
+    string call_id = 1;
+    repeated string invite_user_ids = 2;
+}
+
+// Server chỉ thị nâng cấp Make-Before-Break P2P -> mediasoup-rs SFU (GĐ3, US-026)
+message CallUpgradeToSfu {
+    string call_id = 1;
+    string room_id = 2;
+    string sfu_signaling_endpoint = 3;
+    string call_join_token = 4; // Ed25519 JWT hạn <= 5 phút
+    repeated string participant_user_ids = 5;
+}
+
+message SfuControlRequest {
+    string room_id = 1;
+    string action = 2;          // JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE
+    string call_join_token = 3; // Bắt buộc trên JOIN
+    bytes json_params = 4;      // Tham số RTP/DTLS chuẩn mediasoup
+}
+
+message SfuControlResponse {
+    string room_id = 1;
+    string action = 2;
+    bytes json_result = 3;
+}
+
+message SfuEvent {
+    string room_id = 1;
+    string event_type = 2; // MEDIA_READY, PEER_JOINED, PEER_LEFT, NEW_PRODUCER, PRODUCER_CLOSED, ACTIVE_SPEAKERS, PEER_KICKED
+    string peer_user_id = 3;
+    bytes json_payload = 4;
+}
+
+message ReconnectMedia {
+    string room_id = 1;
+    uint32 jitter_ms = 2;
+    string reason = 3; // SFU_WORKER_RESTART, SERVER_DRAINING
+}

@@ -1,0 +1,32 @@
+[package]
+name = "chat-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arc-swap = { workspace = true }
+async-trait = { workspace = true }
+chat-proto = { workspace = true }
+chrono = { workspace = true }
+ed25519-dalek = { workspace = true }
+http = { workspace = true }
+jsonwebtoken = { workspace = true }
+reqwest = { workspace = true }
+rusty-s3 = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+url = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

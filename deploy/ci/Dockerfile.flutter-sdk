@@ -1,0 +1,48 @@
+# Flutter 3.x + Dart + Rust 1.94.1 + flutter_rust_bridge_codegen CI SDK Container (G2-D3)
+# Used on Windows/Linux hosts without Flutter/FRB pre-installed in PATH (WP-00, WP-08, WP-10, WP-11).
+FROM ghcr.io/cirruslabs/flutter:stable
+
+ARG RUST_TOOLCHAIN_VERSION=1.94.1
+ARG FRB_CODEGEN_VERSION=2.13.0
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH="/usr/local/cargo/bin:${PATH}"
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install minimal Rust 1.94.1 toolchain so flutter_rust_bridge_codegen can run cargo metadata / expand core-sdk
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+    | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN_VERSION}" \
+    && chmod -R a+rX "${RUSTUP_HOME}" "${CARGO_HOME}"
+
+# Install prebuilt flutter_rust_bridge_codegen binary (fail-fast on download/extract mismatch)
+RUN set -eux; \
+    ARCH="$(uname -m)"; \
+    case "$ARCH" in \
+      x86_64)  ASSET="flutter_rust_bridge_codegen-x86_64-unknown-linux-gnu-v${FRB_CODEGEN_VERSION}.tgz" ;; \
+      aarch64) ASSET="flutter_rust_bridge_codegen-aarch64-unknown-linux-musl-v${FRB_CODEGEN_VERSION}.tgz" ;; \
+      *) echo "Unsupported architecture: ${ARCH}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /tmp/frb; \
+    curl -fsSL "https://github.com/fzyzcjy/flutter_rust_bridge/releases/download/v${FRB_CODEGEN_VERSION}/${ASSET}" -o /tmp/frb.tgz; \
+    tar -xzf /tmp/frb.tgz -C /tmp/frb; \
+    BIN_PATH="$(find /tmp/frb -type f -name 'flutter_rust_bridge_codegen' | head -n 1)"; \
+    test -n "$BIN_PATH"; \
+    install -m 0755 "$BIN_PATH" /usr/local/bin/flutter_rust_bridge_codegen; \
+    rm -rf /tmp/frb /tmp/frb.tgz
+
+RUN flutter --version \
+    && dart --version \
+    && rustc --version \
+    && cargo --version \
+    && flutter_rust_bridge_codegen --version
+
+WORKDIR /workspace/client

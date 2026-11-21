@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  dependency-policy:
+    name: Dependency & Boundary Policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run dependency policy guard
+        run: bash scripts/check-dependency-policy.sh
+
+  rust-workspace:
+    name: Rust Format, Clippy & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.94.1
+        uses: dtolnay/rust-toolchain@1.94.1
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Check SQLx offline compilation
+        run: cargo check --workspace --all-targets
+      - name: Run unit tests
+        run: cargo test --workspace --lib --bins
+
+  core-sdk-5os-cross-compile:
+    name: 5-OS Core SDK Compile Check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+          - name: Linux
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+          - name: Android
+            os: ubuntu-latest
+            targets: aarch64-linux-android
+          - name: macOS
+            os: macos-15
+            targets: aarch64-apple-darwin
+          - name: iOS
+            os: macos-15
+            targets: aarch64-apple-ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.94.1
+        uses: dtolnay/rust-toolchain@1.94.1
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Check core-sdk target (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci-cross-compile-5os.ps1 -Targets ${{ matrix.targets }}
+      - name: Check core-sdk target (Unix)
+        if: runner.os != 'Windows'
+        run: bash scripts/ci-cross-compile-5os.sh ${{ matrix.targets }}
+
+  flutter-client:
+    name: Flutter Format, Analyze & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Get Flutter packages
+        working-directory: client
+        run: flutter pub get
+      - name: Check Dart formatting
+        working-directory: client
+        run: dart format --line-length=100 --output=none --set-exit-if-changed lib test
+      - name: Run Flutter analyzer
+        working-directory: client
+        run: flutter analyze --fatal-infos --fatal-warnings
+      - name: Run Flutter tests
+        working-directory: client
+        run: flutter test --reporter expanded
