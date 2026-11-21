@@ -1,0 +1,25 @@
+# Cấu hình Clippy chuẩn dự án (tương thích Rust MSRV 1.94.0 / CI 1.94.1, khớp sqlx 0.9.1)
+# Kết hợp với [workspace.lints.clippy] trong Cargo.toml (xem docs/03-system-design/coding-standards.md)
+# Kiểm tra bắt buộc trên CI: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+msrv = "1.94.0"
+
+# Ngưỡng kiểm soát độ phức tạp & kích thước kiểu lỗi (giữ stack frame & RAM gọn)
+cognitive-complexity-threshold = 20
+too-many-arguments-threshold = 7
+type-complexity-threshold = 250
+large-error-threshold = 128
+
+# Cho phép unwrap/expect/indexing trong unit/integration tests, nhưng CẤM tuyệt đối ở production code
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+
+# Cấm các hàm/phương thức nguy hiểm trong đường chạy chính (kiểm soát trực tiếp ở mức AST)
+disallowed-methods = [
+    { path = "std::process::exit", reason = "Phải đi qua quy trình Graceful Shutdown (SERVER_DRAINING -> flush -> đóng pool) để không mất tin in-flight." },
+    { path = "std::thread::sleep", reason = "Cấm block luồng Tokio executor; dùng tokio::time::sleep (hoặc #[allow(clippy::disallowed_methods)] kèm lý do rõ nếu ở dedicated OS thread)." },
+    { path = "jsonwebtoken::Validation::default", reason = "Bắt buộc dùng jsonwebtoken::Validation::new(Algorithm::EdDSA) để khóa cứng thuật toán Ed25519 chống algorithm confusion." },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "Bắt buộc dùng bounded channel / Byte-Budgeted Queue để bảo vệ RAM VPS 2 GB." },
+]

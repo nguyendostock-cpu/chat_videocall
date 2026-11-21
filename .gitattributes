@@ -1,0 +1,57 @@
+# Git Attributes chuẩn toàn dự án — Chống lỗi CRLF (/bin/bash^M) khi dev trên Windows & chạy Docker Linux
+# Đồng bộ với .editorconfig
+
+# Tự động chuẩn hóa tệp văn bản sang LF trong repo và khi checkout
+* text=auto eol=lf
+
+# Shell scripts, Dockerfiles & SQL bắt buộc LF tuyệt đối
+*.sh text eol=lf
+*.bash text eol=lf
+*.sql text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+*.dockerfile text eol=lf
+Makefile text eol=lf
+
+# Mã nguồn & cấu hình dự án chuẩn LF
+*.rs text eol=lf
+*.dart text eol=lf
+*.proto text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.swift text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.xml text eol=lf
+*.gradle text eol=lf
+*.conf text eol=lf
+*.md text eol=lf
+.editorconfig text eol=lf
+.gitignore text eol=lf
+
+# Script đặc thù Windows giữ CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Tệp nhị phân không chuyển đổi ký tự xuống dòng
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.woff2 binary
+*.db binary
+*.sqlite binary
+*.so binary
+*.dll binary
+*.dylib binary
+*.a binary
