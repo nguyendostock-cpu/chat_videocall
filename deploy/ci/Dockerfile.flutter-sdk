@@ -45,4 +45,12 @@ RUN flutter --version \
     && cargo --version \
     && flutter_rust_bridge_codegen --version
 
+# Install cargo-expand required by flutter_rust_bridge_codegen generate
+RUN curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash \
+    && CARGO_HTTP_MULTIPLEXING=false cargo binstall -y --strategies quick-install,crate-meta-data,compile cargo-expand \
+    && rm -f "${CARGO_HOME}/bin/cargo-binstall" \
+    && chmod -R a+rX "${CARGO_HOME}/bin" \
+    && cargo expand --version \
+    && rm -rf "${CARGO_HOME}/registry" "${CARGO_HOME}/git"
+
 WORKDIR /workspace/client
