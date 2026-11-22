@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
-| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 2A DONE -> Wave 2B)` | Đã xong `WP-00`, `WP-01`, `WP-02`, `WP-03`, `WP-04`, `WP-05`, `WP-07`, `WP-08`, Release Docs (`128` Rust + `19` Flutter = `147` tests xanh); chuẩn bị chạy song song Wave 2B (`devops-compose`, `dev-wp06`) |
+| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 3 WP-09 + WP-10)` | Đã xong Wave 0–2B (`146` Rust + `19` Flutter = `165` tests xanh); chuẩn bị chạy song song `dev-wp09` và `dev-wp10` (`workspace: share`) kèm `monitor` |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -57,6 +57,10 @@
 | `dev-wp02` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2A)` | `server/gateway/src/{middleware/**,routes/{auth,devices,users,invites,probes}.rs,audit.rs,admin_socket.rs}`, `server/admin-cli/src/**` (đã gộp về main: `50+3` tests PASS) |
 | `dev-wp07` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2A)` | `core-sdk/src/{transport/**,sync/**,media/**}` (đã gộp về main: `39/39` tests PASS) |
 | `devops-release` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2A)` | `docs/06-release-deployment/{release-plan,deployment-checklist,rollback-plan}.md`, `clippy.toml` (đã gộp về working copy chính) |
+| `devops-compose` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2B)` | `deploy/docker-compose.yml`, `.env.example` (đã gộp & dựng sạch PG18.7 `:15432` + `pgsty/silo` `:9000` + Nginx) |
+| `dev-wp06` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2B)` | `server/gateway/src/routes/{conversations,blocks,media}.rs`, `server/sync-engine/src/{tombstone,group_fanout}.rs` (đã gộp về main: `61 + 25` tests PASS) |
+| `dev-wp09` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 3)` | `server/gateway/src/{main,lib,state}.rs`, `server/gateway/src/routes/mod.rs`, `server/sync-engine/src/lib.rs`, `server/gateway/tests/**` |
+| `dev-wp10` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 3)` | `core-sdk/src/{lib.rs,api/{mod,dto}.rs}`, `flutter_rust_bridge.yaml`, `client/lib/src/rust/**`, `client/lib/core/sdk_bridge_provider.dart` |
 
 ## 4. Nhật ký Dự Án
 
@@ -67,3 +71,4 @@
 - **2026-11-22 (Wave 1a — `WP-01`, `WP-04`, `WP-05` DONE)**: Commit `b6733a8` lên `main` (`18 + 15` Rust tests PASS, `SQLITE_BUSY=0`, Docker/Nginx PASS).
 - **2026-11-22 (Wave 1b phần 1 — `WP-03`, `WP-08` DONE)**: Commit `893bf22` lên `main`; kiểm chứng `WP-03` (`26/26` WS & CircuitBreaker tests PASS) và `WP-08` (`dart format` 28 files, `flutter analyze` 0 lỗi, `19/19` Widget & Provider tests PASS).
 - **2026-11-22 (Wave 2A — `WP-02`, `WP-07`, `devops-release` DONE)**: Đã gộp `WP-02` (`50+3` tests PASS), `WP-07` (`39/39` tests PASS), `clippy.toml` và bộ tài liệu `docs/06-release-deployment/{release-plan,deployment-checklist,rollback-plan}.md`; kiểm chứng toàn workspace `cargo fmt` + `cargo clippy --all-targets --all-features -- -D warnings` (0 warnings) + `128` Rust unit tests + `check-dependency-policy.ps1` đều PASS.
+- **2026-11-22 (Wave 2B — `devops-compose`, `WP-06` DONE)**: Đã gộp `deploy/docker-compose.yml` + `.env.example` (`postgres:18.7-alpine` `:15432`, `pgsty/silo` `:9000-9001`, `nginx:1.30.7-alpine` `:8443/:9443`) và 5 tệp `WP-06`; kiểm chứng toàn workspace đạt `cargo fmt` (`0`), `cargo clippy --all-targets --all-features -- -D warnings` (`0`), `146` Rust unit tests PASS (`chat-admin-cli` 3, `chat-common` 16, `chat-gateway` 61, `chat-proto` 2, `chat-sync-engine` 25, `core-sdk` 39) và `check-dependency-policy.ps1` (`0` vi phạm).

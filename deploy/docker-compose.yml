@@ -40,7 +40,7 @@ services:
       - -c
       - checkpoint_completion_target=0.9
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -60,7 +60,7 @@ services:
   # MinIO S3-Compatible Local Object Storage (G1-D2)
   # ---------------------------------------------------------------------------
   minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:-pgsty/silo:latest}
     restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
@@ -73,7 +73,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 || wget -q --spider http://127.0.0.1:9000/minio/health/live || mc ready local"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -89,7 +89,7 @@ services:
   #   4. Enforce `X-Content-Type-Options: nosniff` exposure & edge proxy note
   # ---------------------------------------------------------------------------
   minio-init:
-    image: minio/mc:latest
+    image: ${MINIO_MC_IMAGE:-pgsty/mc:latest}
     restart: "no"
     depends_on:
       minio:
@@ -106,9 +106,11 @@ services:
         mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
         mc mb --ignore-existing "local/$$MINIO_BUCKET"
 
-        if ! mc ilm rule ls "local/$$MINIO_BUCKET" 2>/dev/null | grep -q 'msg/'; then
-          mc ilm rule add "local/$$MINIO_BUCKET" --prefix "msg/" --expire-days 14
-        fi
+        ilm_rules="$$(mc ilm rule ls "local/$$MINIO_BUCKET" 2>/dev/null || true)"
+        case "$$ilm_rules" in
+          *msg/*) ;;
+          *) mc ilm rule add "local/$$MINIO_BUCKET" --prefix "msg/" --expire-days 14 ;;
+        esac
 
         # HRK-G2-01: Configure S3 CORS for Presigned PUT/GET and expose X-Content-Type-Options.
         # Note: MinIO Console sends X-Content-Type-Options: nosniff natively; for public S3 GET
