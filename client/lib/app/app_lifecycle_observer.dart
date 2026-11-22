@@ -1,0 +1,123 @@
+import 'dart:async';
+import 'dart:developer' as developer;
+
+import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Maps `connectivity_plus` results into [NetworkStatus] (`offline` when empty or all `none`).
+NetworkStatus mapConnectivityToNetworkStatus(List<ConnectivityResult> results) {
+  final hasConnection = results.any((result) => result != ConnectivityResult.none);
+  return hasConnection ? NetworkStatus.online : NetworkStatus.offline;
+}
+
+/// Maps Flutter [AppLifecycleState] into [AppLifecyclePhase], returning `null` for `inactive`.
+AppLifecyclePhase? mapAppLifecycleState(AppLifecycleState state) {
+  return switch (state) {
+    AppLifecycleState.resumed => AppLifecyclePhase.foreground,
+    AppLifecycleState.paused || AppLifecycleState.hidden => AppLifecyclePhase.background,
+    AppLifecycleState.detached => AppLifecyclePhase.detached,
+    AppLifecycleState.inactive => null,
+  };
+}
+
+/// Observes host OS lifecycle & connectivity transitions and forwards them to `core-sdk` (`US-024`).
+class AppLifecycleObserver extends ConsumerStatefulWidget {
+  const AppLifecycleObserver({
+    required this.child,
+    super.key,
+  });
+
+  final Widget child;
+
+  @override
+  ConsumerState<AppLifecycleObserver> createState() => _AppLifecycleObserverState();
+}
+
+class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
+    with WidgetsBindingObserver {
+  AppLifecyclePhase? _lastLifecyclePhase;
+  NetworkStatus? _lastNetworkStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final phase = mapAppLifecycleState(state);
+    if (phase == null || phase == _lastLifecyclePhase) {
+      return;
+    }
+    _lastLifecyclePhase = phase;
+    unawaited(_dispatchLifecycleChange(phase));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<AsyncValue<List<ConnectivityResult>>>(
+      connectivityStreamProvider,
+      (_, next) {
+        if (next case AsyncData<List<ConnectivityResult>>(value: final results)) {
+          final status = mapConnectivityToNetworkStatus(results);
+          if (status == _lastNetworkStatus) {
+            return;
+          }
+          _lastNetworkStatus = status;
+          unawaited(_dispatchNetworkChange(status));
+        }
+      },
+    );
+    return widget.child;
+  }
+
+  Future<void> _dispatchLifecycleChange(AppLifecyclePhase phase) async {
+    final sdk = ref.read(chatCoreSdkProvider);
+    try {
+      await sdk.onAppLifecycleChanged(phase);
+    } on Object catch (error, stackTrace) {
+      developer.log(
+        'Failed to forward lifecycle transition to core-sdk.',
+        name: 'chat_client.lifecycle',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+    if (phase == AppLifecyclePhase.detached && sdk is FrbChatCoreSdk) {
+      try {
+        await sdk.shutdownCoreSdk();
+      } on Object catch (error, stackTrace) {
+        developer.log(
+          'Failed to shutdown core-sdk on detached transition.',
+          name: 'chat_client.lifecycle',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    }
+  }
+
+  Future<void> _dispatchNetworkChange(NetworkStatus status) async {
+    final sdk = ref.read(chatCoreSdkProvider);
+    try {
+      await sdk.onNetworkChanged(status);
+    } on Object catch (error, stackTrace) {
+      developer.log(
+        'Failed to forward network status transition to core-sdk.',
+        name: 'chat_client.lifecycle',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+}

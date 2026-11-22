@@ -4,6 +4,9 @@ import 'package:chat_client/shared/sdk/sdk_events.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Pre-loaded offline session hydrated during app bootstrap (`BLK-G3-02`).
+final initialAuthSessionProvider = Provider<AuthSessionDto?>((ref) => null);
+
 /// Global session store listening to `ForceLoggedOutEvent` from `core-sdk`.
 final sessionProvider = NotifierProvider<SessionController, AuthSessionState>(
   SessionController.new,
@@ -22,7 +25,8 @@ class SessionController extends Notifier<AuthSessionState> {
         state = AuthSessionState(forceLogoutBannerKey: event.userHintKey);
       }
     });
-    return const AuthSessionState();
+    final initial = ref.read(initialAuthSessionProvider);
+    return AuthSessionState(session: initial);
   }
 
   void setSession(AuthSessionDto session) {
