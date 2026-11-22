@@ -87,24 +87,29 @@ async fn get_download_url(gw: &TestGateway, token: &str, media_id: &str) -> (u16
     (status, resp.json().await.unwrap())
 }
 
+async fn put_presigned_bytes(gw: &TestGateway, presign: &Value, payload: &[u8]) {
+    let mut put_req = gw.http.put(presign["upload_url"].as_str().unwrap());
+    if let Some(headers) = presign["required_headers"].as_object() {
+        for (k, v) in headers {
+            if let Some(val) = v.as_str() {
+                put_req = put_req.header(k.as_str(), val);
+            }
+        }
+    }
+    let put = put_req.body(payload.to_vec()).send().await.unwrap();
+    let put_status = put.status();
+    let put_body = put.text().await.unwrap_or_default();
+    assert!(
+        put_status.is_success(),
+        "MinIO PUT failed: status={put_status}, body={put_body}"
+    );
+}
+
 async fn verify_spoofed_html_rejected(gw: &TestGateway, token: &str, conv_id: &str) {
     let html_bytes = b"<!DOCTYPE html><html><script>alert(1)</script></html>";
     let presign = presign_image(gw, token, "MESSAGE", Some(conv_id), "evil.png", html_bytes).await;
     let spoof_id = presign["media_id"].as_str().unwrap();
-
-    let put = gw
-        .http
-        .put(presign["upload_url"].as_str().unwrap())
-        .body(html_bytes.to_vec())
-        .send()
-        .await
-        .unwrap();
-    let put_st = put.status();
-    let put_body = put.text().await.unwrap_or_default();
-    assert!(
-        put_st.is_success(),
-        "MinIO spoof PUT failed: {put_st} {put_body}"
-    );
+    put_presigned_bytes(gw, &presign, html_bytes).await;
 
     let comp = gw
         .http
@@ -152,19 +157,7 @@ async fn s3_minio_presign_upload_complete_download_and_magic_bytes_guard() {
     .await;
     assert_eq!(presign["storage_backend"], json!("S3_R2"));
     let media_id = presign["media_id"].as_str().unwrap();
-    let put = gw
-        .http
-        .put(presign["upload_url"].as_str().unwrap())
-        .body(VALID_PNG_BYTES.to_vec())
-        .send()
-        .await
-        .unwrap();
-    let put_status = put.status();
-    let put_body = put.text().await.unwrap_or_default();
-    assert!(
-        put_status.is_success(),
-        "MinIO PUT failed: status={put_status}, body={put_body}"
-    );
+    put_presigned_bytes(&gw, &presign, VALID_PNG_BYTES).await;
     let _ = complete_and_fetch_download_url(&gw, &alice.access_token, media_id).await;
 
     // Act 2: Member downloads exact bytes; outsider gets 403; spoofed HTML fails magic bytes

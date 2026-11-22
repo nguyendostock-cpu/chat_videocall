@@ -106,14 +106,24 @@ impl ObjectStorage for S3PresignedStorage {
 
     async fn presign_put(&self, req: &PresignedUploadRequest) -> Result<PresignedUpload, AppError> {
         validate_object_key(&req.object_key)?;
-        let action = PutObject::new(&self.bucket, Some(&self.credentials), &req.object_key);
+        let content_length = req.content_length.to_string();
+        let mut action = PutObject::new(&self.bucket, Some(&self.credentials), &req.object_key);
+        action
+            .headers_mut()
+            .insert("content-length", &content_length);
+        action
+            .headers_mut()
+            .insert("x-amz-content-sha256", "UNSIGNED-PAYLOAD");
         let ttl = Duration::from_secs(req.expires_in_secs.clamp(60, 900));
         let signed_url = action.sign(ttl);
         Ok(PresignedUpload {
             url: signed_url.to_string(),
             required_headers: vec![
-                ("Content-Length".to_owned(), req.content_length.to_string()),
-                ("x-amz-content-sha256".to_owned(), req.sha256_hex.clone()),
+                ("Content-Length".to_owned(), content_length),
+                (
+                    "x-amz-content-sha256".to_owned(),
+                    "UNSIGNED-PAYLOAD".to_owned(),
+                ),
             ],
             expires_in_secs: ttl.as_secs(),
         })

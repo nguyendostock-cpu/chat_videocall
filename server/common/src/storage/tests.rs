@@ -69,6 +69,11 @@ async fn s3_presign_put_includes_content_length_and_sha256_headers() {
     assert!(upload.url.contains("X-Amz-Signature="));
     assert!(
         upload
+            .url
+            .contains("X-Amz-SignedHeaders=content-length%3Bhost%3Bx-amz-content-sha256")
+    );
+    assert!(
+        upload
             .required_headers
             .iter()
             .any(|(k, v)| k == "Content-Length" && v == "1024")
@@ -77,7 +82,7 @@ async fn s3_presign_put_includes_content_length_and_sha256_headers() {
         upload
             .required_headers
             .iter()
-            .any(|(k, _)| k == "x-amz-content-sha256")
+            .any(|(k, v)| k == "x-amz-content-sha256" && v == "UNSIGNED-PAYLOAD")
     );
 }
 

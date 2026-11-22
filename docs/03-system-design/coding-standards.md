@@ -44,7 +44,7 @@ Mọi tệp mã nguồn production (Rust và Dart) bắt buộc tổ chức theo
 | **Số tham số hàm** | `<= 4–5` | **`<= 7`** | `clippy.toml` (`too-many-arguments-threshold = 7`); gom thành struct/config nếu vượt |
 | **Vị trí Unit Tests** | Tách file riêng | **0 khối `mod tests { ... }` nội tuyến** | `scripts/check-dependency-policy.{ps1,sh}` |
 
-- **Phạm vi loại trừ trần 400 dòng**: Chỉ loại trừ mã tự sinh (`proto/src/generated/**`, `client/lib/src/rust/**`) và các tệp kiểm thử tách riêng (`**/tests.rs`, `**/*_tests.rs`, `**/tests/**`, `client/test/**`, `**/*_test.dart`).
+- **Phạm vi loại trừ trần 400 dòng**: Chỉ loại trừ mã tự sinh (`proto/src/generated/**`, `core-sdk/src/frb_generated*.rs`, `client/lib/src/rust/**`) và các tệp kiểm thử tách riêng (`**/tests.rs`, `**/*_tests.rs`, `**/tests/**`, `client/test/**`, `**/*_test.dart`).
 - **Giữ thân hàm gọn với hằng số SQL**: Mọi câu SQL dài trong `repo.rs` / `repo/*.rs` phải tách lên phần Constants ở đầu tệp dưới dạng `const SQL_<ACTION>: &str = r#"... "#;` thay vì nhúng chuỗi SQL nhiều dòng làm phình thân hàm vượt quá `60` dòng.
 - **Guard Clauses & Early Return**: Xử lý các điều kiện biên/lỗi ngay ở đầu hàm để giữ luồng nghiệp vụ chính nằm thẳng hàng ở độ sâu lồng nhau `<= 3`.
 - **Bắt buộc tách riêng tệp Unit Tests**:
@@ -109,7 +109,7 @@ missing_panics_doc = "allow"
 
    - *Ngoại lệ có kiểm soát duy nhất*:
      - Trong `#[cfg(test)]`: `clippy.toml` bật `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`, `allow-indexing-slicing-in-tests = true`.
-     - `unsafe_code`: **Chỉ được phép** đặt `#[allow(unsafe_code)]` kèm comment `// SAFETY: ...` giải thích bất biến bộ nhớ ở **đúng đường dẫn duy nhất** `core-sdk/src/storage/fts_vi.rs` (đăng ký custom FTS5 tokenizer `vi_norm`, kèm file test tách riêng `core-sdk/src/storage/fts_vi_tests.rs`). Nghiêm cấm `unsafe` ở mọi module khác.
+     - `unsafe_code`: **Chỉ được phép** đặt `#[allow(unsafe_code)]` kèm comment `// SAFETY: ...` giải thích bất biến bộ nhớ ở **đúng đường dẫn duy nhất** `core-sdk/src/storage/fts_vi.rs` (đăng ký custom FTS5 tokenizer `vi_norm`, kèm file test tách riêng `core-sdk/src/storage/fts_vi_tests.rs`). Ngoại lệ bọc mã tự sinh duy nhất: `core-sdk/src/lib.rs` chỉ được đặt đúng 1 thuộc tính `#[allow(unsafe_code, ...)]` trực tiếp phía trên `mod frb_generated;` để biên dịch `core-sdk/src/frb_generated*.rs` do `flutter_rust_bridge_codegen` sinh ra (và không được chứa bất kỳ block/hàm `unsafe` nào trong `lib.rs`). Nghiêm cấm `unsafe` ở mọi module khác.
      - `print_stdout`/`print_stderr`: Chỉ cho phép trong binary `server/admin-cli/`.
 2. **Cấm block luồng Tokio Async**: Mọi tác vụ CPU nặng (`argon2`, `zstd` gói lớn, `image` nén ảnh) hoặc I/O đồng bộ (`rusqlite`) bắt buộc chạy trên `tokio::task::spawn_blocking` hoặc Dedicated OS Thread (như Single-Writer thread của SQLite).
 3. **Cấm `std::sync::Mutex` giữ qua `.await`**: Đã khóa bằng `await_holding_lock = "deny"`.

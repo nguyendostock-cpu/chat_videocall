@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-22
-- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 1 (GĐ1a + GĐ1b: WP-00 → WP-12)`
+- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 1 (GĐ1a + GĐ1b: Wave 3 DONE → Wave 4 WP-11 + WP-12)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
-| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 2.5 DONE → Ready for Wave 3 WP-09 + WP-10)` | Đã hoàn tất Wave 0–2B & Wave 2.5 (`152` Rust + `23` Flutter = `175` tests xanh, `214` file prod ≤ `391` dòng, `critic-w25` `[APPROVED FOR GATE]`); sẵn sàng mở khóa `WP-09` & `WP-10` |
+| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 3 DONE → Wave 4 WP-11 + WP-12)` | Đã chốt Wave 3 (`WP-09` + `WP-10`): `172` Rust unit + `7` Live PG18/MinIO integration + `29` Flutter tests = **`208` tests xanh**, `0` FRB drift, `0` vi phạm Policy; đang mở khóa Wave 4 (`WP-11` → `WP-12`) |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -62,7 +62,10 @@
 | `ref-common-sync`, `ref-gateway-domains`, `ref-gateway-ws`, `ref-core-sdk` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2.5-B)` | Refactor toàn bộ Rust Workspace sang VSA `mod.rs`/`types`/`domain`/`repo`/`handlers`, tách test riêng, `≤ 400` dòng prod, `152` tests PASS |
 | `ref-flutter-fsd` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2.5-B)` | Refactor `client/lib/**` sang Flutter FSD 6 tầng (`app → pages → widgets → features → entities → shared`), `23` tests PASS trong Docker |
 | `critic-w25` | `agile-critic` | `gemini-4-carbon-high` | `inherit` | `DONE (Wave 2.5-C)` | Kiểm toán độc lập toàn cục tại `docs/05-quality-assurance/critique-reviews/wave-2.5-refactor-critique.md` — Phán quyết **`[APPROVED FOR GATE]`** |
-| `WP-09` & `WP-10` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `READY_NEXT (Wave 3)` | Chờ phiên tiếp theo mở khóa đấu nối `gateway/{main,lib,state,modules/mod}.rs` + `.sqlx` (`WP-09`) và `core-sdk/src/api/**` FRB v2 (`WP-10`) |
+| `dev-wp09` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 3)` | Đấu nối `chat-gateway` (`app/`, `state/`, `ws_dispatch/`, `modules/mod.rs`, `main.rs`), `sync-engine/lib.rs`, S3 SigV4 PUT headers & 5 bộ live PG18/MinIO integration tests (`7/7` PASS) |
+| `dev-wp10` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 3)` | Đấu nối `core-sdk/src/api/**` FRB v2 facade (`0` drift), `sdk_bridge_provider.dart` + mappers/events, `sdk_bridge_test.dart` (`6` tests), `ci-cross-compile-5os` Windows/Linux PASS |
+| `qa-wp11` | `agile-qa` | `gemini-4-carbon-medium` | `inherit` | `IN_PROGRESS (Wave 4)` | Xuất bản 5 tài liệu QA chuẩn `docs/05-quality-assurance/` & chạy kiểm định tích hợp/E2E/Security/Concurrency/Load VPS 2 GB toàn GĐ1 (`WP-11`) |
+| `critic-wp12` | `agile-critic` | `gemini-4-carbon-high` | `inherit` | `PENDING (Wave 4)` | Phản biện độc lập & kiểm toán Gate 3 GĐ1 tại `docs/05-quality-assurance/critique-reviews/gate-3-phase-1-critique.md` (`WP-12`) |
 
 ## 4. Nhật ký Dự Án
 
@@ -79,3 +82,6 @@
   - Đợt 2.5-B & C: 5 workers refactor song song và gộp sạch lên `main`; bật `cognitive_complexity = "warn"` & `too_many_lines = "warn"` trong `Cargo.toml`. Toàn bộ **214** tệp prod (176 Rust + 38 Dart) đều `<= 400` dòng (max **391** dòng tại `server/gateway/src/ws/session/dispatch.rs`), giữ nguyên `core-sdk/src/storage/fts_vi.rs` (`370` dòng, `fts_vi_tests.rs` tách riêng).
   - Kiểm chứng toàn cục sau sửa cuối: `cargo fmt` PASS, `cargo clippy --workspace --all-targets --all-features -- -D warnings` (`0` warnings), `cargo test --workspace --lib --bins` (**`152` passed, `0` failed**: `chat-admin-cli` 3, `chat-common` 16, `chat-gateway` 62, `chat-proto` 2, `chat-sync-engine` 25, `core-sdk` 44), `cargo test --workspace --doc` PASS, Docker `chat-flutter-sdk:local` (`dart format` 44 files `0` changed, `flutter analyze --fatal-infos --fatal-warnings` `0` issues, `flutter test` **`23/23` passed**), `scripts/check-dependency-policy.ps1` (`0` violations).
   - `critic-w25` hoàn tất kiểm toán độc lập tại `docs/05-quality-assurance/critique-reviews/wave-2.5-refactor-critique.md` với phán quyết **`[APPROVED FOR GATE]`** (`0` Blocker, `0` High Risk). Đã đóng toàn bộ Swarm workers và sẵn sàng sang **Wave 3 (`WP-09` + `WP-10`)**.
+- **2026-11-22 (Wave 3 — `WP-09` + `WP-10` DONE)**:
+  - Merge nhánh `swarm-dev-wp09` (`926d873`) & `swarm-dev-wp10` (`e75b87e`) vào `main` (`fd6e821`); hoàn tất tinh chỉnh hậu gộp (`core-sdk/src/api/{event_bridge,ws_connector}.rs`, `server/common/src/storage/s3.rs` SigV4 `content-length` + `UNSIGNED-PAYLOAD`, miễn trừ `frb_generated*.rs` trong `coding-standards.md` & `scripts/check-dependency-policy.{ps1,sh}`), dọn `client/android/app/.gradle/` + 4 worktrees cũ.
+  - Kiểm chứng toàn diện sau sửa cuối: `cargo fmt --all -- --check` PASS; `cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings` (`0` warnings); `SQLX_OFFLINE=true cargo check --workspace --all-targets` PASS; `scripts/ci-cross-compile-5os.{ps1,sh}` PASS cho `x86_64-pc-windows-msvc` & `x86_64-unknown-linux-gnu`; `cargo test --workspace --lib --bins` (**`172` passed, `0` failed**: `chat-admin-cli` 3, `chat-common` 16, `chat-gateway` 72, `chat-proto` 2, `chat-sync-engine` 25, `core-sdk` 54); `cargo test --workspace --doc` PASS; `TEST_REQUIRE_LIVE_DB=1 cargo test --workspace --tests` với PG 18.7 (`:15432`) + MinIO (`:9000`) (**`7/7` passed, `0` failed**: `auth_test` 1, `conversations_test` 2, `media_test` 2, `ops_test` 1, `sync_test` 1); Docker `chat-flutter-sdk:local` (`dart format` 65 files `0` changed, `flutter analyze --fatal-infos --fatal-warnings` `0` issues, `flutter test` **`29/29` passed**, `flutter_rust_bridge_codegen generate` `0` drift); `scripts/check-dependency-policy.{ps1,sh}` (`0` violations). Mở khóa **Wave 4 (`WP-11` → `WP-12`)**.

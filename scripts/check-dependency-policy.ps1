@@ -1,4 +1,4 @@
-# CI Dependency, Sizing & Architectural Boundary Policy Guard (Windows PowerShell)
+﻿# CI Dependency, Sizing & Architectural Boundary Policy Guard (Windows PowerShell)
 # Enforces docs/03-system-design/tech-stack-decision.md §4.1 & coding-standards.md §1–§3.
 param(
     [switch]$SkipArchitecture
@@ -53,6 +53,7 @@ function Get-FilesPruned {
 function Test-IsExcludedProductionFile {
     param([string]$RelPath)
     if ($RelPath -match '^proto/src/generated/') { return $true }
+    if ($RelPath -match '^core-sdk/src/frb_generated(\..+)?\.rs$') { return $true }
     if ($RelPath -match '^client/lib/src/rust/') { return $true }
     if ($RelPath -match '^client/test/') { return $true }
     if ($RelPath -match '(^|/)target/') { return $true }
@@ -233,10 +234,21 @@ foreach ($rustRoot in $RustRoots) {
         if (Select-String -Path $rs.FullName -Pattern 'unbounded_channel\s*\(' -Quiet) {
             Add-Violation "Forbidden unbounded_channel() usage found in $rel"
         }
-        if ($rel -ne 'core-sdk/src/storage/fts_vi.rs') {
-            if (Select-String -Path $rs.FullName -Pattern '#!?\[allow\([^\]]*unsafe_code' -Quiet) {
-                Add-Violation "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/fts_vi.rs in $rel"
+        if ($rel -match '^core-sdk/src/frb_generated(\..+)?\.rs$' -or $rel -eq 'core-sdk/src/storage/fts_vi.rs') {
+            continue
+        }
+        if ($rel -eq 'core-sdk/src/lib.rs') {
+            $rawContent = [System.IO.File]::ReadAllText($rs.FullName)
+            $allAllows = [regex]::Matches($rawContent, '#!?\[allow\([^\]]*unsafe_code')
+            $wrappedMod = [regex]::Matches($rawContent, '#\[allow\([^\]]*unsafe_code[^\]]*\]\s*mod\s+frb_generated\s*;')
+            $hasUnsafeItem = [regex]::IsMatch($rawContent, '(?m)(?:^|[^A-Za-z0-9_])unsafe\s*(?:\{|fn\b|impl\b|trait\b|extern\b)')
+            if ($allAllows.Count -gt 1 -or $allAllows.Count -ne $wrappedMod.Count -or $hasUnsafeItem) {
+                Add-Violation "core-sdk/src/lib.rs may only contain a single #[allow(..., unsafe_code, ...)] wrapping mod frb_generated; and 0 unsafe blocks/items"
             }
+            continue
+        }
+        if (Select-String -Path $rs.FullName -Pattern '#!?\[allow\([^\]]*unsafe_code' -Quiet) {
+            Add-Violation "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/fts_vi.rs in $rel"
         }
     }
 }
@@ -338,7 +350,7 @@ if ($SkipArchitecture) {
     }
     foreach ($f in ($AllRustFiles + $ClientLibDartFiles + $ClientTestDartFiles)) {
         $rel = $f.FullName.Substring($RootDir.Length + 1).Replace('\', '/')
-        if ($rel -match '^proto/src/generated/' -or $rel -match '^client/lib/src/rust/') { continue }
+        if ($rel -match '^proto/src/generated/' -or $rel -match '^core-sdk/src/frb_generated(\..+)?\.rs$' -or $rel -match '^client/lib/src/rust/') { continue }
         $baseLower = $f.Name.ToLowerInvariant()
         if ($ForbiddenBasenames -contains $baseLower) {
             Add-Violation "Forbidden junk-drawer filename '$($f.Name)' found at $rel"

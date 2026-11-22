@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use chrono::Utc;
+use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::secrets::SecretString;
-use crate::transport::{WsClientConfig, WsClientHandle};
+use crate::transport::{WsClientConfig, WsClientHandle, WsPushEvent};
 
 use super::dto::{ConnectionStateDto, CoreEvent, NetworkStatus};
 use super::event_bridge::run_ws_push_consumer;
@@ -68,27 +69,7 @@ async fn connect_and_sync_ws(
         runtime.config().app_version.clone(),
     );
     match WsClientHandle::connect(ws_cfg).await {
-        Ok((handle, push_rx)) => {
-            runtime.set_ws(handle.clone()).await;
-            publish_event(CoreEvent::ConnectionStateChanged {
-                state: ConnectionStateDto::Connected,
-            });
-            let shutdown_rx = runtime.subscribe_shutdown();
-            tokio::spawn(run_ws_push_consumer(
-                Arc::clone(runtime),
-                push_rx,
-                shutdown_rx,
-            ));
-            let now_ms = Utc::now().timestamp_millis();
-            if let Err(err) = runtime.sync().sync_all(&handle, now_ms).await {
-                warn!(
-                    target: "core_sdk::api::ws_connector",
-                    error_code = err.code().as_str(),
-                    "initial watermark sync failed"
-                );
-            }
-            let _ = runtime.outbox().drain_ready(&handle, now_ms, 64).await;
-        }
+        Ok((handle, push_rx)) => on_ws_connected(runtime, handle, push_rx).await,
         Err(err) => {
             debug!(
                 target: "core_sdk::api::ws_connector",
@@ -100,4 +81,30 @@ async fn connect_and_sync_ws(
             });
         }
     }
+}
+
+async fn on_ws_connected(
+    runtime: &Arc<CoreRuntime>,
+    handle: WsClientHandle,
+    push_rx: mpsc::Receiver<WsPushEvent>,
+) {
+    runtime.set_ws(handle.clone()).await;
+    publish_event(CoreEvent::ConnectionStateChanged {
+        state: ConnectionStateDto::Connected,
+    });
+    let shutdown_rx = runtime.subscribe_shutdown();
+    tokio::spawn(run_ws_push_consumer(
+        Arc::clone(runtime),
+        push_rx,
+        shutdown_rx,
+    ));
+    let now_ms = Utc::now().timestamp_millis();
+    if let Err(err) = runtime.sync().sync_all(&handle, now_ms).await {
+        warn!(
+            target: "core_sdk::api::ws_connector",
+            error_code = err.code().as_str(),
+            "initial watermark sync failed"
+        );
+    }
+    let _ = runtime.outbox().drain_ready(&handle, now_ms, 64).await;
 }

@@ -85,20 +85,25 @@ pub(super) async fn run_read_ack_sender(
                 let Some(batch) = maybe_batch else {
                     break;
                 };
-                if let Some(ws) = runtime.current_ws().await {
-                    let payload = proto::WirePayload {
-                        body: Some(wire_payload::Body::BatchReadAck(batch)),
-                    };
-                    if let Err(err) = ws.send_fire_and_forget(payload).await {
-                        warn!(
-                            target: "core_sdk::api::event_bridge",
-                            error_code = err.code().as_str(),
-                            "failed to forward BatchReadAck over WebSocket"
-                        );
-                    }
-                }
+                forward_read_ack_batch(&runtime, batch).await;
             }
         }
+    }
+}
+
+async fn forward_read_ack_batch(runtime: &CoreRuntime, batch: proto::BatchReadAck) {
+    let Some(ws) = runtime.current_ws().await else {
+        return;
+    };
+    let payload = proto::WirePayload {
+        body: Some(wire_payload::Body::BatchReadAck(batch)),
+    };
+    if let Err(err) = ws.send_fire_and_forget(payload).await {
+        warn!(
+            target: "core_sdk::api::event_bridge",
+            error_code = err.code().as_str(),
+            "failed to forward BatchReadAck over WebSocket"
+        );
     }
 }
 

@@ -28,6 +28,7 @@ fail() {
 is_excluded_production_file() {
   local rel="$1"
   [[ "$rel" =~ ^proto/src/generated/ ]] && return 0
+  [[ "$rel" =~ ^core-sdk/src/frb_generated(\..+)?\.rs$ ]] && return 0
   [[ "$rel" =~ ^client/lib/src/rust/ ]] && return 0
   [[ "$rel" =~ ^client/test/ ]] && return 0
   [[ "$rel" =~ (^|/)target/ ]] && return 0
@@ -232,10 +233,38 @@ if [[ ${#RUST_SEARCH_DIRS[@]} -gt 0 ]]; then
     if grep -Eq "unbounded_channel[[:space:]]*\(" "$rs_file"; then
       fail "Forbidden unbounded_channel() usage found in ${rel}"
     fi
-    if [[ "$rel" != "core-sdk/src/storage/fts_vi.rs" ]]; then
-      if grep -Eq "#!?\[allow\([^]]*unsafe_code" "$rs_file"; then
-        fail "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/fts_vi.rs in ${rel}"
+    if [[ "$rel" =~ ^core-sdk/src/frb_generated(\..+)?\.rs$ || "$rel" == "core-sdk/src/storage/fts_vi.rs" ]]; then
+      continue
+    fi
+    if [[ "$rel" == "core-sdk/src/lib.rs" ]]; then
+      if ! awk '
+        { content = content "\n" $0 }
+        END {
+          allow_count = 0
+          rest = content
+          while (match(rest, /#!?\[allow\([^]]*unsafe_code/)) {
+            allow_count++
+            rest = substr(rest, RSTART + RLENGTH)
+          }
+          wrapped_count = 0
+          rest = content
+          while (match(rest, /#\[allow\([^]]*unsafe_code[^]]*\][[:space:]]*mod[[:space:]]+frb_generated[[:space:]]*;/)) {
+            wrapped_count++
+            rest = substr(rest, RSTART + RLENGTH)
+          }
+          has_unsafe = (content ~ /(^|[^A-Za-z0-9_])unsafe[[:space:]]*(\{|fn[[:space:]]|impl[[:space:]]|trait[[:space:]]|extern[[:space:]])/)
+          if (allow_count > 1 || allow_count != wrapped_count || has_unsafe) {
+            exit 1
+          }
+          exit 0
+        }
+      ' "$rs_file"; then
+        fail "core-sdk/src/lib.rs may only contain a single #[allow(..., unsafe_code, ...)] wrapping mod frb_generated; and 0 unsafe blocks/items"
       fi
+      continue
+    fi
+    if grep -Eq "#!?\[allow\([^]]*unsafe_code" "$rs_file"; then
+      fail "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/fts_vi.rs in ${rel}"
     fi
   done < <(
     find "${RUST_SEARCH_DIRS[@]}" \
@@ -334,7 +363,7 @@ else
   fi
   for f in ${ALL_RUST_FILES[@]+"${ALL_RUST_FILES[@]}"} ${CLIENT_LIB_DART_FILES[@]+"${CLIENT_LIB_DART_FILES[@]}"} ${CLIENT_TEST_DART_FILES[@]+"${CLIENT_TEST_DART_FILES[@]}"}; do
     rel="${f#$ROOT_DIR/}"
-    if [[ "$rel" =~ ^proto/src/generated/ || "$rel" =~ ^client/lib/src/rust/ ]]; then
+    if [[ "$rel" =~ ^proto/src/generated/ || "$rel" =~ ^core-sdk/src/frb_generated(\..+)?\.rs$ || "$rel" =~ ^client/lib/src/rust/ ]]; then
       continue
     fi
     base="$(basename "$f")"
