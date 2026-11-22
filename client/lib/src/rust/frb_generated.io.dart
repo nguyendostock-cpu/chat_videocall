@@ -61,6 +61,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AbuseReportInput dco_decode_box_autoadd_abuse_report_input(dynamic raw);
 
   @protected
+  AuthSessionDto dco_decode_box_autoadd_auth_session_dto(dynamic raw);
+
+  @protected
   CallMediaStateDto dco_decode_box_autoadd_call_media_state_dto(dynamic raw);
 
   @protected
@@ -253,6 +256,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  AuthSessionDto? dco_decode_opt_box_autoadd_auth_session_dto(dynamic raw);
+
+  @protected
   CallSignalEventDto? dco_decode_opt_box_autoadd_call_signal_event_dto(dynamic raw);
 
   @protected
@@ -348,6 +354,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AbuseReportInput sse_decode_box_autoadd_abuse_report_input(SseDeserializer deserializer);
+
+  @protected
+  AuthSessionDto sse_decode_box_autoadd_auth_session_dto(SseDeserializer deserializer);
 
   @protected
   CallMediaStateDto sse_decode_box_autoadd_call_media_state_dto(SseDeserializer deserializer);
@@ -547,6 +556,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  AuthSessionDto? sse_decode_opt_box_autoadd_auth_session_dto(SseDeserializer deserializer);
+
+  @protected
   CallSignalEventDto? sse_decode_opt_box_autoadd_call_signal_event_dto(
       SseDeserializer deserializer);
 
@@ -647,6 +659,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_abuse_report_input(AbuseReportInput self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_auth_session_dto(AuthSessionDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_call_media_state_dto(
@@ -849,6 +864,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_auth_session_dto(AuthSessionDto? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_call_signal_event_dto(

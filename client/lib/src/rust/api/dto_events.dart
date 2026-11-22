@@ -10,7 +10,7 @@ import 'dto_chat.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `empty`, `fmt_extended_variant`, `from_call_or_secret_event`, `from_core_event`, `from_extended_core_event`
+// These functions are ignored because they are not marked as `pub`: `empty`, `fmt_extended_variant`, `from_call_or_secret_event`, `from_core_event`, `from_extended_core_event`, `try_from_core_event`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CoreEvent`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `hash`
 

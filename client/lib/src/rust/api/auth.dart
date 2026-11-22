@@ -9,6 +9,8 @@ import 'dto_auth.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `load_restored_user_profile`
+
 /// Fetches server signup mode (`allow_public_signup`) and attachment/text byte limits (`HRK-G2-03`).
 Future<AuthConfigDto> getAuthConfig() => RustLib.instance.api.crateApiAuthGetAuthConfig();
 
@@ -19,6 +21,11 @@ Future<AuthSessionDto> authRegister({required RegisterInput req}) =>
 /// Authenticates an existing user, persists credentials in `SecretStore`, and connects WebSocket.
 Future<AuthSessionDto> authLogin({required LoginInput req}) =>
     RustLib.instance.api.crateApiAuthAuthLogin(req: req);
+
+/// Restores a previously authenticated session from local `SQLite` + `SecretStore` (`<= 50 ms`,
+/// 100% offline-capable) and kicks off background token refresh + WebSocket sync (`BLK-G3-02`).
+Future<AuthSessionDto?> authRestoreSession() =>
+    RustLib.instance.api.crateApiAuthAuthRestoreSession();
 
 /// Logs out the current device, revoking its session on server and clearing local credentials.
 Future<void> authLogout() => RustLib.instance.api.crateApiAuthAuthLogout();
