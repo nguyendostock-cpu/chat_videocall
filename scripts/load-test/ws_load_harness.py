@@ -11,11 +11,10 @@ from dataclasses import dataclass, field
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ERROR_CODE_NAMES = (
-    "UNSPECIFIED", "INVALID_INPUT", "UNAUTHENTICATED", "SESSION_REVOKED",
-    "SESSION_COMPROMISED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "RATE_LIMITED",
-    "PAYLOAD_TOO_LARGE", "QUOTA_EXCEEDED", "MEDIA_EXPIRED", "SYNC_GAP_EXPIRED",
-    "TIMELINE_EPOCH_RESET", "UPGRADE_REQUIRED", "ROOM_CAPACITY_REACHED",
-    "SERVICE_UNAVAILABLE", "INTERNAL",
+    "UNSPECIFIED", "INVALID_INPUT", "UNAUTHENTICATED", "SESSION_REVOKED", "SESSION_COMPROMISED",
+    "FORBIDDEN", "NOT_FOUND", "CONFLICT", "RATE_LIMITED", "PAYLOAD_TOO_LARGE", "QUOTA_EXCEEDED",
+    "MEDIA_EXPIRED", "SYNC_GAP_EXPIRED", "TIMELINE_EPOCH_RESET", "UPGRADE_REQUIRED",
+    "ROOM_CAPACITY_REACHED", "SERVICE_UNAVAILABLE", "INTERNAL",
 )
 
 @dataclass
@@ -133,16 +132,8 @@ def _decode_proto_table(raw: bytes, schema: dict[int, tuple[str, str, object]]) 
         elif kind == "bool" and wt == 0: out[name] = bool(val)
     return out
 
-_SH_SCHEMA = {
-    1: ("negotiated_version", "int", 0), 2: ("server_time_ms", "i64", 0),
-    3: ("heartbeat_interval_secs", "int", 0), 4: ("max_text_bytes", "int", 0),
-    5: ("max_ws_frame_bytes", "int", 0), 6: ("server_ttl_days", "int", 0),
-}
-_ACK_SCHEMA = {
-    1: ("conversation_id", "str", ""), 2: ("client_msg_id", "str", ""),
-    3: ("server_msg_id", "str", ""), 4: ("timeline_epoch", "int", 0),
-    5: ("seq_id", "int", 0), 6: ("created_at_ms", "i64", 0), 7: ("is_duplicate", "bool", False),
-}
+_SH_SCHEMA = {1: ("negotiated_version", "int", 0), 2: ("server_time_ms", "i64", 0), 3: ("heartbeat_interval_secs", "int", 0), 4: ("max_text_bytes", "int", 0), 5: ("max_ws_frame_bytes", "int", 0), 6: ("server_ttl_days", "int", 0)}
+_ACK_SCHEMA = {1: ("conversation_id", "str", ""), 2: ("client_msg_id", "str", ""), 3: ("server_msg_id", "str", ""), 4: ("timeline_epoch", "int", 0), 5: ("seq_id", "int", 0), 6: ("created_at_ms", "i64", 0), 7: ("is_duplicate", "bool", False)}
 _ERR_SCHEMA = {1: ("code", "int", 0), 2: ("message", "str", ""), 3: ("retry_after_ms", "int", 0), 4: ("is_retryable", "bool", False)}
 
 def decode_server_hello(raw: bytes) -> dict: return _decode_proto_table(raw, _SH_SCHEMA)
@@ -239,15 +230,36 @@ async def ws_reader_loop(
     if not closing_local[0]: stats.early_closes += 1
     closed_event.set()
 
+@dataclass
+class LoadBarrier:
+    total: int
+    duration: float
+    ready_event: asyncio.Event = field(default_factory=asyncio.Event)
+    handshake_done: int = 0
+    deadline_holder: list[float] = field(default_factory=lambda: [0.0])
+    def mark_done(self) -> None:
+        self.handshake_done += 1
+        if self.handshake_done >= self.total: self.release()
+    def release(self) -> None:
+        if not self.ready_event.is_set():
+            self.deadline_holder[0] = time.monotonic() + self.duration; self.ready_event.set()
+
+async def _sleep_until_closed(closed_event: asyncio.Event, delay: float) -> None:
+    if delay > 0:
+        try: await asyncio.wait_for(closed_event.wait(), timeout=delay)
+        except asyncio.TimeoutError: pass
+
 async def worker_client(
     idx: int, parsed: urllib.parse.ParseResult, ssl_ctx: ssl.SSLContext | None,
-    target: TokenTarget | None, duration_secs: float, interval_secs: float,
-    stats: Stats, stop_at: float, unauth_probe: bool,
+    target: TokenTarget | None, interval_secs: float, stats: Stats,
+    barrier: LoadBarrier, unauth_probe: bool,
 ) -> None:
+    handshake_marked = False
     try:
         reader, writer = await open_ws(parsed, ssl_ctx, timeout=8.0); stats.connected += 1
     except Exception as exc:
-        stats.connect_failures += 1; stats.record_error(f"connect failed: {exc}"); return
+        stats.connect_failures += 1; stats.record_error(f"connect failed: {exc}")
+        barrier.mark_done(); return
     write_lock, pending_acks = asyncio.Lock(), {}
     hello_event, closed_event, closing_local = asyncio.Event(), asyncio.Event(), [False]
     reader_task = asyncio.create_task(
@@ -255,10 +267,13 @@ async def worker_client(
     )
     try:
         if unauth_probe:
-            await asyncio.sleep((idx % 50) * 0.01); probe_frame = build_ws_binary_frame(b"\x08\x01")
+            handshake_marked = True; barrier.mark_done(); await barrier.ready_event.wait()
+            stop_at = barrier.deadline_holder[0]
+            await _sleep_until_closed(closed_event, min((idx % 50) * 0.01, max(0.0, stop_at - time.monotonic())))
+            probe_frame, step = build_ws_binary_frame(b"\x08\x01"), (interval_secs if interval_secs > 0 else barrier.duration)
             while time.monotonic() < stop_at and not closed_event.is_set():
                 await send_ws_frame(writer, write_lock, probe_frame); stats.frames_sent += 1
-                await asyncio.sleep(interval_secs if interval_secs > 0 else duration_secs)
+                await _sleep_until_closed(closed_event, min(step, max(0.0, stop_at - time.monotonic())))
             return
         assert target is not None
         corr_id = 1
@@ -270,24 +285,32 @@ async def worker_client(
         )
         for p in pending: p.cancel()
         if not hello_event.is_set(): stats.auth_failures += 1; return
-        stats.authenticated += 1
-        await asyncio.sleep((idx % 50) * 0.01)
-        while time.monotonic() < stop_at and not closed_event.is_set():
-            if not target.conversation_id or interval_secs <= 0:
-                await asyncio.sleep(min(0.25, max(0.0, stop_at - time.monotonic()))); continue
-            corr_id += 1
-            msg_req = encode_send_message_request(target.conversation_id, str(uuid.uuid4()), f"load-test-{idx}-{corr_id}")
-            pending_acks[corr_id] = time.perf_counter()
-            await send_ws_frame(writer, write_lock, build_ws_binary_frame(encode_wire_envelope(corr_id, int(time.time() * 1000), 24, msg_req)))
-            stats.frames_sent += 1; await asyncio.sleep(interval_secs)
+        stats.authenticated += 1; handshake_marked = True; barrier.mark_done()
+        await barrier.ready_event.wait()
+        stop_at = barrier.deadline_holder[0]
+        if target.conversation_id and interval_secs > 0:
+            initial_delay = (idx / max(1, barrier.total)) * interval_secs
+            next_send = time.monotonic() + initial_delay
+            await _sleep_until_closed(closed_event, min(initial_delay, max(0.0, stop_at - time.monotonic())))
+            while time.monotonic() < stop_at and not closed_event.is_set():
+                now = time.monotonic()
+                if now + 1e-4 < next_send:
+                    await _sleep_until_closed(closed_event, min(next_send - now, max(0.0, stop_at - now))); continue
+                corr_id += 1
+                msg_req = encode_send_message_request(target.conversation_id, str(uuid.uuid4()), f"load-test-{idx}-{corr_id}")
+                pending_acks[corr_id] = time.perf_counter()
+                await send_ws_frame(writer, write_lock, build_ws_binary_frame(encode_wire_envelope(corr_id, int(time.time() * 1000), 24, msg_req)))
+                stats.frames_sent += 1; next_send += interval_secs; now = time.monotonic()
+                await _sleep_until_closed(closed_event, min(max(0.0, next_send - now), max(0.0, stop_at - now)))
+        else:
+            await _sleep_until_closed(closed_event, max(0.0, stop_at - time.monotonic()))
         drain_deadline = time.monotonic() + 1.0
-        while pending_acks and time.monotonic() < drain_deadline and not closed_event.is_set():
-            await asyncio.sleep(0.02)
+        while pending_acks and time.monotonic() < drain_deadline and not closed_event.is_set(): await asyncio.sleep(0.02)
     except Exception as exc:
         stats.send_failures += 1; stats.record_error(f"worker error: {exc}")
     finally:
-        closing_local[0] = True
-        reader_task.cancel()
+        if not handshake_marked: barrier.mark_done()
+        closing_local[0] = True; reader_task.cancel()
         try: await asyncio.wait_for(send_ws_frame(writer, write_lock, build_ws_frame(0x8, struct.pack("!H", 1000))), timeout=0.5)
         except Exception: pass
         writer.close()
@@ -334,15 +357,14 @@ async def run_load(args: argparse.Namespace) -> int:
     parsed = urllib.parse.urlparse(args.ws_url)
     ssl_ctx = ssl.create_default_context() if parsed.scheme == "wss" else None
     if ssl_ctx and args.insecure: ssl_ctx.check_hostname, ssl_ctx.verify_mode = False, ssl.CERT_NONE
-    stats, stop_at = Stats(), time.monotonic() + args.duration
-    interval = (args.connections / args.rate) if args.rate > 0 else 0.0
-    tasks = []
+    stats, interval, tasks = Stats(), ((args.connections / args.rate) if args.rate > 0 else 0.0), []
+    barrier = LoadBarrier(args.connections, args.duration, deadline_holder=[time.monotonic() + args.duration + 12.0])
     for i in range(args.connections):
         target = None if args.unauth_probe else targets[i % len(targets)]
-        tasks.append(asyncio.create_task(
-            worker_client(i, parsed, ssl_ctx, target, args.duration, interval, stats, stop_at, args.unauth_probe)
-        ))
+        tasks.append(asyncio.create_task(worker_client(i, parsed, ssl_ctx, target, interval, stats, barrier, args.unauth_probe)))
         if (i + 1) % 100 == 0: await asyncio.sleep(0.05)
+    try: await asyncio.wait_for(barrier.ready_event.wait(), timeout=0.0 if args.connections <= 0 else 12.0)
+    except asyncio.TimeoutError: barrier.release()
     await asyncio.gather(*tasks)
     samples = sorted(stats.rtt_ms_samples)
     p50, p95, p99, rmax = percentile(samples, 50), percentile(samples, 95), percentile(samples, 99), (samples[-1] if samples else 0.0)
@@ -350,16 +372,13 @@ async def run_load(args: argparse.Namespace) -> int:
         f"[summary] target={args.connections} connected={stats.connected} authenticated={stats.authenticated} "
         f"connect_failures={stats.connect_failures} auth_failures={stats.auth_failures} frames_sent={stats.frames_sent} "
         f"acks_received={stats.acks_received} send_failures={stats.send_failures} error_frames={stats.error_frames} "
-        f"close_1008={stats.close_1008} early_closes={stats.early_closes} "
-        f"rtt_ms(p50={p50:.2f}, p95={p95:.2f}, p99={p99:.2f}, max={rmax:.2f})"
+        f"close_1008={stats.close_1008} early_closes={stats.early_closes} rtt_ms(p50={p50:.2f}, p95={p95:.2f}, p99={p99:.2f}, max={rmax:.2f})"
     )
     for err in stats.errors: print(f"[error-sample] {err}", file=sys.stderr)
     if args.unauth_probe: return 0 if stats.connect_failures == 0 else 1
-    return 0 if (
-        stats.connect_failures == 0 and stats.auth_failures == 0 and stats.send_failures == 0
-        and stats.error_frames == 0 and stats.close_1008 == 0 and stats.early_closes == 0
-        and stats.authenticated == args.connections
-    ) else 1
+    ok = (stats.connect_failures == 0 and stats.auth_failures == 0 and stats.send_failures == 0
+          and stats.error_frames == 0 and stats.close_1008 == 0 and stats.early_closes == 0 and stats.authenticated == args.connections)
+    return 0 if ok else 1
 
 def main() -> int:
     p = argparse.ArgumentParser(description="VPS 2 GB authenticated WS & HTTP load harness")

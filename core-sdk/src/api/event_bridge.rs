@@ -250,30 +250,29 @@ async fn handle_live_message_deliver(
 ) {
     match runtime.sync().apply_live_message(item, now_ms).await {
         Ok(Some(gap_req)) => {
-            let Some(ws) = runtime.current_ws().await else {
-                return;
-            };
-            if let Err(err) = runtime
-                .sync()
-                .fill_live_gap(&ws, &gap_req, item.seq_id, now_ms)
-                .await
-            {
-                warn!(
-                    target: "core_sdk::api::event_bridge",
-                    error_code = err.code().as_str(),
-                    "failed to fill live seq_id gap via FetchDeltaRange"
-                );
-            }
+            fill_detected_live_gap(runtime, &gap_req, item.seq_id, now_ms).await;
         }
         Ok(None) => {}
-        Err(err) => {
-            warn!(
-                target: "core_sdk::api::event_bridge",
-                error_code = err.code().as_str(),
-                "failed to apply live MessageDeliver"
-            );
-        }
+        Err(err) => log_live_err("MessageDeliver", Err::<(), _>(err)),
     }
+}
+
+async fn fill_detected_live_gap(
+    runtime: &Arc<CoreRuntime>,
+    gap_req: &proto::FetchDeltaRangeRequest,
+    seq_id: u64,
+    now_ms: i64,
+) {
+    let Some(ws) = runtime.current_ws().await else {
+        return;
+    };
+    log_live_err(
+        "FetchDeltaRange",
+        runtime
+            .sync()
+            .fill_live_gap(&ws, gap_req, seq_id, now_ms)
+            .await,
+    );
 }
 
 async fn translate_sdk_event(storage: &LocalStorage, event: SdkEvent) -> Option<CoreEvent> {
