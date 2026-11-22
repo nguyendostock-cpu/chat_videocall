@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-23
-- **Chặng hiện tại**: `Chặng 3: Sẵn Sàng Duyệt Gate 3 — Giai Đoạn 1 (READY_FOR_USER_REVIEW)`
+- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 2 (GĐ2: Voice & Video 1-1 P2P, Store Safety & 5-OS Lifecycle)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -11,7 +11,8 @@
 | :--- | :--- | :--- | :--- |
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
-| **Gate 3** | Implementation, QA Verification & Production Readiness | `READY_FOR_USER_REVIEW (Gate 3 — Phase 1: 23 US / 103 SP)` | QA Vòng 4: **`[PASS - ĐẠT DoD]`** (`0` BUG mở, 9/9 mục Gate 3 đóng); Critic Vòng 2: **`[APPROVED FOR GATE]`**; Coordinator kiểm chứng cuối trên `main`: `197` Rust unit + `20` Live PG18/MinIO & Benchmark integration + `39` Flutter = **`256` tests xanh**, `0` warnings/drift/CR/policy violations, load thực tế `2,000` WS (`2968/2968` ACKs, `382.43 MiB` gateway RSS) |
+| **Gate 3 (GĐ1)** | Phase 1: MVP Core Chat & Ops Day-1 (`23 US / 103 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ1 & 5 Đánh đổi Chiến lược (`G3-P1-D1`, `main @ 805c590`); QA **`[PASS - ĐẠT DoD]`** & Critic **`[APPROVED FOR GATE]`**, `256/256` tests xanh |
+| **Gate 3 (GĐ2)** | Phase 2: 1-1 P2P Call, TURN L4 SNI, Store Safety & 5-OS Lifecycle (`10 US / 62 SP`) | `IN_PROGRESS (Phase 2: Wave 0)` | Khởi động theo quyết định `G3-P1-D2`; chuẩn bị Wave 0 (`WP-13`) → Wave 4 (`WP-21`) |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -49,6 +50,10 @@
 2. **`G2-D2` (Biên độ thực thi Chặng 3)**: Triển khai trọn vẹn **Giai đoạn 1 (`GĐ1a` + `GĐ1b`: `WP-00` → `WP-12`, 23 Stories / 103 SP)** qua Wave 0 → Wave 4 trước khi trình duyệt **Gate 3 - GĐ1**.
 3. **`G2-D3` (Môi trường kiểm chứng Windows)**: Dùng Docker Compose local (`postgres:18.7` `PGDATA=/var/lib/postgresql/18/docker` + `MinIO` S3 local), dùng `protoc-bin-vendored` + sandbox fallback cho `chat-proto` và dựng `deploy/ci/Dockerfile.flutter-sdk` cho kiểm chứng Flutter/FRB.
 
+### 2 Quyết định phê duyệt Gate 3 Giai đoạn 1 & mở khóa Giai đoạn 2 (`G3-P1-D1`..`G3-P1-D2`):
+1. **`G3-P1-D1` (Phê duyệt Gate 3 — GĐ1 @ `main @ 805c590`)**: Người dùng chính thức đóng Giai đoạn 1 (`23 US / 103 SP`, QA **`[PASS - ĐẠT DoD]`**, Critic **`[APPROVED FOR GATE]`**, `256/256` tests xanh) và chấp thuận 5 Đánh đổi Chiến lược (`A2` TTL 14d, `G1-D4` OS Sandbox & Keychain ở GĐ1–3, CLI reset-password-token $0, `ALLOW_PUBLIC_SIGNUP=false`, Single-Node Modular Monolith).
+2. **`G3-P1-D2` (Khởi động Giai đoạn 2 — `62 SP`)**: Triển khai **10 User Stories (`US-006`, `US-017`..`US-024`, `US-037`)** gồm Voice & Video 1-1 P2P (WebRTC, Glare, Opus DTX/FEC/RED, Audio-First Fallback, ICE Restart), `coturn` STUN/TURN-TLS 443 L4 SNI, Zero-PII PushKit/FCM, Native 5-OS Lifecycle Bridges (PushKit *Unconditional Report-Then-End*, Android 14+ FGS/`ConnectionService`/`canUseFullScreenIntent`, Wayland `xdg-activation`), Store Safety (`POST /reports`, `DELETE /users/me`, chặn push khi `user_blocks`), và tối ưu pin (`Adaptive Heartbeat`, CI `30s` 0-network background). Không sửa `.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock` hay `client/pubspec.yaml`.
+
 ## 3. Danh sách Swarm Workers & Model Ghim Đơn Pha (Chặng 3 — Phase 1)
 
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
@@ -70,6 +75,13 @@
 | `dev-fix-clippy`, `dev-fix-hotpath` | `agile-developer` | `—` | `—` | `DONE (Wave 4.6, killed)` | Khắc phục `BUG-P1-004` (`event_bridge.rs`, `ws_load_harness.py`, `956ae40`) & `BUG-P1-005` (`send_access_repo.rs`, 4-shard micro-batch atomic CTE write, `Semaphore(8)` fanout, `036b579`) |
 | `qa-reverify` | `agile-qa` | `—` | `—` | `DONE (Vòng 4, killed)` | Kiểm định lại toàn diện & chốt `[PASS - ĐẠT DoD]` (`0` BUG mở) tại `docs/05-quality-assurance/` (`84c5834`) |
 | `critic-wp12` | `agile-critic` | `gemini-4-carbon-high` | `inherit` | `DONE (Vòng 2, killed)` | Phản biện độc lập & chốt **`[APPROVED FOR GATE]`** tại `docs/05-quality-assurance/critique-reviews/gate-3-phase-1-critique.md` (`WP-12`) |
+
+### 3b. Danh sách Swarm Workers & Model Ghim Đơn Pha (Chặng 3 — Phase 2)
+
+| Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `scrum-master` | `agile-scrum-master` | `gemini-4-neon-medium` | `inherit` | `DONE (Mở đầu, killed)` | Bổ sung Mục 7 GĐ2 (`WP-13`..`WP-21`, `10 US / 62 SP`) vào `docs/04-sprint-management/sprint-backlog.md` (`824` dòng, `CR = 0`) |
+| `dev-wp13` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `IN_PROGRESS (Wave 0)` | Config Phase 2 (`TURN_*`, `APNS_*`, `FCM_*`), 3 GCRA buckets (`AbuseReportUser`, `IceServersUser`, `CallInitiateUser`) & Pre-wired Stubs (`WP-13`) |
 
 ## 4. Nhật ký Dự Án
 
@@ -101,3 +113,5 @@
     - Live PostgreSQL 18 + MinIO Integration & FTS5 Benchmark (`TEST_REQUIRE_LIVE_DB=1`, DB tạm `chat_videocall_coord_final` đã drop sạch sau chạy): `chat-sync-engine` (`4` passed: `partition_ttl_and_idempotency_test` 3, `ttl_drop_and_tombstone_test` 1), `chat-gateway` (`13` passed: `auth_test` 1, `conversations_test` 2, `load_and_drain_test` 2, `media_security_and_zero_pii_test` 1, `media_test` 2, `ops_test` 1, `security_and_quota_test` 3, `sync_test` 1), `core-sdk` (`sync_epoch_and_tombstone_test` 2; `--release` `fts_100k_benchmark_test` 1 với `total_msgs=100000`, `cold_start_ms=25.39`, `fts_p50_ms=3.215`, `fts_p95_ms=14.549`, `fts_p99_ms=15.076`, `fts_max_ms=15.433`) -> **`20/20` passed, `0` failed**.
     - Flutter & Infra: `dart format --line-length=100 --output=none --set-exit-if-changed lib test` PASS, `flutter analyze --fatal-infos --fatal-warnings` (`0` issues), `flutter test` (**`39` passed, `0` failed**), `flutter_rust_bridge_codegen generate` (`0` drift); `scripts/check-dependency-policy.{ps1,sh}` (`0` violations); `docker exec chat-videocall-nginx-1 nginx -t` PASS; quét `CR` toàn repo (`0` files).
     - Toàn bộ Swarm workers (`0` active) và git worktrees phụ đã dọn sạch -> sẵn sàng trình người dùng duyệt **Gate 3 (Phase 1)**.
+- **2026-11-23 (Gate 3 GĐ1 APPROVED → Khởi động Giai đoạn 2 `GĐ2`: `10 US / 62 SP`)**:
+  - Người dùng phê duyệt **Gate 3 — GĐ1** (`G3-P1-D1` tại `805c590`) và kích hoạt ngay **Giai đoạn 2 (`G3-P1-D2`)**: `US-006`, `US-017`..`US-024`, `US-037` (`WP-13`..`WP-21`). Khởi tạo `scrum-master` phân rã Mục 7 vào `sprint-backlog.md`.

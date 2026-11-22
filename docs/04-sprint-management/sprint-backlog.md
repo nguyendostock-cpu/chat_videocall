@@ -478,3 +478,347 @@ Một Work Package hoặc Sprint chỉ được coi là **DONE** khi thỏa mãn
 4. **Đạt Ngân Sách Tài Nguyên & Bảo Mật**: Không phá vỡ trần RAM/CPU/Disk theo phân tầng VPS 2 GB / 4 GB và Client 5 OS; 0% PII trong log JSON; 0 lỗi `SQLITE_BUSY`.
 5. **Tuân Thủ Git & Truy Vết**: Commit theo Conventional Commits (`<type>(<scope>): ...`), dẫn chiếu `US-xxx` và `WP-xx`.
 6. **Xác Thực Độc Lập**: `agile-scrum-master` mở file và chạy lại lệnh kiểm chứng sau mỗi bàn giao; vượt qua kiểm định đầy đủ 5 tài liệu chuẩn của `agile-qa` (`WP-11`) và phản biện `agile-critic` (`WP-12`) trước khi trình người dùng duyệt **Gate 3**.
+
+---
+
+## 7. Kế Hoạch Thực Thi Chi Tiết Giai Đoạn 2 (`WP-13` .. `WP-21`, Sprint 4–5 — 10 US / 62 SP)
+
+Mục này phân rã chi tiết **Giai đoạn 2 (`GĐ2`: Voice & Video 1-1 P2P, `coturn` TURN-TLS 443 L4 SNI, Store Safety & 5-OS Call/Battery Lifecycle)** được mở khóa theo quyết định **`G3-P1-D2`** (`agile-state.md` §2) trên nền tảng GĐ1 đã nghiệm thu tại `main @ 805c590`.
+
+### 7.1. Ràng Buộc Cứng Giai Đoạn 2 (Phase 2 Hard Guardrails)
+
+1. **Khóa Cứng Hợp Đồng & Dependencies (0% Thay Đổi Tệp Gốc)**:
+   - **NGHIÊM CẤM sửa** 5 tệp/nhóm tệp đã khóa từ GĐ1: `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `client/pubspec.yaml`.
+   - Toàn bộ hợp đồng Protobuf (`signaling.proto`, `wire.proto`, `messaging.proto`), DDL bảng PostgreSQL (`abuse_reports`, `user_blocks`, `user_devices.{push_token,voip_push_token}`, `revoked_device_events` lý do `ACCOUNT_DELETED`, `audit_logs`) và bộ crate/package đã đủ sẵn cho GĐ2.
+   - Sinh chứng chỉ TURN HMAC-SHA1 bắt buộc viết bằng **pure Rust chuẩn RFC 2104 / RFC 3174** trong `server/gateway/src/modules/calls/turn_hmac.rs` (không kéo thêm crate ngoài vào `Cargo.toml`).
+2. **Kỷ Luật Kiến Trúc 3 Cấp, Trần Kích Thước & Chuẩn Tệp**:
+   - Mọi tệp code production giữ mục tiêu `150–300` dòng, **trần cứng `<= 400` dòng**; hàm **`<= 60` dòng**; **`Cognitive Complexity <= 15`**; độ sâu lồng nhau `<= 3`; cấm tệp rác `utils.*`/`helpers.*`.
+   - **Tách riêng 100% Unit Tests** (`tests.rs` / `*_tests.rs` / `tests/**` / `*_test.dart`, **0 khối inline `mod tests {`**).
+   - **Backend VSA**: Cửa ngõ `mod.rs` duy nhất mỗi miền; **`0` `sqlx::query` ngoài `repo.rs`/`repo/*.rs`** (`domain.rs` 0% SQL/HTTP/System Clock; `handlers.rs` 0% SQL).
+   - **Flutter FSD 6 Tầng**: Phụ thuộc 1 chiều `app -> pages -> widgets -> features -> entities -> shared`; cấm 2 slice ngang hàng trong `features/` import nhau; chỉ `client/lib/shared/sdk/**` được import `src/rust/**`.
+   - **Ngoại lệ `unsafe_code` duy nhất**: Giữ nguyên tại `core-sdk/src/storage/fts_vi.rs` (+ `#[allow(unsafe_code)]` bọc `mod frb_generated;` trong `core-sdk/src/lib.rs`).
+   - **Định dạng xuống dòng**: 100% tệp mã nguồn, cấu hình, script shell và tài liệu dùng chuẩn **`LF` (`CR = 0`)**.
+3. **Ngân Sách Tài Nguyên VPS 2 GB (`A1`)**:
+   - Tải GĐ2 trên **1 VPS 2 GB RAM / 2 vCPU**: `2.000 WS online + 30 cuộc gọi 1-1 P2P + coturn` giữ tổng **Peak RSS `<= 1.400 MB`**, `0` lỗi, `0%` PII trong log JSON (tuyệt đối không log SDP thô, IP candidate, `turn_hmac` credential, `push_token`/`voip_push_token`).
+
+### 7.2. Bảng Đối Soát Toàn Vẹn 10/10 User Stories Giai Đoạn 2 (`62 SP`)
+
+| Mã US | Sprint | Tên User Story | SP | Truy vết NFR | Gói Công Việc Phụ Trách (`WP-13`..`WP-21`) |
+| :---: | :---: | :--- | :---: | :--- | :--- |
+| **`US-006`** | S4 | Chặn/Bỏ chặn Người dùng, Báo cáo Vi phạm (Apple 1.2) & Xóa Tài khoản Trong Ứng dụng (Apple 5.1.1(v) / Google Play) + Chặn Push cuộc gọi từ `user_blocks` | `5` | `NFR-03`, `NFR-05` | `WP-13` (GCRA), `WP-14` (`reports`, `DELETE /users/me`), `WP-15` (chặn push khi `user_blocks`), `WP-16` (`http_client`), `WP-18b` (`ReportAbuseDialog`, `DeleteAccountDialog`), `WP-19a`/`WP-19b` |
+| **`US-017`** | S4 | Báo hiệu Cuộc gọi 1-1 (`Call Signaling`) trên Kênh Nhị phân, Chống Glare (`UUID(a) < UUID(b)`) & Đồng bộ Đổ chuông Đa thiết bị (`CallAnsweredElsewhere`, `Busy`, `45s` timeout/cancel ghi `MESSAGE_TYPE_CALL_EVENT`) | `5` | `NFR-03` | `WP-13` (GCRA + stubs), `WP-15` (`signaling/**`), `WP-16` (`call_fsm/**`), `WP-18b` (Call UI), `WP-19a`/`WP-19b` |
+| **`US-018`** | S4 | Gọi Thoại 1-1 WebRTC P2P qua STUN & Fallback `coturn` (UDP/TCP 3478 & TURN-TLS 443 L4 SNI) với Opus DTX/FEC/RED (`16–32 kbps` nói / `< 2 kbps` im lặng) | `8` | `NFR-04` | `WP-14` (`calls/ice-servers`), `WP-16` (`call_fsm` Opus DTX/FEC/RED), `WP-17` (`coturn` + Nginx L4 SNI), `WP-18b` (`flutter_webrtc` audio), `WP-19a`/`WP-19b` |
+| **`US-019`** | S4 | Gọi Video 1-1 P2P Thích ứng Băng thông (Native Texture) & Tự động Audio-First Fallback (`< 150 kbps` / `loss > 8%` trong `5s`; khôi phục `>= 300 kbps` / `loss < 3%` trong `10s`) | `8` | `NFR-04` | `WP-16` (`call_fsm` BWE Audio-First Fallback), `WP-18b` (`Texture(textureId)` + Audio-First banner), `WP-19b` |
+| **`US-020`** | S4 | Điều khiển Trong Cuộc gọi (Mic/Cam/Loa/Bluetooth) & Phục hồi ICE Restart Khi Chuyển Mạng Wi-Fi ↔ 4G/5G (`<= 5s`; mất mạng `> 20s` đóng sạch) | `5` | `NFR-04` | `WP-16` (`call_fsm` ICE Restart + `20s` disconnect), `WP-18a` (audio route/CallKit/Telecom), `WP-18b` (In-call controls), `WP-19b` |
+| **`US-021`** | S5 | Vòng đời Cuộc gọi & Thông báo Nền trên iOS: Native Swift PushKit (*Unconditional Report-Then-End*) → CallKit, `10s` network-lost cleanup & Cấm NSE chạm SQLite WAL | `8` | `NFR-01`, `NFR-03` | `WP-15` (APNs/PushKit dispatcher), `WP-18a` (`client/ios/**` Swift PushKit/CallKit), `WP-18b` (MethodChannel bridge), `WP-19b` |
+| **`US-022`** | S5 | Vòng đời Cuộc gọi & Chạy Nền trên Android 14+: `CallForegroundService` (check runtime permissions `0 SecurityException`), `ChatConnectionService`, `canUseFullScreenIntent()`, FCM TTL `35s`/`45s` stale check & `PermissionHealthWizardCard` | `8` | `NFR-03` | `WP-15` (FCM dispatcher TTL `35s`), `WP-16` (`45s` stale push filter), `WP-18a` (`client/android/**` Kotlin + `filesDir` đóng `LOW-G3-R2-01`), `WP-18b` (`PermissionHealthWizardCard`), `WP-19b` |
+| **`US-023`** | S5 | Thông báo Tin nhắn & Cuộc gọi Đến Native trên Desktop: Windows Toast + DPI v2, macOS Notification Center + Entitlements, Linux Wayland `org.freedesktop.Notifications` (`Accept`/`Decline` + `xdg-activation` + fallback daemon missing) | `5` | `NFR-03` | `WP-18a` (`client/{linux,macos,windows}/**`), `WP-18b` (Desktop notification bridge & DND/active room guard), `WP-19b` |
+| **`US-024`** | S5 | Tối ưu Pin Di động: Adaptive Heartbeat (`Ping` piggybacking + `5s` early NAT cut adaptive step-down), ngắt WS nền sau `15–30s`, CI Proxy Test (`0` khung mạng & `0` timer sau `30s` nền) & Release Gate 24h | `5` | `NFR-04` | `WP-16` (`transport/ws_client` Adaptive Heartbeat), `WP-19b` (`core-sdk/tests/mobile_battery_proxy_test.rs`), `WP-20` (xác minh CI Proxy & hướng dẫn đo 24h) |
+| **`US-037`** | S4 | Cấp phát Chứng chỉ TURN Tạm thời (Ephemeral HMAC-SHA1 pure Rust RFC 2104/3174, TTL 12–24h, `max-bps`), L4 TLS SNI cổng `443` (`turn.<domain>` → `coturn:5349`), `denied-peer-ip` chống SSRF & ICE cache auto-refresh | `5` | `NFR-04`, `NFR-05` | `WP-13` (`TURN_*` config + GCRA), `WP-14` (`calls/turn_hmac.rs` + SSRF check), `WP-16` (ICE cache auto-refresh), `WP-17` (`coturn` + Nginx L4 SNI + Certbot reload kép), `WP-19a` |
+| **TỔNG** | **S4–S5** | **10 User Stories Giai đoạn 2 (Khớp 100% `product-backlog.md` & `agile-state.md`)** | **62** | `NFR-01,03,04,05` | **`WP-13` .. `WP-21` (Wave 0 → Wave 4)** |
+
+### 7.3. Sơ Đồ Phụ Thuộc & Phân Đợt Thực Thi Song Song Giai Đoạn 2 (Wave 0 → Wave 4 DAG)
+
+```mermaid
+flowchart TB
+    subgraph W0["Wave 0 — Phase 2 Config, GCRA Buckets & Pre-Wired Stubs (Tuần tự)"]
+        WP13["WP-13: Config TURN/APNS/FCM, 3 GCRA Buckets & Pre-wired Stubs\n(dev-wp13: gemini-4-neon-high, share)"]
+    end
+
+    subgraph W1["Wave 1 — Backend, Core-SDK & coturn Infra (4 Workers song song — 0% Collision)"]
+        WP14["WP-14: Store Safety reports/users & calls/ice-servers\nPure Rust RFC 2104/3174 HMAC-SHA1\n(dev-wp14: gemini-4-hydrogen-high, share)"]
+        WP15["WP-15: 1-1 Call Signaling (Glare, Busy, 45s) &\nZero-PII PushKit/FCM Dispatcher + CircuitBreakers\n(dev-wp15: gemini-4-neon-high, share)"]
+        WP16["WP-16: core-sdk call_fsm (Opus, BWE Fallback, ICE)\n& transport (HTTP calls/reports + Adaptive Heartbeat)\n(dev-wp16: gemini-4-neon-high, share)"]
+        WP17["WP-17: deploy/coturn L4 SNI 5349, docker-compose,\nnginx, .env.example & Certbot reload kép\n(devops-wp17: gemini-4-hydrogen-high, share)"]
+    end
+
+    subgraph W2["Wave 2 — Native 5-OS Bridges & Flutter FSD Call/Safety UI (2 Workers song song — 0% Collision)"]
+        WP18a["WP-18a: Native 5-OS Bridges client/{ios,android,linux,macos,windows}/\nPushKit Report-Then-End, Android 14+ FGS/FSI, Wayland xdg-activation\n(dev-wp18a: gemini-4-neon-high, share)"]
+        WP18b["WP-18b: Flutter FSD 6 Tầng Call UI, Store Safety Dialogs,\nPermissionHealthWizardCard & Widget Tests\n(dev-wp18b: gemini-4-hydrogen-high, share)"]
+    end
+
+    subgraph W3["Wave 3 — Server & Client Entrypoint Wiring, FRB v2 Codegen & E2E (2 Workers song song — 0% Collision)"]
+        WP19a["WP-19a: Server Wiring (state, modules/mod.rs, ws_dispatch),\n3 Live PG18 Integration Tests & .sqlx Cache\n(dev-wp19a: gemini-4-neon-high, share)"]
+        WP19b["WP-19b: core-sdk/api Wiring, mobile_battery_proxy_test,\nFRB v2 Codegen, Phase 2 E2E & 5-OS Cross-Compile\n(dev-wp19b: gemini-4-neon-high, share)"]
+    end
+
+    subgraph W4["Wave 4 — Independent QA & Gate 3 Phase 2 Critique (Tuần tự)"]
+        WP20["WP-20: Independent QA + Load VPS 2GB\n(2k WS + 30 P2P Calls + coturn <= 1,400 MB)\n(qa-wp20: gemini-4-carbon-medium, inherit)"]
+        WP21["WP-21: Independent Critique & Gate 3 Phase 2 Audit\n(critic-wp21: gemini-4-carbon-high, inherit)"]
+    end
+
+    WP13 --> WP14
+    WP13 --> WP15
+    WP13 --> WP16
+    WP13 --> WP17
+
+    WP15 --> WP18a
+    WP16 --> WP18a
+    WP16 --> WP18b
+
+    WP14 --> WP19a
+    WP15 --> WP19a
+    WP17 --> WP19a
+
+    WP16 --> WP19b
+    WP18a --> WP19b
+    WP18b --> WP19b
+
+    WP17 --> WP20
+    WP19a --> WP20
+    WP19b --> WP20
+    WP20 --> WP21
+```
+
+### 7.4. Chi Tiết Các Gói Công Việc Giai Đoạn 2 (`WP-13` .. `WP-21`)
+
+---
+
+#### Wave 0 — Phase 2 Config, GCRA Buckets & Pre-Wired Stubs *(Chạy tuần tự trước khi phân nhánh)*
+
+##### `WP-13`: Cấu Hình Phase 2 (`TURN_*`, `APNS_*`, `FCM_*`), 3 Bucket GCRA & Pre-Wired VSA/SDK Stubs
+- **Worker, Vai trò & Model**: `dev-wp13` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories liên quan**: Nền tảng hợp đồng & cấu hình cho toàn bộ 10 US GĐ2 (`US-006`, `US-017`..`US-024`, `US-037`).
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `server/common/src/config/**` (hoặc `server/common/src/config.rs` + `config_tests.rs`): Bổ sung cấu hình Phase 2 bọc `Redacted<T>` (Zero-PII): `TURN_SHARED_SECRET`, `TURN_REALM`, `TURN_HOST`, `TURN_CREDENTIAL_TTL_SECS` (mặc định `43200`, khoảng `43200..86400`), `TURN_MAX_BPS`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`, `APNS_PRIVATE_KEY_PEM`, `APNS_USE_SANDBOX`, `FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_JSON` (tất cả optional ở dev/test với fallback an toàn, không lộ secret ra `Debug`/log).
+  - `server/gateway/src/middleware/rate_limit/**` (hoặc `rate_limit.rs` + `tests.rs`): Bổ sung 3 bucket GCRA có bounded memory:
+    1. `AbuseReportUser` (`<= 10` yêu cầu / giờ / `user_id`)
+    2. `IceServersUser` (`<= 10` yêu cầu / phút / `user_id`)
+    3. `CallInitiateUser` (`<= 5` cuộc gọi mới / phút / `user_id`)
+  - **Pre-wired VSA/SDK Stubs (khóa khung để Wave 1 chạy 4 workers song song 0% xung đột)**:
+    - `server/gateway/src/lib.rs`, `server/gateway/src/modules/mod.rs`
+    - `server/gateway/src/signaling/mod.rs`, `server/gateway/src/push/mod.rs`
+    - `server/gateway/src/modules/calls/mod.rs`, `server/gateway/src/modules/reports/mod.rs`
+    - `core-sdk/src/lib.rs`, `core-sdk/src/call_fsm/mod.rs`
+- **Ràng buộc cấm sửa**: KHÔNG sửa `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `client/pubspec.yaml`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  SQLX_OFFLINE=true cargo check --workspace --all-targets
+  cargo test --workspace --lib --bins
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Toàn bộ config Phase 2 bọc Zero-PII (`Redacted<T>`), unit tests xác minh 3 bucket GCRA đạt đúng ngưỡng (`10/h`, `10/m`, `5/m`), toàn workspace build/clippy/test/policy xanh `100%`, `CR = 0`.
+
+---
+
+#### Wave 1 — Backend Domains, Signaling/Push, `core-sdk` Call FSM & `coturn` Infra *(4 Workers song song trên `workspace: "share"` — 0% File Collision)*
+
+##### `WP-14`: Server Store Safety (`reports`, `DELETE /users/me`) & `calls/ice-servers` (Pure Rust RFC 2104/3174 HMAC-SHA1)
+- **Worker, Vai trò & Model**: `dev-wp14` (`agile-developer` Chuẩn) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-006` *(Store Safety server — 3/5 SP)*, `US-037` *(ICE/TURN HMAC server — 3/5 SP)* — **6 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi miền VSA tách `mod.rs`, `types.rs`, `domain.rs`, `repo.rs`, `handlers.rs`, `tests.rs`; `<= 400` dòng/file prod)**:
+  - `server/gateway/src/modules/reports/**`: `POST /api/v1/reports` (GCRA `AbuseReportUser <= 10/h`, kiểm tra hợp lệ `target_user_id`/`conversation_id`/`message_id`/`reason_code`, chống tự báo cáo chính mình, ghi bảng `abuse_reports` trạng thái `OPEN`, ghi Audit Log bất biến `ABUSE_REPORT_CREATED`).
+  - `server/gateway/src/modules/users/**`: Mở rộng `DELETE /api/v1/users/me` (`US-006` AC#3 — Apple 5.1.1(v) & Google Play): xác thực `current_password` qua Argon2id `Semaphore`, chuyển quyền `OWNER` cho `ADMIN`/thành viên lâu năm nhất ở mọi phòng nhóm còn người (hoặc rời sạch), ghi `revoked_device_events` lý do `ACCOUNT_DELETED` + đẩy vào `moka` `revoked_sessions` + phát `ForceLogout` tới toàn bộ thiết bị, ẩn danh hóa PII tài khoản (`status = 'DELETED'`, `deleted_at = NOW()`, username/email ẩn danh giải phóng unique index, giữ tối thiểu Audit Log `ACCOUNT_DELETED`).
+  - `server/gateway/src/modules/calls/**`: `GET /api/v1/calls/ice-servers` (GCRA `IceServersUser <= 10/m`), triển khai **pure Rust RFC 2104 HMAC-SHA1 + RFC 3174 SHA-1** trong `turn_hmac.rs` (kèm test vector chuẩn RFC 2202/3174 & `turn_hmac_tests.rs`), sinh `username = "<unix_exp>:<user_id>"` (TTL `12–24h`) và `credential = base64(hmac_sha1(secret, username))`, trả đủ bộ STUN `3478`, TURN UDP/TCP `3478`, TURN-TLS `turns:turn.<domain>:443?transport=tcp`; kèm hàm kiểm tra SSRF chặn dải loopback/RFC1918/link-local/IPv6 nội bộ.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p chat-gateway --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p chat-gateway --lib modules::reports:: modules::users:: modules::calls::
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: 0 `sqlx::query` trong `domain.rs`/`handlers.rs`; 0 crate ngoài mới; RFC 2202 HMAC-SHA1 test vectors pass 100%; SSRF check chặn `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`; `DELETE /users/me` thu hồi 0ms mọi thiết bị & chuyển `OWNER` an toàn; `<= 400` dòng/file prod, `CR = 0`.
+
+##### `WP-15`: Server 1-1 Call Signaling Engine (`Glare`, `Busy`, `45s` Timeout) & Zero-PII PushKit/FCM Dispatcher
+- **Worker, Vai trò & Model**: `dev-wp15` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-017` *(server signaling — 3/5 SP)*, `US-006` *(block call push — 1/5 SP)*, `US-021`/`US-022` *(APNs/PushKit & FCM server dispatch — 4 SP)* — **8 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi file prod `<= 400` dòng + `tests.rs` tách riêng)**:
+  - `server/gateway/src/signaling/**`:
+    - Quản lý phiên gọi 1-1 in-memory (`domain.rs` 0% I/O + `manager.rs`/`repo.rs`): kiểm tra RBAC phòng `DIRECT`, `user_blocks` 2 chiều, GCRA `CallInitiateUser <= 5/m`.
+    - **Glare Resolver tất định**: khi User A & User B cùng gửi `CallInvite` trong `< 500 ms`, so sánh `UUID(a) < UUID(b)` để chọn 1 `call_id` thắng duy nhất và hợp nhất sạch không tạo 2 cuộc gọi song song.
+    - **`Busy` & Multi-device ring suppression**: nếu callee đang có cuộc gọi active → trả `CallBusy`; khi một thiết bị callee gửi `CallAnswer` → chuyển tiếp `CallAnswer` về caller và phát `CallAnsweredElsewhere(winning_device_id)` tới toàn bộ thiết bị còn lại của callee trong `<= 1s`.
+    - **`45s` Ring Timeout & Cancel**: khi quá `45s` không bắt máy hoặc caller gửi `CallCancel`/`CallReject` → phát `CallTimeout`/`CallCancel`, đồng thời gọi `chat-sync-engine` ghi 1 bản ghi **`MESSAGE_TYPE_CALL_EVENT`** có `seq_id` vào lịch sử hội thoại (missed/canceled/completed).
+    - Định tuyến `CallRinging`, `CallIceCandidate`, `CallIceRestart`, `CallMediaStateUpdate`, `CallHangup` với Zero-PII (không log SDP/candidate).
+  - `server/gateway/src/push/**`:
+    - Zero-PII Push Dispatcher gửi **APNs VoIP PushKit** (iOS: `apns-push-type: voip`, `apns-priority: 10`, `apns-expiration: now + 35s`, chỉ gửi `call_id`, `conversation_id`, `caller_display_name`, `media_kind`, `created_at_ms` — không gửi nội dung chat/SDP) & **APNs Alert** & **FCM High-Priority Data Message** (Android: `priority: high`, `ttl: "35s"`).
+    - **Kiểm tra `user_blocks` trước mọi push**: tuyệt đối từ chối đẩy PushKit/FCM nếu người gọi bị người nhận chặn (`US-006` AC#1).
+    - Bọc 100% lời gọi mạng ngoài qua `ExternalCircuitBreakers` (`circuit_breaker/`) với timeout cứng Connect `<= 5s` / Read `<= 10s`, lỗi push không làm ảnh hưởng luồng chat/signaling trực tuyến.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p chat-gateway --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p chat-gateway --lib signaling:: push::
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Unit tests (dùng `Clock` tiêm được) chứng minh đủ: Glare `UUID(a) < UUID(b)` tất định, `CallBusy`, `CallAnsweredElsewhere`, `45s` timeout ghi `MESSAGE_TYPE_CALL_EVENT`, chặn push khi `user_blocks` tồn tại, Circuit Breaker cô lập lỗi APNs/FCM và Zero-PII log test = `0` SDP/token thô.
+
+##### `WP-16`: Client `core-sdk` Call FSM (Opus DTX/FEC/RED, BWE Audio-First Fallback, ICE) & Transport (Calls/Reports HTTP + Adaptive Heartbeat)
+- **Worker, Vai trò & Model**: `dev-wp16` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-017` *(client FSM — 2/5 SP)*, `US-018` *(Opus/ICE client — 4/8 SP)*, `US-019` *(BWE Audio-First Fallback — 4/8 SP)*, `US-020` *(ICE Restart/20s — 3/5 SP)*, `US-024` *(Adaptive Heartbeat — 4/5 SP)* — **17 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi file prod `<= 400` dòng + `tests.rs` tách riêng)**:
+  - `core-sdk/src/call_fsm/**`:
+    - Máy trạng thái cuộc gọi 1-1 thuần túy (`Idle -> OutgoingRinging / IncomingRinging -> Connecting -> Active -> Reconnecting -> Ended`) kèm Glare tie-breaker `UUID(a) < UUID(b)` khớp Server.
+    - Cấu hình Media Profile chuẩn: **Opus Mono 20ms** (`DTX=on`, `FEC=on`, tự bật `RED` khi `packet_loss > 3%`, target `16–32 kbps` nói / `< 2 kbps` im lặng); VP9/H.264 HW fallback (`360p–720p @ 24–30fps`, `250–900 kbps`).
+    - **BWE Audio-First Fallback (`US-019`)**: hạ sang audio-only (Opus `12–16 kbps` + FEC/RED) khi `bandwidth_kbps < 150` hoặc `packet_loss_pct > 8.0` kéo dài liên tục **`>= 5s`**; tự khôi phục video khi `bandwidth_kbps >= 300` và `packet_loss_pct < 3.0` liên tục **`>= 10s`** (trừ khi user chủ động tắt camera).
+    - **ICE Cache Auto-Refresh & Recovery (`US-020`, `US-037`)**: cache chứng chỉ TURN trả từ `GET /api/v1/calls/ice-servers`, tự làm mới trước khi hết hạn (`<= 80%` TTL); kích hoạt `CallIceRestart` khi đổi mạng Wi-Fi ↔ 4G/5G; tự đóng sạch cuộc gọi (`NETWORK_LOST`) nếu mất kết nối media liên tục **`> 20s`**.
+    - **Stale Push Filter (`US-022` AC#3)**: bỏ qua gói call push có `now - created_at_ms > 45_000 ms` để không đổ chuông ma.
+  - `core-sdk/src/transport/**`:
+    - `http_client/**`: bổ sung 4 REST calls mới: `GET /api/v1/calls/ice-servers`, `PUT /api/v1/devices/current/push-token`, `POST /api/v1/reports`, `DELETE /api/v1/users/me`.
+    - `ws_client/**`: bổ sung **Adaptive Heartbeat (`US-024`)**: chu kỳ Foreground `30–60s` kèm **Ping piggybacking** (reset đồng hồ ping mỗi khi gửi/nhận khung dữ liệu thật); phát hiện **early NAT cut** trong **`<= 5s`** khi ping timeout → kết nối lại ngay và tự hạ tạm chu kỳ heartbeat (*adaptive step-down*) cho phiên mạng hiện tại; hỗ trợ đóng gọn WS + hủy toàn bộ timer nền sau `15–30s` khi `AppLifecycleState::Background` (không có cuộc gọi active).
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib call_fsm:: transport::
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Unit tests (dùng `Clock` tiêm được) chứng minh đủ: chuyển trạng thái `Idle..Ended`, Glare, Opus RED threshold `> 3%`, Audio-First Fallback `5s` & khôi phục `10s` (tôn trọng user camera-off), ICE cache refresh, `20s` disconnect timeout, `45s` stale push drop, Ping piggybacking, `5s` early NAT cut adaptive step-down, và tắt sạch WS/timer khi xuống nền.
+
+##### `WP-17`: Hạ Tầng `coturn` L4 SNI `5349`, Docker Compose, Nginx, `.env.example` & Runbook Certbot Reload Kép
+- **Worker, Vai trò & Model**: `devops-wp17` (`agile-devops`) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-018` *(TURN infra — 2/8 SP)*, `US-037` *(L4 SNI 443 + `denied-peer-ip` SSRF — 2/5 SP)* — **4 SP**
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `deploy/coturn/turnserver.conf`: Cấu hình `use-auth-secret`, `static-auth-secret`, `realm`, nghe UDP/TCP `3478` và TLS nội bộ `127.0.0.1:5349` (nhận luồng L4 passthrough SNI `turn.<domain>` từ Nginx `:443`), `max-bps=3000000`, `user-quota=12`, `total-quota=120`, danh sách đầy đủ **`denied-peer-ip`** (`0.0.0.0-0.255.255.255`, `10.0.0.0-10.255.255.255`, `100.64.0.0-100.127.255.255`, `127.0.0.0-127.255.255.255`, `169.254.0.0-169.254.255.255`, `172.16.0.0-172.31.255.255`, `192.168.0.0-192.168.255.255`, `::1`, `fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff`, `fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff`), `no-cli`, `no-multicast-peers`, giới hạn RAM phù hợp VPS 2 GB (`<= 150 MB`).
+  - `deploy/docker-compose.yml`: Bổ sung service `coturn` (`coturn/coturn`) với giới hạn bộ nhớ, volume config/certs và healthcheck; giữ nguyên chuẩn `postgres:18.7` `PGDATA=/var/lib/postgresql/18/docker` + MinIO/Silo + Nginx.
+  - `deploy/nginx/**`: Hoàn thiện L4 `stream { ssl_preread on; }` định tuyến SNI `chat.<domain>` → `127.0.0.1:8443` (PROXY protocol) và `turn.<domain>` → `coturn:5349` (L4 passthrough không giải mã 2 lần) trên cùng 1 cổng `TCP 443`; giữ nguyên chặn `/metrics` `403`/`404`.
+  - `.env.example`: Bổ sung các biến mẫu `TURN_*`, `APNS_*`, `FCM_*` (giá trị placeholder không chứa secret thật).
+  - `docs/06-release-deployment/**`: Cập nhật `release-plan.md`, `deployment-checklist.md`, `rollback-plan.md` bổ sung quy trình **Certbot deploy-hook reload kép (`systemctl reload nginx && systemctl reload coturn`)**, kiểm tra `turnutils_uclient` / STUN-TURN 3478 & TURN-TLS 443, và ngân sách RAM VPS 2 GB gồm `coturn`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  docker compose -f deploy/docker-compose.yml config -q
+  docker exec chat-videocall-nginx-1 nginx -t
+  ```
+  - **DoD**: `docker compose config` hợp lệ 100%, `nginx -t` xanh, `turnserver.conf` có đủ `denied-peer-ip` chống SSRF + `max-bps` + `5349` L4 SNI, tài liệu `docs/06-release-deployment/**` có Certbot reload kép `nginx + coturn`, `CR = 0`.
+
+---
+
+#### Wave 2 — Native 5-OS Bridges & Flutter FSD Call/Safety UI *(2 Workers song song trên `workspace: "share"` — 0% File Collision; KHÔNG sửa `client/pubspec.yaml`)*
+
+##### `WP-18a`: Native 5-OS Bridges (`client/{ios,android,linux,macos,windows}/**`)
+- **Worker, Vai trò & Model**: `dev-wp18a` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-021` *(iOS Native Swift — 6/8 SP)*, `US-022` *(Android 14+ Native Kotlin — 5/8 SP)*, `US-023` *(Desktop Native Linux/macOS/Windows — 3/5 SP)* — **14 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi file prod `<= 400` dòng)**:
+  - `client/ios/**` *(Swift)*:
+    - `PushKitCallBridge.swift`: Đăng ký `PKPushRegistry` (`.voIP`); trong `pushRegistry(_:didReceiveIncomingPushWith:completion:)` **bắt buộc 100% gọi `CXProvider.reportNewIncomingCall` ngay trong cùng run-loop** trước khi đánh thức Flutter/Rust (*Unconditional Report-Then-End*: nếu payload đã stale/canceled/answeredElsewhere → gọi ngay `reportCall(with:endedAt:reason:)`).
+    - `CallKitAudioController.swift`: Quản lý `AVAudioSession`, **timer `10s` network-lost cleanup** (nếu bấm Accept trên CallKit nhưng WebRTC không thông trong 10s → đóng phiên CallKit sạch + giải phóng `AVAudioSession`).
+    - Giữ **0** truy cập SQLite WAL từ bất kỳ iOS Extension/NSE nào (Main App độc quyền private sandbox).
+  - `client/android/**` *(Kotlin + `AndroidManifest.xml`)*:
+    - `AndroidManifest.xml`: Khai báo đầy đủ `FOREGROUND_SERVICE_PHONE_CALL`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_CAMERA`, `USE_FULL_SCREEN_INTENT`, `POST_NOTIFICATIONS`, `MANAGE_OWN_CALLS`.
+    - `CallForegroundService.kt`: Kiểm tra runtime permissions (`RECORD_AUDIO`, `CAMERA`, `POST_NOTIFICATIONS`) **trước mọi `startForeground(...)`** theo đúng bitmask `foregroundServiceType` để đạt **`0 SecurityException`**.
+    - `ChatConnectionService.kt`: Tích hợp Android Telecom `ConnectionService` (nhường âm thanh khi có cuộc gọi SIM thường).
+    - `IncomingCallPushService.kt`: Xử lý FCM High-Priority Data Message (`TTL 35s`), kiểm tra **`45s` stale check**, kiểm tra `NotificationManager.canUseFullScreenIntent()` (nếu `true` → full-screen incoming UI; nếu `false` → heads-up notification kèm Accept/Decline) và phơi bày `MethodChannel` mở thẳng `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT` & cài đặt pin không hạn chế.
+    - `PlatformStorageChannel.kt`: Cung cấp `MethodChannel` trả đường dẫn **`context.filesDir`** thực của Android để **đóng triệt để tồn đọng `LOW-G3-R2-01`** từ Gate 3 GĐ1.
+  - `client/linux/**` *(C++/GTK/GIO D-Bus)*: Tích hợp `org.freedesktop.Notifications` đính kèm nút **`Accept` / `Decline`**, hỗ trợ **`xdg-activation` token** đưa cửa sổ lên tiền cảnh trên Wayland, và **fallback** phát âm chuông + đặt cờ `gtk_window_set_urgency_hint` (`demands attention`) khi môi trường thiếu notification daemon (không crash).
+  - `client/macos/**`: Cập nhật `Release.entitlements` / `DebugProfile.entitlements` (`com.apple.security.device.audio-input`, `com.apple.security.device.camera`, `com.apple.security.network.client`) & `Info.plist` usage descriptions (`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`) + `UNUserNotificationCenter` bridge.
+  - `client/windows/**`: Bật Per-Monitor DPI Awareness v2 trong `runner.exe.manifest` + Windows Toast / flash taskbar bridge cho cuộc gọi đến.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.yaml`, `client/lib/**`, `client/test/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Đủ mã nguồn bản địa 5 OS sạch sẽ, `<= 400` dòng/file, `CR = 0`, 0 `SecurityException` pattern trên Android 14+, 100% Unconditional Report-Then-End trên iOS Swift, 0 NSE chạm WAL, đóng `LOW-G3-R2-01` (`filesDir` MethodChannel).
+
+##### `WP-18b`: Flutter FSD 6 Tầng — Call UI, Store Safety Dialogs, Android Permission Health Wizard & Widget Tests
+- **Worker, Vai trò & Model**: `dev-wp18b` (`agile-developer` Chuẩn) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-006` *(UI Report/Delete — 1/5 SP)*, `US-018` *(Audio Call UI — 2/8 SP)*, `US-019` *(Video Texture + Audio-First Banner — 4/8 SP)*, `US-020` *(In-call controls UI — 2/5 SP)*, `US-022` *(PermissionHealthWizardCard — 1/8 SP)*, `US-023` *(Desktop notification UI/DND — 2/5 SP)* — **12 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — tuân thủ nghiêm FSD 6 tầng, `<= 400` dòng/file prod)**:
+  - `client/lib/app/**`, `client/lib/pages/**`, `client/lib/widgets/**`, `client/lib/features/**`, `client/lib/entities/**`, `client/lib/shared/**` **TRỪ 5 đường dẫn khóa cho `WP-19b`**:
+    - *KHÔNG sửa*: `client/lib/src/rust/**`, `client/lib/shared/sdk/sdk_bridge_provider.dart`, `client/lib/shared/sdk/sdk_bridge_calls_mixin.dart`, `client/lib/shared/sdk/sdk_bridge_mappers.dart`, `client/lib/shared/sdk/sdk_bridge_events.dart`.
+  - **Hạng mục triển khai chính**:
+    - `client/lib/entities/call/**` & `client/lib/shared/sdk/sdk_interface.dart`: Định nghĩa UI models & mở rộng `CoreSdkInterface` cho đầy đủ call/report/delete/push-token APIs (cho phép mock bằng `mocktail` trước Wave 3).
+    - `client/lib/shared/platform/**`: `MethodChannel` bridges cho iOS CallKit / Android FGS+FSI+`filesDir` (đóng `LOW-G3-R2-01`) / Desktop Notifications (kèm kiểm tra active room & DND) và **`Texture(textureId: ...)`** media renderer bridge (tuyệt đối không copy frame video qua Dart heap).
+    - `client/lib/features/call/**` & `client/lib/pages/call/**`: Màn hình gọi đến (Accept/Decline), gọi đi, gọi 1-1 Audio/Video (`Texture(textureId)`), thanh điều khiển mic/cam/flip-camera/audio-route, biểu ngữ **Audio-First Fallback** (*"Mạng yếu — Đã tạm tắt video để giữ rõ tiếng"*), biểu ngữ **ICE Reconnecting** (*"Đang kết nối lại..."*), và hiển thị `MESSAGE_TYPE_CALL_EVENT` trong timeline chat.
+    - `client/lib/features/contacts/**` & `client/lib/features/settings/**` & `client/lib/widgets/**`:
+      - **`ReportAbuseDialog`** (`US-006` AC#2 — chọn lý do báo cáo + gợi ý ngay nút "Chặn người dùng này").
+      - **`DeleteAccountDialog`** (`US-006` AC#3 — yêu cầu nhập lại `current_password`, cảnh báo mất dữ liệu, chỉ hoàn tất khi server xác nhận).
+      - **`PermissionHealthWizardCard`** (`US-022` AC#4 — kiểm tra `POST_NOTIFICATIONS`, `canUseFullScreenIntent()`, hạn chế pin OEM trên Android 14+ và mở thẳng trang cài đặt hệ thống).
+    - `client/lib/shared/l10n/**`: Bổ sung đầy đủ keys bản địa hóa cho Call, Store Safety và Permission Health Wizard.
+    - `client/test/**`: Unit & Widget tests tách theo từng slice (`call_*_test.dart`, `store_safety_test.dart`, `permission_health_wizard_test.dart`, `platform_bridge_test.dart`) dùng `mocktail`.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.yaml`, `client/{ios,android,linux,macos,windows}/**`, và 5 tệp FRB/SDK bridge thuộc `WP-19b`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test --reporter expanded
+  ```
+  - **DoD**: 0 vi phạm FSD 6 tầng & trần `<= 400` dòng; 0 import cấm (`sqflite`/`dio`/`http`); `StreamProvider.autoDispose` + `ref.select()`; 0 `print()`; `dart format`, `flutter analyze --fatal-infos --fatal-warnings` và 100% `flutter test` xanh trong Docker `chat-flutter-sdk:local`.
+
+---
+
+#### Wave 3 — Entrypoint Wiring, FRB v2 Codegen & Live Integration *(2 Workers song song tách Server vs Client — 0% File Collision)*
+
+##### `WP-19a`: Đấu Nối Server (`state/**`, `modules/mod.rs`, `ws_dispatch/**`), 3 Bộ Live PG18 Integration Tests & `.sqlx` Cache
+- **Worker, Vai trò & Model**: `dev-wp19a` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: Tích hợp hoàn chỉnh phía Server cho toàn bộ GĐ2 (`US-006`, `US-017`, `US-018`, `US-021`, `US-022`, `US-037`).
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `server/gateway/src/state/**`: Gắn `SignalingManager`, `PushDispatcher`, `ExternalCircuitBreakers` và 3 bucket GCRA mới vào `AppState`.
+  - `server/gateway/src/modules/mod.rs`: Mount router đầy đủ cho `modules::reports`, `modules::calls` và route `DELETE /api/v1/users/me`.
+  - `server/gateway/src/ws_dispatch/**`: Đấu nối toàn bộ 12 khung `Call*` từ `WirePayload` (`CallInvite`..`CallMediaStateUpdate`) vào `SignalingManager` + `PushDispatcher` + ghi `MESSAGE_TYPE_CALL_EVENT` qua `chat-sync-engine`.
+  - **3 bộ Live PostgreSQL 18 Integration Tests** (`server/gateway/tests/`, mỗi file `<= 400` dòng):
+    1. `server/gateway/tests/calls_and_turn_test.rs` *(kiểm chứng `GET /api/v1/calls/ice-servers` HMAC-SHA1 chuẩn, GCRA `10/m`, `revoked_sessions` chặn `401`, SSRF block check)*
+    2. `server/gateway/tests/store_safety_test.rs` *(kiểm chứng `POST /api/v1/reports` GCRA `10/h` + Audit Log, `DELETE /api/v1/users/me` thu hồi 0ms `ACCOUNT_DELETED` + chuyển `OWNER` + ẩn danh hóa PII)*
+    3. `server/gateway/tests/push_and_signaling_test.rs` *(kiểm chứng WS 1-1 Call Signaling: Glare `UUID(a) < UUID(b)`, `CallBusy`, `CallAnsweredElsewhere`, `45s` timeout ghi `MESSAGE_TYPE_CALL_EVENT`, chặn push khi `user_blocks` tồn tại)*
+  - `.sqlx/**`: Chạy `cargo sqlx prepare --workspace` cập nhật cache biên dịch offline cho toàn bộ truy vấn mới.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  SQLX_OFFLINE=true cargo check --workspace --all-targets
+  cargo test --workspace --lib --bins
+  TEST_REQUIRE_LIVE_DB=1 cargo test -p chat-gateway --test calls_and_turn_test --test store_safety_test --test push_and_signaling_test
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `SQLX_OFFLINE=true` biên dịch `0` warning; 3/3 bộ live PG18 integration tests xanh 100%; 0 vi phạm VSA/400-line policy; `CR = 0`.
+
+##### `WP-19b`: Đấu Nối `core-sdk/src/api/**`, `mobile_battery_proxy_test.rs`, FRB v2 Codegen, Phase 2 E2E & 5-OS Cross-Compile
+- **Worker, Vai trò & Model**: `dev-wp19b` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: Tích hợp hoàn chỉnh phía Client cho toàn bộ GĐ2 (`US-006`, `US-017`..`US-024`, `US-037`; hoàn thiện `US-024` CI Battery Proxy Test — **1/5 SP**).
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `core-sdk/src/api/**`: Tách gọn theo miền (bổ sung `calls.rs` + mở rộng `contacts.rs`/`dto.rs`/`event_bridge.rs`/`system.rs`, mỗi file prod `<= 400` dòng): phơi bày đầy đủ hàm `#[frb]` theo `api-design.md` §4.2 (`get_ice_servers`, `call_start_1to1`, `call_answer`, `call_reject`, `call_hangup`, `call_send_ice_candidate`, `call_send_ice_restart`, `call_update_media_state`, `update_push_tokens`, `report_abuse`, `delete_account`, `handle_incoming_call_push`).
+  - `core-sdk/tests/mobile_battery_proxy_test.rs`: **CI Battery Proxy Test (`US-024` AC#2a)** — chuyển `core-sdk` sang `AppLifecycleState::Background`, giả lập/tiến đồng hồ qua mốc `30s` nền và khẳng định **0 khung mạng WS/HTTP phát sinh và 0 timer đánh thức** sau 30 giây nền; đồng thời kiểm chứng `5s` early NAT cut adaptive step-down khi quay lại Foreground.
+  - FRB v2 Codegen & SDK Bridge (cửa ngõ DUY NHẤT import `src/rust/**`):
+    - `client/lib/src/rust/**` *(mã tự sinh bởi `flutter_rust_bridge_codegen generate`)*
+    - `client/lib/shared/sdk/sdk_bridge_provider.dart`
+    - `client/lib/shared/sdk/sdk_bridge_calls_mixin.dart`
+    - `client/lib/shared/sdk/sdk_bridge_mappers.dart`
+    - `client/lib/shared/sdk/sdk_bridge_events.dart`
+  - `client/test/integration/phase2_call_and_lifecycle_e2e_test.dart`: Kiểm thử E2E luồng gọi 1-1 P2P (Invite → Answer → Audio-First Fallback → ICE Restart → Hangup), Store Safety (Report + Delete Account), Android `PermissionHealthWizardCard` và iOS/Desktop lifecycle events.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib
+  cargo test -p core-sdk --test mobile_battery_proxy_test
+  flutter_rust_bridge_codegen generate && git diff --exit-code client/lib/src/rust/
+  bash scripts/ci-cross-compile-5os.sh
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test --reporter expanded
+  ```
+  - **DoD**: 0 drift sau `flutter_rust_bridge_codegen generate`; `mobile_battery_proxy_test.rs` xác nhận **0 khung mạng & 0 timer sau 30s nền**; `phase2_call_and_lifecycle_e2e_test.dart` & toàn bộ `flutter test` xanh; `scripts/ci-cross-compile-5os.{ps1,sh}` PASS; 0 vi phạm FSD/400-line policy; `CR = 0`.
+
+---
+
+#### Wave 4 — Kiểm Định Độc Lập & Phản Biện Gate 3 Giai Đoạn 2 *(Chạy tuần tự: `WP-20` → `WP-21`)*
+
+##### `WP-20`: Kiểm Định Độc Lập Giai Đoạn 2 & Load Test VPS 2 GB (`2.000 WS + 30 Cuộc Gọi 1-1 P2P + coturn <= 1.400 MB`)
+- **Worker, Vai trò & Model**: `qa-wp20` (`agile-qa`) — **`gemini-4-carbon-medium`** *(dự phòng: `gemini-4-argon-high`, tách biệt hoàn toàn với nhánh viết code)* | **Workspace**: `inherit`
+- **User Stories & SP**: Kiểm định độc lập toàn bộ **10 User Stories GĐ2 (`US-006`, `US-017`..`US-024`, `US-037` = 62 SP)** và không gây hồi quy cho 23 US GĐ1.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/05-quality-assurance/test-reports/phase-2-qa-report.md` *(Báo cáo kiểm định GĐ2 đầy đủ số liệu đo thực tế, bảng đối chiếu SLO và khuyến nghị Gate 3 GĐ2)*
+  - Cập nhật bổ sung phần GĐ2 vào bộ tài liệu QA chuẩn: `docs/05-quality-assurance/{test-plan.md,test-cases.md,bug-reports.md,dod-verification.md}`
+  - Các bài test bổ sung (nếu cần) trong `server/gateway/tests/**`, `core-sdk/tests/**`, `client/test/integration/**` (`<= 400` dòng/file).
+- **Ma trận Kiểm chứng Bắt buộc phải ghi nhận số liệu thực**:
+  1. **Tĩnh, Kiến trúc & Khóa tệp gốc**: Xác nhận 0 thay đổi trái phép trên `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `client/pubspec.yaml`; `cargo fmt`, `cargo clippy -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings`, `SQLX_OFFLINE=true cargo check`, `check-dependency-policy.{ps1,sh}` (`0` vi phạm), `ci-cross-compile-5os.{ps1,sh}`, `dart format`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter_rust_bridge_codegen` (`0` drift), `CR = 0`.
+  2. **Toàn bộ Unit & Live Integration Tests**: 100% Rust unit + live PG18 integration tests (gồm 3 bộ GĐ2 + 5 bộ GĐ1 không hồi quy), `mobile_battery_proxy_test.rs` (`0` khung mạng & `0` timer sau 30s nền), và 100% Flutter unit/widget/E2E tests xanh.
+  3. **Load Test VPS 2 GB Giai Đoạn 2**: Chạy kịch bản tải **`2.000 WS online + 30 cuộc gọi 1-1 P2P đồng thời + coturn`** trên cụm Docker local (PG18 + MinIO + Nginx L4 SNI + `coturn` + `chat-gateway`) → xác minh tổng **Peak RSS `<= 1.400 MB`**, `0` lỗi, STUN/TURN 3478 & TURN-TLS 443 L4 SNI thông suốt, `denied-peer-ip` chặn SSRF `127.0.0.1`/RFC1918, `0%` PII trong log JSON.
+  4. **Đối soát Native 5-OS & Store Compliance**: Kiểm tra tĩnh & kiểm chứng mã iOS Swift PushKit *Unconditional Report-Then-End* (`0` NSE chạm WAL, `10s` network-lost cleanup), Android 14+ FGS permission checks (`0 SecurityException`, `canUseFullScreenIntent()`, `filesDir` đóng `LOW-G3-R2-01`), Linux Wayland `Accept`/`Decline` + `xdg-activation` + fallback daemon missing, macOS Entitlements, Windows DPI v2, `POST /reports` và `DELETE /users/me`.
+
+##### `WP-21`: Phản Biện Độc Lập & Rà Soát Gate 3 Giai Đoạn 2
+- **Worker, Vai trò & Model**: `critic-wp21` (`agile-critic`) — **`gemini-4-carbon-high`** | **Workspace**: `inherit`
+- **User Stories & SP**: Phản biện độc lập toàn bộ sản phẩm bàn giao GĐ2 trước khi trình người dùng duyệt **Gate 3 (GĐ2)**.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/05-quality-assurance/critique-reviews/gate-3-phase-2-critique.md`
+- **Tiêu chí hoàn thành (DoD)**:
+  - Đánh giá độc lập mã nguồn GĐ2, báo cáo `phase-2-qa-report.md`, bộ tài liệu QA chuẩn và các ràng buộc cứng GĐ2; xác nhận `0` `BLOCKER` / `HIGH` mở, đóng dấu **`[APPROVED FOR GATE]`** để Scrum Master cập nhật `agile-state.md` và trình người dùng duyệt **Gate 3 (GĐ2)**.
+
+### 7.5. Ma Trận Kiểm Toán 0% Xung Đột Tệp Giai Đoạn 2 (Wave 0 → Wave 4)
+
+| Wave | Các WP chạy song song | Phạm vi sở hữu độc quyền (`Directory-Scoped Slice`) & Kiểm chứng tệp dùng chung | Trạng thái xung đột |
+| :---: | :--- | :--- | :---: |
+| **Wave 0** | `WP-13` *(đơn luồng)* | Độc quyền `server/common/src/config*`, `server/gateway/src/middleware/rate_limit*`, và Pre-wired Stubs (`server/gateway/src/{lib.rs,modules/mod.rs,signaling/mod.rs,push/mod.rs,modules/{calls,reports}/mod.rs}`, `core-sdk/src/{lib.rs,call_fsm/mod.rs}`). **KHÔNG sửa** `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `client/pubspec.yaml`. | **0% (Tuần tự)** |
+| **Wave 1** | `WP-14`, `WP-15`, `WP-16`, `WP-17` | Không WP nào sửa `lib.rs`, `modules/mod.rs`, `state/**`, `ws_dispatch/**`, `api/**`, `Cargo.toml`, `pubspec.yaml`. Tách cứng 4 vùng: `server/gateway/src/modules/{reports,users,calls}/**` (`WP-14`) vs `server/gateway/src/{signaling,push}/**` (`WP-15`) vs `core-sdk/src/{call_fsm,transport}/**` (`WP-16`) vs `deploy/coturn/**`, `deploy/docker-compose.yml`, `deploy/nginx/**`, `.env.example`, `docs/06-release-deployment/**` (`WP-17`). | **0% Xung đột** |
+| **Wave 2** | `WP-18a`, `WP-18b` | Không WP nào sửa `client/pubspec.yaml`, `client/lib/src/rust/**`, `client/lib/shared/sdk/{sdk_bridge_provider,sdk_bridge_calls_mixin,sdk_bridge_mappers,sdk_bridge_events}.dart`. Tách cứng 2 vùng: Native 5 OS `client/{ios,android,linux,macos,windows}/**` (`WP-18a`) vs Flutter FSD Dart `client/lib/**` (trừ 5 tệp FRB/SDK bridge) + `client/test/**` (`WP-18b`). | **0% Xung đột** |
+| **Wave 3** | `WP-19a`, `WP-19b` | Tách cứng Server vs Client: `WP-19a` độc quyền `server/gateway/src/{state/**,modules/mod.rs,ws_dispatch/**}`, `server/gateway/tests/{calls_and_turn_test,store_safety_test,push_and_signaling_test}.rs`, `.sqlx/**`; `WP-19b` độc quyền `core-sdk/src/api/**`, `core-sdk/tests/mobile_battery_proxy_test.rs`, `client/lib/src/rust/**`, `client/lib/shared/sdk/{sdk_bridge_provider,sdk_bridge_calls_mixin,sdk_bridge_mappers,sdk_bridge_events}.dart`, `client/test/integration/phase2_call_and_lifecycle_e2e_test.dart`. | **0% Xung đột** |
+| **Wave 4** | `WP-20` → `WP-21` *(tuần tự)* | `WP-20` ghi `docs/05-quality-assurance/test-reports/phase-2-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-21` ghi `docs/05-quality-assurance/critique-reviews/gate-3-phase-2-critique.md`. | **0% (Tuần tự)** |
+
