@@ -70,6 +70,17 @@ impl SqliteWriterHandle {
         recv_reply(rx).await
     }
 
+    /// Deletes a key-value entry from `local_meta` (idempotent if key is absent).
+    pub async fn delete_local_meta(&self, key: impl Into<String>) -> Result<(), StorageError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_cmd(WriteCommand::DeleteLocalMeta {
+            key: key.into(),
+            reply,
+        })
+        .await?;
+        recv_reply(rx).await
+    }
+
     /// Upserts a user profile into `users_cache`.
     pub async fn upsert_user_cache(&self, user: UserCacheRecord) -> Result<(), StorageError> {
         let (reply, rx) = oneshot::channel();

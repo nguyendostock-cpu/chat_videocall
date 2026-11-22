@@ -16,7 +16,25 @@ use crate::transport::{CoreErrorCode, TransportError};
 use super::codec::{CURRENT_PROTOCOL_VERSION, decode_envelope_async, encode_envelope_async};
 use super::connection::WsClientConfig;
 
+/// Default WebSocket keepalive `Ping` cadence (`45 s`, `MED-G3-03`).
+pub(super) const DEFAULT_HEARTBEAT_INTERVAL_SECS: u32 = 45;
+/// Lower safety clamp for `ServerHello.heartbeat_interval_secs` (`10 s`).
+pub(super) const MIN_HEARTBEAT_INTERVAL_SECS: u32 = 10;
+/// Upper safety clamp for `ServerHello.heartbeat_interval_secs` (`120 s`).
+pub(super) const MAX_HEARTBEAT_INTERVAL_SECS: u32 = 120;
+
 static RUSTLS_PROVIDER_INIT: Once = Once::new();
+
+/// Normalizes `ServerHello.heartbeat_interval_secs` (default `45 s`, clamped `10..=120 s`).
+#[must_use]
+pub(super) fn normalize_heartbeat_interval(raw_secs: u32) -> Duration {
+    let secs = if raw_secs == 0 {
+        DEFAULT_HEARTBEAT_INTERVAL_SECS
+    } else {
+        raw_secs.clamp(MIN_HEARTBEAT_INTERVAL_SECS, MAX_HEARTBEAT_INTERVAL_SECS)
+    };
+    Duration::from_secs(u64::from(secs))
+}
 
 pub(super) fn ensure_rustls_crypto_provider() {
     RUSTLS_PROVIDER_INIT.call_once(|| {

@@ -48,7 +48,7 @@ use super::system::{
     run_idle_maintenance, set_mobile_secret_tokens, shutdown_core_sdk,
 };
 
-fn runtime_test_lock() -> &'static Mutex<()> {
+pub(super) fn runtime_test_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }

@@ -60,6 +60,10 @@ pub(crate) enum CoreEvent {
     SecretStoreSaveRequested {
         refresh_token: Option<String>,
     },
+    UserBlockSynced {
+        user_id: String,
+        is_blocked: bool,
+    },
 }
 
 impl CoreEvent {
@@ -91,6 +95,10 @@ impl CoreEvent {
                 "SecretStoreSaveRequested(has_token={})",
                 refresh_token.is_some()
             ),
+            Self::UserBlockSynced {
+                user_id,
+                is_blocked,
+            } => write!(f, "UserBlockSynced({user_id}, is_blocked={is_blocked})"),
             _ => Ok(()),
         }
     }
@@ -215,6 +223,13 @@ impl CoreEventEnvelope {
             sfu_json_payload: None,
             refresh_token: None,
         }
+    }
+
+    pub(crate) fn try_from_core_event(event: CoreEvent) -> Option<Self> {
+        if matches!(event, CoreEvent::UserBlockSynced { .. }) {
+            return None;
+        }
+        Some(Self::from_core_event(event))
     }
 
     pub(crate) fn from_core_event(event: CoreEvent) -> Self {

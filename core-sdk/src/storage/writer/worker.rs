@@ -126,6 +126,10 @@ fn dispatch_conversation_command(
             let r = conversations_sql::set_local_meta(conn, &key, &value);
             reply_one(r, reply, written_rows);
         }
+        WriteCommand::DeleteLocalMeta { key, reply } => {
+            let r = conversations_sql::delete_local_meta(conn, &key);
+            reply_one(r, reply, written_rows);
+        }
         WriteCommand::UpsertUserCache { user, reply } => {
             reply_one(
                 conversations_sql::upsert_user_cache(conn, &user),

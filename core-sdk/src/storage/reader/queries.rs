@@ -4,13 +4,21 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::storage::{
     ConversationMemberRow, ConversationRow, MessageRow, OutboxItemRow, PageDirection, StorageError,
-    SyncStateRow, TimelineCursor,
+    SyncStateRow, TimelineCursor, UserCacheRecord,
 };
 
 use super::SqliteReadOnlyPool;
-use super::mappers::{map_conversation, map_message, map_outbox_item, map_sync_state};
+use super::mappers::{
+    map_conversation, map_message, map_outbox_item, map_sync_state, map_user_cache,
+};
 
 const SQL_GET_LOCAL_META: &str = "SELECT value FROM local_meta WHERE key = ?1";
+
+const SQL_GET_USER_CACHE: &str = r"
+SELECT id, username, display_name, avatar_media_id, is_blocked, updated_at_ms
+FROM users_cache
+WHERE id = ?1
+";
 
 const SQL_LIST_CONVERSATIONS_BEFORE: &str = r"
 SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
@@ -132,6 +140,21 @@ impl SqliteReadOnlyPool {
                 .query_row(SQL_GET_LOCAL_META, params![key], |row| row.get(0))
                 .optional()?;
             Ok(val)
+        })
+        .await
+    }
+
+    /// Looks up a cached user profile from `users_cache` by `user_id`.
+    pub async fn get_user_cache(
+        &self,
+        user_id: impl Into<String>,
+    ) -> Result<Option<UserCacheRecord>, StorageError> {
+        let uid = user_id.into();
+        self.execute(move |conn| {
+            let row = conn
+                .query_row(SQL_GET_USER_CACHE, params![uid], map_user_cache)
+                .optional()?;
+            Ok(row)
         })
         .await
     }

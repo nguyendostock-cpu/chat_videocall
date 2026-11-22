@@ -38,7 +38,9 @@ pub async fn subscribe_events(sink: StreamSink<CoreEventEnvelope>) -> Result<(),
     loop {
         match rx.recv().await {
             Ok(event) => {
-                if sink.add(CoreEventEnvelope::from_core_event(event)).is_err() {
+                if let Some(envelope) = CoreEventEnvelope::try_from_core_event(event)
+                    && sink.add(envelope).is_err()
+                {
                     break;
                 }
             }
@@ -61,10 +63,25 @@ pub async fn on_app_lifecycle_changed(state: AppLifecyclePhase) -> Result<(), Co
     rt.set_lifecycle_phase(state);
     match state {
         AppLifecyclePhase::Foreground => {
-            rt.spawn_connect_ws_if_ready();
+            rt.notify_lifecycle_foreground();
         }
-        AppLifecyclePhase::Background | AppLifecyclePhase::Detached => {
+        AppLifecyclePhase::Background => {
             let _ = rt.ack_batcher().flush_now().await;
+            if rt.config().platform.is_mobile() {
+                rt.clear_ws().await;
+                rt.wake_ws_supervisor();
+                publish_event(CoreEvent::ConnectionStateChanged {
+                    state: ConnectionStateDto::Offline,
+                });
+            }
+        }
+        AppLifecyclePhase::Detached => {
+            let _ = rt.ack_batcher().flush_now().await;
+            rt.clear_ws().await;
+            rt.wake_ws_supervisor();
+            publish_event(CoreEvent::ConnectionStateChanged {
+                state: ConnectionStateDto::Offline,
+            });
         }
     }
     Ok(())
@@ -76,10 +93,11 @@ pub async fn on_network_changed(status: NetworkStatus) -> Result<(), CoreError> 
     rt.set_network_status(status);
     match status {
         NetworkStatus::Online => {
-            rt.spawn_connect_ws_if_ready();
+            rt.notify_network_online();
         }
         NetworkStatus::Offline => {
             rt.clear_ws().await;
+            rt.wake_ws_supervisor();
             publish_event(CoreEvent::ConnectionStateChanged {
                 state: ConnectionStateDto::Offline,
             });

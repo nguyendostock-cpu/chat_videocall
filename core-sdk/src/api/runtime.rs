@@ -1,39 +1,52 @@
 //! Global singleton `CoreRuntime` wiring `storage`, `secrets`, `transport`, `sync`, and `media`.
 
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
-use std::time::Duration;
 
-use chat_proto::v1 as proto;
-use tokio::sync::{RwLock as AsyncRwLock, mpsc, watch};
+use tokio::sync::{RwLock as AsyncRwLock, watch};
 use tracing::{info, warn};
 
 use crate::media::MediaTransferService;
 use crate::secrets::{
-    DEFAULT_SECRET_SERVICE, KEY_REFRESH_TOKEN, KeyringSecretStore, MobileCallbackSecretStore,
-    SecretBackendKind, SecretStore, SecretString,
+    KEY_REFRESH_TOKEN, MobileCallbackSecretStore, SecretBackendKind, SecretStore, SecretString,
 };
-use crate::storage::{DbConfig, DbConnectionFactory, LocalStorage};
+use crate::storage::LocalStorage;
 use crate::sync::{OutboxDispatcher, WatermarkSyncEngine};
-use crate::transport::{
-    AsyncReadAckBatcher, BackoffConfig, DEFAULT_BATCH_WINDOW_MS, HttpClient, HttpClientConfig,
-    SdkEvent, WsClientHandle,
-};
+use crate::transport::{AsyncReadAckBatcher, HttpClient, WsClientHandle};
 
 use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfig, NetworkStatus};
 use super::error::{CoreError, CoreErrorCode};
 pub(super) use super::event_bridge::{publish_event, subscribe_event_bus};
-use super::event_bridge::{run_read_ack_sender, run_sdk_event_bridge};
-use super::mappers::to_memory_profile;
-use super::ws_connector::{spawn_connect_ws_if_ready, spawn_outbox_drain};
+use super::runtime_bootstrap::{
+    build_and_start_runtime, open_storage_blocking, validate_init_config,
+};
+use super::ws_connector::{
+    WsSupervisorState, notify_lifecycle_foreground, notify_network_online,
+    spawn_connect_ws_if_ready, spawn_outbox_drain,
+};
 
-const SDK_EVENT_CHANNEL_CAPACITY: usize = 256;
-const READ_ACK_CHANNEL_CAPACITY: usize = 64;
-const META_CURRENT_USER_ID: &str = "current_user_id";
-const META_DEVICE_ID: &str = "device_id";
+pub(super) const META_CURRENT_USER_ID: &str = "current_user_id";
+pub(super) const META_DEVICE_ID: &str = "device_id";
 
 static RUNTIME_SLOT: OnceLock<RwLock<Option<Arc<CoreRuntime>>>> = OnceLock::new();
+
+pub(super) struct CoreRuntimeParts {
+    pub(super) config: CoreInitConfig,
+    pub(super) storage: LocalStorage,
+    pub(super) secret_store: Arc<dyn SecretStore>,
+    pub(super) mobile_secrets: Option<Arc<MobileCallbackSecretStore>>,
+    pub(super) http: HttpClient,
+    pub(super) outbox: OutboxDispatcher,
+    pub(super) sync: WatermarkSyncEngine,
+    pub(super) media: MediaTransferService,
+    pub(super) ack_batcher: AsyncReadAckBatcher,
+    pub(super) ws: AsyncRwLock<Option<WsClientHandle>>,
+    pub(super) ws_supervisor: WsSupervisorState,
+    pub(super) lifecycle: RwLock<AppLifecyclePhase>,
+    pub(super) network: RwLock<NetworkStatus>,
+    pub(super) current_user_id: RwLock<Option<String>>,
+    pub(super) shutdown_tx: watch::Sender<bool>,
+}
 
 /// Active `core-sdk` runtime holding storage, transport, sync, media, and secret handles.
 pub(super) struct CoreRuntime {
@@ -47,6 +60,7 @@ pub(super) struct CoreRuntime {
     media: MediaTransferService,
     ack_batcher: AsyncReadAckBatcher,
     ws: AsyncRwLock<Option<WsClientHandle>>,
+    ws_supervisor: WsSupervisorState,
     lifecycle: RwLock<AppLifecyclePhase>,
     network: RwLock<NetworkStatus>,
     current_user_id: RwLock<Option<String>>,
@@ -64,6 +78,26 @@ impl fmt::Debug for CoreRuntime {
 }
 
 impl CoreRuntime {
+    pub(super) fn from_parts(parts: CoreRuntimeParts) -> Self {
+        Self {
+            config: parts.config,
+            storage: parts.storage,
+            secret_store: parts.secret_store,
+            mobile_secrets: parts.mobile_secrets,
+            http: parts.http,
+            outbox: parts.outbox,
+            sync: parts.sync,
+            media: parts.media,
+            ack_batcher: parts.ack_batcher,
+            ws: parts.ws,
+            ws_supervisor: parts.ws_supervisor,
+            lifecycle: parts.lifecycle,
+            network: parts.network,
+            current_user_id: parts.current_user_id,
+            shutdown_tx: parts.shutdown_tx,
+        }
+    }
+
     #[must_use]
     pub(super) const fn config(&self) -> &CoreInitConfig {
         &self.config
@@ -100,8 +134,18 @@ impl CoreRuntime {
     }
 
     #[must_use]
+    pub(super) const fn ws_supervisor(&self) -> &WsSupervisorState {
+        &self.ws_supervisor
+    }
+
+    #[must_use]
     pub(super) fn secret_backend_kind(&self) -> SecretBackendKind {
         self.secret_store.backend_kind()
+    }
+
+    pub(super) fn has_refresh_token(&self) -> Result<bool, CoreError> {
+        let token = self.secret_store.get_secret(KEY_REFRESH_TOKEN)?;
+        Ok(token.is_some_and(|s| !s.expose().trim().is_empty()))
     }
 
     #[must_use]
@@ -155,6 +199,10 @@ impl CoreRuntime {
         Ok(())
     }
 
+    pub(super) async fn read_non_empty_meta(&self, key: &str) -> Result<Option<String>, CoreError> {
+        read_non_empty_meta(&self.storage, key).await
+    }
+
     pub(super) async fn persist_session_identity(
         &self,
         user_id: &str,
@@ -170,6 +218,24 @@ impl CoreRuntime {
             .set_local_meta(META_DEVICE_ID, device_id)
             .await?;
         Ok(())
+    }
+
+    /// Clears local authenticated session state across RAM, `SecretStore`, and `local_meta`.
+    pub(super) async fn clear_session_identity(&self) {
+        self.set_current_user_id(None);
+        self.http.clear_local_session();
+        if let Err(err) = self
+            .storage
+            .writer()
+            .delete_local_meta(META_CURRENT_USER_ID)
+            .await
+        {
+            warn!(
+                target: "core_sdk::api::runtime",
+                error = %err,
+                "failed to delete current_user_id from local_meta"
+            );
+        }
     }
 
     pub(super) async fn current_ws(&self) -> Option<WsClientHandle> {
@@ -203,8 +269,21 @@ impl CoreRuntime {
         spawn_connect_ws_if_ready(self);
     }
 
+    pub(super) fn notify_network_online(self: &Arc<Self>) {
+        notify_network_online(self);
+    }
+
+    pub(super) fn notify_lifecycle_foreground(self: &Arc<Self>) {
+        notify_lifecycle_foreground(self);
+    }
+
+    pub(super) fn wake_ws_supervisor(&self) {
+        self.ws_supervisor.wake();
+    }
+
     async fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
+        self.ws_supervisor.wake();
         let _ = self.ack_batcher.flush_now().await;
         self.clear_ws().await;
         if let Err(err) = self.storage.writer().shutdown().await {
@@ -215,6 +294,15 @@ impl CoreRuntime {
             );
         }
     }
+}
+
+/// Reads a `local_meta` entry, treating whitespace-only strings as absent (`BLK-G3-02`).
+pub(super) async fn read_non_empty_meta(
+    storage: &LocalStorage,
+    key: &str,
+) -> Result<Option<String>, CoreError> {
+    let raw = storage.reader().get_local_meta(key).await?;
+    Ok(raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))
 }
 
 /// Returns a cloned handle to the active [`CoreRuntime`], or [`CoreError::not_initialized`].
@@ -228,9 +316,23 @@ pub(super) fn get_runtime() -> Result<Arc<CoreRuntime>, CoreError> {
 
 /// Initializes (or re-initializes) the singleton [`CoreRuntime`] from `config`.
 pub(super) async fn init_runtime(config: CoreInitConfig) -> Result<(), CoreError> {
+    init_runtime_internal(config, false).await
+}
+
+#[cfg(test)]
+pub(super) async fn init_runtime_with_volatile_secrets(
+    config: CoreInitConfig,
+) -> Result<(), CoreError> {
+    init_runtime_internal(config, true).await
+}
+
+async fn init_runtime_internal(
+    config: CoreInitConfig,
+    force_volatile_desktop_secrets: bool,
+) -> Result<(), CoreError> {
     validate_init_config(&config)?;
     let storage = open_storage_blocking(&config).await?;
-    let runtime = build_and_start_runtime(config, storage).await?;
+    let runtime = build_and_start_runtime(config, storage, force_volatile_desktop_secrets).await?;
 
     let previous = swap_runtime(Some(Arc::clone(&runtime)))?;
     if let Some(old_rt) = previous {
@@ -247,64 +349,6 @@ pub(super) async fn init_runtime(config: CoreInitConfig) -> Result<(), CoreError
         state: ConnectionStateDto::Offline,
     });
     Ok(())
-}
-
-async fn build_and_start_runtime(
-    config: CoreInitConfig,
-    storage: LocalStorage,
-) -> Result<Arc<CoreRuntime>, CoreError> {
-    let (secret_store, mobile_secrets) = build_secret_store(&config);
-    let http = HttpClient::new(
-        &HttpClientConfig::new(&config.server_base_url),
-        Arc::clone(&secret_store),
-    )?;
-    let restored_user = storage
-        .reader()
-        .get_local_meta(META_CURRENT_USER_ID)
-        .await?;
-    if let Some(device_id) = storage.reader().get_local_meta(META_DEVICE_ID).await? {
-        http.set_session_credentials(None, Some(device_id));
-    }
-    let (sdk_tx, sdk_rx) = mpsc::channel::<SdkEvent>(SDK_EVENT_CHANNEL_CAPACITY);
-    let (ack_tx, ack_rx) = mpsc::channel::<proto::BatchReadAck>(READ_ACK_CHANNEL_CAPACITY);
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let outbox = OutboxDispatcher::new(
-        storage.clone(),
-        BackoffConfig::default(),
-        Some(sdk_tx.clone()),
-    );
-    let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx.clone()));
-    let media = MediaTransferService::new(
-        http.clone(),
-        storage.clone(),
-        &config.media_cache_dir_path,
-        Some(sdk_tx),
-    )?;
-    let ack_batcher =
-        AsyncReadAckBatcher::spawn(Duration::from_millis(DEFAULT_BATCH_WINDOW_MS), ack_tx);
-    let runtime = Arc::new(CoreRuntime {
-        config,
-        storage: storage.clone(),
-        secret_store,
-        mobile_secrets,
-        http,
-        outbox,
-        sync,
-        media,
-        ack_batcher,
-        ws: AsyncRwLock::new(None),
-        lifecycle: RwLock::new(AppLifecyclePhase::Foreground),
-        network: RwLock::new(NetworkStatus::Online),
-        current_user_id: RwLock::new(restored_user),
-        shutdown_tx,
-    });
-    tokio::spawn(run_sdk_event_bridge(storage, sdk_rx, shutdown_rx.clone()));
-    tokio::spawn(run_read_ack_sender(
-        Arc::clone(&runtime),
-        ack_rx,
-        shutdown_rx,
-    ));
-    Ok(runtime)
 }
 
 /// Gracefully shuts down the active [`CoreRuntime`] and flushes `SQLite` WAL.
@@ -328,50 +372,4 @@ fn swap_runtime(next: Option<Arc<CoreRuntime>>) -> Result<Option<Arc<CoreRuntime
         .write()
         .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
     Ok(std::mem::replace(&mut *guard, next))
-}
-
-fn validate_init_config(config: &CoreInitConfig) -> Result<(), CoreError> {
-    let empty_field = config.db_dir_path.trim().is_empty()
-        || config.media_cache_dir_path.trim().is_empty()
-        || config.server_base_url.trim().is_empty()
-        || config.ws_url.trim().is_empty()
-        || config.app_version.trim().is_empty()
-        || config.device_name.trim().is_empty();
-    if empty_field {
-        return Err(CoreError::invalid_input("error.common.invalid_input"));
-    }
-    Ok(())
-}
-
-async fn open_storage_blocking(config: &CoreInitConfig) -> Result<LocalStorage, CoreError> {
-    let db_path = PathBuf::from(&config.db_dir_path).join("chat_core.db");
-    let profile = to_memory_profile(config.platform);
-    let mut db_cfg = DbConfig::new(db_path, profile);
-    if let Some(ref key_hex) = config.mobile_db_key_hex {
-        db_cfg = db_cfg.with_encryption_key_hex(SecretString::new(key_hex.clone()));
-    }
-    let storage =
-        tokio::task::spawn_blocking(move || DbConnectionFactory::new(db_cfg).open_storage())
-            .await
-            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))??;
-    Ok(storage)
-}
-
-fn build_secret_store(
-    config: &CoreInitConfig,
-) -> (Arc<dyn SecretStore>, Option<Arc<MobileCallbackSecretStore>>) {
-    if config.platform.is_mobile() {
-        let mobile = Arc::new(MobileCallbackSecretStore::new(Arc::new(|key, value| {
-            if key == KEY_REFRESH_TOKEN {
-                publish_event(CoreEvent::SecretStoreSaveRequested {
-                    refresh_token: value.map(|s| s.expose().to_owned()),
-                });
-            }
-        })));
-        let store: Arc<dyn SecretStore> = mobile.clone();
-        (store, Some(mobile))
-    } else {
-        let desktop = Arc::new(KeyringSecretStore::new(DEFAULT_SECRET_SERVICE));
-        (desktop, None)
-    }
 }

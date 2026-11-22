@@ -5,6 +5,7 @@ use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use tracing::info;
 
+use crate::storage::SyncStateRow;
 use crate::transport::{CoreErrorCode, SdkEvent, TimelineMarkerKind, TransportError, WsTransport};
 
 use super::WatermarkSyncEngine;
@@ -15,6 +16,76 @@ use super::domain::{
 const MAX_DELTA_PAGES_GUARD: usize = 1_000;
 
 impl WatermarkSyncEngine {
+    /// Pulls missing messages for a live `seq_id` gap detected by [`Self::apply_live_message`],
+    /// persists them into `SQLite` (emitting `SdkEvent::MessageUpserted`), and advances `sync_state`.
+    pub async fn fill_live_gap<T: WsTransport>(
+        &self,
+        transport: &T,
+        req: &proto::FetchDeltaRangeRequest,
+        live_seq_id: u64,
+        now_ms: i64,
+    ) -> Result<usize, TransportError> {
+        let (pulled, highest_pulled) = self
+            .pull_delta_range(
+                transport,
+                &req.conversation_id,
+                req.timeline_epoch,
+                req.from_seq_inclusive,
+                req.to_seq_inclusive,
+            )
+            .await?;
+        let target_seq = live_seq_id.max(highest_pulled);
+        self.advance_sync_after_gap_fill(
+            &req.conversation_id,
+            req.timeline_epoch,
+            target_seq,
+            now_ms,
+        )
+        .await?;
+        Ok(pulled)
+    }
+
+    async fn advance_sync_after_gap_fill(
+        &self,
+        conversation_id: &str,
+        timeline_epoch: u32,
+        target_seq: u64,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        let prev = self
+            .storage
+            .reader()
+            .get_sync_state(conversation_id)
+            .await?;
+        let epoch_i64 = i64::from(timeline_epoch);
+        let next_seq_i64 = i64::try_from(target_seq).unwrap_or(i64::MAX);
+        let effective_seq = match prev {
+            Some(row) if row.timeline_epoch == epoch_i64 => row.local_last_seq.max(next_seq_i64),
+            _ => next_seq_i64,
+        };
+        self.storage
+            .writer()
+            .upsert_sync_state(SyncStateRow {
+                conversation_id: conversation_id.to_owned(),
+                timeline_epoch: epoch_i64,
+                local_last_seq: effective_seq,
+                gap_fill_from_seq: None,
+                gap_fill_to_seq: None,
+                sync_status: "IDLE".to_owned(),
+                last_synced_at_ms: now_ms,
+            })
+            .await?;
+        if let Some(mut conv) = self.get_conversation_row(conversation_id).await?
+            && conv.current_epoch == epoch_i64
+            && effective_seq > conv.server_head_seq
+        {
+            conv.server_head_seq = effective_seq;
+            conv.updated_at_ms = now_ms;
+            self.storage.writer().upsert_conversation(conv).await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn process_room_status<T: WsTransport>(
         &self,
         transport: &T,

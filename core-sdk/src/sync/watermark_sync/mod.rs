@@ -6,6 +6,7 @@
 mod apply;
 mod delta;
 mod domain;
+mod live_events;
 mod repo;
 
 use std::fmt;
