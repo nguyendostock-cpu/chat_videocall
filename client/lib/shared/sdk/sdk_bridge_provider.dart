@@ -167,6 +167,14 @@ class FrbChatCoreSdk with FrbChatOperationsMixin implements ChatCoreSdk {
   }
 
   @override
+  Future<AuthSessionDto?> authRestoreSession() {
+    return guardFrbCall(() async {
+      final raw = await frbApi.crateApiAuthAuthRestoreSession();
+      return raw == null ? null : fromFrbAuthSession(raw);
+    });
+  }
+
+  @override
   Future<void> authLogout() => guardFrbCall(frbApi.crateApiAuthAuthLogout);
 
   @override
@@ -292,6 +300,45 @@ class FrbChatCoreSdk with FrbChatOperationsMixin implements ChatCoreSdk {
       return fromFrbConversationSummary(raw);
     });
   }
+}
+
+/// Factory signature used by `app/bootstrap.dart` to construct [FrbChatCoreSdk] without importing
+/// generated `src/rust/**` bindings outside `shared/sdk/**`.
+typedef BootstrapSdkFactory = FrbChatCoreSdk Function({
+  void Function(String? refreshToken)? onSecretStoreSaveRequested,
+  void Function(CallSignalNotification event)? onCallSignalReceived,
+  void Function(SfuEventNotification event)? onSfuEventReceived,
+});
+
+/// Creates a [FrbChatCoreSdk] instance for app bootstrap or tests.
+FrbChatCoreSdk createBootstrapSdk({
+  frb_gen.RustLibApi? api,
+  void Function(String? refreshToken)? onSecretStoreSaveRequested,
+  void Function(CallSignalNotification event)? onCallSignalReceived,
+  void Function(SfuEventNotification event)? onSfuEventReceived,
+}) {
+  return FrbChatCoreSdk(
+    api: api,
+    onSecretStoreSaveRequested: onSecretStoreSaveRequested,
+    onCallSignalReceived: onCallSignalReceived,
+    onSfuEventReceived: onSfuEventReceived,
+  );
+}
+
+/// Wraps an optional [frb_gen.RustLibApi] into a [BootstrapSdkFactory] for FSD-compliant injection.
+BootstrapSdkFactory createBootstrapSdkFactory({frb_gen.RustLibApi? api}) {
+  return ({
+    void Function(String? refreshToken)? onSecretStoreSaveRequested,
+    void Function(CallSignalNotification event)? onCallSignalReceived,
+    void Function(SfuEventNotification event)? onSfuEventReceived,
+  }) {
+    return createBootstrapSdk(
+      api: api,
+      onSecretStoreSaveRequested: onSecretStoreSaveRequested,
+      onCallSignalReceived: onCallSignalReceived,
+      onSfuEventReceived: onSfuEventReceived,
+    );
+  };
 }
 
 /// Initializes the native `flutter_rust_bridge` v2 dynamic library once at app startup.

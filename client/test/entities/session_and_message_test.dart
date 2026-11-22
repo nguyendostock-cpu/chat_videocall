@@ -75,6 +75,29 @@ void main() {
       expect(state.session, isNull);
       expect(state.forceLogoutBannerKey, L10nKeys.errorSessionCompromised);
     });
+
+    test('should hydrate initial offline session from initialAuthSessionProvider', () {
+      // Arrange
+      const restored = AuthSessionDto(
+        user: UserProfileDto(id: 'u-cold', username: 'coldstart', displayName: 'Cold Start'),
+        deviceId: 'd-cold',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          chatCoreSdkProvider.overrideWithValue(sdk),
+          initialAuthSessionProvider.overrideWithValue(restored),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Act
+      final current = container.read(authSessionProvider);
+
+      // Assert
+      expect(current, isNotNull);
+      expect(current!.user.id, 'u-cold');
+      expect(current.deviceId, 'd-cold');
+    });
   });
 
   group('message_timeline helpers', () {

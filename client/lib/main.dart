@@ -1,8 +1,3 @@
-import 'package:chat_client/app/app.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:chat_client/app/bootstrap.dart';
 
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ProviderScope(child: ChatClientApp()));
-}
+Future<void> main() async => bootstrapAndRunApp();

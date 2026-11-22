@@ -33,6 +33,7 @@ abstract interface class ChatCoreSdk {
     required String identifier,
     required String password,
   });
+  Future<AuthSessionDto?> authRestoreSession();
   Future<void> authLogout();
   Future<void> authChangePassword({
     required String currentPassword,

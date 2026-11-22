@@ -1,3 +1,4 @@
+import 'package:chat_client/app/app_lifecycle_observer.dart';
 import 'package:chat_client/app/router.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -10,12 +11,14 @@ class ChatClientApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
-    return MaterialApp.router(
-      title: 'Chat & Video Call',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      routerConfig: router,
+    return AppLifecycleObserver(
+      child: MaterialApp.router(
+        title: 'Chat & Video Call',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        routerConfig: router,
+      ),
     );
   }
 }
