@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
-| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 1b WP-03 + WP-08)` | Đã xong `WP-00` & `Wave 1a` (`WP-01`/`04`/`05`); đang chạy song song `dev-wp03` (Gateway WS) & `dev-wp08` (Flutter UI) |
+| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 1b/2a WP-02 + WP-07)` | Đã xong `WP-00`, `WP-01`, `WP-03`, `WP-04`, `WP-05`, `WP-08` (`96` tests xanh); đang chạy song song `dev-wp02`, `dev-wp07` kèm `monitor` |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -53,8 +53,9 @@
 
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `dev-wp03` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `inherit` | `RUNNING (Wave 1b)` | `server/gateway/src/{ws/**,circuit_breaker.rs}` |
-| `dev-wp08` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `inherit` | `RUNNING (Wave 1b)` | `client/lib/features/**`, `client/lib/core/{router,sdk_interface}.dart`, `client/test/**` |
+| `monitor` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `RUNNING` | Giám sát chống kẹt trên bảng Swarm (`*/3 * * * *`) |
+| `dev-wp02` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `inherit` | `RUNNING (Wave 1b/2a)` | `server/gateway/src/{middleware/**,routes/{auth,devices,users,invites,probes}.rs,audit.rs,admin_socket.rs}`, `server/admin-cli/src/**` |
+| `dev-wp07` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `inherit` | `RUNNING (Wave 1b/2a)` | `core-sdk/src/{transport/**,sync/**,media/**}` |
 | `critic` | `agile-critic` | `gemini-4-carbon-high` | `inherit` | `WAITING_FOR_WP12` | Duy nhất worker giữ lại từ Chặng 2 — tái sử dụng cho `WP-12` (`gate-3-phase-1-critique.md`) |
 
 ## 4. Nhật ký Dự Án
@@ -63,4 +64,5 @@
 - **2026-11-21 (Chặng 2)**: Hoàn thành 13 tài liệu & cấu hình Tech Stack, ADRs, C4, DB, API, Sprint Plan; `critic` chấm `[APPROVED FOR GATE]` Vòng 2 (10/10 phát hiện đã đóng).
 - **2026-11-22 (Gate 2 → Mở khóa Chặng 3)**: Người dùng phê duyệt Gate 2 & khóa `G2-D1`..`G2-D3`. Đã dọn `tech-lead`, `architect`, `scrum-master`, giữ `critic` cho `WP-12`, khởi tạo Git `main` (`7b6689c`) và bật Docker Desktop `28.3.2`.
 - **2026-11-22 (Wave 0 — `WP-00` DONE)**: Commit `337fc30` lên `main`; Rust + Policy + Docker Flutter SDK PASS 100%.
-- **2026-11-22 (Wave 1a — `WP-01`, `WP-04`, `WP-05` DONE)**: Hoàn tất và kiểm chứng độc lập trên `main`: `cargo fmt --check`, `clippy -D warnings`, `chat-sync-engine` (`18 passed`), `core-sdk` `storage::`+`secrets::` (`15 passed`, `SQLITE_BUSY=0`), `docker compose config -q`, `nginx -t`, `bash -n`, `check-dependency-policy.ps1` (`0 violations`). Đã dọn `dev-wp01`, `dev-wp04`, `devops-wp05` và mở Đợt 1b (`dev-wp03` + `dev-wp08`).
+- **2026-11-22 (Wave 1a — `WP-01`, `WP-04`, `WP-05` DONE)**: Commit `b6733a8` lên `main` (`18 + 15` Rust tests PASS, `SQLITE_BUSY=0`, Docker/Nginx PASS).
+- **2026-11-22 (Wave 1b phần 1 — `WP-03`, `WP-08` DONE)**: Đã kiểm chứng độc lập trên đĩa `WP-03` (`rustfmt`, `clippy -D warnings`, `26/26` WS & CircuitBreaker tests PASS) và `WP-08` (`dart format` 28 files, `flutter analyze` 0 lỗi, `19/19` Widget & Provider tests PASS); chuẩn bị commit và khởi chạy song song `monitor`, `dev-wp02`, `dev-wp07`.

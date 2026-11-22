@@ -1,3 +1,4 @@
+import 'package:chat_client/core/l10n_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Mirrors the 17 canonical error codes from `api-design.md` §5.
@@ -74,6 +75,13 @@ enum MediaTransferStateDto {
   failed,
 }
 
+enum MessageTypeDto {
+  text,
+  media,
+  callEvent,
+  systemGroup,
+}
+
 class CoreError implements Exception {
   const CoreError({
     required this.code,
@@ -86,6 +94,14 @@ class CoreError implements Exception {
   final bool isRetryable;
   final int? retryAfterMs;
   final String userHintKey;
+}
+
+/// Resolves any error thrown by `core-sdk` into a localized UI message via [L10nKeys].
+String resolveCoreErrorMessage(Object error) {
+  if (error is CoreError) {
+    return L10nKeys.resolve(error.userHintKey);
+  }
+  return L10nKeys.resolve(L10nKeys.errorInternal);
 }
 
 class CoreInitConfig {
@@ -201,6 +217,12 @@ class ConversationSummaryDto {
     required this.title,
     required this.unreadCount,
     this.lastMessageAtMs,
+    this.avatarMediaId,
+    this.myRole,
+    this.lastMessagePreview,
+    this.currentEpoch = 1,
+    this.serverHeadSeq = 0,
+    this.lastReadSeqId = 0,
   });
 
   final String id;
@@ -208,6 +230,12 @@ class ConversationSummaryDto {
   final String title;
   final int unreadCount;
   final int? lastMessageAtMs;
+  final String? avatarMediaId;
+  final MemberRoleDto? myRole;
+  final String? lastMessagePreview;
+  final int currentEpoch;
+  final int serverHeadSeq;
+  final int lastReadSeqId;
 }
 
 class ConversationMemberDto {
@@ -234,6 +262,48 @@ class ConversationDetailDto {
   final List<ConversationMemberDto> members;
 }
 
+class MediaMetadataDto {
+  const MediaMetadataDto({
+    required this.mediaId,
+    required this.fileName,
+    required this.mimeType,
+    required this.sizeBytes,
+    this.width = 0,
+    this.height = 0,
+    this.hasThumbnail = false,
+  });
+
+  final String mediaId;
+  final String fileName;
+  final String mimeType;
+  final int sizeBytes;
+  final int width;
+  final int height;
+  final bool hasThumbnail;
+}
+
+class ConversationEventDto {
+  const ConversationEventDto({
+    required this.conversationId,
+    required this.eventKind,
+    required this.actorUserId,
+    required this.targetUserId,
+    required this.timelineEpoch,
+    required this.seqId,
+    this.newRole,
+    this.newTitle,
+  });
+
+  final String conversationId;
+  final String eventKind;
+  final String actorUserId;
+  final String targetUserId;
+  final MemberRoleDto? newRole;
+  final String? newTitle;
+  final int timelineEpoch;
+  final int seqId;
+}
+
 class MessageDto {
   const MessageDto({
     required this.localRowId,
@@ -243,10 +313,18 @@ class MessageDto {
     required this.createdAtMs,
     this.serverMsgId,
     this.clientMsgId,
+    this.msgType = MessageTypeDto.text,
+    this.timelineEpoch = 1,
+    this.seqId,
+    this.seqSubOrder = 0,
     this.bodyText,
     this.mediaId,
+    this.media,
+    this.replyToMsgId,
     this.editedAtMs,
     this.revokedAtMs,
+    this.systemEvent,
+    this.markerKind,
   });
 
   final int localRowId;
@@ -254,12 +332,20 @@ class MessageDto {
   final String? clientMsgId;
   final String conversationId;
   final String senderId;
+  final MessageTypeDto msgType;
+  final int timelineEpoch;
+  final int? seqId;
+  final int seqSubOrder;
   final String? bodyText;
   final String? mediaId;
+  final MediaMetadataDto? media;
+  final String? replyToMsgId;
   final String sendStatus;
   final int createdAtMs;
   final int? editedAtMs;
   final int? revokedAtMs;
+  final ConversationEventDto? systemEvent;
+  final TimelineMarkerKind? markerKind;
 }
 
 class FtsSearchHitDto {
@@ -268,12 +354,16 @@ class FtsSearchHitDto {
     required this.conversationId,
     required this.snippet,
     required this.createdAtMs,
+    this.serverMsgId,
+    this.senderId,
   });
 
   final int localRowId;
   final String conversationId;
   final String snippet;
   final int createdAtMs;
+  final String? serverMsgId;
+  final String? senderId;
 }
 
 class MaintenanceReportDto {

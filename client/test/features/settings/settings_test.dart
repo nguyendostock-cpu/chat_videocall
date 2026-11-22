@@ -1,0 +1,115 @@
+import 'dart:async';
+
+import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/features/settings/settings_controller.dart';
+import 'package:chat_client/features/settings/settings_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MockChatCoreSdk extends Mock implements ChatCoreSdk {}
+
+void main() {
+  late _MockChatCoreSdk sdk;
+  late StreamController<CoreEvent> eventsController;
+
+  setUp(() {
+    sdk = _MockChatCoreSdk();
+    eventsController = StreamController<CoreEvent>.broadcast();
+    when(() => sdk.events).thenAnswer((_) => eventsController.stream);
+  });
+
+  tearDown(() async {
+    await eventsController.close();
+  });
+
+  group('SettingsController & ThemeModeController', () {
+    test('should toggle local ThemeMode state', () {
+      // Arrange
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(container.read(themeModeProvider), ThemeMode.system);
+
+      // Act
+      container.read(themeModeProvider.notifier).setThemeMode(ThemeMode.dark);
+
+      // Assert
+      expect(container.read(themeModeProvider), ThemeMode.dark);
+    });
+
+    test('should run idle maintenance and export diagnostic logs', () async {
+      // Arrange
+      when(() => sdk.runIdleMaintenance()).thenAnswer(
+        (_) async => const MaintenanceReportDto(
+          reclaimedBytes: 4096,
+          walCheckpointed: true,
+        ),
+      );
+      when(() => sdk.exportDiagnosticLogs('diag.jsonl')).thenAnswer((_) async => '/tmp/diag.jsonl');
+
+      final container = ProviderContainer(
+        overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+      );
+      addTearDown(container.dispose);
+
+      // Act
+      await container.read(settingsControllerProvider.notifier).runIdleMaintenance();
+      await container.read(settingsControllerProvider.notifier).exportDiagnosticLogs('diag.jsonl');
+
+      // Assert
+      final state = container.read(settingsControllerProvider);
+      expect(state.maintenanceReport?.reclaimedBytes, 4096);
+      expect(state.maintenanceReport?.walCheckpointed, isTrue);
+      expect(state.exportedLogPath, '/tmp/diag.jsonl');
+    });
+  });
+
+  group('SettingsScreen Widget', () {
+    testWidgets(
+      'should show Linux keyring warning banner and execute maintenance & log export',
+      (tester) async {
+        // Arrange
+        when(() => sdk.runIdleMaintenance()).thenAnswer(
+          (_) async => const MaintenanceReportDto(
+            reclaimedBytes: 8192,
+            walCheckpointed: true,
+          ),
+        );
+        when(() => sdk.exportDiagnosticLogs('diagnostic_logs.jsonl'))
+            .thenAnswer((_) async => '/var/tmp/diagnostic_logs.jsonl');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              chatCoreSdkProvider.overrideWithValue(sdk),
+              linuxKeyringMissingProvider.overrideWithValue(true),
+            ],
+            child: const MaterialApp(home: SettingsScreen()),
+          ),
+        );
+
+        // Assert banner visible
+        expect(
+          find.textContaining('Không phát hiện Linux Keyring / Secret Service daemon'),
+          findsOneWidget,
+        );
+
+        // Act: trigger maintenance, log export, and theme toggle
+        await tester.ensureVisible(find.text('Chạy bảo trì bộ nhớ đệm'));
+        await tester.tap(find.text('Chạy bảo trì bộ nhớ đệm'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Xuất log'));
+        await tester.tap(find.text('Xuất log'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Tối'));
+        await tester.tap(find.text('Tối'));
+        await tester.pumpAndSettle();
+
+        // Assert
+        expect(find.textContaining('8192 bytes'), findsOneWidget);
+        expect(find.text('Đã xuất nhật ký tại: /var/tmp/diagnostic_logs.jsonl'), findsOneWidget);
+      },
+    );
+  });
+}

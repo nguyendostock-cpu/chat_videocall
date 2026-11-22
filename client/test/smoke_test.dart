@@ -1,15 +1,30 @@
+import 'dart:async';
+
 import 'package:chat_client/core/l10n_keys.dart';
 import 'package:chat_client/core/sdk_interface.dart';
 import 'package:chat_client/main.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MockChatCoreSdk extends Mock implements ChatCoreSdk {}
 
 void main() {
   group('ChatClientApp smoke test', () {
-    testWidgets('should render bootstrap home screen without error', (tester) async {
+    testWidgets('should redirect unauthenticated app to login screen cleanly', (tester) async {
       // Arrange
+      final sdk = _MockChatCoreSdk();
+      final controller = StreamController<CoreEvent>.broadcast();
+      addTearDown(controller.close);
+      when(() => sdk.events).thenAnswer((_) => controller.stream);
+
       await tester.pumpWidget(
-        const ProviderScope(child: ChatClientApp()),
+        ProviderScope(
+          overrides: [
+            chatCoreSdkProvider.overrideWithValue(sdk),
+          ],
+          child: const ChatClientApp(),
+        ),
       );
 
       // Act
@@ -17,7 +32,7 @@ void main() {
 
       // Assert
       expect(find.text('Chat & Video Call'), findsOneWidget);
-      expect(find.text('Client workspace ready'), findsOneWidget);
+      expect(find.text('Đăng nhập'), findsWidgets);
     });
   });
 
