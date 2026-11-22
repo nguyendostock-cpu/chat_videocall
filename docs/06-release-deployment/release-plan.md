@@ -1,0 +1,134 @@
+# Kế Hoạch Phát Hành Giai Đoạn 1 (`release-plan.md`)
+
+- **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
+- **Phiên bản phát hành**: `0.1.0` (**Giai đoạn 1: `GĐ1a` + `GĐ1b`**)
+- **Quy mô tính năng**: **23 User Stories / 103 Story Points** *(kèm nền tảng `user_blocks` từ `G1-D3`)*
+- **Hạ tầng đích**: **1 VPS 2 GB RAM / 2 vCPU** (Ubuntu 24.04 LTS, 1 Public IPv4, Peak RSS mục tiêu `≤ 1,400 MB / 68.4%`)
+- **Chặng / Gói việc**: Chặng 3 (`WP-05` + Release Readiness)
+- **Cập nhật lần cuối**: 2026-11-22
+
+---
+
+## 1. Phạm Vi Phát Hành & Changelog (`v0.1.0` — `GĐ1a` + `GĐ1b`)
+
+Phiên bản `0.1.0` bàn giao trọn vẹn nền tảng nhắn tin Local-First, đồng bộ bền vững theo `seq_id`/`timeline_epoch`, bảo mật không cửa sổ mù và chia sẻ Media qua S3/R2 Presigned URL qua 3 Sprint đầu (`GĐ1a` = 19 US / 85 SP, `GĐ1b` = 4 US / 18 SP; Tổng = **23 US / 103 SP**):
+
+| Giai đoạn / Sprint | User Stories | SP | Thành phần & Năng lực Cốt lõi |
+| :--- | :--- | :---: | :--- |
+| **Sprint 1 (`GĐ1a` Đợt 1)** | `US-001`(5), `US-002`(3), `US-003`(3), `US-005`(3), `US-007`(5), `US-008`(5), `US-009`(5), `US-015`(5), `US-016`(5), `US-034`(3), `US-036`(5) | **49** | Monorepo Rust MSRV `1.94.0` + Flutter 5 OS; Ed25519 JWT (`EdDSA` only) + Rotating Refresh Token + `moka` `revoked_sessions` (0ms cửa sổ mù trên WS & HTTP); Argon2id `Semaphore(2)`; Zero-PII JSON logs (`Redacted<T>`); `core-sdk` SQLite WAL + `SqliteReadOnlyPool` + FTS5 `vi_norm` (`đ/Đ ↔ d`); Outbox UUIDv7 + Optimistic UI 0ms; CI cross-compile 5 OS. |
+| **Sprint 2 (`GĐ1a` Đợt 2)** | `US-013`(5), `US-014`(5), `US-035`(5), `US-038`(5), `US-039`(5), `US-040`(5), `US-041`(3), `US-042`(5) | **36** | Batched Watermark Delta Sync (`zstd`, `JOIN LATERAL` ≤ 10 phòng); `SYNC_GAP_EXPIRED` (0 báo động giả cho phòng im lặng); `TIMELINE_EPOCH_RESET`; `governor` GCRA Rate Limiting; Daily Partition TTL GC (`DETACH CONCURRENTLY` + `DROP TABLE < 50 ms`); Slow-Consumer Cap (`64–128 KiB/conn`, Global Cap `128 MiB`); Graceful Shutdown (`SIGTERM` 30s drain + `SERVER_DRAINING` jitter); `/healthz`, `/readyz`, loopback `/metrics`; `chat-admin-cli` (`admin.sock`) + `SIGHUP` (`ArcSwap`); Backup & Restore Drill. |
+| **Sprint 3 (`GĐ1b`)** | `US-004`(5), `US-010`(3), `US-011`(5), `US-012`(5) *(+ nền tảng `user_blocks` cho `G1-D3`)* | **18** | Chat nhóm RBAC (`OWNER`/`ADMIN`/`MEMBER`); Group Fanout ≤ 50 online + Self-Echo; Edit (24h) & Revoke kèm `message_tombstones` (90–180 ngày) + xóa FTS5 (`last_tombstone_id`, `last_edit_cursor_ms`, `removed_conversation_ids`); Media ≤ 25 MiB qua S3/R2 Presigned URL (`Atomic Quota Reservation` 100 MiB/ngày, Image Bomb Guard 2 chiều `≤ 8192×8192` ảnh / `≤ 1024×1024` thumbnail, `HEAD`+`Range 8 KB` Magic Bytes `infer`); `GET/POST/DELETE /api/v1/users/blocks`. |
+| **Tổng `v0.1.0`** | **23 Stories** *(không tính SP của `US-006` hoàn thiện ở GĐ2)* | **103** | Sẵn sàng vận hành Production trên **1 VPS 2 GB RAM / 2 vCPU** (chưa bật `coturn` / `mediasoup-rs` SFU). |
+
+---
+
+## 2. Kiến Trúc Triển Khai & Ngân Sách Tài Nguyên VPS 2 GB RAM
+
+Toàn bộ cấu phần Server chạy trên **1 VPS 2 GB RAM (2,048 MB) / 2 vCPU** với 1 địa chỉ IPv4 công cộng (`deploy/docker-compose.yml`, `deploy/nginx/nginx.conf`, `deploy/systemd/`):
+
+| Thành phần | Phiên bản / Cấu hình | Ngân sách Peak RSS | Ràng buộc & Tệp cấu hình |
+| :--- | :--- | :---: | :--- |
+| **OS Linux + Kernel + Nginx** | Ubuntu 24.04 LTS, Nginx `1.30.7+` | **≤ 300 MB** | `deploy/systemd/sysctl-vps-2gb.conf` (`TCP BBR`, `fq`, `somaxconn=4096`, `tcp_rmem/wmem` giới hạn `4 MiB`); `journald` giới hạn `SystemMaxUse=500M`. |
+| **`chat-gateway` (Rust Monolith)** | Binary `v0.1.0` (`chat-gateway` + `chat-sync-engine`) | **≤ 420 MB** | `deploy/systemd/chat-gateway.service` (`LimitNOFILE=65535`, `MemoryHigh=420M`, `MemoryMax=512M`); Argon2id `ARGON2_MAX_CONCURRENCY=2` (`64 MB`); Global WS Send Cap `128 MiB` (`64–128 KiB/conn`). |
+| **PostgreSQL** | `18.7` (`postgres:18.7-alpine` hoặc host PG 18.7) | **≤ 450 MB** | `PGDATA=/var/lib/postgresql/18/docker` (mount `/var/lib/postgresql`), `shared_buffers=256MB`, `effective_cache_size=512MB`, `max_connections=25` (`DB_MAX_CONNECTIONS=20`), `work_mem=4MB`, `maintenance_work_mem=64MB`, `wal_compression=zstd`. |
+| **`coturn` (Dự phòng GĐ2)** | Chưa bật ở GĐ1 *(dự trữ ngân sách)* | *(≤ 150 MB ở GĐ2)* | Cấu hình L4 SNI `turn.<domain>` đã sẵn sàng trong `nginx.conf` cho GĐ2. |
+| **Observability** | Loopback `/metrics` OpenMetrics | **≤ 80 MB** | Scrape từ ngoài qua WireGuard/mTLS tới `127.0.0.1:9091/metrics` (không chạy Prometheus/Grafana nặng trên VPS 2 GB). |
+| **Tổng Peak RSS / Khoảng đệm** | — | **≤ 1,400 MB (68.4%)** | Còn **≥ 648 MB (31.6%)** cho OS Page Cache và tải đột biến. |
+
+---
+
+## 3. Kế Hoạch & Thứ Tự Chạy PostgreSQL 18.7 Migrations
+
+### 3.1. Yêu cầu Đường dẫn `PGDATA` (Bắt buộc cho PostgreSQL 18+)
+- Trên PostgreSQL `18.7` (`deploy/docker-compose.yml`), thư mục mount volume **bắt buộc** là `/var/lib/postgresql` với biến môi trường:
+  ```text
+  PGDATA=/var/lib/postgresql/18/docker
+  ```
+- **Nghiêm cấm** mount volume trực tiếp vào `/var/lib/postgresql/data` (lỗi khởi động PG18+).
+
+### 3.2. Thứ Tự Thực Thi 3 Migration Giai Đoạn 1 (`server/migrations/`)
+Các tệp migration chạy tuần tự theo thứ tự từ `000001` → `000003` (qua `sqlx::migrate!` hoặc `sqlx migrate run`):
+
+1. **`20261122000001_init_persistent_tier.sql`** — **Tầng 1: Bảng Trạng thái Bền vững (Không TTL — Backup hàng ngày)**:
+   - Khởi tạo `system_metadata` và seed `'global_timeline_epoch' = '1'` (`ON CONFLICT DO NOTHING`).
+   - Tạo `users` (kèm `uq_users_username_lower`, `uq_users_email_lower` cho `status <> 'DELETED'`), `user_devices`, `revoked_device_events` (cache thu hồi 15 phút nạp lại khi restart), `user_blocks`, `conversations` (`head_seq_id`, `min_retained_seq_id`, `timeline_epoch`), `conversation_members`, `conversation_invites`, `abuse_reports`, `media_objects` (ràng buộc `usage_scope IN ('MESSAGE', 'AVATAR')`, kích thước `≤ 25 MiB`, kích thước ảnh `≤ 8192×8192`), `user_media_quotas` (`≤ 100 MiB/ngày/user`), `password_reset_tokens`.
+2. **`20261122000002_init_retention_tier.sql`** — **Tầng 2: Bảng Bảo lưu Trung hạn (90–180 ngày — Backup hàng ngày)**:
+   - Tạo `message_tombstones` kèm `idx_message_tombstones_conv_id (conversation_id, id)` cho đồng bộ `last_tombstone_id`.
+   - Tạo `audit_logs` phân vùng theo tháng (`PARTITION BY RANGE (created_at)`) và tự động tạo sẵn 3 phân vùng tháng hiện tại + 2 tháng kế tiếp (`audit_logs_YYYY_MM` UTC).
+3. **`20261122000003_init_ttl_messages_tier.sql`** — **Tầng 3: Bảng Tin nhắn Phân vùng Ngày (TTL mặc định 14 ngày) & Idempotency**:
+   - Tạo `message_idempotency` không phân vùng với `PRIMARY KEY (conversation_id, sender_id, client_msg_id)` (chống trùng xuyên ranh giới `00:00 UTC`).
+   - Tạo `messages` phân vùng theo ngày (`PARTITION BY RANGE (created_at)`) với `PRIMARY KEY (conversation_id, timeline_epoch, seq_id, created_at)`, `idx_messages_conv_epoch_seq`, `idx_messages_conv_edited`, và tự động tạo sẵn phân vùng từ `hôm qua (-1)` đến `+7 ngày UTC` (`messages_YYYY_MM_DD`).
+
+### 3.3. Quy Tắc Migration An Toàn cho Các Bản Nâng Cấp Tiếp Theo
+- Tuân thủ nghiêm ngặt **Expand-and-Contract** (`database-design.md` §1.6):
+  - Cột mới phải `NULLABLE` hoặc có hằng số `DEFAULT` (0 table rewrite).
+  - Mọi chỉ mục mới trên bảng đang chạy dùng `CREATE INDEX CONCURRENTLY` (`-- no-transaction`).
+  - Ràng buộc mới dùng `ADD CONSTRAINT ... NOT VALID` rồi mới `VALIDATE CONSTRAINT`.
+  - Không xóa hoặc đổi tên cột đang được bản phát hành hiện hành sử dụng; tách sang bản phát hành kế tiếp sau khi hoàn tất drain.
+
+---
+
+## 4. Cấu Hình Object Storage S3 / Cloudflare R2 & Fallback (`G1-D2`, `HRK-G2-01`)
+
+Mặc định Production dùng `STORAGE_BACKEND=s3` (Cloudflare R2 hoặc Object Storage tương thích S3; Local Dev/CI dùng MinIO trong `deploy/docker-compose.yml`).
+
+### 4.1. Quy Ước Prefix & Lifecycle Policy (Bắt buộc phân tách `msg/` và `avatar/`)
+| Prefix Object Key | Mục đích | Chính sách Lifecycle TTL | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| `msg/YYYY-MM-DD/<id>` | Tệp đính kèm & thumbnail tin nhắn (`usage_scope = 'MESSAGE'`) | **Expire sau 14 ngày** (`--prefix "msg/" --expire-days 14`) | Khớp `SERVER_TTL_DAYS=14`. File upload mồ côi (`UPLOADING > 24h`) được TTL GC xóa qua `DeleteObject` (cả file chính & `thumbnail_object_key`). |
+| `avatar/<owner>/<id>` | Ảnh đại diện người dùng/nhóm (`usage_scope = 'AVATAR'`) | **KHÔNG áp TTL / Không tự xóa** | Không bao giờ đưa prefix `avatar/` vào Lifecycle Expiration Rule. |
+
+### 4.2. Cấu Hình CORS cho Presigned PUT / GET / HEAD
+Cấu hình trên Cloudflare R2 / S3 / MinIO bucket (khớp `deploy/docker-compose.yml` `minio-init`):
+- **AllowedOrigins**: `https://<CHAT_DOMAIN>` *(hoặc `*` trên môi trường dev/mobile native)*
+- **AllowedMethods**: `GET`, `PUT`, `HEAD`
+- **AllowedHeaders**: `*` *(để client gửi `Content-Type`, `Content-Length`, `x-amz-content-sha256`)*
+- **ExposeHeaders**: `ETag`, `Content-Length`, `Content-Type`, `Content-Disposition`, `X-Content-Type-Options`
+- **MaxAgeSeconds**: `3600`
+
+### 4.3. Bucket / Edge Response Header Rule (`X-Content-Type-Options: nosniff`)
+- **Bắt buộc** thiết lập **`X-Content-Type-Options: nosniff`** tại tầng **Bucket / Custom Domain Response Header Rule** (Cloudflare R2 Transform Rule / HTTP Response Header Modification Rule, hoặc Nginx proxy trước S3/MinIO) cho mọi phản hồi tải về (`GET`/`HEAD`).
+- **Ràng buộc chữ ký SigV4 (`HRK-G2-01`)**: Endpoint `GET /api/v1/media/{id}/download-url` chỉ đưa `response-content-disposition` và `response-content-type` vào tham số ký SigV4 của `rusty-s3` — **KHÔNG** nhét `X-Content-Type-Options` vào chuỗi ký SigV4 để tránh lỗi `403 SignatureDoesNotMatch` trên S3/R2.
+- Nếu chạy fallback `STORAGE_BACKEND=local_fs`: giới hạn dung lượng đĩa cục bộ `LOCAL_FS_MAX_DISK_PCT=50` (≤ 50% SSD), Early Eviction kích hoạt khi đĩa > 75% (giải phóng về ≤ 65%), stream ≤ 64 KiB/lần và tự trả header `X-Content-Type-Options: nosniff`.
+
+---
+
+## 5. Cấu Hình Tầng Mạng Nginx `1.30.7+` (L4 SNI + L7 Hardening)
+
+Tham chiếu chính xác `deploy/nginx/nginx.conf`:
+1. **Phiên bản tối thiểu**: **Nginx `1.30.7+`** *(vá CVE-2026-123640 và CVE-2026-120967)*.
+2. **Tầng L4 (`stream` với `ngx_stream_ssl_preread_module` trên TCP `443`)**:
+   - `chat.<domain>` (và `default`) → `127.0.0.1:8443` bật **`proxy_protocol on`** để bảo toàn IP thật của Client.
+   - `turn.<domain>` → `127.0.0.1:5348` (server nội bộ `proxy_protocol` bóc header PROXY protocol) → `127.0.0.1:5349` (`coturn` TLS từ GĐ2).
+3. **Tầng L7 (`127.0.0.1:8443 ssl proxy_protocol`, `http2 on`)**:
+   - Khôi phục IP thật: `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`.
+   - Bảo mật TLS & Headers: `TLSv1.3 TLSv1.2`, `ssl_session_tickets off`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `server_tokens off`.
+   - **Chặn cứng `/metrics`**: `location = /metrics` và `location ^~ /metrics/` trả **`403`** đối với toàn bộ lưu lượng từ Internet; scraper nội bộ chỉ truy cập `127.0.0.1:9091/metrics` qua WireGuard/mTLS.
+   - **Giới hạn & Routing**:
+     - `/healthz`, `/readyz`: proxy tới `127.0.0.1:8080` (`proxy_connect_timeout 2s`, `proxy_read_timeout 5s`).
+     - `/v1/ws`: `limit_conn ws_per_ip 20` (HTTP `429` khi vượt 20 WS/IP), `proxy_buffering off`, `proxy_read_timeout 120s`.
+     - `/api/`: `client_max_body_size 26m`, `proxy_request_buffering off`.
+     - Log Zero-PII: `log_format zero_pii` chỉ ghi `$request_method $uri` (không ghi `$request_uri` chứa query string hay header nhạy cảm).
+4. **Certbot TLS Deploy Hook**: Mỗi lần gia hạn chứng chỉ phải cập nhật symlink `/etc/nginx/certs/{fullchain,privkey}.pem` và reload cả `nginx` lẫn `coturn`.
+
+---
+
+## 6. Cấu Hình Vận Hành Systemd (`chat-gateway.service`)
+
+Tham chiếu `deploy/systemd/chat-gateway.service`:
+- **Định danh & Sandbox**: Chạy dưới user/group không đặc quyền `chat:chat`, `WorkingDirectory=/var/lib/chat-server`, `EnvironmentFile=/etc/chat-server/chat-gateway.env`. Tạo sẵn `/run/chat-server` (`0750`) chứa Unix socket quản trị `/run/chat-server/admin.sock` (`0660`).
+- **Giới hạn tài nguyên**: `LimitNOFILE=65535`, `MemoryHigh=420M`, `MemoryMax=512M`, `journald` giới hạn `SystemMaxUse=500M` (rotation 7 ngày, giữ tối đa 14 ngày).
+- **Tắt máy mượt (`SIGTERM` — Grace Period 30s, `TimeoutStopSec=35`)**:
+  1. `KillSignal=SIGTERM` đặt nguyên tử `is_draining = true` → `GET /readyz` lập tức trả `503 Service Unavailable`.
+  2. Phát khung điều khiển `SERVER_DRAINING` (`jitter_min_ms=1000`, `jitter_max_ms=15000`, `deadline_ms=25000`) tới toàn bộ kết nối WebSocket đang mở để tránh bão reconnect *Thundering Herd*.
+  3. Ngừng nhận tin mới nhưng hoàn tất `COMMIT` PostgreSQL và gửi `SendMessageAck` cho mọi tin nhắn `in-flight` (tối đa 30s trước ngưỡng cứng `TimeoutStopSec=35` của systemd).
+  4. Flush JSON logs + OpenMetrics snapshot và đóng sạch `sqlx` connection pool rồi thoát mã `0`.
+- **Nạp lại cấu hình nóng (`SIGHUP` — `ExecReload=/bin/kill -HUP $MAINPID`)**:
+  - Cập nhật lock-free `ArcSwap<RuntimeConfig>` trong bộ nhớ (hoặc gọi `chat-admin-cli reload-config` qua `admin.sock`) cho phép đổi `SERVER_TTL_DAYS` (`7..=30`), `ALLOW_PUBLIC_SIGNUP`, ngưỡng rate limit/buffer mà **không ngắt kết nối WebSocket hiện hữu**.
+
+---
+
+## 7. Tài Liệu Liên Quan
+
+- Danh sách kiểm tra trước, trong và sau phát hành: [deployment-checklist.md](file:///D:/Project/Idea/chat_videocall/docs/06-release-deployment/deployment-checklist.md)
+- Quy trình hạ phiên bản & cứu hộ dữ liệu `TIMELINE_EPOCH_RESET`: [rollback-plan.md](file:///D:/Project/Idea/chat_videocall/docs/06-release-deployment/rollback-plan.md)

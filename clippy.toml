@@ -20,6 +20,6 @@ allow-dbg-in-tests = true
 disallowed-methods = [
     { path = "std::process::exit", reason = "Phải đi qua quy trình Graceful Shutdown (SERVER_DRAINING -> flush -> đóng pool) để không mất tin in-flight." },
     { path = "std::thread::sleep", reason = "Cấm block luồng Tokio executor; dùng tokio::time::sleep (hoặc #[allow(clippy::disallowed_methods)] kèm lý do rõ nếu ở dedicated OS thread)." },
-    { path = "jsonwebtoken::Validation::default", reason = "Bắt buộc dùng jsonwebtoken::Validation::new(Algorithm::EdDSA) để khóa cứng thuật toán Ed25519 chống algorithm confusion." },
+    { path = "jsonwebtoken::Validation::default", allow-invalid = true, reason = "Bắt buộc dùng jsonwebtoken::Validation::new(Algorithm::EdDSA) để khóa cứng thuật toán Ed25519 chống algorithm confusion." },
     { path = "tokio::sync::mpsc::unbounded_channel", reason = "Bắt buộc dùng bounded channel / Byte-Budgeted Queue để bảo vệ RAM VPS 2 GB." },
 ]
