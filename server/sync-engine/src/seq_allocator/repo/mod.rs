@@ -1,16 +1,22 @@
 //! `PostgreSQL` 18 persistence adapter for [`super::SeqAllocator`].
 
+mod batch_sql;
+mod batch_writer;
+
 use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
 
 use super::domain::{AllocateMessageInput, AllocatedMessage, compute_next_allocation_coords};
 use crate::map_sqlx_error;
+use batch_writer::BatchRequest;
 
 /// SQL: Step 1 & Step 3 idempotency lookup (unpartitioned global PK across midnight boundaries).
 pub const SQL_LOOKUP_IDEMPOTENCY: &str = "\
@@ -102,6 +108,25 @@ pub trait SeqStore: Send + Sync + fmt::Debug {
         now: DateTime<Utc>,
         idempotency_expires_at: DateTime<Utc>,
     ) -> Result<AllocatedMessage, AppError>;
+
+    /// Optional high-throughput direct write path combining idempotency check, allocation,
+    /// persistence, and sender read-cursor advancement. Returning `Ok(None)` falls back to
+    /// `lookup_idempotency` + `allocate_under_lock`.
+    async fn allocate_message_direct(
+        &self,
+        _input: &AllocateMessageInput,
+        _server_msg_id: Uuid,
+        _now: DateTime<Utc>,
+        _idempotency_expires_at: DateTime<Utc>,
+    ) -> Result<Option<AllocatedMessage>, AppError> {
+        Ok(None)
+    }
+
+    /// Returns `true` when this store atomically advances the sender's read cursor on write so
+    /// post-commit fanout can skip a redundant `UPDATE conversation_members`.
+    fn advances_sender_read_cursor_on_write(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, FromRow)]
@@ -110,17 +135,22 @@ struct LockedConversationRow {
     timeline_epoch: i32,
 }
 
-/// `PostgreSQL` 18 implementation of [`SeqStore`] using parameterized `sqlx::query` / `query_as`.
+/// `PostgreSQL` 18 implementation of [`SeqStore`] using sharded micro-batched CTE writes
+/// on the hot path while retaining parameterized fallback queries.
 #[derive(Debug, Clone)]
 pub struct PgSeqStore {
     pool: PgPool,
+    shards: Arc<OnceLock<Vec<mpsc::Sender<BatchRequest>>>>,
 }
 
 impl PgSeqStore {
     /// Creates a `PostgreSQL` sequence store backed by `pool`.
     #[must_use]
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            shards: Arc::new(OnceLock::new()),
+        }
     }
 }
 
@@ -151,7 +181,6 @@ impl SeqStore for PgSeqStore {
         // MED-G2-01: Strictly DB-only transaction; zero external I/O inside FOR UPDATE lock.
         let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
-        // Step 2: Acquire deterministic per-conversation row lock.
         let conv = sqlx::query_as::<_, LockedConversationRow>(SQL_LOCK_CONVERSATION)
             .bind(input.conversation_id)
             .fetch_optional(&mut *tx)
@@ -159,7 +188,6 @@ impl SeqStore for PgSeqStore {
             .map_err(map_sqlx_error)?
             .ok_or(AppError::NotFound)?;
 
-        // Step 3: Double-check `message_idempotency` inside the lock to eliminate concurrent retry races.
         if let Some(existing) = sqlx::query_as::<_, IdempotencyRecord>(SQL_LOOKUP_IDEMPOTENCY)
             .bind(input.conversation_id)
             .bind(input.sender_id)
@@ -172,7 +200,6 @@ impl SeqStore for PgSeqStore {
             return AllocatedMessage::from_idempotency(&existing);
         }
 
-        // Step 4: Increment `head_seq_id` and persist atomically.
         let (next_seq_i64, timeline_epoch, allocated_seq_id) =
             compute_next_allocation_coords(conv.head_seq_id, conv.timeline_epoch)?;
 
@@ -198,6 +225,29 @@ impl SeqStore for PgSeqStore {
             created_at: now,
             is_duplicate: false,
         })
+    }
+
+    async fn allocate_message_direct(
+        &self,
+        input: &AllocateMessageInput,
+        server_msg_id: Uuid,
+        now: DateTime<Utc>,
+        idempotency_expires_at: DateTime<Utc>,
+    ) -> Result<Option<AllocatedMessage>, AppError> {
+        let allocated = batch_writer::enqueue_and_await(
+            &self.pool,
+            &self.shards,
+            input,
+            server_msg_id,
+            now,
+            idempotency_expires_at,
+        )
+        .await?;
+        Ok(Some(allocated))
+    }
+
+    fn advances_sender_read_cursor_on_write(&self) -> bool {
+        true
     }
 }
 

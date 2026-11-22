@@ -167,6 +167,43 @@ async fn group_fanout_caps_online_recipients_at_50_and_defers_overflow_members()
     Ok(())
 }
 
+#[tokio::test]
+async fn group_fanout_with_skip_sender_cursor_avoids_redundant_cursor_update() -> TestResult {
+    // Arrange
+    let conv_id = Uuid::now_v7();
+    let sender_id = Uuid::now_v7();
+    let peer_id = Uuid::now_v7();
+    let broker = Arc::new(InProcessBroker::default());
+    let store = Arc::new(InMemoryGroupFanoutStore::new());
+    store.add_member(conv_id, sender_id, 1, 0).await;
+    store.add_member(conv_id, peer_id, 1, 0).await;
+    let mut peer_sub = broker.subscribe(BrokerTopic::User(peer_id)).await?;
+
+    let service = GroupFanoutService::new(
+        ArcStoreAdapter(Arc::clone(&store)),
+        Arc::clone(&broker) as Arc<dyn crate::broker::MessageBroker>,
+        MAX_ONLINE_GROUP_FANOUT_MEMBERS,
+    );
+    let msg = sample_message(conv_id, sender_id, 7);
+
+    // Act
+    let report = service.fanout_message_with_options(&msg, false).await?;
+    let delivered = peer_sub
+        .recv()
+        .await
+        .map_err(|e| format!("peer recv failed: {e:?}"))?;
+
+    // Assert: fanout still delivers, skips redundant sender cursor write
+    assert!(!report.sender_read_cursor_advanced);
+    assert_eq!(report.online_recipients_notified, 1);
+    assert_eq!(
+        store.unread_count_for(conv_id, sender_id, 1, 7).await,
+        Some(7)
+    );
+    assert!(matches!(delivered.event, BrokerEvent::MessageDelivered(_)));
+    Ok(())
+}
+
 #[derive(Debug)]
 struct ArcStoreAdapter(Arc<InMemoryGroupFanoutStore>);
 

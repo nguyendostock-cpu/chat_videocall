@@ -344,3 +344,44 @@ async fn owner_self_leave_requires_successor_when_other_members_remain() -> Test
     assert_eq!(find_member_role(&detail_json, member_b), Some("OWNER"));
     Ok(())
 }
+
+#[tokio::test]
+async fn send_permission_and_member_ids_enforce_membership_and_direct_blocks() -> TestResult {
+    use super::ConversationsRepository as _;
+
+    // Arrange
+    let harness = build_harness()?;
+    let (alice, bob, outsider) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.register_user(alice, "alice", "Alice").await;
+    harness.repo.register_user(bob, "bob", "Bob").await;
+    harness
+        .repo
+        .register_user(outsider, "outsider", "Outsider")
+        .await;
+    let dm = harness
+        .repo
+        .create_direct(alice, bob, harness.clock.now_utc())
+        .await?;
+    let conv_id = dm.conversation.id;
+
+    // Act & Assert: member allowed, outsider forbidden, bidirectional block forbidden
+    harness.repo.check_send_permission(alice, conv_id).await?;
+    assert!(matches!(
+        harness.repo.check_send_permission(outsider, conv_id).await,
+        Err(chat_common::error::AppError::Forbidden)
+    ));
+    let ids = harness.repo.list_member_ids(alice, conv_id).await?;
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&alice) && ids.contains(&bob));
+    assert!(matches!(
+        harness.repo.list_member_ids(outsider, conv_id).await,
+        Err(chat_common::error::AppError::Forbidden)
+    ));
+
+    harness.repo.add_block(bob, alice).await;
+    assert!(matches!(
+        harness.repo.check_send_permission(alice, conv_id).await,
+        Err(chat_common::error::AppError::Forbidden)
+    ));
+    Ok(())
+}

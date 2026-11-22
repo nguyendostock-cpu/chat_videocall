@@ -23,6 +23,7 @@ use super::ConversationsRepository;
 use super::in_memory_members::{
     self, append_in_memory_system_event, build_in_memory_detail, summary_from_conv,
 };
+use super::in_memory_queries;
 
 #[derive(Debug, Clone)]
 pub(super) struct InMemoryUser {
@@ -130,36 +131,9 @@ impl ConversationsRepository for InMemoryConversationsRepository {
         limit: i64,
     ) -> Result<(Vec<ConversationSummaryDto>, Option<DateTime<Utc>>), AppError> {
         let guard = self.inner.lock().await;
-        let mut items: Vec<ConversationSummaryDto> = guard
-            .conversations
-            .values()
-            .filter_map(|c| {
-                let member = c.members.get(&user_id)?;
-                let activity = c.last_message_at.unwrap_or(c.created_at);
-                if cursor.is_some_and(|cur| activity >= cur) {
-                    return None;
-                }
-                Some(summary_from_conv(c, member.role))
-            })
-            .collect();
-
-        items.sort_by(|a, b| {
-            let a_ts = a.last_message_at.unwrap_or(a.created_at);
-            let b_ts = b.last_message_at.unwrap_or(b.created_at);
-            b_ts.cmp(&a_ts).then_with(|| b.id.cmp(&a.id))
-        });
-
-        let limit_usize = usize::try_from(limit).unwrap_or(50);
-        let has_more = items.len() > limit_usize;
-        items.truncate(limit_usize);
-        let next_cursor = has_more
-            .then(|| {
-                items
-                    .last()
-                    .map(|c| c.last_message_at.unwrap_or(c.created_at))
-            })
-            .flatten();
-        Ok((items, next_cursor))
+        Ok(in_memory_queries::list_for_user(
+            &guard, user_id, cursor, limit,
+        ))
     }
 
     async fn create_direct(
@@ -301,6 +275,34 @@ impl ConversationsRepository for InMemoryConversationsRepository {
             return Err(AppError::Forbidden);
         }
         Ok(build_in_memory_detail(conv, &guard.users))
+    }
+
+    async fn check_send_permission(
+        &self,
+        sender_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<(), AppError> {
+        let direct_peer = {
+            let guard = self.inner.lock().await;
+            in_memory_queries::check_send_permission_local(&guard, sender_id, conversation_id)?
+        };
+        if let Some(peer_id) = direct_peer
+            && let Some(ref checker) = self.external_block_checker
+        {
+            checker
+                .ensure_not_blocked_either_way(sender_id, peer_id)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn list_member_ids(
+        &self,
+        caller_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<Vec<Uuid>, AppError> {
+        let guard = self.inner.lock().await;
+        in_memory_queries::list_member_ids_local(&guard, caller_id, conversation_id)
     }
 
     async fn update_group(

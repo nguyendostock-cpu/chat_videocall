@@ -66,17 +66,29 @@ impl<S: GroupFanoutStore> GroupFanoutService<S> {
         &self,
         message: &proto::MessageItem,
     ) -> Result<GroupFanoutReport, AppError> {
+        self.fanout_message_with_options(message, true).await
+    }
+
+    /// Fans out a committed [`proto::MessageItem`], optionally skipping the redundant
+    /// `advance_sender_read_cursor` write when the allocator already updated it on commit.
+    pub async fn fanout_message_with_options(
+        &self,
+        message: &proto::MessageItem,
+        update_sender_cursor: bool,
+    ) -> Result<GroupFanoutReport, AppError> {
         let target = parse_fanout_target(message)?;
 
-        // Advance sender read cursor BEFORE echo delivery so unread_count stays 0 on all sender devices.
-        self.store
-            .advance_sender_read_cursor(
-                target.conversation_id,
-                target.sender_id,
-                target.timeline_epoch,
-                target.seq_id,
-            )
-            .await?;
+        if update_sender_cursor {
+            // Advance sender read cursor BEFORE echo delivery so unread_count stays 0 on all sender devices.
+            self.store
+                .advance_sender_read_cursor(
+                    target.conversation_id,
+                    target.sender_id,
+                    target.timeline_epoch,
+                    target.seq_id,
+                )
+                .await?;
+        }
 
         let members = self.store.fetch_member_ids(target.conversation_id).await?;
         let event = BrokerEvent::MessageDelivered(Box::new(message.clone()));
@@ -107,7 +119,7 @@ impl<S: GroupFanoutStore> GroupFanoutService<S> {
             recipient_device_deliveries: delivery.recipient_device_deliveries,
             offline_recipient_ids: delivery.offline_recipient_ids,
             deferred_recipient_ids: delivery.deferred_recipient_ids,
-            sender_read_cursor_advanced: true,
+            sender_read_cursor_advanced: update_sender_cursor,
         })
     }
 
