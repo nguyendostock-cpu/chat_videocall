@@ -345,3 +345,117 @@ async fn pagination_jump_to_context_and_outbox_queries_work_accurately() {
     assert_eq!(ready_outbox.len(), 1);
     assert_eq!(ready_outbox[0].client_msg_id, "pending-1");
 }
+
+async fn seed_two_room_fts_fixture(storage: &LocalStorage) {
+    for conv_id in ["c1", "c2"] {
+        storage
+            .writer()
+            .upsert_conversation(sample_conversation(conv_id))
+            .await
+            .expect("insert conv");
+    }
+    let batch: Vec<NewMessageRecord> = (1..=12_i64)
+        .map(|seq| {
+            let conv = if seq % 2 == 0 { "c2" } else { "c1" };
+            sample_message(conv, seq, &format!("đồng bộ ĐỒNG HỒ bản ghi {seq}"))
+        })
+        .collect();
+    storage
+        .writer()
+        .upsert_messages_batch(batch)
+        .await
+        .expect("seed 12 matching messages");
+}
+
+#[tokio::test]
+async fn search_messages_fts_paginates_newest_first_without_duplicates_and_handles_zero_limit() {
+    // Arrange
+    let (_dir, storage) = open_test_storage("fts_paging.db", DeviceMemoryProfile::Desktop, 2);
+    seed_two_room_fts_fixture(&storage).await;
+
+    // Act
+    let reader = storage.reader();
+    let zero_limit = reader
+        .search_messages_fts("dong ho", None, 0, 0)
+        .await
+        .expect("limit 0");
+    let global_p1 = reader
+        .search_messages_fts("dong ho", None, 5, 0)
+        .await
+        .expect("global page 1");
+    let global_p2 = reader
+        .search_messages_fts("dong ho", None, 5, 5)
+        .await
+        .expect("global page 2");
+    let conv_hits = reader
+        .search_messages_fts("dong ho", Some("c1".to_owned()), 10, 0)
+        .await
+        .expect("scoped c1 search");
+    storage.writer().shutdown().await.expect("shutdown");
+
+    // Assert
+    assert!(zero_limit.is_empty());
+    assert_eq!(
+        (global_p1.len(), global_p2.len(), conv_hits.len()),
+        (5, 5, 6)
+    );
+    assert!(
+        global_p1
+            .windows(2)
+            .all(|w| w[0].local_rowid > w[1].local_rowid)
+    );
+    assert!(global_p1[4].local_rowid > global_p2[0].local_rowid);
+    assert!(
+        global_p1
+            .iter()
+            .all(|h| h.snippet_html.contains("<b>ĐỒNG</b>") && h.rank.is_finite())
+    );
+    assert!(conv_hits.iter().all(|h| h.conversation_id == "c1"));
+}
+
+#[tokio::test]
+async fn search_messages_fts_query_plans_avoid_temp_btree_sort() {
+    // Arrange
+    let (_dir, storage) = open_test_storage("fts_eqp.db", DeviceMemoryProfile::Desktop, 1);
+
+    // Act
+    let (global_plan, conv_plan) = storage
+        .reader()
+        .execute(|conn| {
+            let global_sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::search::SQL_SEARCH_FTS_GLOBAL
+            );
+            let conv_sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                super::search::SQL_SEARCH_FTS_IN_CONVERSATION
+            );
+            let mut g_stmt = conn.prepare(&global_sql)?;
+            let g_rows: Vec<String> = g_stmt
+                .query_map(rusqlite::params!["\"dong\"* \"ho\"*", 50_i64, 0_i64], |r| {
+                    r.get(3)
+                })?
+                .collect::<Result<_, _>>()?;
+            let mut c_stmt = conn.prepare(&conv_sql)?;
+            let c_rows: Vec<String> = c_stmt
+                .query_map(
+                    rusqlite::params!["\"dong\"* \"ho\"*", "conv-1", 50_i64, 0_i64],
+                    |r| r.get(3),
+                )?
+                .collect::<Result<_, _>>()?;
+            Ok((g_rows, c_rows))
+        })
+        .await
+        .expect("explain fts5 query plans");
+    storage.writer().shutdown().await.expect("shutdown");
+
+    // Assert: FTS5 must satisfy ORDER BY natively (no TEMP B-TREE) so snippet() runs only on <= LIMIT rows.
+    assert!(
+        global_plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+        "global FTS5 query must not use TEMP B-TREE: {global_plan:?}"
+    );
+    assert!(
+        conv_plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+        "conversation FTS5 query must not use TEMP B-TREE: {conv_plan:?}"
+    );
+}
