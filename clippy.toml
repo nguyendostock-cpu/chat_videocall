@@ -4,8 +4,9 @@
 
 msrv = "1.94.0"
 
-# Ngưỡng kiểm soát độ phức tạp & kích thước kiểu lỗi (giữ stack frame & RAM gọn)
-cognitive-complexity-threshold = 20
+# Ngưỡng kiểm soát độ phức tạp, độ dài hàm & kích thước kiểu lỗi (Context-Budget & RAM gọn)
+cognitive-complexity-threshold = 15
+too-many-lines-threshold = 60
 too-many-arguments-threshold = 7
 type-complexity-threshold = 250
 large-error-threshold = 128

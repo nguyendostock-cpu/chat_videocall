@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
 - **Chặng**: Chặng 2 — Tech Stack, Kiến trúc, Contracts & Kế hoạch Sprint
 - **Vai trò sở hữu**: `agile-architect` (Principal Solution Architect)
-- **Cập nhật lần cuối**: 2026-11-21
+- **Cập nhật lần cuối**: 2026-11-22
 - **Tài liệu liên kết**:
   - [agile-state.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/agile-state.md) (`A1`–`A4`, `G1-D1`..`G1-D4`)
   - [tech-stack-decision.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/tech-stack-decision.md)
@@ -195,7 +195,7 @@ flowchart TB
     TelIngest --> ObsStack
 ```
 
-### 2.4. C4 Level 3A — Component View: Rust Backend Modular Monolith (`server/`)
+### 2.4. C4 Level 3A — Component View & Kiến Trúc Meso Backend (`server/`)
 
 ```mermaid
 flowchart LR
@@ -206,31 +206,31 @@ flowchart LR
         SIG_IN["OS Signals\nSIGHUP / SIGTERM"]
     end
 
-    subgraph GatewayCrate["server/gateway (chat-gateway)"]
-        MW["Tower Middleware Chain\n1. PROXY Real-IP\n2. governor GCRA RateLimit\n3. Ed25519 JWT (EdDSA only)\n4. moka revoked_sessions Guard"]
-        AuthSvc["Auth & Device Service\nArgon2id Semaphore(2 / 3-4)\nRefresh Rotation + Reuse Detect"]
-        ConvSvc["Conversation & RBAC Service\nuser_blocks + Invites + Reports"]
-        MediaSvc["Media Presign & Verify Service\nQuota 100MB/d + HEAD/Range 8KB\ninfer Magic Bytes"]
-        WsHub["WebSocket Connection Hub\nByte-Budget Queue 64-128KB/conn\nGlobalWsSendBufferBytes Atomic"]
-        SigRouter["Call Signaling Router\nGlare Resolver + TURN HMAC\n+ SFU Join Token Signer"]
-        PushDisp["Push Dispatcher\nAPNs/PushKit + FCM\nCircuit Breaker"]
-        OpsCtrl["Ops & Lifecycle Controller\n/healthz /readyz /metrics\nArcSwap RuntimeConfig + Drain"]
+    subgraph GatewayCrate["server/gateway (chat-gateway) — VSA modules/ + Hạ Tầng Cắt Ngang"]
+        MW["middleware/\n1. real_ip (PROXY)\n2. rate_limit (governor GCRA)\n3. auth_jwt (EdDSA only)\n4. moka revoked_sessions"]
+        AuthSvc["modules/{auth,devices,users,invites}/\nCửa ngõ mod.rs + types/domain/repo/handlers\nArgon2id Semaphore(2 / 3-4) + Reuse Detect"]
+        ConvSvc["modules/{conversations,blocks}/\nCửa ngõ mod.rs + types/domain/repo/handlers\nGroup RBAC + user_blocks (GĐ1b)"]
+        MediaSvc["modules/media/\nCửa ngõ mod.rs + types/domain/repo/handlers\nAtomic Quota 100MB/d + HEAD/Range 8KB"]
+        WsHub["ws/{hub,session,send_queue,codec}/\nByte-Budget Queue 64-128KB/conn\nGlobalWsSendBufferBytes Atomic"]
+        SigRouter["signaling/ (GĐ2+)\nGlare Resolver + TURN HMAC\n+ SFU Join Token Signer"]
+        PushDisp["push/ (GĐ2+)\nAPNs/PushKit + FCM\nvia circuit_breaker/"]
+        OpsCtrl["modules/probes/, audit/,\nadmin_socket/, circuit_breaker/\n/healthz /readyz /metrics + ArcSwap Drain"]
     end
 
-    subgraph SyncCrate["server/sync-engine (chat-sync-engine)"]
-        SeqAlloc["Idempotent Seq Allocator\nmessage_idempotency +\nconversations FOR UPDATE"]
-        WmEval["Batched Watermark Evaluator\nUP_TO_DATE / DELTA /\nSYNC_GAP_EXPIRED / EPOCH_RESET"]
-        TombSvc["Tombstone & Edit Service\n90-180d Revocation Ledger"]
-        TtlGc["TTL Partition GC & Media Cleaner\nDETACH CONCURRENTLY + DROP < 50ms\nOrphan Grace 24h + Early Evict > 75%"]
-        Broker["MessageBroker Trait\nGĐ1-3: InProcessBroker\nGĐ4: NatsJetStreamBroker"]
+    subgraph SyncCrate["server/sync-engine (chat-sync-engine) — 6 Sub-Modules VSA"]
+        SeqAlloc["seq_allocator/\ndomain.rs + repo.rs\nmessage_idempotency + FOR UPDATE"]
+        WmEval["watermark/\ndomain.rs + repo.rs\nUP_TO_DATE / DELTA / GAP / EPOCH"]
+        TombSvc["tombstone/ & group_fanout/\ndomain.rs + repo.rs\n90-180d Ledger + Fanout/Self-Echo"]
+        TtlGc["ttl_gc/\ndomain.rs + repo.rs\nDETACH CONCURRENTLY + DROP < 50ms"]
+        Broker["broker/\ndomain.rs + adapter\nInProcessBroker (GĐ1-3) | NATS (GĐ4)"]
     end
 
     subgraph SfuCrate["server/sfu-node (GĐ3)"]
         SfuMgr["Mediasoup Worker Controller\n1-2 C++ Workers, Cap 16/room\nCallJoinToken Verifier\nVP9 SVC + AudioLevelObserver"]
     end
 
-    subgraph CommonCrate["server/common (chat-common)"]
-        Shared["AppError / ErrorCode\nRedacted Zero-PII\nObjectStorage Trait\nClock Trait"]
+    subgraph CommonCrate["server/common (chat-common) — Hexagonal Primitives"]
+        Shared["error, config, security (Redacted)\nstorage/{mod,s3,local_fs} (ObjectStorage)\nclock (Clock Trait)"]
     end
 
     HTTP_IN --> MW
@@ -262,34 +262,62 @@ flowchart LR
     SfuCrate --> CommonCrate
 ```
 
-### 2.5. C4 Level 3B — Component View: Client 5-OS (`core-sdk` + Flutter + Native Bridges)
+#### Mô Hình Kiến Trúc Tổ Chức Code 3 Cấp — Cấp Macro & Cấp Meso Backend (`server/`)
+
+Toàn bộ mã nguồn hệ thống được tổ chức theo mô hình **3 Cấp (Macro → Meso Backend/SDK → Meso Flutter FSD)** bảo đảm ranh giới rõ ràng, khả năng song song hóa đa tác tử không xung đột và giữ nguyên **100%** Contract/Schema/Luồng nghiệp vụ đã chốt ở Gate 2:
+
+1. **Cấp 1 — Macro (Modular Monolith Workspace)**:
+   - Hệ thống được phân tách thành 7 crate có trách nhiệm duy nhất và đồ thị phụ thuộc không vòng: `chat-proto` (Wire Contract), `chat-common` (Primitives & Hexagonal Traits), `chat-sync-engine` (Động cơ đồng bộ & phân vùng TTL), `chat-gateway` (HTTP/2 REST + WSS Gateway), `chat-sfu-node` (GĐ3 `mediasoup-rs`), `chat-admin-cli` (CLI vận hành cục bộ) và `core-sdk` (Client Rust Core dùng chung 5 OS).
+   - Ở GĐ4, `chat-gateway` và `chat-sfu-node` mở rộng ngang qua trait `MessageBroker` (`NatsJetStreamBroker`) mà không thay đổi hợp đồng Client hay cấu trúc miền.
+2. **Cấp 2 — Meso Backend (`server/`) — Vertical Slice Architecture (VSA) + Functional Core / Imperative Shell**:
+   - **`server/gateway/src/`**:
+     - Tổ chức các miền nghiệp vụ độc lập tại `modules/{auth,devices,users,blocks,invites,conversations,media,probes}/` (mở rộng thêm `reports/`, `calls/` từ GĐ2+), cùng các phân hệ hạ tầng cắt ngang `audit/`, `admin_socket/`, `ws/{hub,session,send_queue,codec}/`, `middleware/`, `circuit_breaker/` (và `signaling/`, `push/` ở GĐ2+).
+     - **Cửa ngõ công khai duy nhất (`mod.rs`)**: Mỗi thư mục miền chỉ phơi bày duy nhất 1 cổng giao tiếp công khai qua `mod.rs` (router, public types/services). **Nghiêm cấm** miền này import trực tiếp nội bộ `repo` hoặc `handlers` của miền khác (`use crate::modules::<mod_b>::(repo|handlers)` khi `<mod_b> != <mod_a>`).
+     - **Phân tách trách nhiệm nội miền (5 tệp chuẩn)**:
+       - `types.rs`: Áp dụng kỷ luật **Parse, Don't Validate** — kiểu miền đã kiểm chứng bất biến ngay tại lớp biên request/response.
+       - `domain.rs` *(hoặc `domain/*.rs`)*: **Functional Core** thuần túy (**0% `sqlx::query`, 0% HTTP, 0% I/O, 0% đồng hồ hệ thống**; thời gian tiêm qua trait `Clock`).
+       - `repo.rs` *(hoặc `repo/*.rs`)*: Cô lập 100% truy vấn PostgreSQL/SQLx, gom các câu SQL dài thành hằng số `const SQL_...: &str` ở đầu tệp để giữ thân hàm gọn sạch.
+       - `handlers.rs` *(hoặc `handlers/*.rs`)*: **Imperative Shell** mỏng tiếp nhận Axum extractors, điều phối `types → domain → repo`, **cấm tuyệt đối** chứa `sqlx::query`.
+       - `tests.rs` *(hoặc `*_tests.rs`)*: Bắt buộc tách riêng Unit Tests khỏi file production (trong file production chỉ khai báo `#[cfg(test)] mod tests;` hoặc `#[cfg(test)] #[path = "..._tests.rs"] mod tests;`, cấm khối `mod tests { ... }` nội tuyến).
+   - **`server/sync-engine/src/`**:
+     - Tách thành 6 sub-module dạng thư mục độc lập: `seq_allocator/`, `watermark/`, `tombstone/`, `ttl_gc/`, `group_fanout/`, `broker/`.
+     - Mỗi sub-module phơi bày cửa ngõ `mod.rs` và tách rõ **`domain.rs`** (logic thuần túy 0% SQL/I/O) + **`repo.rs`** (cô lập truy vấn SQLx với hằng số `SQL_*`; riêng `broker/` tách adapter `InProcessBroker`/`NatsBroker`) + **`tests.rs`** tách riêng.
+   - **`server/common/src/`**:
+     - Chỉ đặt **Trait ranh giới I/O ngoài (Hexagonal thực dụng)** cần mock/thay thế (`ObjectStorage`, `Clock`); nghiêm cấm tạo lớp wrapper rỗng chỉ chuyển tiếp tham số (*Shallow Pass-through Layers*).
+     - Tách `storage/{mod.rs,s3.rs,local_fs.rs,tests.rs}` và tách riêng `*_tests.rs` cho các primitive (`error_tests.rs`, `security_tests.rs`, `config_tests.rs`, `clock_tests.rs`).
+   - **Ngân sách kích thước & Độ phức tạp (Context-Budget Sizing)**: Mọi file code production giữ mục tiêu `150–300` dòng, **trần cứng `<= 400` dòng**; hàm mục tiêu `<= 40–50` dòng (**trần cứng `<= 60` dòng**); **`Cognitive Complexity <= 15`**; độ sâu lồng nhau `<= 3`; cấm tuyệt đối tệp rác `utils.*`/`helpers.*`/`util.*`/`helper.*` (*Anti-Junk-Drawer*).
+
+### 2.5. C4 Level 3B — Component View & Kiến Trúc Meso Client 5-OS (`core-sdk` + Flutter FSD + Native Bridges)
 
 ```mermaid
 flowchart TB
-    subgraph FlutterUI["Flutter UI Layer (client/lib/) — Reactive View Thuần Túy"]
-        Screens["UI Screens & Widgets\n(ChatRoom, Search, CallView, Settings)"]
-        Riverpod["flutter_riverpod 3.x (Duy nhất)\nNotifier + StreamProvider.autoDispose\n+ ref.select() chống rebuild thừa"]
-        Router["go_router 18.x\n(Deep-link từ Push / CallKit / Wayland)"]
+    subgraph FlutterUI["Flutter UI Layer (client/lib/) — Feature-Sliced Design (FSD) 6 Tầng 1 Chiều"]
+        FsdApp["6. app/\nBootstrap, go_router, Theme"]
+        FsdPages["5. pages/\nRoute Screens (Auth, Chat, Contacts, Settings, Call)"]
+        FsdWidgets["4. widgets/\nComposite UI Tái Sử Dụng Xuyên Trang"]
+        FsdFeatures["3. features/{auth,chat,contacts,settings,call}/\nRiverpod Notifier + Feature UI\n(CẤM 2 slice ngang hàng import nhau)"]
+        FsdEntities["2. entities/{user,conversation,message,device,media}/\nDomain UI Models & Read State"]
+        FsdShared["1. shared/{sdk,l10n,ui,platform}/\nshared/sdk/ là CỬA NGÕ DUY NHẤT import src/rust/"]
         WebRTC["flutter_webrtc 1.6.x (Media Plane)\nNative Texture RTCVideoRenderer\nOpus DTX/FEC/RED + VP9 SVC + ScreenShare"]
     end
 
-    FRB["flutter_rust_bridge v2 (2.13.0) — Control Plane ONLY\nAsync Commands + StreamSink CoreEvent\n(Chỉ truyền DTO gọn & file_path — CẤM buffer 25MB / video frame)"]
+    FRB["flutter_rust_bridge v2 (2.13.0) — Control Plane ONLY\nclient/lib/src/rust/** (Mã tự sinh)\n(Chỉ truyền DTO gọn & file_path — CẤM buffer 25MB / video frame)"]
 
-    subgraph CoreSDK["core-sdk (Shared Rust Library — Single Owner)"]
-        ApiFacet["FRB API Facade\n(core-sdk/src/api/)"]
+    subgraph CoreSDK["core-sdk (Shared Rust Library — Single Owner, <= 400 dòng/file prod)"]
+        ApiFacet["api/{mod,dto,auth,conversations,\nmessages,media,contacts,system}.rs\nFRB v2 Facade Tách Theo Miền"]
         subgraph StorageMod["storage/ (Private Sandbox Độc Quyền)"]
-            DbFac["DbConnectionFactory\nWAL + busy_timeout=5s\nSẵn PRAGMA key SQLCipher GĐ4"]
-            Writer["Single-Writer OS Thread\nBounded mpsc + BEGIN IMMEDIATE\nLô 500-1000 dòng + wal_checkpoint"]
-            ReaderPool["SqliteReadOnlyPool Nội Bộ\n(Semaphore + Mutex Vec Connection\n+ spawn_blocking, 2-4 conns, query_only=ON)"]
-            FtsVi["Custom FTS5 Tokenizer vi_norm\n(fts_vi.rs — NFD + đ/Đ -> d)"]
+            DbFac["factory.rs & migrations.rs\nWAL + busy_timeout=5s\nSẵn PRAGMA key SQLCipher GĐ4"]
+            Writer["writer/ (Single-Writer OS Thread)\nBounded mpsc + BEGIN IMMEDIATE\nLô 500-1000 dòng + wal_checkpoint"]
+            ReaderPool["reader/ (SqliteReadOnlyPool Nội Bộ)\nSemaphore + Mutex Vec Connection\n+ spawn_blocking, 2-4 conns, query_only=ON"]
+            FtsVi["fts_vi.rs (+ fts_vi_tests.rs)\nDUY NHẤT #[allow(unsafe_code)]\nCustom FTS5 vi_norm (NFD + đ/Đ -> d)"]
         end
         subgraph SyncMod["sync/ & transport/"]
-            Outbox["Offline Outbox Dispatcher\nUUIDv7 + Per-room FIFO\nPermanent Error Isolation"]
-            SyncClient["Batched Watermark Sync Engine\nGap-Fill + SYNC_GAP_EXPIRED\nTIMELINE_EPOCH_RESET + Edit & Tombstone"]
-            WsClient["WSS Client (tokio-tungstenite + rustls)\nprost + zstd + Adaptive Heartbeat\nBackoff + Full Jitter +-30%\nACK Batcher 50-150ms"]
+            Outbox["sync/outbox/\nUUIDv7 + Per-room FIFO\nPermanent Error Isolation"]
+            SyncClient["sync/watermark_sync/\nGap-Fill + SYNC_GAP_EXPIRED\nTIMELINE_EPOCH_RESET + Edit & Tombstone"]
+            WsClient["transport/{ws_client/,http_client/,\nbackoff.rs,ack_batcher.rs}\nrustls + prost + zstd + Jitter +-30%"]
         end
-        MediaMod["media/\nImage Bomb Guard (Upload & Download:\nẢnh <= 8192x8192, Thumb <= 1024x1024)\nreqwest HTTP/2 Stream <= 64KB"]
-        CallFsm["call_fsm/\n1-1 P2P Glare + Trickle ICE\nAudio-First Fallback Policy\nMake-Before-Break P2P -> SFU"]
+        MediaMod["media/{transfer/,image_guard.rs}\nImage Bomb Guard 2 Đầu:\nẢnh <= 8192x8192, Thumb <= 1024x1024\nreqwest HTTP/2 Stream <= 64KB"]
+        CallFsm["call_fsm/ (GĐ2+)\n1-1 P2P Glare + Trickle ICE\nAudio-First Fallback + Make-Before-Break"]
         Secrets["secrets/ (SecretStore Trait)\nDesktop: keyring + Zeroize\nMobile: SecureStorage Callback"]
     end
 
@@ -301,11 +329,16 @@ flowchart TB
 
     SQLiteFile[("SQLite Private Sandbox\nchat_core.db + -wal + -shm\n(CẤM iOS NSE mở ghi chung)")]
 
-    Screens <--> Riverpod
-    Screens <--> Router
-    Screens --> WebRTC
-    Riverpod <--> FRB
-    WebRTC <-->|"SDP / ICE / Policy (JSON gọn)"| Riverpod
+    FsdApp --> FsdPages
+    FsdPages --> FsdWidgets
+    FsdPages --> FsdFeatures
+    FsdWidgets --> FsdFeatures
+    FsdWidgets --> FsdEntities
+    FsdFeatures --> FsdEntities
+    FsdEntities --> FsdShared
+    FsdPages --> WebRTC
+    FsdFeatures --> WebRTC
+    FsdShared <-->|"Chỉ shared/sdk/"| FRB
 
     FRB <--> ApiFacet
     ApiFacet --> Writer
@@ -327,10 +360,32 @@ flowchart TB
     DbFac --> FtsVi
     DbFac --> SQLiteFile
 
-    IOS <-->|"MethodChannel / EventChannel"| Riverpod
-    Android <-->|"MethodChannel / EventChannel"| Riverpod
-    DesktopOS <-->|"MethodChannel / Platform"| Riverpod
+    IOS <-->|"MethodChannel / EventChannel"| FsdShared
+    Android <-->|"MethodChannel / EventChannel"| FsdShared
+    DesktopOS <-->|"MethodChannel / Platform"| FsdShared
 ```
+
+#### Mô Hình Kiến Trúc Meso Client — `core-sdk` (Rust) & Flutter FSD 6 Tầng (`client/lib/`)
+
+1. **Cấp 2 — Meso `core-sdk` (`core-sdk/src/`)**:
+   - Mọi phân hệ trong `core-sdk` được chia thành sub-module nhỏ giữ trần cứng **`<= 400` dòng/file production**, hàm **`<= 60` dòng**, **`Cognitive Complexity <= 15`**, kèm tệp `tests.rs` / `*_tests.rs` tách riêng (0 inline `mod tests { ... }`):
+     - **`storage/`**: Tách `factory.rs` (+ `factory_tests.rs`), `writer/` (+ `tests.rs`), `reader/` (+ `tests.rs` cho `SqliteReadOnlyPool` nội bộ không dùng `r2d2`), `migrations.rs` (+ `migrations_tests.rs`). **BẮT BUỘC giữ nguyên đúng đường dẫn `core-sdk/src/storage/fts_vi.rs`** (kèm **`fts_vi_tests.rs`** tách riêng) vì đây là module duy nhất trong toàn bộ Rust workspace được cấp ngoại lệ `#[allow(unsafe_code)]` cho FTS5 C-FFI tokenizer `vi_norm`.
+     - **`secrets/`**: Tách trait `SecretStore`, backend Desktop (`keyring` + RAM fallback), Mobile callback, `Zeroize` và `tests.rs`.
+     - **`transport/`**: Tách `ws_client/` (kết nối, khung zstd, heartbeat + `tests.rs`), `http_client/` (REST client 9 nhóm endpoint + `tests.rs`), `backoff.rs` (+ `backoff_tests.rs`), `ack_batcher.rs` (+ `ack_batcher_tests.rs`).
+     - **`sync/`**: Tách `watermark_sync/` (đánh giá 4 nhánh, apply delta/edit/tombstone + `tests.rs`) và `outbox/` (UUIDv7, Per-room FIFO, Permanent Error Isolation + `tests.rs`).
+     - **`media/`**: Tách `transfer/` (HTTP/2 streaming ≤ 64 KiB, LRU cache + `tests.rs`) và `image_guard.rs` (+ `image_guard_tests.rs` kiểm soát Image Bomb 2 chiều).
+     - **`api/`**: Cửa ngõ FRB v2 bắt buộc tách theo miền nghiệp vụ `mod.rs`, `dto.rs`, `auth.rs`, `conversations.rs`, `messages.rs`, `media.rs`, `contacts.rs`, `system.rs`, `tests.rs` — **cấm dồn toàn bộ hàm `#[frb]` vào một tệp vượt trần 400 dòng**.
+2. **Cấp 3 — Meso Flutter UI (`client/lib/`) — Feature-Sliced Design (FSD) 6 Tầng**:
+   - Mọi tệp nguồn Dart dưới `client/lib/` (ngoài điểm khởi chạy `main.dart` và mã tự sinh `src/rust/**`) bắt buộc nằm trong đúng **1 trong 6 tầng FSD** với thứ bậc phụ thuộc **1 chiều nghiêm ngặt từ trên xuống**:
+     `app/` (6) → `pages/` (5) → `widgets/` (4) → `features/` (3) → `entities/` (2) → `shared/` (1)
+   - **Phân định trách nhiệm 6 tầng**:
+     - `app/` *(Tầng 6)*: Khởi tạo ứng dụng (`app.dart`), định tuyến `go_router` (`router.dart`), giao diện tổng thể (`theme.dart`) và `ProviderScope` gốc.
+     - `pages/` *(Tầng 5)*: Các màn hình cấp tuyến đường (Route-level screens cho `auth/`, `chat/`, `contacts/`, `settings/`, và `call/` từ GĐ2+), lắp ghép từ `widgets/` và `features/`.
+     - `widgets/` *(Tầng 4)*: Các khối UI tổng hợp tái sử dụng xuyên nhiều trang (vd: thanh trạng thái đồng bộ/mất mạng, hộp thoại xác nhận, tiêu đề hội thoại).
+     - `features/` *(Tầng 3)*: Các lát cắt tương tác nghiệp vụ độc lập (`auth/`, `chat/`, `contacts/`, `settings/`, và `call/` từ GĐ2+) chứa Riverpod `Notifier`/controllers (`ref.select()`, `StreamProvider.autoDispose`) và UI đặc thù từng tính năng.
+     - `entities/` *(Tầng 2)*: Mô hình miền UI và thành phần hiển thị thực thể dùng chung (`user/`, `conversation/`, `message/`, `device/`, `media/`).
+     - `shared/` *(Tầng 1)*: Hạt nhân chia sẻ tối giản gồm `shared/sdk/` (`sdk_interface.dart`, `sdk_bridge_provider.dart` — **nơi DUY NHẤT** được phép import `package:chat_client/src/rust/**`), `shared/l10n/` (`l10n_keys.dart`), `shared/ui/` (design tokens/primitives), `shared/platform/` (MethodChannel / OS bridges).
+   - **Kỷ luật Ranh giới FSD Cứng**: (i) Cấm mọi tầng có thứ bậc thấp hơn import tầng cao hơn; (ii) Cấm 2 slice ngang hàng trong `features/` (`features/<slice_a>` ↔ `features/<slice_b>`) import trực tiếp nhau; (iii) Cấm mọi tệp ngoài `shared/sdk/**` import `src/rust/**`; (iv) Mỗi tệp Dart production `<= 400` dòng, hàm `<= 60` dòng, tách riêng `*_test.dart` trong `client/test/`.
 
 ---
 
@@ -628,24 +683,29 @@ sequenceDiagram
 
 ---
 
-## 4. Cấu Trúc Monorepo Chuẩn & Quy Tắc Phụ Thuộc Một Chiều
+## 4. Cấu Trúc Monorepo Chuẩn 3 Cấp & Quy Tắc Phụ Thuộc Một Chiều
 
-### 4.1. Cấu Trúc Thư Mục Mã Nguồn (Directory Layout)
+### 4.1. Cấu Trúc Thư Mục Mã Nguồn (Directory Layout — Macro → Meso Backend/SDK → Meso Flutter FSD)
 
-Khớp chặt với [tech-stack-decision.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/tech-stack-decision.md) §5 và bổ sung `server/common/` cùng `scripts/` để tách ranh giới sở hữu sạch tuyệt đối cho nhiều Developer Subagents lập trình song song ở Chặng 3:
+Khớp chặt với [tech-stack-decision.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/tech-stack-decision.md) §5, [coding-standards.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/coding-standards.md) và [sprint-backlog.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/sprint-backlog.md), bảo đảm mọi file code production giữ trần cứng **`<= 400` dòng**, tách riêng unit tests (`tests.rs` / `*_tests.rs` / `*_test.dart`) và mở quyền sở hữu theo thư mục lát cắt (`Directory-Scoped Slice`: `/**`) cho đa tác tử song song 0% xung đột:
 
 ```text
 chat_videocall/
 ├── .editorconfig                         # Chuẩn định dạng đa ngôn ngữ
+├── .gitattributes                        # Khóa cứng eol=lf cho mã nguồn, *.sql, Dockerfile*, *.sh
 ├── rustfmt.toml                          # Rust Edition 2024 formatting (100% stable)
-├── clippy.toml                           # Clippy thresholds & disallowed-methods
-├── analysis_options.yaml                 # Dart/Flutter strict analyzer rules
+├── clippy.toml                           # cognitive-complexity <= 15, too-many-lines <= 60, disallowed-methods
+├── analysis_options.yaml                 # Dart/Flutter 3.50 strict analyzer rules
+├── flutter_rust_bridge.yaml              # Cấu hình codegen FRB v2 -> client/lib/src/rust/
 ├── Cargo.toml                            # Rust Workspace Root ([workspace.lints], [workspace.dependencies], [profile.release])
 ├── Cargo.lock
 │
 ├── proto/                                # Crate `chat-proto`: Single Source of Truth cho Wire Contract
 │   ├── Cargo.toml
 │   ├── build.rs                          # prost-build biên dịch .proto -> Rust structs
+│   ├── src/
+│   │   ├── lib.rs                        # Re-export kiểu sinh từ generated/
+│   │   └── generated/                    # MÃ TỰ SINH prost (miễn trừ trần 400 dòng)
 │   └── v1/
 │       ├── common.proto                  # ErrorCode (17 mã), enums, MediaMetadata
 │       ├── wire.proto                    # WireEnvelope (zstd), ClientHello/ServerHello, Draining, ForceLogout
@@ -654,87 +714,171 @@ chat_videocall/
 │
 ├── server/
 │   ├── migrations/                       # SQLx PostgreSQL 18 migrations (YYYYMMDDHHMMSS_desc.sql)
-│   ├── common/                           # Crate `chat-common`: Primitives dùng chung backend (không phụ thuộc Axum/DB logic)
+│   ├── common/                           # Crate `chat-common`: Hexagonal Primitives (không phụ thuộc Axum/DB logic)
 │   │   └── src/
-│   │       ├── error.rs                  # AppError + ErrorCode (khớp coding-standards.md §4)
+│   │       ├── lib.rs
+│   │       ├── error.rs                  # AppError + ErrorCode (17 mã, khớp coding-standards.md §4)
+│   │       ├── error_tests.rs            # Unit tests tách riêng cho AppError/ErrorCode
 │   │       ├── config.rs                 # StaticConfig & RuntimeConfig (ArcSwap reload qua SIGHUP)
-│   │       ├── security.rs               # Redacted<T> (Zeroize + Zero-PII Debug), Ed25519 JWT validator
-│   │       ├── storage.rs                # Trait ObjectStorage + S3PresignedStorage (rusty-s3) + LocalFsStorage
-│   │       └── clock.rs                  # Trait Clock (tiêm được cho unit test TTL/backoff tức thì)
-│   ├── sync-engine/                      # Crate `chat-sync-engine`: Miền Đồng Bộ & Lưu Trữ Tin Nhắn
-│   │   └── src/
-│   │       ├── broker.rs                 # Trait MessageBroker (InProcessBroker GĐ1-3 | NatsBroker GĐ4)
-│   │       ├── seq_allocator.rs          # Idempotency (message_idempotency) + FOR UPDATE seq_id
-│   │       ├── watermark.rs              # Batched Watermark Sync + SYNC_GAP_EXPIRED + TIMELINE_EPOCH_RESET
-│   │       ├── tombstone.rs              # Edit/Revoke + message_tombstones (90-180d)
-│   │       └── ttl_gc.rs                 # Daily Partition Pre-create / DETACH CONCURRENTLY / DROP + Orphan Media GC
-│   ├── gateway/                          # Crate `chat-gateway`: Binary máy chủ chính (Modular Monolith)
-│   │   └── src/
-│   │       ├── main.rs                   # Bootstrap, SIGHUP, SIGTERM Graceful Shutdown
-│   │       ├── middleware/               # PROXY Real-IP, governor GCRA, Ed25519 JWT + moka revoked_sessions
-│   │       ├── routes/                   # REST handlers: auth, devices, users, blocks, reports, invites, conversations, media, calls, probes
-│   │       ├── ws/                       # WS Hub, Byte-Budgeted Queue (64-128KB), GlobalCap, Frame codec (zstd)
-│   │       ├── signaling/                # 1-1 Call Glare FSM, TURN HMAC generator, SFU Join Token signer
-│   │       ├── push/                     # APNs/PushKit + FCM HTTP/2 Client bọc Circuit Breaker
-│   │       └── admin_socket.rs           # Unix Socket /run/chat-server/admin.sock (mode 0660)
+│   │       ├── config_tests.rs           # Unit tests tách riêng cho config
+│   │       ├── security.rs               # Redacted<T> (Zeroize + Zero-PII Debug), Ed25519 JWT validator (EdDSA only)
+│   │       ├── security_tests.rs         # Unit tests tách riêng cho Zero-PII & JWT
+│   │       ├── clock.rs                  # Trait Clock (tiêm được cho unit test TTL/backoff tức thì)
+│   │       ├── clock_tests.rs            # Unit tests tách riêng cho Clock
+│   │       └── storage/                  # Trait ObjectStorage tách gọn theo backend (<= 400 dòng/file prod)
+│   │           ├── mod.rs                # Cửa ngõ ObjectStorage trait + kiểu dùng chung
+│   │           ├── s3.rs                 # S3PresignedStorage (rusty-s3 SigV4 cho R2/S3/MinIO)
+│   │           ├── local_fs.rs           # LocalFsStorage fallback (Dev/Test/Self-host không S3)
+│   │           └── tests.rs              # Unit tests tách riêng cho storage
+│   │
+│   ├── sync-engine/                      # Crate `chat-sync-engine`: 6 Sub-Modules VSA (<= 400 dòng/file prod)
+│   │   ├── src/
+│   │   │   ├── lib.rs                    # Export 6 sub-modules: broker, seq_allocator, watermark, tombstone, group_fanout, ttl_gc
+│   │   │   ├── broker/                   # mod.rs + domain.rs + repo.rs (adapter InProcessBroker GĐ1-3 | NatsBroker GĐ4) + tests.rs
+│   │   │   ├── seq_allocator/            # mod.rs + domain.rs (0% SQL) + repo.rs (SQL_*, message_idempotency + FOR UPDATE) + tests.rs
+│   │   │   ├── watermark/                # mod.rs + domain.rs (4 nhánh tất định) + repo.rs (JOIN LATERAL <= 10 phòng, BatchReadAck) + tests.rs
+│   │   │   ├── tombstone/                # mod.rs + domain.rs (Edit 24h / Revoke) + repo.rs (PK phân vùng + message_tombstones) + tests.rs
+│   │   │   ├── group_fanout/             # mod.rs + domain.rs (Self-Echo / Fanout <= 50) + repo.rs (SQL_*) + tests.rs
+│   │   │   └── ttl_gc/                   # mod.rs + domain.rs (chính sách TTL/Early Evict) + repo.rs (DETACH CONCURRENTLY / DROP) + tests.rs
+│   │   └── tests/                        # Integration tests tách theo slice (<= 400 dòng/file)
+│   │
+│   ├── gateway/                          # Crate `chat-gateway`: Binary máy chủ chính (Modular Monolith + VSA)
+│   │   ├── src/
+│   │   │   ├── main.rs                   # Bootstrap, SIGHUP ArcSwap reload, SIGTERM Graceful Shutdown
+│   │   │   ├── lib.rs                    # App builder & module exports
+│   │   │   ├── state.rs                  # AppState dùng chung (PG pool, ObjectStorage, moka, WsHub, RuntimeConfig)
+│   │   │   ├── middleware/               # mod.rs, real_ip.rs, rate_limit.rs (GCRA), auth_jwt.rs (EdDSA + moka), tests.rs
+│   │   │   ├── modules/                  # Miền VSA: mỗi miền chỉ phơi bày 1 cửa ngõ mod.rs duy nhất!
+│   │   │   │   ├── mod.rs                # Cửa ngõ ghép router toàn bộ các miền
+│   │   │   │   ├── auth/                 # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs
+│   │   │   │   ├── devices/              # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs
+│   │   │   │   ├── users/                # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs
+│   │   │   │   ├── blocks/               # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs (GĐ1b G1-D3)
+│   │   │   │   ├── invites/              # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs
+│   │   │   │   ├── conversations/        # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs
+│   │   │   │   ├── media/                # mod.rs, types.rs, domain.rs, repo.rs (SQL_*), handlers.rs, tests.rs
+│   │   │   │   ├── probes/               # mod.rs, types.rs, domain.rs, repo.rs, handlers.rs (/healthz, /readyz, /metrics), tests.rs
+│   │   │   │   ├── reports/              # (GĐ2+) Store Safety Report Abuse & In-App Account Deletion (US-006)
+│   │   │   │   └── calls/                # (GĐ2+) Call Signaling & TURN/SFU REST endpoints
+│   │   │   ├── audit/                    # mod.rs, repo.rs (SQL_* audit_logs bất biến 90-180d), tests.rs
+│   │   │   ├── admin_socket/             # mod.rs, types.rs, domain.rs, handlers.rs (/run/chat-server/admin.sock 0660), tests.rs
+│   │   │   ├── ws/                       # Binary WSS Plane (mỗi sub-module <= 400 dòng/file prod + tests.rs)
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── hub/                  # Registry kết nối, ForceLogout, ServerDraining, broadcast
+│   │   │   │   ├── session/              # WS upgrade, 5s ClientHello timeout, in-flight tracking
+│   │   │   │   ├── send_queue/           # Byte-Budget Queue 64-128 KiB/conn + GlobalWsSendBufferBytes Atomic
+│   │   │   │   └── codec/                # Protobuf WireEnvelope + zstd mức 3 + chặn zip-bomb > 1 MiB
+│   │   │   ├── circuit_breaker/          # mod.rs, domain.rs, tests.rs (Timeout Connect <= 5s / Read <= 10s)
+│   │   │   ├── signaling/                # (GĐ2+) 1-1 Call Glare FSM, TURN HMAC generator, SFU Join Token signer
+│   │   │   └── push/                     # (GĐ2+) APNs/PushKit + FCM HTTP/2 Client bọc Circuit Breaker
+│   │   └── tests/                        # Integration tests tách theo miền (mỗi file <= 400 dòng)
+│   │       ├── common/                   # Test harness dùng chung (PG18 + MinIO/LocalFs + router spawn)
+│   │       ├── auth_test.rs
+│   │       ├── conversations_test.rs
+│   │       ├── sync_test.rs
+│   │       ├── media_test.rs
+│   │       └── ops_test.rs
+│   │
 │   ├── sfu-node/                         # Crate `chat-sfu-node` (GĐ3, VPS 4 GB): mediasoup-rs controller
 │   │   └── src/
-│   │       ├── worker_pool.rs            # 1-2 C++ workers pinned cores, CPU <= 70% guard
-│   │       ├── room_manager.rs           # Room lifecycle (max 16 peers), empty cleanup 60s
-│   │       └── media_router.rs           # VP9 SVC, Viewport pause/resume, AudioLevelObserver, CallJoinToken verify
-│   └── admin-cli/                        # Crate `chat-admin-cli`: Công cụ CLI vận hành cục bộ (clap)
-│       └── src/main.rs                   # stats, kick-user, revoke-device, reset-password-token, reload-config
+│   │       ├── worker_pool/              # 1-2 C++ workers pinned cores, CPU <= 70% guard + tests.rs
+│   │       ├── room_manager/             # Room lifecycle (max 16 peers), empty cleanup 60s + tests.rs
+│   │       └── media_router/             # VP9 SVC, Viewport pause/resume, AudioLevelObserver, CallJoinToken + tests.rs
+│   │
+│   └── admin-cli/                        # Crate `chat-admin-cli`: Công cụ CLI vận hành cục bộ (clap, <= 400 dòng/file)
+│       └── src/                          # main.rs + sub-modules (stats, kick-user, revoke-device, reset-password-token, reload) + tests.rs
 │
-├── core-sdk/                             # Crate `core-sdk`: Shared Rust Client Library (5 OS)
+├── core-sdk/                             # Crate `core-sdk`: Shared Rust Client Library (5 OS, <= 400 dòng/file prod)
 │   ├── Cargo.toml                        # Features: default (bundled SQLite) | encrypted-db (GĐ4 SQLCipher)
 │   └── src/
-│       ├── api/                          # Điểm vào FRB v2 duy nhất (#[frb] functions & CoreEvent DTOs)
+│       ├── lib.rs
+│       ├── api/                          # Điểm vào FRB v2 tách theo miền (CẤM dồn vào 1 file > 400 dòng!)
+│       │   ├── mod.rs                    # Re-export cửa ngõ FRB v2
+│       │   ├── dto.rs                    # DTO & CoreEvent gọn (chỉ file_path, cấm Uint8List 25MB)
+│       │   ├── auth.rs                   # Auth, Register, Password, Devices, get_auth_config
+│       │   ├── conversations.rs          # Conversations, Group Details/Update/Members
+│       │   ├── messages.rs               # Send/Edit/Revoke, FTS5 Search, Timeline Pagination
+│       │   ├── media.rs                  # Media Upload/Download streaming commands
+│       │   ├── contacts.rs               # Profile, Username Search, Invites, Blocks
+│       │   ├── system.rs                 # Init, Sync, Network Change, Diagnostics, Maintenance
+│       │   └── tests.rs                  # Unit tests tách riêng cho lớp API Facade
 │       ├── storage/
+│       │   ├── mod.rs
 │       │   ├── factory.rs                # DbConnectionFactory (WAL, PRAGMAs, sẵn PRAGMA key GĐ4)
-│       │   ├── writer.rs                 # Dedicated Single-Writer OS Thread + bounded mpsc + wal_checkpoint
-│       │   ├── reader.rs                 # SqliteReadOnlyPool nội bộ (Semaphore + Mutex<Vec<Connection>> + spawn_blocking)
-│       │   ├── fts_vi.rs                 # Module duy nhất được #[allow(unsafe_code)]: FTS5 tokenizer vi_norm
-│       │   └── migrations.rs             # SQLite PRAGMA user_version migrations
-│       ├── transport/                    # tokio-tungstenite rustls, zstd framer, Adaptive Heartbeat, Backoff+Jitter
-│       ├── sync/                         # Outbox dispatcher, Batched Watermark Sync, Gap-fill, Edit & Tombstone purger
-│       ├── media/                        # Image Bomb Guard 2 đầu (Upload/Download: <=8192px ảnh, <=1024px thumb), reqwest HTTP/2 stream
-│       ├── call_fsm/                     # 1-1 P2P Glare, Trickle ICE, Audio-First Fallback, P2P->SFU Make-Before-Break
-│       └── secrets/                      # SecretStore trait (Desktop keyring + Mobile bridge + Zeroize)
+│       │   ├── factory_tests.rs          # Unit tests tách riêng cho DbConnectionFactory
+│       │   ├── writer/                   # Dedicated Single-Writer OS Thread + bounded mpsc + wal_checkpoint + tests.rs
+│       │   ├── reader/                   # SqliteReadOnlyPool nội bộ (Semaphore + Mutex<Vec<Connection>> + spawn_blocking) + tests.rs
+│       │   ├── fts_vi.rs                 # BẮT BUỘC GIỮ NGUYÊN ĐƯỜNG DẪN — Module DUY NHẤT được #[allow(unsafe_code)]: FTS5 vi_norm
+│       │   ├── fts_vi_tests.rs           # Unit tests tách riêng cho tokenizer vi_norm & sanitize_fts5_query
+│       │   ├── migrations.rs             # SQLite PRAGMA user_version migrations & chk_messages_marker_seq
+│       │   └── migrations_tests.rs       # Unit tests tách riêng cho migrations & triggers FTS5
+│       ├── secrets/                      # mod.rs + SecretStore trait (Desktop keyring + Mobile bridge + Zeroize) + tests.rs
+│       ├── transport/
+│       │   ├── mod.rs
+│       │   ├── ws_client/                # tokio-tungstenite rustls, zstd framer, Adaptive Heartbeat + tests.rs
+│       │   ├── http_client/              # reqwest HTTP/2 rustls-tls cho 9 nhóm REST + tests.rs
+│       │   ├── backoff.rs                # Truncated Exponential Backoff + Full Jitter +-30%
+│       │   ├── backoff_tests.rs
+│       │   ├── ack_batcher.rs            # Gom BatchReadAck cửa sổ 50-150ms
+│       │   └── ack_batcher_tests.rs
+│       ├── sync/
+│       │   ├── mod.rs
+│       │   ├── watermark_sync/           # Batched Watermark Sync, Gap-fill, Edit & Tombstone purger + tests.rs
+│       │   └── outbox/                   # Outbox dispatcher (UUIDv7, Per-room FIFO, Permanent Error Isolation) + tests.rs
+│       ├── media/
+│       │   ├── mod.rs
+│       │   ├── transfer/                 # reqwest HTTP/2 stream <= 64 KiB + LRU cache eviction + tests.rs
+│       │   ├── image_guard.rs            # Image Bomb Guard 2 đầu (Upload/Download: <= 8192px ảnh, <= 1024px thumb)
+│       │   └── image_guard_tests.rs
+│       └── call_fsm/                     # (GĐ2+) 1-1 P2P Glare, Trickle ICE, Audio-First Fallback, P2P->SFU Make-Before-Break
 │
-├── client/                               # Flutter 3.50 Application (5 Hệ Điều Hành)
+├── client/                               # Flutter 3.50 Application (5 OS — Feature-Sliced Design 6 Tầng, <= 400 dòng/file)
 │   ├── pubspec.yaml
 │   ├── lib/
-│   │   ├── main.dart
-│   │   ├── core/                         # Router (go_router), Theme, Localization (user_hint_key), Platform Bridges
-│   │   ├── src/rust/                     # MÃ TỰ SINH bởi flutter_rust_bridge_codegen (Cấm sửa tay!)
-│   │   └── features/
-│   │       ├── auth/                     # Login, Register, Change/Reset Password, Devices
-│   │       ├── chat/                     # Conversation List, Chat Room, Outbox Status, FTS5 Search, Media Viewer
-│   │       ├── call/                     # 1-1 & Group Call UI, flutter_webrtc Native Texture, Audio-First Banner
-│   │       ├── contacts/                 # Profile, Username Search, Invites, Block/Report, Delete Account
-│   │       └── settings/                 # Notification Health Wizard (Android 14+), Diagnostics Export
+│   │   ├── main.dart                     # Điểm vào khởi động tối giản gọi app/
+│   │   ├── src/rust/                     # MÃ TỰ SINH bởi flutter_rust_bridge_codegen (Cấm sửa tay! Chỉ shared/sdk/ import!)
+│   │   ├── app/                          # Tầng 6: app.dart, router.dart (go_router), theme.dart, ProviderScope
+│   │   ├── pages/                        # Tầng 5: Route-level Screens (auth/, chat/, contacts/, settings/, GĐ2+ call/)
+│   │   ├── widgets/                      # Tầng 4: Composite UI tái sử dụng xuyên trang (sync banner, dialogs, headers)
+│   │   ├── features/                     # Tầng 3: Independent Slices (CẤM 2 slice ngang hàng import nhau!)
+│   │   │   ├── auth/                     # Login, Register, Password, Devices controllers & feature widgets
+│   │   │   ├── chat/                     # Conversation List, Chat Room, Outbox, FTS5 Search, Group Details, Media Viewer
+│   │   │   ├── call/                     # (GĐ2+) 1-1 & Group Call UI, flutter_webrtc Native Texture, Audio-First Banner
+│   │   │   ├── contacts/                 # Profile, Username Search, Invites, Block/Report, Delete Account
+│   │   │   └── settings/                 # Notification Health Wizard (Android 14+), Diagnostics Export, Maintenance
+│   │   ├── entities/                     # Tầng 2: Domain UI Models & Read State (user/, conversation/, message/, device/, media/)
+│   │   └── shared/                       # Tầng 1: Hạt nhân chia sẻ tối giản
+│   │       ├── sdk/                      # CỬA NGÕ DUY NHẤT import src/rust/: sdk_interface.dart, sdk_bridge_provider.dart
+│   │       ├── l10n/                     # l10n_keys.dart (ánh xạ user_hint_key)
+│   │       ├── ui/                       # Design tokens & primitive widgets
+│   │       └── platform/                 # Native MethodChannel / EventChannel helpers
 │   ├── ios/                              # Native Swift PushKit/CallKit ("Unconditional Report-Then-End") + GĐ4 NSE Spool
 │   ├── android/                          # Native Kotlin Android 14+ FGS Types, ConnectionService, FSI check, FCM
 │   ├── linux/                            # Wayland xdg-activation, org.freedesktop.Notifications, .deb & AppImage recipes
 │   ├── macos/                            # TCC CGPreflightScreenCaptureAccess, Hardened Runtime entitlements
 │   ├── windows/                          # Per-Monitor DPI v2 manifest, WGC config, InnoSetup/MSI Firewall rules
-│   └── test/                             # Riverpod ProviderContainer & Widget tests (mocktail)
+│   └── test/                             # Riverpod ProviderContainer, Widget & Integration tests (*_test.dart theo từng slice)
 │
 ├── deploy/
-│   ├── docker-compose.yml                # Local Dev/CI: PostgreSQL 18.7 + MinIO (S3/R2 local) + coturn + Nginx
+│   ├── docker-compose.yml                # Local Dev/CI: PostgreSQL 18.7 (PGDATA chuẩn) + MinIO/Silo (S3/R2 local) + coturn + Nginx
+│   ├── ci/Dockerfile.flutter-sdk         # Môi trường build/test Flutter 3.50 + FRB v2 đồng nhất trên CI/Windows
 │   ├── nginx/                            # nginx.conf (L4 stream ssl_preread :443 + L7 HTTP/2 WSS + chặn /metrics)
 │   ├── coturn/                           # turnserver.conf (HMAC secret, max-bps, denied-peer-ip RFC1918)
 │   ├── systemd/                          # chat-gateway.service (LimitNOFILE=65535, Restart, SIGHUP reload)
 │   └── backup/                           # backup-persistent.sh & restore-with-epoch-bump.sh (test hàng tuần)
 │
 └── scripts/                              # Công cụ kiểm định tự động CI & Ops
-    ├── check-dependency-policy.sh        # Cấm sqflite/drift/dio/http/get/aws-sdk-s3/unbounded_channel
-    ├── ci-cross-compile-5os.sh           # Kiểm tra cargo check core-sdk trên đủ 5 target OS từ GĐ1a
+    ├── check-dependency-policy.ps1       # Guard Policy Windows: phụ thuộc cấm + trần 400 dòng + VSA/FSD + 0 inline test + 0 junk-drawer
+    ├── check-dependency-policy.sh        # Guard Policy Linux/CI (đối xứng 1-1 với .ps1, eol=lf)
+    ├── ci-cross-compile-5os.ps1          # Cross-compile check core-sdk 5 OS (Windows)
+    ├── ci-cross-compile-5os.sh           # Cross-compile check core-sdk 5 OS (Linux/CI)
     ├── synthetic-probe.sh                # Canary login + STUN/TURN 3478 & TLS SNI 443 mỗi 5 phút
     └── load-test/                        # Kịch bản benchmark VPS 2GB (2k WS) & 4GB (5k WS + SFU)
 ```
 
-### 4.2. Quy Tắc Phụ Thuộc Một Chiều (Acyclic Dependency Graph)
+### 4.2. Quy Tắc Phụ Thuộc Một Chiều (Macro Crate Graph & Meso VSA / FSD Graph)
+
+#### Đồ thị Phụ thuộc Cấp 1 — Macro (Crates & Ranh Giới Server / Client)
 
 ```mermaid
 flowchart LR
@@ -745,7 +889,7 @@ flowchart LR
     Gateway["server/gateway\n(chat-gateway)"]
     AdminCLI["server/admin-cli\n(chat-admin-cli)"]
     CoreSDK["core-sdk\n(Shared Rust Core)"]
-    Flutter["client/lib\n(Flutter UI)"]
+    Flutter["client/lib\n(Flutter FSD UI)"]
     Native["client/{ios,android,\nlinux,macos,windows}"]
 
     Common --> Proto
@@ -760,16 +904,58 @@ flowchart LR
     AdminCLI --> Common
 
     CoreSDK --> Proto
-    Flutter -->|"FRB v2 Control Plane"| CoreSDK
+    Flutter -->|"Chỉ shared/sdk/ -> src/rust/"| CoreSDK
     Flutter <-->|"MethodChannel / Platform"| Native
 ```
 
-**5 Bất biến Kiến trúc Cấm Vi phạm (Enforced bởi CI & Cargo Workspace)**:
-1. **Không phụ thuộc vòng (Zero Cycles)**: `chat-sync-engine` và `chat-sfu-node` tuyệt đối không phụ thuộc vào `chat-gateway`; `chat-common` chỉ phụ thuộc `chat-proto`.
+#### Đồ thị Phụ thuộc Cấp 2 & 3 — Meso Backend VSA & Meso Flutter FSD 6 Tầng
+
+```mermaid
+flowchart TB
+    subgraph BackendVSA["Meso Backend VSA (server/gateway/src/modules/<domain>/ & sync-engine)"]
+        VsaMod["mod.rs\n(Cửa Ngõ Công Khai Duy Nhất)"]
+        VsaHandlers["handlers.rs\n(Imperative Shell mỏng — 0% sqlx::query)"]
+        VsaTypes["types.rs\n(Parse, Don't Validate)"]
+        VsaDomain["domain.rs\n(Functional Core — 0% SQL/HTTP/I/O)"]
+        VsaRepo["repo.rs\n(Cô lập SQLx + hằng số SQL_*)"]
+        OtherMod["Miền Khác (modules/<other>/mod.rs)"]
+
+        OtherMod -->|"Chỉ gọi qua mod.rs"| VsaMod
+        VsaMod --> VsaHandlers
+        VsaHandlers --> VsaTypes
+        VsaHandlers --> VsaDomain
+        VsaHandlers --> VsaRepo
+        VsaRepo --> VsaTypes
+        VsaDomain --> VsaTypes
+    end
+
+    subgraph FlutterFSD["Meso Flutter FSD 6 Tầng — Phụ Thuộc 1 Chiều Nghiêm Ngặt"]
+        L6["6. app/ (Bootstrap, router, theme)"]
+        L5["5. pages/ (Route-level Screens)"]
+        L4["4. widgets/ (Composite Reusable UI)"]
+        L3["3. features/{auth,chat,contacts,settings,call}/\n(CẤM 2 slice ngang hàng import nhau)"]
+        L2["2. entities/{user,conversation,message,device,media}/"]
+        L1["1. shared/{sdk,l10n,ui,platform}/"]
+        RustGen["src/rust/** (FRB v2 Auto-Generated)"]
+
+        L6 --> L5
+        L5 --> L4
+        L4 --> L3
+        L3 --> L2
+        L2 --> L1
+        L1 -->|"Chỉ shared/sdk/**"| RustGen
+    end
+```
+
+**8 Bất biến Kiến trúc Cấm Vi phạm (Enforced tự động bởi Cargo Workspace, `clippy.toml` & `scripts/check-dependency-policy.{ps1,sh}`)**:
+1. **Không phụ thuộc vòng cấp Macro (Zero Cycles)**: `chat-sync-engine` và `chat-sfu-node` tuyệt đối không phụ thuộc vào `chat-gateway`; `chat-common` chỉ phụ thuộc `chat-proto`.
 2. **Tách biệt Server ↔ Client**: `core-sdk` **chỉ** dùng chung crate `chat-proto` với backend, tuyệt đối không phụ thuộc bất kỳ crate nào trong `server/`.
 3. **Ranh giới Dart ↔ Rust (`A2`, `A4`)**: `client/lib/` **cấm tuyệt đối** import thư viện DB (`sqflite`, `drift`, `hive`, `isar`) hoặc HTTP/WS (`dio`, `http`, `web_socket_channel`); 100% lưu trữ & mạng đi qua `core-sdk`.
 4. **Ranh giới Control Plane ↔ Media Plane**: `flutter_rust_bridge` v2 chỉ truyền lệnh điều khiển, DTO nhẹ và `file_path`; toàn bộ luồng camera/mic/screen video chạy trực tiếp qua `flutter_webrtc` Native Texture.
 5. **Cô lập Tiến trình iOS NSE (`BLK-02`)**: Mã Swift trong `ios/NotificationService` (GĐ4) bị cấm tuyệt đối liên kết hoặc mở file SQLite WAL trong private sandbox của Main App; chỉ được ghi *append-only encrypted spool files* trong App Group.
+6. **Cửa ngõ VSA & Cô lập SQL Backend (Meso Backend)**: Trong `server/gateway/src/modules/<mod_a>/**`, nghiêm cấm `use crate::modules::<mod_b>::(repo|handlers)` khi `<mod_b> != <mod_a>` (mọi giao tiếp liên miền bắt buộc đi qua cửa ngõ `mod.rs`); nghiêm cấm xuất hiện `sqlx::query` trong `handlers.rs`/`handlers/*.rs` hoặc `domain.rs`/`domain/*.rs` dưới `server/` (100% truy vấn cô lập tại `repo.rs`/`repo/*.rs` kèm hằng số `const SQL_*`).
+7. **Chiều phụ thuộc 1 chiều FSD 6 Tầng (Meso Flutter)**: Mọi tệp trong `client/lib/` (trừ `main.dart` và `src/rust/**`) phải nằm trong đúng 1 trong 6 tầng `shared` (1) < `entities` (2) < `features` (3) < `widgets` (4) < `pages` (5) < `app` (6); nghiêm cấm import ngược tầng; nghiêm cấm 2 slice ngang hàng trong `client/lib/features/` import trực tiếp nhau; nghiêm cấm mọi tệp ngoài `client/lib/shared/sdk/**` import `package:chat_client/src/rust/**`.
+8. **Ngân sách Kích thước, Tách Test & An toàn Bộ nhớ (`Context-Budget Sizing` & `Anti-Junk-Drawer`)**: Trần cứng **`<= 400` dòng/file production** (loại trừ `proto/src/generated/**`, `client/lib/src/rust/**` và tệp test tách riêng), hàm **`<= 60` dòng**, **`Cognitive Complexity <= 15`**, độ sâu lồng nhau `<= 3`; cấm tuyệt đối khối `#[cfg(test)] mod tests { ... }` nội tuyến trong file `.rs` production; cấm tuyệt đối file rác `utils.*`, `helpers.*`, `util.*`, `helper.*`; giữ nguyên ngoại lệ `unsafe_code` duy nhất tại **`core-sdk/src/storage/fts_vi.rs`** (kèm `fts_vi_tests.rs` tách riêng).
 
 ---
 
