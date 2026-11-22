@@ -296,3 +296,55 @@ async fn http_client_supports_hrk_g2_03_endpoints_and_maps_error_codes() {
     assert_eq!(updated.title.as_deref(), Some("Team Renamed"));
     assert_eq!(added.members.len(), 2);
 }
+
+#[tokio::test]
+async fn ensure_valid_access_token_refreshes_on_cold_start_and_expiry_single_flight() {
+    // Arrange
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let refresh_calls = Arc::new(AtomicUsize::new(0));
+    let calls_srv = Arc::clone(&refresh_calls);
+    let srv = tokio::spawn(async move {
+        for idx in 1..=2_usize {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let req = read_http_request(&mut sock).await;
+            assert!(req.starts_with("POST /api/v1/auth/refresh "));
+            calls_srv.fetch_add(1, Ordering::Relaxed);
+            let body = format!(
+                r#"{{"access_token":"jwt-{idx}","access_expires_in_secs":900,"refresh_token":"rt-{idx}"}}"#
+            );
+            write_json_response(&mut sock, "200 OK", &body).await;
+        }
+    });
+
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback("http-test-4"));
+    secrets
+        .set_secret(KEY_REFRESH_TOKEN, &SecretString::new("rt-cold-0"))
+        .expect("seed refresh");
+    let client = HttpClient::new(
+        &HttpClientConfig::new(format!("http://{addr}")),
+        secrets.clone(),
+    )
+    .expect("http client");
+    client.set_session_credentials(None, Some("dev-cold".to_owned()));
+
+    // Act: two concurrent cold-start calls share a single refresh; then expired TTL triggers refresh #2.
+    let (tok_a, tok_b) = tokio::join!(
+        client.ensure_valid_access_token(),
+        client.ensure_valid_access_token()
+    );
+    let tok_a = tok_a.expect("cold token a");
+    let tok_b = tok_b.expect("cold token b");
+    client.set_access_token_with_ttl(SecretString::new("expired-immediately"), 0);
+    let tok_c = client
+        .ensure_valid_access_token()
+        .await
+        .expect("refreshed after expiry");
+    srv.await.expect("srv join");
+
+    // Assert
+    assert_eq!(tok_a.expose(), "jwt-1");
+    assert_eq!(tok_b.expose(), "jwt-1");
+    assert_eq!(tok_c.expose(), "jwt-2");
+    assert_eq!(refresh_calls.load(Ordering::Relaxed), 2);
+}

@@ -1,12 +1,14 @@
 //! Background binary WebSocket I/O select loop and inbound frame dispatcher.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tracing::{info, warn};
 
@@ -22,6 +24,29 @@ pub(super) struct WsIoLoopCtx {
     pub(super) push_tx: mpsc::Sender<WsPushEvent>,
     pub(super) pending: Arc<Mutex<PendingMap>>,
     pub(super) supports_zstd: bool,
+    pub(super) heartbeat_interval: Duration,
+}
+
+struct KeepaliveState {
+    ping_ticker: tokio::time::Interval,
+    last_inbound_at: Instant,
+    ping_seq: u64,
+    watchdog: Duration,
+}
+
+impl KeepaliveState {
+    async fn new(heartbeat_interval: Duration) -> Self {
+        let heartbeat = heartbeat_interval.max(Duration::from_millis(10));
+        let mut ping_ticker = interval(heartbeat);
+        ping_ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        ping_ticker.tick().await;
+        Self {
+            ping_ticker,
+            last_inbound_at: Instant::now(),
+            ping_seq: 0,
+            watchdog: heartbeat.saturating_mul(2),
+        }
+    }
 }
 
 pub(super) async fn run_ws_io_loop<S>(
@@ -34,19 +59,19 @@ pub(super) async fn run_ws_io_loop<S>(
         + Unpin,
 {
     let (mut sink, mut stream) = ws_stream.split();
+    let mut keepalive = KeepaliveState::new(ctx.heartbeat_interval).await;
 
     let disconnect_reason = loop {
-        tokio::select! {
-            maybe_cmd = outbound_rx.recv() => {
-                if let Some(reason) = handle_outbound_cmd(&mut sink, maybe_cmd).await {
-                    break reason;
-                }
-            }
-            maybe_frame = stream.next() => {
-                if let Some(reason) = handle_inbound_ws_message(&mut sink, maybe_frame, &ctx).await {
-                    break reason;
-                }
-            }
+        if let Some(reason) = poll_io_step(
+            &mut sink,
+            &mut stream,
+            &mut outbound_rx,
+            &mut keepalive,
+            &ctx,
+        )
+        .await
+        {
+            break reason;
         }
     };
 
@@ -57,6 +82,57 @@ pub(super) async fn run_ws_io_loop<S>(
             reason: disconnect_reason,
         })
         .await;
+}
+
+async fn poll_io_step<K, R>(
+    sink: &mut K,
+    stream: &mut R,
+    outbound_rx: &mut mpsc::Receiver<OutboundCmd>,
+    keepalive: &mut KeepaliveState,
+    ctx: &WsIoLoopCtx,
+) -> Option<String>
+where
+    K: futures_util::Sink<WsMessage, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+    R: futures_util::Stream<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>>
+        + Unpin,
+{
+    let deadline = keepalive.last_inbound_at + keepalive.watchdog;
+    tokio::select! {
+        maybe_cmd = outbound_rx.recv() => handle_outbound_cmd(sink, maybe_cmd).await,
+        maybe_frame = stream.next() => {
+            keepalive.last_inbound_at = Instant::now();
+            handle_inbound_ws_message(sink, maybe_frame, ctx).await
+        }
+        _ = keepalive.ping_ticker.tick() => {
+            keepalive.ping_seq = keepalive.ping_seq.wrapping_add(1);
+            send_keepalive_ping(sink, keepalive.ping_seq).await
+        }
+        () = sleep_until(deadline) => close_on_heartbeat_timeout(sink, keepalive.watchdog).await,
+    }
+}
+
+async fn close_on_heartbeat_timeout<K>(sink: &mut K, watchdog: Duration) -> Option<String>
+where
+    K: futures_util::Sink<WsMessage, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    warn!(
+        target: "core_sdk::transport::ws_client",
+        watchdog_ms = watchdog.as_millis(),
+        "closing websocket after heartbeat timeout"
+    );
+    let _ = sink.send(WsMessage::Close(None)).await;
+    Some("heartbeat timeout".to_owned())
+}
+
+async fn send_keepalive_ping<K>(sink: &mut K, ping_seq: u64) -> Option<String>
+where
+    K: futures_util::Sink<WsMessage, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    let payload = Bytes::copy_from_slice(&ping_seq.to_be_bytes());
+    sink.send(WsMessage::Ping(payload))
+        .await
+        .err()
+        .map(|err| format!("websocket ping error: {err}"))
 }
 
 async fn handle_outbound_cmd<K>(sink: &mut K, maybe_cmd: Option<OutboundCmd>) -> Option<String>

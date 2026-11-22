@@ -142,9 +142,9 @@ impl HttpClient {
             KEY_REFRESH_TOKEN,
             &SecretString::new(refreshed.refresh_token.clone()),
         )?;
-        self.set_session_credentials(
-            Some(SecretString::new(refreshed.access_token.clone())),
-            self.current_device_id(),
+        self.set_access_token_with_ttl(
+            SecretString::new(refreshed.access_token.clone()),
+            refreshed.access_expires_in_secs,
         );
         Ok(refreshed)
     }

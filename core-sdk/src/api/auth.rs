@@ -9,10 +9,12 @@ use crate::transport::{
 };
 
 use super::dto::{ConnectionStateDto, CoreEvent};
-use super::dto_auth::{AuthConfigDto, AuthSessionDto, DeviceDto, LoginInput, RegisterInput};
+use super::dto_auth::{
+    AuthConfigDto, AuthSessionDto, DeviceDto, LoginInput, RegisterInput, UserProfileDto,
+};
 use super::error::CoreError;
 use super::mappers::{map_auth_config, map_auth_session, map_device};
-use super::runtime::{get_runtime, publish_event};
+use super::runtime::{META_CURRENT_USER_ID, META_DEVICE_ID, get_runtime, publish_event};
 
 /// Fetches server signup mode (`allow_public_signup`) and attachment/text byte limits (`HRK-G2-03`).
 pub async fn get_auth_config() -> Result<AuthConfigDto, CoreError> {
@@ -93,12 +95,68 @@ pub async fn auth_login(req: LoginInput) -> Result<AuthSessionDto, CoreError> {
     Ok(map_auth_session(resp))
 }
 
+/// Restores a previously authenticated session from local `SQLite` + `SecretStore` (`<= 50 ms`,
+/// 100% offline-capable) and kicks off background token refresh + WebSocket sync (`BLK-G3-02`).
+pub async fn auth_restore_session() -> Result<Option<AuthSessionDto>, CoreError> {
+    let rt = get_runtime()?;
+    let Some(user_id) = rt.read_non_empty_meta(META_CURRENT_USER_ID).await? else {
+        rt.set_current_user_id(None);
+        return Ok(None);
+    };
+    let Some(device_id) = rt.read_non_empty_meta(META_DEVICE_ID).await? else {
+        return Ok(None);
+    };
+
+    if !rt.has_refresh_token()? {
+        if rt.config().platform.is_mobile() {
+            rt.set_current_user_id(None);
+        } else {
+            rt.clear_session_identity().await;
+        }
+        return Ok(None);
+    }
+
+    rt.set_current_user_id(Some(user_id.clone()));
+    if rt.http().current_device_id().is_none() {
+        rt.http()
+            .set_session_credentials(rt.http().current_access_token(), Some(device_id.clone()));
+    }
+
+    let user = load_restored_user_profile(&rt, &user_id).await?;
+    rt.spawn_connect_ws_if_ready();
+    Ok(Some(AuthSessionDto { user, device_id }))
+}
+
+async fn load_restored_user_profile(
+    rt: &super::runtime::CoreRuntime,
+    user_id: &str,
+) -> Result<UserProfileDto, CoreError> {
+    let profile = match rt.storage().reader().get_user_cache(user_id).await? {
+        Some(cached) => UserProfileDto {
+            id: cached.id,
+            username: cached.username,
+            display_name: cached.display_name,
+            email: None,
+            avatar_media_id: cached.avatar_media_id,
+        },
+        None => UserProfileDto {
+            id: user_id.to_owned(),
+            username: user_id.to_owned(),
+            display_name: user_id.to_owned(),
+            email: None,
+            avatar_media_id: None,
+        },
+    };
+    Ok(profile)
+}
+
 /// Logs out the current device, revoking its session on server and clearing local credentials.
 pub async fn auth_logout() -> Result<(), CoreError> {
     let rt = get_runtime()?;
     let res = rt.http().auth_logout().await;
-    rt.set_current_user_id(None);
+    rt.clear_session_identity().await;
     rt.clear_ws().await;
+    rt.wake_ws_supervisor();
     publish_event(CoreEvent::ConnectionStateChanged {
         state: ConnectionStateDto::Offline,
     });

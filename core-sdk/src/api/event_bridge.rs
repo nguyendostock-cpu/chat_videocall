@@ -17,6 +17,7 @@ use super::error::CoreErrorCode;
 use super::event_queries::{load_conversation_or_fallback, load_message_or_fallback};
 use super::mappers::{map_connection_state, map_marker_kind, map_media_transfer_state};
 use super::runtime::CoreRuntime;
+use super::ws_connector::{notify_ws_disconnected, record_server_draining_delay};
 
 const EVENT_BUS_CAPACITY: usize = 256;
 
@@ -138,7 +139,10 @@ async fn handle_ws_push_event(runtime: &Arc<CoreRuntime>, evt: WsPushEvent) -> b
             handle_server_payload(runtime, *payload).await;
             true
         }
-        WsPushEvent::ServerDraining { .. } => {
+        WsPushEvent::ServerDraining {
+            reconnect_delay_ms, ..
+        } => {
+            record_server_draining_delay(runtime, reconnect_delay_ms);
             publish_event(CoreEvent::ConnectionStateChanged {
                 state: ConnectionStateDto::Draining,
             });
@@ -146,8 +150,9 @@ async fn handle_ws_push_event(runtime: &Arc<CoreRuntime>, evt: WsPushEvent) -> b
         }
         WsPushEvent::ForceLogout { code, .. } => {
             let api_code = CoreErrorCode::from_transport(code);
-            runtime.http().clear_local_session();
+            runtime.clear_session_identity().await;
             runtime.clear_ws().await;
+            runtime.wake_ws_supervisor();
             publish_event(CoreEvent::ForceLoggedOut {
                 code: api_code,
                 user_hint_key: api_code.user_hint_key().to_owned(),
@@ -167,6 +172,7 @@ async fn handle_ws_push_event(runtime: &Arc<CoreRuntime>, evt: WsPushEvent) -> b
             publish_event(CoreEvent::ConnectionStateChanged {
                 state: ConnectionStateDto::Offline,
             });
+            notify_ws_disconnected(runtime);
             false
         }
     }
@@ -176,21 +182,37 @@ async fn handle_server_payload(runtime: &Arc<CoreRuntime>, payload: proto::WireP
     let now_ms = Utc::now().timestamp_millis();
     match payload.body {
         Some(wire_payload::Body::MessageDeliver(deliver)) => {
-            if let Some(item) = deliver.message
-                && let Err(err) = runtime.sync().apply_live_message(&item, now_ms).await
-            {
-                warn!(
-                    target: "core_sdk::api::event_bridge",
-                    error_code = err.code().as_str(),
-                    "failed to apply live MessageDeliver"
-                );
+            if let Some(item) = deliver.message {
+                handle_live_message_deliver(runtime, &item, now_ms).await;
             }
         }
         Some(wire_payload::Body::MessageEditedEvent(evt)) => {
-            let _ = runtime.sync().apply_live_edited_event(&evt).await;
+            log_live_err(
+                "MessageEditedEvent",
+                runtime.sync().apply_live_edited_event(&evt).await,
+            );
         }
         Some(wire_payload::Body::MessageRevokedEvent(evt)) => {
-            let _ = runtime.sync().apply_live_revoked_event(&evt).await;
+            log_live_err(
+                "MessageRevokedEvent",
+                runtime.sync().apply_live_revoked_event(&evt).await,
+            );
+        }
+        Some(wire_payload::Body::ConversationEvent(evt)) => {
+            let current_user = runtime.current_user_id();
+            log_live_err(
+                "ConversationEvent",
+                runtime
+                    .sync()
+                    .apply_live_conversation_event(&evt, current_user.as_deref(), now_ms)
+                    .await,
+            );
+        }
+        Some(wire_payload::Body::UserBlockSyncEvent(evt)) => {
+            log_live_err(
+                "UserBlockSyncEvent",
+                runtime.sync().apply_live_user_block_event(&evt).await,
+            );
         }
         Some(wire_payload::Body::ReadReceiptBroadcast(rcpt)) => {
             publish_event(CoreEvent::ReadReceiptUpdated {
@@ -207,6 +229,50 @@ async fn handle_server_payload(runtime: &Arc<CoreRuntime>, payload: proto::WireP
             });
         }
         _ => {}
+    }
+}
+
+fn log_live_err<T>(event_name: &'static str, res: Result<T, crate::transport::TransportError>) {
+    if let Err(err) = res {
+        warn!(
+            target: "core_sdk::api::event_bridge",
+            event = event_name,
+            error_code = err.code().as_str(),
+            "failed to apply live WebSocket push event"
+        );
+    }
+}
+
+async fn handle_live_message_deliver(
+    runtime: &Arc<CoreRuntime>,
+    item: &proto::MessageItem,
+    now_ms: i64,
+) {
+    match runtime.sync().apply_live_message(item, now_ms).await {
+        Ok(Some(gap_req)) => {
+            let Some(ws) = runtime.current_ws().await else {
+                return;
+            };
+            if let Err(err) = runtime
+                .sync()
+                .fill_live_gap(&ws, &gap_req, item.seq_id, now_ms)
+                .await
+            {
+                warn!(
+                    target: "core_sdk::api::event_bridge",
+                    error_code = err.code().as_str(),
+                    "failed to fill live seq_id gap via FetchDeltaRange"
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(err) => {
+            warn!(
+                target: "core_sdk::api::event_bridge",
+                error_code = err.code().as_str(),
+                "failed to apply live MessageDeliver"
+            );
+        }
     }
 }
 
@@ -296,6 +362,14 @@ fn translate_aux_sdk_event(event: SdkEvent) -> Option<CoreEvent> {
         }),
         SdkEvent::ServerDraining { .. } => Some(CoreEvent::ConnectionStateChanged {
             state: ConnectionStateDto::Draining,
+        }),
+        SdkEvent::UserBlockSynced {
+            blocked_user_id,
+            is_blocked,
+            ..
+        } => Some(CoreEvent::UserBlockSynced {
+            user_id: blocked_user_id,
+            is_blocked,
         }),
         SdkEvent::CallSignalPayload { .. } => Some(CoreEvent::CallSignalReceived {
             event: CallSignalEventDto {

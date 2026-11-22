@@ -2,7 +2,19 @@
 
 use rusqlite::Row;
 
-use crate::storage::{ConversationRow, MessageRow, OutboxItemRow, SyncStateRow};
+use crate::storage::{ConversationRow, MessageRow, OutboxItemRow, SyncStateRow, UserCacheRecord};
+
+pub(super) fn map_user_cache(row: &Row<'_>) -> rusqlite::Result<UserCacheRecord> {
+    let is_blocked: i64 = row.get(4)?;
+    Ok(UserCacheRecord {
+        id: row.get(0)?,
+        username: row.get(1)?,
+        display_name: row.get(2)?,
+        avatar_media_id: row.get(3)?,
+        is_blocked: is_blocked != 0,
+        updated_at_ms: row.get(5)?,
+    })
+}
 
 pub(super) fn map_conversation(row: &Row<'_>) -> rusqlite::Result<ConversationRow> {
     Ok(ConversationRow {

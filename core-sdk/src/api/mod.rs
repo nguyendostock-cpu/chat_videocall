@@ -23,6 +23,8 @@ mod mappers;
 /// flutter_rust_bridge:ignore
 mod runtime;
 /// flutter_rust_bridge:ignore
+mod runtime_bootstrap;
+/// flutter_rust_bridge:ignore
 mod ws_connector;
 
 pub use dto::{
@@ -45,6 +47,9 @@ pub use dto_chat::{
 pub use dto_events::{CoreEventEnvelope, CoreEventKind};
 pub use error::{CoreError, CoreErrorCode};
 
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod resilience_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod tests;

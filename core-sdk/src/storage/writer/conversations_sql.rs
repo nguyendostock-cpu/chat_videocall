@@ -12,6 +12,8 @@ INSERT INTO local_meta (key, value) VALUES (?1, ?2)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
 ";
 
+const SQL_DELETE_LOCAL_META: &str = "DELETE FROM local_meta WHERE key = ?1";
+
 const SQL_UPSERT_USER_CACHE: &str = r"
 INSERT INTO users_cache (id, username, display_name, avatar_media_id, is_blocked, updated_at_ms)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -108,6 +110,13 @@ pub(super) fn set_local_meta(
 ) -> Result<(), StorageError> {
     exec_immediate(conn, |tx| {
         tx.execute(SQL_SET_LOCAL_META, params![key, value])?;
+        Ok(())
+    })
+}
+
+pub(super) fn delete_local_meta(conn: &mut Connection, key: &str) -> Result<(), StorageError> {
+    exec_immediate(conn, |tx| {
+        tx.execute(SQL_DELETE_LOCAL_META, params![key])?;
         Ok(())
     })
 }

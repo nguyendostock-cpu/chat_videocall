@@ -67,6 +67,10 @@ pub(super) enum WriteCommand {
         value: String,
         reply: oneshot::Sender<Result<(), StorageError>>,
     },
+    DeleteLocalMeta {
+        key: String,
+        reply: oneshot::Sender<Result<(), StorageError>>,
+    },
     UpsertUserCache {
         user: UserCacheRecord,
         reply: oneshot::Sender<Result<(), StorageError>>,

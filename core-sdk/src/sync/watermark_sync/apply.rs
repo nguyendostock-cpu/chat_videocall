@@ -2,15 +2,14 @@
 //! edits, live pushes, message batch upsert, and conversation system events).
 
 use chat_proto::v1 as proto;
-use tracing::debug;
 
-use crate::storage::{ConversationMemberRow, SyncStateRow};
+use crate::storage::SyncStateRow;
 use crate::transport::{SdkEvent, TransportError, WsTransport};
 
 use super::WatermarkSyncEngine;
 use super::domain::{
     LiveMessageAdvance, META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
-    convert_proto_message, map_proto_member_role, plan_live_message_advance, should_apply_edit,
+    convert_proto_message, plan_live_message_advance, should_apply_edit,
 };
 
 impl WatermarkSyncEngine {
@@ -298,78 +297,4 @@ impl WatermarkSyncEngine {
         }
         Ok(changed)
     }
-
-    async fn apply_conversation_event(
-        &self,
-        evt: &proto::ConversationEvent,
-        event_ts_ms: i64,
-    ) -> Result<(), TransportError> {
-        match evt.event_kind.as_str() {
-            "MEMBER_ADDED" | "ROLE_CHANGED" => {
-                if !evt.target_user_id.is_empty() {
-                    let role = map_proto_member_role(evt.new_role);
-                    self.storage
-                        .writer()
-                        .upsert_conversation_member(ConversationMemberRow {
-                            conversation_id: evt.conversation_id.clone(),
-                            user_id: evt.target_user_id.clone(),
-                            role: role.to_owned(),
-                            joined_at_ms: event_ts_ms,
-                        })
-                        .await?;
-                }
-                self.emit_event(SdkEvent::ConversationMembersChanged {
-                    conversation_id: evt.conversation_id.clone(),
-                });
-            }
-            "MEMBER_REMOVED" => {
-                if !evt.target_user_id.is_empty() {
-                    self.storage
-                        .writer()
-                        .remove_conversation_member(&evt.conversation_id, &evt.target_user_id)
-                        .await?;
-                }
-                self.emit_event(SdkEvent::ConversationMembersChanged {
-                    conversation_id: evt.conversation_id.clone(),
-                });
-            }
-            "UPDATED" => {
-                self.apply_conversation_title_update(evt, event_ts_ms)
-                    .await?;
-            }
-            other => {
-                log_unhandled_conversation_event(&evt.conversation_id, other);
-            }
-        }
-        Ok(())
-    }
-
-    async fn apply_conversation_title_update(
-        &self,
-        evt: &proto::ConversationEvent,
-        event_ts_ms: i64,
-    ) -> Result<(), TransportError> {
-        if evt.new_title.is_empty() {
-            return Ok(());
-        }
-        let Some(mut conv) = self.get_conversation_row(&evt.conversation_id).await? else {
-            return Ok(());
-        };
-        conv.title = Some(evt.new_title.clone());
-        conv.updated_at_ms = event_ts_ms;
-        self.storage.writer().upsert_conversation(conv).await?;
-        self.emit_event(SdkEvent::ConversationUpserted {
-            conversation_id: evt.conversation_id.clone(),
-        });
-        Ok(())
-    }
-}
-
-fn log_unhandled_conversation_event(conversation_id: &str, event_kind: &str) {
-    debug!(
-        target: "core_sdk::sync::watermark_sync",
-        conversation_id = %conversation_id,
-        event_kind = event_kind,
-        "ignoring unhandled conversation system_event kind"
-    );
 }

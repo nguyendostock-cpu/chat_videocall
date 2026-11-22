@@ -19,7 +19,8 @@ use crate::transport::{CoreErrorCode, TransportError};
 
 use super::codec::encode_envelope_async;
 use super::handshake::{
-    await_server_hello, ensure_rustls_crypto_provider, open_ws_socket, send_client_hello,
+    await_server_hello, ensure_rustls_crypto_provider, normalize_heartbeat_interval,
+    open_ws_socket, send_client_hello,
 };
 use super::io_loop::{WsIoLoopCtx, run_ws_io_loop};
 
@@ -181,11 +182,13 @@ impl WsClientHandle {
         let (push_tx, push_rx) = mpsc::channel(config.event_channel_capacity.max(16));
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
 
+        let heartbeat_interval = normalize_heartbeat_interval(server_hello.heartbeat_interval_secs);
         let loop_ctx = WsIoLoopCtx {
             self_outbound_tx: outbound_tx.clone(),
             push_tx,
             pending: Arc::clone(&pending),
             supports_zstd: config.supports_zstd,
+            heartbeat_interval,
         };
         tokio::spawn(run_ws_io_loop(ws_stream, outbound_rx, loop_ctx));
 

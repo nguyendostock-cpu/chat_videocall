@@ -13,6 +13,8 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use crate::secrets::SecretString;
 use crate::transport::CoreErrorCode;
 
+use super::handshake::normalize_heartbeat_interval;
+use super::io_loop::{WsIoLoopCtx, run_ws_io_loop};
 use super::{
     CURRENT_PROTOCOL_VERSION, MAX_DECOMPRESSED_BYTES, MAX_WS_FRAME_BYTES, WsClientConfig,
     WsClientHandle, WsPushEvent, WsTransport as _, ZSTD_COMPRESSION_LEVEL, decode_envelope,
@@ -279,5 +281,73 @@ async fn ws_client_completes_handshake_pairs_correlation_handles_ping_draining_a
             revoked_session_ver: 2,
             ..
         }
+    ));
+}
+
+#[test]
+fn normalize_heartbeat_interval_clamps_to_safe_bounds() {
+    // Arrange & Act & Assert
+    assert_eq!(normalize_heartbeat_interval(0), Duration::from_secs(45));
+    assert_eq!(normalize_heartbeat_interval(3), Duration::from_secs(10));
+    assert_eq!(normalize_heartbeat_interval(10), Duration::from_secs(10));
+    assert_eq!(normalize_heartbeat_interval(45), Duration::from_secs(45));
+    assert_eq!(normalize_heartbeat_interval(120), Duration::from_secs(120));
+    assert_eq!(normalize_heartbeat_interval(999), Duration::from_secs(120));
+}
+
+#[tokio::test]
+async fn ws_io_loop_sends_keepalive_pings_and_closes_on_heartbeat_timeout() {
+    // Arrange
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let server_task = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.expect("accept");
+        let mut ws = tokio_tungstenite::accept_async(tcp)
+            .await
+            .expect("accept ws");
+        // Receive the first client keepalive Ping and reply Pong, then stop polling `ws`
+        // so tungstenite does not auto-reply to subsequent Pings (simulating half-open peer).
+        let mut saw_ping = false;
+        while let Some(Ok(frame)) = ws.next().await {
+            if let WsMessage::Ping(data) = frame {
+                saw_ping = true;
+                ws.send(WsMessage::Pong(data)).await.expect("send pong");
+                break;
+            }
+        }
+        let _ = done_rx.await;
+        saw_ping
+    });
+
+    let (client_stream, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .expect("connect");
+    let (out_tx, out_rx) = tokio::sync::mpsc::channel(8);
+    let (push_tx, mut push_rx) = tokio::sync::mpsc::channel(8);
+    let ctx = WsIoLoopCtx {
+        self_outbound_tx: out_tx.clone(),
+        push_tx,
+        pending: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        supports_zstd: true,
+        heartbeat_interval: Duration::from_millis(50),
+    };
+
+    // Act
+    let loop_task = tokio::spawn(run_ws_io_loop(client_stream, out_rx, ctx));
+    let ev = tokio::time::timeout(Duration::from_secs(2), push_rx.recv())
+        .await
+        .expect("timeout waiting for heartbeat disconnect")
+        .expect("disconnect event");
+    let _ = done_tx.send(());
+    loop_task.await.expect("loop task");
+    let saw_ping = server_task.await.expect("server task");
+    drop(out_tx);
+
+    // Assert
+    assert!(saw_ping, "expected client to emit periodic WsMessage::Ping");
+    assert!(matches!(
+        ev,
+        WsPushEvent::Disconnected { ref reason } if reason == "heartbeat timeout"
     ));
 }
