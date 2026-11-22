@@ -21,7 +21,7 @@ async-trait = { workspace = true }
 bytes = { workspace = true }
 chat-proto = { workspace = true }
 chrono = { workspace = true }
-flutter_rust_bridge = { workspace = true }
+flutter_rust_bridge = "=2.13.0"
 futures-util = { workspace = true }
 hex = { workspace = true }
 image = { workspace = true }
@@ -35,7 +35,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net", "io-util", "fs"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs"] }
 tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }

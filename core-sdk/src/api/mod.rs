@@ -1,3 +1,50 @@
-//! `flutter_rust_bridge` v2 public Control Plane facade (wired in WP-10).
+//! `flutter_rust_bridge` v2 domain-split Control Plane facade (`WP-10`, `api-design.md` §4.2).
 
+pub mod auth;
+pub mod calls;
+pub mod contacts;
+pub mod conversations;
 pub mod dto;
+pub mod dto_auth;
+pub mod dto_calls;
+pub mod dto_chat;
+pub mod dto_events;
+pub mod error;
+pub mod media;
+pub mod messages;
+pub mod system;
+
+/// flutter_rust_bridge:ignore
+mod event_bridge;
+/// flutter_rust_bridge:ignore
+mod event_queries;
+/// flutter_rust_bridge:ignore
+mod mappers;
+/// flutter_rust_bridge:ignore
+mod runtime;
+/// flutter_rust_bridge:ignore
+mod ws_connector;
+
+pub use dto::{
+    AppLifecyclePhase, ClientPlatform, ConnectionStateDto, CoreInitConfig, MaintenanceReportDto,
+    MediaTransferStateDto, NetworkStatus, TimelineMarkerKindDto,
+};
+pub use dto_auth::{
+    AbuseReportInput, AuthConfigDto, AuthSessionDto, BlockedUserDto, CreateInviteInput, DeviceDto,
+    InviteDto, InviteTypeDto, LoginInput, RegisterInput, UserProfileDto,
+};
+pub use dto_calls::{
+    CallMediaKindDto, CallMediaStateDto, CallSignalEventDto, IceCandidateDto, IceServerDto,
+    IceServersConfigDto, SfuJoinInfoDto,
+};
+pub use dto_chat::{
+    ConversationDetailDto, ConversationEventDto, ConversationMemberDto, ConversationSummaryDto,
+    CreateConversationInput, FtsSearchHitDto, MediaMetadataDto, MemberRoleDto, MessageDto,
+    MessageTypeDto, PageDirectionDto,
+};
+pub use dto_events::{CoreEventEnvelope, CoreEventKind};
+pub use error::{CoreError, CoreErrorCode};
+
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod tests;

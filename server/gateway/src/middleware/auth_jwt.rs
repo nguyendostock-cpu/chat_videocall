@@ -24,6 +24,11 @@ use crate::ws::session::{MokaSessionRevocationCache, SessionRevocationChecker};
 /// Canonical header name for request correlation IDs (`api-design.md` §3.1).
 pub static X_REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
+const SQL_HYDRATE_REVOKED_SESSIONS: &str = "\
+SELECT device_id, revoked_session_ver \
+FROM revoked_device_events \
+WHERE expires_at > NOW()";
+
 /// Correlation identifier extracted from `X-Request-Id` or generated as `UUIDv7`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestId(pub String);
@@ -148,14 +153,10 @@ impl AuthJwtState {
     /// Hydrates the in-memory `moka` `revoked_sessions` cache on startup from `PostgreSQL`
     /// `revoked_device_events WHERE expires_at > NOW()` so revocations survive process restarts.
     pub async fn hydrate_from_db(&self, pool: &PgPool) -> Result<usize, AppError> {
-        let rows: Vec<(Uuid, i32)> = sqlx::query_as(
-            "SELECT device_id, revoked_session_ver
-             FROM revoked_device_events
-             WHERE expires_at > NOW()",
-        )
-        .fetch_all(pool)
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let rows: Vec<(Uuid, i32)> = sqlx::query_as(SQL_HYDRATE_REVOKED_SESSIONS)
+            .fetch_all(pool)
+            .await
+            .map_err(|err| AppError::Storage(Box::new(err)))?;
 
         let mut loaded = 0_usize;
         for (device_id, raw_sver) in rows {
