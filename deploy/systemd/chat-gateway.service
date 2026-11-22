@@ -1,0 +1,75 @@
+# =============================================================================
+# Systemd Service Unit: chat-gateway (VPS 2 GB / Ubuntu 24.04 LTS)
+# Spec: docs/03-system-design/system-architecture.md (§2.2, §3.5)
+#       docs/03-system-design/architecture-decision-record.md (ADR-001, ADR-008)
+#       docs/04-sprint-management/sprint-backlog.md (WP-05, US-040, US-042)
+#
+# Install:
+#   sudo cp deploy/systemd/chat-gateway.service /etc/systemd/system/chat-gateway.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now chat-gateway
+#
+# Journald <= 500 MB cap (/etc/systemd/journald.conf.d/99-chat-vps-2gb.conf):
+#   [Journal]
+#   SystemMaxUse=500M
+#   MaxFileSec=7day
+#   MaxRetentionSec=14day
+#   Compress=yes
+#   (Apply with: sudo systemctl restart systemd-journald)
+# =============================================================================
+
+[Unit]
+Description=Chat & Video Call Rust Modular Monolith Gateway (chat-gateway)
+Documentation=file:///opt/chat-server/docs/03-system-design/system-architecture.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chat
+Group=chat
+EnvironmentFile=/etc/chat-server/chat-gateway.env
+WorkingDirectory=/var/lib/chat-server
+
+# Creates /run/chat-server (mode 0750) for admin.sock (chmod 0660 inside app)
+RuntimeDirectory=chat-server
+RuntimeDirectoryMode=0750
+StateDirectory=chat-server
+StateDirectoryMode=0750
+
+ExecStart=/usr/local/bin/chat-gateway
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGTERM
+TimeoutStopSec=35
+Restart=on-failure
+RestartSec=3s
+
+# High concurrency FD limit & VPS 2 GB RAM budget guard (Peak RSS <= 420 MB)
+LimitNOFILE=65535
+MemoryHigh=420M
+MemoryMax=512M
+
+# Structured JSON logging -> journald (capped at 500 MB via journald.conf.d)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=chat-gateway
+
+# Systemd Sandboxing & Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/chat-server /run/chat-server
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

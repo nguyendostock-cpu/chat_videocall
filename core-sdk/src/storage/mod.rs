@@ -1,7 +1,285 @@
-//! Local-First `SQLite` storage engine (`WAL`, `SqliteReadOnlyPool`, FTS5 `vi_norm`).
+//! Local-First `SQLite` storage engine (`WAL`, `SqliteReadOnlyPool`, `FTS5` `vi_norm`).
+
+use std::fmt;
+
+use thiserror::Error;
 
 pub mod factory;
 pub mod fts_vi;
 pub mod migrations;
 pub mod reader;
 pub mod writer;
+
+pub use factory::{DbConfig, DbConnectionFactory, DeviceMemoryProfile};
+pub use fts_vi::{normalize_vi_text, register_vi_norm_tokenizer, sanitize_fts5_query};
+pub use migrations::{CURRENT_SCHEMA_VERSION, run_migrations};
+pub use reader::SqliteReadOnlyPool;
+pub use writer::{SqliteWriterHandle, WriteBatchConfig};
+
+/// Unified error type for the `core-sdk` local `SQLite` storage engine.
+#[derive(Debug, Error)]
+pub enum StorageError {
+    /// Underlying `SQLite` error from `rusqlite`.
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    /// Filesystem I/O error while preparing the database directory or header inspection.
+    #[error("storage io error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// Invalid configuration or input parameter.
+    #[error("invalid storage input: {0}")]
+    InvalidInput(String),
+
+    /// Database schema `PRAGMA user_version` is newer than supported by this binary.
+    #[error("unsupported schema version {found} (max supported {supported})")]
+    SchemaVersionMismatch { found: u32, supported: u32 },
+
+    /// Failed to register custom `FTS5` tokenizer `vi_norm`.
+    #[error("fts5 tokenizer registration failed: {0}")]
+    TokenizerInit(String),
+
+    /// Single-writer background OS thread has stopped or its bounded channel closed.
+    #[error("sqlite writer channel closed")]
+    WriterClosed,
+
+    /// Read-only pool semaphore closed or blocking task panicked/cancelled.
+    #[error("sqlite reader pool error: {0}")]
+    Pool(String),
+}
+
+/// Direction for keyset timeline pagination on `idx_messages_timeline_page`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageDirection {
+    /// Load older messages strictly before the anchor cursor.
+    Older,
+    /// Load newer messages strictly after the anchor cursor.
+    Newer,
+}
+
+/// Composite keyset cursor matching `idx_messages_timeline_page`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimelineCursor {
+    pub timeline_epoch: i64,
+    pub seq_id: i64,
+    pub seq_sub_order: i64,
+    pub local_rowid: i64,
+}
+
+/// Row from `users_cache`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserCacheRecord {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_media_id: Option<String>,
+    pub is_blocked: bool,
+    pub updated_at_ms: i64,
+}
+
+/// Row from `conversations`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationRow {
+    pub id: String,
+    pub conv_type: String,
+    pub title: Option<String>,
+    pub avatar_media_id: Option<String>,
+    pub my_role: String,
+    pub current_epoch: i64,
+    pub server_head_seq: i64,
+    pub last_read_seq_id: i64,
+    pub unread_count: i64,
+    pub muted_until_ms: Option<i64>,
+    pub last_message_preview: Option<String>,
+    pub last_message_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+}
+
+/// Row from `conversation_members_cache`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationMemberRow {
+    pub conversation_id: String,
+    pub user_id: String,
+    pub role: String,
+    pub joined_at_ms: i64,
+}
+
+/// Row from `sync_state`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncStateRow {
+    pub conversation_id: String,
+    pub timeline_epoch: i64,
+    pub local_last_seq: i64,
+    pub gap_fill_from_seq: Option<i64>,
+    pub gap_fill_to_seq: Option<i64>,
+    pub sync_status: String,
+    pub last_synced_at_ms: i64,
+}
+
+/// Input record for inserting/upserting a row into `messages`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMessageRecord {
+    pub server_msg_id: Option<String>,
+    pub client_msg_id: String,
+    pub conversation_id: String,
+    pub timeline_epoch: i64,
+    pub seq_id: Option<i64>,
+    pub seq_sub_order: i64,
+    pub sender_id: String,
+    pub msg_type: String,
+    pub body_text: Option<String>,
+    pub media_id: Option<String>,
+    pub reply_to_msg_id: Option<String>,
+    pub metadata_json: String,
+    pub send_status: String,
+    pub edited_at_ms: Option<i64>,
+    pub revoked_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+}
+
+/// Persisted row from `messages`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRow {
+    pub local_rowid: i64,
+    pub server_msg_id: Option<String>,
+    pub client_msg_id: String,
+    pub conversation_id: String,
+    pub timeline_epoch: i64,
+    pub seq_id: Option<i64>,
+    pub seq_sub_order: i64,
+    pub sender_id: String,
+    pub msg_type: String,
+    pub body_text: Option<String>,
+    pub media_id: Option<String>,
+    pub reply_to_msg_id: Option<String>,
+    pub metadata_json: String,
+    pub send_status: String,
+    pub edited_at_ms: Option<i64>,
+    pub revoked_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+}
+
+impl MessageRow {
+    /// Builds a keyset pagination cursor if this message has a server-assigned `seq_id`.
+    #[must_use]
+    pub const fn cursor(&self) -> Option<TimelineCursor> {
+        match self.seq_id {
+            Some(seq_id) => Some(TimelineCursor {
+                timeline_epoch: self.timeline_epoch,
+                seq_id,
+                seq_sub_order: self.seq_sub_order,
+                local_rowid: self.local_rowid,
+            }),
+            None => None,
+        }
+    }
+}
+
+/// Row from `outbox_queue`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxItemRow {
+    pub id: i64,
+    pub client_msg_id: String,
+    pub conversation_id: String,
+    pub payload_type: String,
+    pub payload_blob: Vec<u8>,
+    pub local_file_path: Option<String>,
+    pub status: String,
+    pub attempt_count: i64,
+    pub next_retry_at_ms: i64,
+    pub last_error_code: Option<String>,
+    pub created_at_ms: i64,
+}
+
+/// Input record for enqueueing an operation into `outbox_queue`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewOutboxItem {
+    pub client_msg_id: String,
+    pub conversation_id: String,
+    pub payload_type: String,
+    pub payload_blob: Vec<u8>,
+    pub local_file_path: Option<String>,
+    pub next_retry_at_ms: i64,
+    pub created_at_ms: i64,
+}
+
+/// Row from `media_cache`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaCacheRow {
+    pub media_id: String,
+    pub conversation_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub local_path: Option<String>,
+    pub thumbnail_path: Option<String>,
+    pub download_status: String,
+    pub last_accessed_at_ms: i64,
+}
+
+/// Search match returned by `FTS5` `vi_norm` full-text search.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FtsSearchHit {
+    pub local_rowid: i64,
+    pub server_msg_id: Option<String>,
+    pub conversation_id: String,
+    pub timeline_epoch: i64,
+    pub seq_id: Option<i64>,
+    pub sender_id: String,
+    pub snippet_html: String,
+    pub rank: f64,
+    pub created_at_ms: i64,
+}
+
+/// Statistics returned by `PRAGMA wal_checkpoint(...)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalCheckpointStats {
+    pub busy: i32,
+    pub log_pages: i32,
+    pub checkpointed_pages: i32,
+}
+
+/// Statistics returned by idle maintenance (`wal_checkpoint(TRUNCATE)` + `incremental_vacuum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaintenanceStats {
+    pub checkpoint: WalCheckpointStats,
+    pub vacuum_pages_requested: u32,
+}
+
+/// Combined local storage engine handle pairing the Single-Writer OS thread with `SqliteReadOnlyPool`.
+#[derive(Clone)]
+pub struct LocalStorage {
+    writer: SqliteWriterHandle,
+    reader: SqliteReadOnlyPool,
+}
+
+impl fmt::Debug for LocalStorage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LocalStorage")
+            .field("writer", &self.writer)
+            .field("reader", &self.reader)
+            .finish()
+    }
+}
+
+impl LocalStorage {
+    /// Creates a `LocalStorage` handle from initialized writer and reader components.
+    #[must_use]
+    pub const fn new(writer: SqliteWriterHandle, reader: SqliteReadOnlyPool) -> Self {
+        Self { writer, reader }
+    }
+
+    /// Returns a reference to the Single-Writer OS thread handle.
+    #[must_use]
+    pub const fn writer(&self) -> &SqliteWriterHandle {
+        &self.writer
+    }
+
+    /// Returns a reference to the internal `SqliteReadOnlyPool`.
+    #[must_use]
+    pub const fn reader(&self) -> &SqliteReadOnlyPool {
+        &self.reader
+    }
+}

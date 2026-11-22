@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
-| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 1 WP-01..05)` | Đã hoàn tất Wave 0 (`WP-00`); đang khởi chạy song song 5 worker Wave 1 trên `workspace: "share"` |
+| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 1b WP-03 + WP-08)` | Đã xong `WP-00` & `Wave 1a` (`WP-01`/`04`/`05`); đang chạy song song `dev-wp03` (Gateway WS) & `dev-wp08` (Flutter UI) |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -47,17 +47,14 @@
 ### 3 Quyết định thực thi được Người dùng chốt tại Gate 2 (`G2-D1`..`G2-D3`):
 1. **`G2-D1` (Phê duyệt Gate 2 & 5 Đánh đổi Chiến lược)**: Chấp thuận Nginx `1.30.7+` SNI + Certbot hook, `SqliteReadOnlyPool` nội bộ + duy nhất 1 module C-FFI `unsafe` (`fts_vi.rs`), Media 3 bước S3/R2/MinIO Presigned URL + Bucket Rule `nosniff`, thu hồi phiên 0ms qua `moka` + `revoked_device_events`, và Native Swift/Kotlin Call Bridges ở GĐ2.
 2. **`G2-D2` (Biên độ thực thi Chặng 3)**: Triển khai trọn vẹn **Giai đoạn 1 (`GĐ1a` + `GĐ1b`: `WP-00` → `WP-12`, 23 Stories / 103 SP)** qua Wave 0 → Wave 4 trước khi trình duyệt **Gate 3 - GĐ1**.
-3. **`G2-D3` (Môi trường kiểm chứng Windows)**: Dùng Docker Compose local (`postgres:18.7` `PGDATA=/var/lib/postgresql/18/docker` + `MinIO` S3 local), dùng `protoc-bin-vendored` cho `chat-proto` và dựng `deploy/ci/Dockerfile.flutter-sdk` cho kiểm chứng Flutter/FRB khi host chưa cài Flutter trong `PATH`.
+3. **`G2-D3` (Môi trường kiểm chứng Windows)**: Dùng Docker Compose local (`postgres:18.7` `PGDATA=/var/lib/postgresql/18/docker` + `MinIO` S3 local), dùng `protoc-bin-vendored` + sandbox fallback cho `chat-proto` và dựng `deploy/ci/Dockerfile.flutter-sdk` cho kiểm chứng Flutter/FRB.
 
 ## 3. Danh sách Swarm Workers & Model Ghim Đơn Pha (Chặng 3 — Phase 1)
 
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `dev-wp01` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 1)` | `server/sync-engine/src/{broker,seq_allocator,watermark,ttl_gc}.rs`, `tests/` |
-| `dev-wp02` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `RUNNING (Wave 1)` | `server/gateway/src/{middleware/**,routes/{auth,devices,users,invites,probes}.rs,audit.rs,admin_socket.rs}`, `server/admin-cli/src/**` |
-| `dev-wp03` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 1)` | `server/gateway/src/{ws/**,circuit_breaker.rs}` |
-| `dev-wp04` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 1)` | `core-sdk/src/{storage/**,secrets/**}` |
-| `devops-wp05` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `RUNNING (Wave 1)` | `deploy/{docker-compose.yml,nginx/**,systemd/**,backup/**}`, `scripts/{synthetic-probe.sh,load-test/**}` |
+| `dev-wp03` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `inherit` | `RUNNING (Wave 1b)` | `server/gateway/src/{ws/**,circuit_breaker.rs}` |
+| `dev-wp08` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `inherit` | `RUNNING (Wave 1b)` | `client/lib/features/**`, `client/lib/core/{router,sdk_interface}.dart`, `client/test/**` |
 | `critic` | `agile-critic` | `gemini-4-carbon-high` | `inherit` | `WAITING_FOR_WP12` | Duy nhất worker giữ lại từ Chặng 2 — tái sử dụng cho `WP-12` (`gate-3-phase-1-critique.md`) |
 
 ## 4. Nhật ký Dự Án
@@ -65,4 +62,5 @@
 - **2026-11-21 (Chặng 1 → Gate 1)**: Hoàn thành 8 tài liệu Discovery & Product Backlog (9 Epics, 45 Stories, 258 SP); Người dùng phê duyệt Gate 1 (`G1-D1`..`G1-D4`).
 - **2026-11-21 (Chặng 2)**: Hoàn thành 13 tài liệu & cấu hình Tech Stack, ADRs, C4, DB, API, Sprint Plan; `critic` chấm `[APPROVED FOR GATE]` Vòng 2 (10/10 phát hiện đã đóng).
 - **2026-11-22 (Gate 2 → Mở khóa Chặng 3)**: Người dùng phê duyệt Gate 2 & khóa `G2-D1`..`G2-D3`. Đã dọn `tech-lead`, `architect`, `scrum-master`, giữ `critic` cho `WP-12`, khởi tạo Git `main` (`7b6689c`) và bật Docker Desktop `28.3.2`.
-- **2026-11-22 (Wave 0 — `WP-00` DONE)**: `dev-wp00` hoàn tất toàn bộ Workspace Rust MSRV `1.94.0`, `chat-proto` (`protoc-bin-vendored`), `chat-common`, PostgreSQL 18 migrations, Pre-wired Module Stubs, Khung Flutter 5 OS, CI scripts và `deploy/ci/Dockerfile.flutter-sdk`. Xác minh xanh: `cargo fmt`, `cargo clippy -D warnings`, `cargo test --lib` (`18 passed`), `check-dependency-policy.ps1` (`0 violations`), Docker `chat-flutter-sdk:local` (`dart format`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test` `2 passed`, `flutter_rust_bridge_codegen 2.13.0`). Khởi chạy 5 workers Wave 1 trên `workspace: "share"`.
+- **2026-11-22 (Wave 0 — `WP-00` DONE)**: Commit `337fc30` lên `main`; Rust + Policy + Docker Flutter SDK PASS 100%.
+- **2026-11-22 (Wave 1a — `WP-01`, `WP-04`, `WP-05` DONE)**: Hoàn tất và kiểm chứng độc lập trên `main`: `cargo fmt --check`, `clippy -D warnings`, `chat-sync-engine` (`18 passed`), `core-sdk` `storage::`+`secrets::` (`15 passed`, `SQLITE_BUSY=0`), `docker compose config -q`, `nginx -t`, `bash -n`, `check-dependency-policy.ps1` (`0 violations`). Đã dọn `dev-wp01`, `dev-wp04`, `devops-wp05` và mở Đợt 1b (`dev-wp03` + `dev-wp08`).

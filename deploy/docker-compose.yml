@@ -1,0 +1,227 @@
+# =============================================================================
+# Chat & Video Call — Local Dev / CI & Production-Aligned Stack
+# Spec: docs/03-system-design/system-architecture.md (§2.2),
+#       docs/03-system-design/database-design.md (§1.6),
+#       docs/04-sprint-management/sprint-backlog.md (WP-05, BLK-G2-03, HRK-G2-01)
+#
+# Quickstart (Wave 3 / Local Dev DB + S3):
+#   docker compose -f deploy/docker-compose.yml up -d postgres minio minio-init
+# =============================================================================
+
+name: chat-videocall
+
+services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 18.7 (BLK-G2-03: PG18+ requires mounting /var/lib/postgresql with
+  # PGDATA=/var/lib/postgresql/18/docker — NEVER mount /var/lib/postgresql/data)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      PGDATA: /var/lib/postgresql/18/docker
+      POSTGRES_USER: ${POSTGRES_USER:-chat_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_DEV_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-chat_videocall}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - max_connections=25
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - wal_compression=zstd
+      - -c
+      - checkpoint_completion_target=0.9
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-chat_app} -d ${POSTGRES_DB:-chat_videocall}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - chat_net
+
+  # ---------------------------------------------------------------------------
+  # MinIO S3-Compatible Local Object Storage (G1-D2)
+  # ---------------------------------------------------------------------------
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_SECRET}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-*}
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - chat_net
+
+  # ---------------------------------------------------------------------------
+  # MinIO Bucket Bootstrap (Idempotent):
+  #   1. Create bucket if missing
+  #   2. Lifecycle Rule: expire `msg/` prefix after 14 days (`avatar/` untouched)
+  #   3. CORS for direct Presigned PUT / GET / HEAD (HRK-G2-01)
+  #   4. Enforce `X-Content-Type-Options: nosniff` exposure & edge proxy note
+  # ---------------------------------------------------------------------------
+  minio-init:
+    image: minio/mc:latest
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_SECRET}
+      MINIO_BUCKET: ${MINIO_BUCKET:-chat-media}
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$MINIO_BUCKET"
+
+        if ! mc ilm rule ls "local/$$MINIO_BUCKET" 2>/dev/null | grep -q 'msg/'; then
+          mc ilm rule add "local/$$MINIO_BUCKET" --prefix "msg/" --expire-days 14
+        fi
+
+        # HRK-G2-01: Configure S3 CORS for Presigned PUT/GET and expose X-Content-Type-Options.
+        # Note: MinIO Console sends X-Content-Type-Options: nosniff natively; for public S3 GET
+        # endpoints in production (Cloudflare R2 Transform Rule or Nginx S3 proxy), enforce
+        # `X-Content-Type-Options: nosniff` at the Bucket/Domain Response Header Rule layer.
+        cat <<'EOF' | mc cors set "local/$$MINIO_BUCKET" -
+        <CORSConfiguration>
+          <CORSRule>
+            <AllowedOrigin>*</AllowedOrigin>
+            <AllowedMethod>GET</AllowedMethod>
+            <AllowedMethod>PUT</AllowedMethod>
+            <AllowedMethod>HEAD</AllowedMethod>
+            <AllowedHeader>*</AllowedHeader>
+            <ExposeHeader>ETag</ExposeHeader>
+            <ExposeHeader>Content-Length</ExposeHeader>
+            <ExposeHeader>Content-Type</ExposeHeader>
+            <ExposeHeader>Content-Disposition</ExposeHeader>
+            <ExposeHeader>X-Content-Type-Options</ExposeHeader>
+            <MaxAgeSeconds>3600</MaxAgeSeconds>
+          </CORSRule>
+        </CORSConfiguration>
+        EOF
+
+        echo "MinIO bucket '$$MINIO_BUCKET' initialized (14d lifecycle on msg/ + CORS + nosniff rule)."
+    networks:
+      - chat_net
+
+  # ---------------------------------------------------------------------------
+  # Nginx >= 1.30.7 L4 TLS SNI Multiplexer & L7 Reverse Proxy (ADR-005)
+  # Profiled under `edge` / `app` or started directly when testing Nginx config.
+  # Generates self-signed dev cert if /etc/nginx/certs/{fullchain,privkey}.pem
+  # are not mounted so `nginx -t` and local HTTPS/WSS probes work cleanly.
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: nginx:1.30.7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:9443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - nginx_certs:/etc/nginx/certs
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        if [ ! -f /etc/nginx/certs/fullchain.pem ] || [ ! -f /etc/nginx/certs/privkey.pem ]; then
+          if ! command -v openssl >/dev/null 2>&1; then
+            apk add --no-cache openssl >/dev/null
+          fi
+          openssl req -x509 -nodes -newkey rsa:2048 -days 30 \
+            -keyout /etc/nginx/certs/privkey.pem \
+            -out /etc/nginx/certs/fullchain.pem \
+            -subj "/CN=chat.local" >/dev/null 2>&1
+        fi
+        nginx -t
+        exec nginx -g "daemon off;"
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - chat_net
+
+  # ---------------------------------------------------------------------------
+  # Rust Modular Monolith Gateway (Optional `app` profile for Wave 3/4 E2E)
+  # Kept behind `profiles: ["app"]` so `docker compose up -d postgres minio minio-init`
+  # runs cleanly before containerizing the Rust gateway binary.
+  # ---------------------------------------------------------------------------
+  chat-gateway:
+    image: ${CHAT_GATEWAY_IMAGE:-chat-gateway:dev}
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      GATEWAY_LISTEN_ADDR: 0.0.0.0:8080
+      METRICS_LISTEN_ADDR: 127.0.0.1:9091
+      DATABASE_URL: postgres://${POSTGRES_USER:-chat_app}:${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_DEV_PASSWORD}@postgres:5432/${POSTGRES_DB:-chat_videocall}
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-20}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${MINIO_BUCKET:-chat-media}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_SECRET}
+      S3_PATH_STYLE: "true"
+      ALLOW_PUBLIC_SIGNUP: ${ALLOW_PUBLIC_SIGNUP:-false}
+      ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-2}
+      SERVER_TTL_DAYS: ${SERVER_TTL_DAYS:-14}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - chat_net
+
+volumes:
+  pgdata:
+  minio_data:
+  nginx_certs:
+
+networks:
+  chat_net:
+    driver: bridge
