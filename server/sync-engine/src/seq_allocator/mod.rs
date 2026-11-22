@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use sqlx::PgPool;
-use tracing::{debug, info};
+use tracing::debug;
 use uuid::Uuid;
 
 use chat_common::clock::{Clock, SystemClock};
@@ -53,6 +53,13 @@ impl<S: SeqStore> SeqAllocator<S> {
         Self { store, clock }
     }
 
+    /// Returns `true` when the underlying store advances the sender's read cursor atomically
+    /// during message commit so post-commit fanout can skip a redundant cursor `UPDATE`.
+    #[must_use]
+    pub fn advances_sender_read_cursor_on_write(&self) -> bool {
+        self.store.advances_sender_read_cursor_on_write()
+    }
+
     /// Allocates a gap-free `seq_id` and persists the message atomically.
     ///
     /// - Returns `is_duplicate = true` with original `(server_msg_id, timeline_epoch, seq_id)`
@@ -64,7 +71,20 @@ impl<S: SeqStore> SeqAllocator<S> {
     ) -> Result<AllocatedMessage, AppError> {
         input.validate()?;
 
-        // Step 1: Fast-path lookup without locking `conversations`.
+        let now = self.clock.now_utc();
+        let expires_at = compute_idempotency_expiry(now);
+        let server_msg_id = Uuid::now_v7();
+
+        if let Some(allocated) = self
+            .store
+            .allocate_message_direct(input, server_msg_id, now, expires_at)
+            .await?
+        {
+            log_allocated_message(&allocated);
+            return Ok(allocated);
+        }
+
+        // Step 1: Fallback lock-free lookup for in-memory / mock stores.
         if let Some(existing) = self
             .store
             .lookup_idempotency(input.conversation_id, input.sender_id, input.client_msg_id)
@@ -73,10 +93,6 @@ impl<S: SeqStore> SeqAllocator<S> {
             log_fast_path_hit(input.conversation_id, existing.seq_id);
             return AllocatedMessage::from_idempotency(&existing);
         }
-
-        let now = self.clock.now_utc();
-        let expires_at = compute_idempotency_expiry(now);
-        let server_msg_id = Uuid::now_v7();
 
         // Steps 2–4: Atomic transaction under `FOR UPDATE` + double-check.
         let allocated = self
@@ -99,7 +115,7 @@ fn log_fast_path_hit(conversation_id: Uuid, seq_id: i64) {
 }
 
 fn log_allocated_message(allocated: &AllocatedMessage) {
-    info!(
+    debug!(
         service = "sync-engine",
         conversation_id = %allocated.conversation_id,
         server_msg_id = %allocated.server_msg_id,

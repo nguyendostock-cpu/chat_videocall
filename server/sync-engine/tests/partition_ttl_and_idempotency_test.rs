@@ -9,6 +9,7 @@
     clippy::print_stdout
 )]
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use chat_common::clock::{Clock, FixedClock};
+use chat_common::error::AppError;
 use chat_proto::v1 as proto;
 use chat_sync_engine::seq_allocator::{
     AllocateMessageInput, MessageKind, PgSeqStore, SeqAllocator,
@@ -36,6 +38,10 @@ fn require_live_db() -> bool {
 }
 
 async fn connect_pg18() -> Option<PgPool> {
+    connect_pg18_with_max_connections(8).await
+}
+
+async fn connect_pg18_with_max_connections(max_connections: u32) -> Option<PgPool> {
     let Some(url) = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .ok()
@@ -48,8 +54,8 @@ async fn connect_pg18() -> Option<PgPool> {
         return None;
     };
     let pool = match PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(Duration::from_secs(3))
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(5))
         .connect(&url)
         .await
     {
@@ -236,4 +242,137 @@ async fn epoch_bump_after_backup_restore_triggers_timeline_epoch_reset_directive
     );
     assert_eq!(resp.statuses[0].server_epoch, 2);
     assert_eq!(resp.statuses[0].server_head_seq, 10);
+}
+
+#[derive(Clone, Copy)]
+struct AllocOutcome {
+    server_msg_id: Uuid,
+    seq_id: u64,
+    is_duplicate: bool,
+}
+
+fn build_concurrent_payloads(rooms: &[(Uuid, Uuid)]) -> Vec<AllocateMessageInput> {
+    let mut payloads = Vec::with_capacity(240);
+    for &(user_id, conv_id) in rooms {
+        for msg_idx in 0..50_usize {
+            let input = text_input(conv_id, user_id, Uuid::now_v7(), &format!("msg-{msg_idx}"));
+            if msg_idx < 10 {
+                payloads.push(input.clone());
+            }
+            payloads.push(input);
+        }
+    }
+    payloads
+}
+
+fn verify_idempotency_and_collect_seqs(
+    by_key: HashMap<(Uuid, Uuid), Vec<AllocOutcome>>,
+) -> HashMap<Uuid, Vec<u64>> {
+    assert_eq!(by_key.len(), 200);
+    let mut seqs_per_room: HashMap<Uuid, Vec<u64>> = HashMap::new();
+    for ((conv_id, _client_id), outcomes) in by_key {
+        let first = outcomes[0];
+        let non_dup_count = outcomes
+            .iter()
+            .filter(|o| {
+                assert_eq!(o.server_msg_id, first.server_msg_id);
+                assert_eq!(o.seq_id, first.seq_id);
+                !o.is_duplicate
+            })
+            .count();
+        assert_eq!(non_dup_count, 1);
+        seqs_per_room.entry(conv_id).or_default().push(first.seq_id);
+    }
+    seqs_per_room
+}
+
+async fn assert_room_db_state(pool: &PgPool, user_id: Uuid, conv_id: Uuid, mut seqs: Vec<u64>) {
+    seqs.sort_unstable();
+    assert_eq!(seqs, (1_u64..=50).collect::<Vec<_>>());
+    let (head_seq,): (i64,) = sqlx::query_as("SELECT head_seq_id FROM conversations WHERE id = $1")
+        .bind(conv_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let (msg_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM messages WHERE conversation_id = $1")
+            .bind(conv_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let (last_read_seq,): (i64,) = sqlx::query_as(
+        "SELECT last_read_seq_id FROM conversation_members \
+         WHERE conversation_id = $1 AND user_id = $2",
+    )
+    .bind(conv_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((head_seq, msg_count, last_read_seq), (50, 50, 50));
+}
+
+#[tokio::test]
+async fn concurrent_batch_allocation_200_msgs_and_retries_across_4_rooms_on_pg_pool_20() {
+    // Arrange: PgPool(20), 4 rooms, 50 unique messages + 10 concurrent retries per room (240 total)
+    let Some(pool) = connect_pg18_with_max_connections(20).await else {
+        return;
+    };
+    let now = Utc.with_ymd_and_hms(2025, 6, 16, 12, 0, 0).unwrap();
+    PgTtlGcStore::new(pool.clone())
+        .ensure_daily_message_partition(NaiveDate::from_ymd_opt(2025, 6, 16).unwrap())
+        .await
+        .unwrap();
+
+    let mut rooms = Vec::with_capacity(4);
+    for idx in 0..4 {
+        rooms.push(seed_user_and_group(&pool, &format!("b{idx}")).await);
+    }
+    let allocator = Arc::new(SeqAllocator::new(
+        PgSeqStore::new(pool.clone()),
+        Arc::new(FixedClock::new(now)) as Arc<dyn Clock>,
+    ));
+    assert!(allocator.advances_sender_read_cursor_on_write());
+
+    // Act: Fire all 240 valid allocations + 1 missing conversation concurrently
+    let missing_fut = {
+        let alloc = Arc::clone(&allocator);
+        let sender = rooms[0].0;
+        tokio::spawn(async move {
+            alloc
+                .allocate_message(&text_input(Uuid::now_v7(), sender, Uuid::now_v7(), "ghost"))
+                .await
+        })
+    };
+    let mut tasks = JoinSet::new();
+    for input in build_concurrent_payloads(&rooms) {
+        let alloc = Arc::clone(&allocator);
+        tasks.spawn(async move { alloc.allocate_message(&input).await });
+    }
+
+    let mut by_key: HashMap<(Uuid, Uuid), Vec<AllocOutcome>> = HashMap::new();
+    while let Some(res) = tasks.join_next().await {
+        let allocated = res
+            .unwrap()
+            .expect("zero errors under 240 concurrent writes");
+        by_key
+            .entry((allocated.conversation_id, allocated.client_msg_id))
+            .or_default()
+            .push(AllocOutcome {
+                server_msg_id: allocated.server_msg_id,
+                seq_id: allocated.seq_id,
+                is_duplicate: allocated.is_duplicate,
+            });
+    }
+    assert!(matches!(
+        missing_fut.await.unwrap(),
+        Err(AppError::NotFound)
+    ));
+
+    // Assert: 200 unique messages, exact idempotency on retries, gap-free seq 1..=50 & cursor = 50
+    let mut seqs_per_room = verify_idempotency_and_collect_seqs(by_key);
+    for &(user_id, conv_id) in &rooms {
+        let seqs = seqs_per_room.remove(&conv_id).unwrap();
+        assert_room_db_state(&pool, user_id, conv_id, seqs).await;
+    }
 }

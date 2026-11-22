@@ -1,5 +1,8 @@
 //! Messaging, watermark sync, edit/revoke tombstone, read-ack & typing command handlers (`WP-09`).
 
+use std::sync::Arc;
+
+use tokio::sync::Semaphore;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -12,23 +15,22 @@ use chat_sync_engine::tombstone::{EditMessageInput, RevokeMessageInput, Tombston
 use chat_sync_engine::watermark::WatermarkStore;
 
 use crate::middleware::RateLimitBucket;
-use crate::modules::blocks::assert_direct_message_allowed;
-use crate::modules::conversations::ConversationTypeDto;
 use crate::modules::media::{MediaObjectRecord, MediaUsageScope};
 use crate::ws::{AuthenticatedSession, FramePriority};
 
 use super::GatewayWsDeps;
 
 pub(super) async fn handle_send_message<Sq, Wm, Tb, F>(
-    deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
+    deps: &Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
+    fanout_semaphore: &Arc<Semaphore>,
     session: &AuthenticatedSession,
     req: proto::SendMessageRequest,
 ) -> Result<Option<proto::WirePayload>, AppError>
 where
-    Sq: SeqStore,
-    Wm: WatermarkStore,
-    Tb: TombstoneStore,
-    F: GroupFanoutStore,
+    Sq: SeqStore + 'static,
+    Wm: WatermarkStore + 'static,
+    Tb: TombstoneStore + 'static,
+    F: GroupFanoutStore + 'static,
 {
     deps.rate_limiter
         .check_user(RateLimitBucket::WsSendMessageUser, session.user_id)?;
@@ -42,7 +44,7 @@ where
     let allocated = deps.seq_allocator.allocate_message(&input).await?;
     if !allocated.is_duplicate {
         let item = build_message_item(&input, &allocated, &req, validated_media.as_ref());
-        fanout_committed_message(deps, &allocated, &item).await;
+        spawn_post_commit_fanout(deps, fanout_semaphore, &allocated, item);
     }
 
     Ok(Some(proto::WirePayload {
@@ -61,37 +63,48 @@ where
     Tb: TombstoneStore,
     F: GroupFanoutStore,
 {
-    let detail = deps
-        .conversations
-        .get_detail(sender_id, conversation_id)
-        .await?;
-    if detail.conv_type == ConversationTypeDto::Direct
-        && let Some(peer) = detail.members.iter().find(|m| m.user_id != sender_id)
-    {
-        assert_direct_message_allowed(deps.block_checker.as_ref(), sender_id, peer.user_id).await?;
-    }
-    Ok(())
+    deps.conversations
+        .check_send_permission(sender_id, conversation_id)
+        .await
 }
 
-async fn fanout_committed_message<Sq, Wm, Tb, F>(
-    deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
+fn spawn_post_commit_fanout<Sq, Wm, Tb, F>(
+    deps: &Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
+    fanout_semaphore: &Arc<Semaphore>,
     allocated: &AllocatedMessage,
-    item: &proto::MessageItem,
+    item: proto::MessageItem,
 ) where
-    Sq: SeqStore,
-    Wm: WatermarkStore,
-    Tb: TombstoneStore,
-    F: GroupFanoutStore,
+    Sq: SeqStore + 'static,
+    Wm: WatermarkStore + 'static,
+    Tb: TombstoneStore + 'static,
+    F: GroupFanoutStore + 'static,
 {
-    if let Err(err) = deps.group_fanout.fanout_message(item).await {
-        warn!(
-            service = "gateway",
-            conversation_id = %allocated.conversation_id,
-            seq_id = allocated.seq_id,
-            error_code = err.error_code().as_str(),
-            "post-commit fanout failed; recipients will recover via watermark sync"
-        );
-    }
+    let in_flight = deps.hub.track_in_flight();
+    let deps = Arc::clone(deps);
+    let semaphore = Arc::clone(fanout_semaphore);
+    let conversation_id = allocated.conversation_id;
+    let seq_id = allocated.seq_id;
+    let update_sender_cursor = !deps.seq_allocator.advances_sender_read_cursor_on_write();
+
+    tokio::spawn(async move {
+        let _in_flight_guard = in_flight;
+        let Ok(_permit) = semaphore.acquire_owned().await else {
+            return;
+        };
+        if let Err(err) = deps
+            .group_fanout
+            .fanout_message_with_options(&item, update_sender_cursor)
+            .await
+        {
+            warn!(
+                service = "gateway",
+                conversation_id = %conversation_id,
+                seq_id,
+                error_code = err.error_code().as_str(),
+                "post-commit fanout failed; recipients will recover via watermark sync"
+            );
+        }
+    });
 }
 
 pub(super) async fn handle_edit_message<Sq, Wm, Tb, F>(
@@ -247,14 +260,12 @@ where
     let conv_id = Uuid::parse_str(&req.conversation_id).map_err(|_| AppError::InvalidInput {
         message: "invalid conversation_id UUID".to_owned(),
     })?;
-    let detail = deps
+    let member_ids = deps
         .conversations
-        .get_detail(session.user_id, conv_id)
+        .list_member_ids(session.user_id, conv_id)
         .await?;
-    let peers: Vec<Uuid> = detail
-        .members
-        .iter()
-        .map(|m| m.user_id)
+    let peers: Vec<Uuid> = member_ids
+        .into_iter()
         .filter(|&uid| uid != session.user_id)
         .collect();
     let broadcast = proto::WirePayload {
@@ -283,14 +294,10 @@ where
     Tb: TombstoneStore,
     F: GroupFanoutStore,
 {
-    match deps
-        .conversations
-        .get_detail(actor_user_id, conversation_id)
+    deps.conversations
+        .list_member_ids(actor_user_id, conversation_id)
         .await
-    {
-        Ok(detail) => detail.members.into_iter().map(|m| m.user_id).collect(),
-        Err(_) => Vec::new(),
-    }
+        .unwrap_or_default()
 }
 
 async fn validate_message_media<Sq, Wm, Tb, F>(

@@ -2,8 +2,10 @@
 
 mod conv_repo;
 mod in_memory_members;
+mod in_memory_queries;
 mod in_memory_repo;
 mod member_repo;
+mod send_access_repo;
 mod system_event_repo;
 
 use std::fmt;
@@ -56,6 +58,22 @@ pub trait ConversationsRepository: Send + Sync + fmt::Debug {
         caller_id: Uuid,
         conversation_id: Uuid,
     ) -> Result<ConversationDetailDto, AppError>;
+
+    /// Verifies `sender_id` is a member of `conversation_id` and (for `DIRECT` rooms) not
+    /// blocked in either direction in a single lock-free roundtrip (else `403`).
+    async fn check_send_permission(
+        &self,
+        sender_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<(), AppError>;
+
+    /// Lists conversation member IDs in ascending order only if `caller_id` is a member
+    /// (else `403`).
+    async fn list_member_ids(
+        &self,
+        caller_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<Vec<Uuid>, AppError>;
 
     /// Updates group `title` / `avatar_media_id` (`OWNER`/`ADMIN` only) and emits `UPDATED` event.
     async fn update_group(
@@ -149,6 +167,22 @@ impl ConversationsRepository for PgConversationsRepository {
         conversation_id: Uuid,
     ) -> Result<ConversationDetailDto, AppError> {
         conv_repo::get_detail(&self.pool, caller_id, conversation_id).await
+    }
+
+    async fn check_send_permission(
+        &self,
+        sender_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<(), AppError> {
+        send_access_repo::check_send_permission(&self.pool, sender_id, conversation_id).await
+    }
+
+    async fn list_member_ids(
+        &self,
+        caller_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<Vec<Uuid>, AppError> {
+        send_access_repo::list_member_ids(&self.pool, caller_id, conversation_id).await
     }
 
     async fn update_group(

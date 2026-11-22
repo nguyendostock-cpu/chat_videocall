@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use metrics::gauge;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -63,6 +63,9 @@ struct UserBrokerBridge {
     stop_tx: watch::Sender<bool>,
 }
 
+/// Bounds concurrent background post-commit fanout DB lookups to protect `PgPool(20)`.
+const MAX_CONCURRENT_ASYNC_FANOUTS: usize = 8;
+
 /// Concrete [`WsCommandDispatcher`] handling messaging, watermark sync, edit/revoke tombstones,
 /// read receipts, typing indicators, P2P call signaling, and per-user broker fanout presence.
 #[derive(Debug)]
@@ -73,7 +76,8 @@ where
     Tb: TombstoneStore,
     F: GroupFanoutStore,
 {
-    deps: GatewayWsDeps<Sq, Wm, Tb, F>,
+    deps: Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
+    fanout_semaphore: Arc<Semaphore>,
     user_bridges: Mutex<HashMap<Uuid, UserBrokerBridge>>,
     calls: CallSignalingTable,
 }
@@ -89,7 +93,8 @@ where
     #[must_use]
     pub fn new(deps: GatewayWsDeps<Sq, Wm, Tb, F>) -> Self {
         Self {
-            deps,
+            deps: Arc::new(deps),
+            fanout_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ASYNC_FANOUTS)),
             user_bridges: Mutex::new(HashMap::new()),
             calls: CallSignalingTable::default(),
         }
@@ -134,7 +139,14 @@ where
                 message: "WirePayload missing body".to_owned(),
             });
         };
-        dispatch_body(&self.deps, &self.calls, session, body).await
+        dispatch_body(
+            &self.deps,
+            &self.fanout_semaphore,
+            &self.calls,
+            session,
+            body,
+        )
+        .await
     }
 
     async fn on_connected(&self, session: &AuthenticatedSession) {
@@ -199,16 +211,17 @@ where
 }
 
 async fn dispatch_body<Sq, Wm, Tb, F>(
-    deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
+    deps: &Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
+    fanout_semaphore: &Arc<Semaphore>,
     calls: &CallSignalingTable,
     session: &AuthenticatedSession,
     body: wire_payload::Body,
 ) -> Result<Option<proto::WirePayload>, AppError>
 where
-    Sq: SeqStore,
-    Wm: WatermarkStore,
-    Tb: TombstoneStore,
-    F: GroupFanoutStore,
+    Sq: SeqStore + 'static,
+    Wm: WatermarkStore + 'static,
+    Tb: TombstoneStore + 'static,
+    F: GroupFanoutStore + 'static,
 {
     match body {
         wire_payload::Body::Ping(ping) => Ok(Some(proto::WirePayload {
@@ -219,7 +232,7 @@ where
         })),
         wire_payload::Body::Pong(_) => Ok(None),
         wire_payload::Body::SendMessageRequest(req) => {
-            handle_send_message(deps, session, req).await
+            handle_send_message(deps, fanout_semaphore, session, req).await
         }
         wire_payload::Body::EditMessageRequest(req) => {
             handle_edit_message(deps, session, req).await
