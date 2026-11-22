@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::super::domain::{SystemEventSpec, validate_kick_permission};
 use super::super::types::{
@@ -51,10 +52,7 @@ pub(super) async fn add_members(
     user_ids: &[Uuid],
     now: DateTime<Utc>,
 ) -> Result<MutateConversationOutcome, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let role = pg_lock_group_and_caller_role(&mut tx, conversation_id, caller_id).await?;
     if !matches!(role, MemberRoleDto::Owner | MemberRoleDto::Admin) {
@@ -65,7 +63,7 @@ pub(super) async fn add_members(
         .bind(conversation_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     let current_usize = usize::try_from(current_count).unwrap_or(0);
     if current_usize.saturating_add(user_ids.len()) > MAX_GROUP_MEMBERS {
         return Err(AppError::Conflict {
@@ -81,7 +79,7 @@ pub(super) async fn add_members(
             .bind(now)
             .execute(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         if inserted.rows_affected() > 0 {
             let ev = pg_append_system_event(
@@ -103,9 +101,7 @@ pub(super) async fn add_members(
     }
 
     let detail = pg_fetch_detail_in_tx(&mut tx, conversation_id).await?;
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(MutateConversationOutcome { detail, events })
 }
 
@@ -117,10 +113,7 @@ pub(super) async fn update_member_role(
     new_role: MemberRoleDto,
     now: DateTime<Utc>,
 ) -> Result<MutateConversationOutcome, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let caller_role = pg_lock_group_and_caller_role(&mut tx, conversation_id, caller_id).await?;
     if caller_role != MemberRoleDto::Owner {
@@ -159,9 +152,7 @@ pub(super) async fn update_member_role(
     .await?;
 
     let detail = pg_fetch_detail_in_tx(&mut tx, conversation_id).await?;
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(MutateConversationOutcome {
         detail,
         events: vec![ev],
@@ -176,10 +167,7 @@ pub(super) async fn remove_member(
     successor_user_id: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> Result<Vec<EmittedSystemEvent>, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let caller_role = pg_lock_group_and_caller_role(&mut tx, conversation_id, caller_id).await?;
     let mut events = Vec::new();
@@ -206,7 +194,7 @@ pub(super) async fn remove_member(
         .bind(target_user_id)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     events.push(
         pg_append_system_event(
@@ -225,9 +213,7 @@ pub(super) async fn remove_member(
         .await?,
     );
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(events)
 }
 
@@ -241,7 +227,7 @@ async fn ensure_member_exists_in_tx(
         .bind(target_user_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     if target_exists.is_none() {
         return Err(AppError::NotFound);
     }
@@ -261,7 +247,7 @@ async fn apply_role_change_in_tx(
             .bind(caller_id)
             .execute(&mut **tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
     }
     sqlx::query(SQL_UPDATE_MEMBER_ROLE)
         .bind(conversation_id)
@@ -269,7 +255,7 @@ async fn apply_role_change_in_tx(
         .bind(new_role.as_db_str())
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(())
 }
 
@@ -284,7 +270,7 @@ async fn verify_kick_target_in_tx(
         .bind(target_user_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     let Some((raw_target_role,)) = target_role_str else {
         return Err(AppError::NotFound);
     };
@@ -304,7 +290,7 @@ async fn pg_promote_successor_if_needed(
         .bind(caller_id)
         .fetch_one(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     if other_count == 0 {
         return Ok(None);
@@ -322,7 +308,7 @@ async fn pg_promote_successor_if_needed(
         .bind(succ_id)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     if promoted.rows_affected() == 0 {
         return Err(AppError::InvalidInput {
             message: "successor_user_id is not a member of this group".to_owned(),

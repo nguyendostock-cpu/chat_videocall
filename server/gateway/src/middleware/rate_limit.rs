@@ -44,6 +44,8 @@ pub enum RateLimitBucket {
     UserSearchUser,
     /// General authenticated REST endpoints (`<= 120/min/user`).
     GeneralUser,
+    /// Binary WebSocket `SendMessageRequest` (`<= 30 msg / 10s / user`, burst `15`, `US-035`).
+    WsSendMessageUser,
     /// General unauthenticated IP fallback (`<= 60/min/IP`).
     GeneralIp,
 }
@@ -59,6 +61,7 @@ impl RateLimitBucket {
             Self::PasswordChangeUser => "password_change_user",
             Self::UserSearchUser => "user_search_user",
             Self::GeneralUser => "general_user",
+            Self::WsSendMessageUser => "ws_send_message_user",
             Self::GeneralIp => "general_ip",
         }
     }
@@ -137,6 +140,7 @@ pub struct RateLimitState<C: GovernorClock = DefaultClock> {
     password_change_user: BoundedBucket<C>,
     user_search_user: BoundedBucket<C>,
     general_user: BoundedBucket<C>,
+    ws_send_message_user: BoundedBucket<C>,
     general_ip: BoundedBucket<C>,
 }
 
@@ -146,6 +150,10 @@ impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
             .field("auth_strict_ip_keys", &self.auth_strict_ip.len())
             .field("auth_refresh_ip_keys", &self.auth_refresh_ip.len())
             .field("general_user_keys", &self.general_user.len())
+            .field(
+                "ws_send_message_user_keys",
+                &self.ws_send_message_user.len(),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -200,6 +208,11 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
                 clock.clone(),
                 max_keys_per_bucket,
             ),
+            ws_send_message_user: BoundedBucket::new(
+                ws_send_message_quota(),
+                clock.clone(),
+                max_keys_per_bucket,
+            ),
             general_ip: BoundedBucket::new(
                 per_minute_quota(60),
                 clock.clone(),
@@ -229,6 +242,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
         evicted = evicted.saturating_add(self.password_change_user.cleanup());
         evicted = evicted.saturating_add(self.user_search_user.cleanup());
         evicted = evicted.saturating_add(self.general_user.cleanup());
+        evicted = evicted.saturating_add(self.ws_send_message_user.cleanup());
         evicted = evicted.saturating_add(self.general_ip.cleanup());
         evicted
     }
@@ -242,6 +256,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             + self.password_change_user.len()
             + self.user_search_user.len()
             + self.general_user.len()
+            + self.ws_send_message_user.len()
             + self.general_ip.len()
     }
 
@@ -259,6 +274,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             RateLimitBucket::PasswordChangeUser => &self.password_change_user,
             RateLimitBucket::UserSearchUser => &self.user_search_user,
             RateLimitBucket::GeneralUser => &self.general_user,
+            RateLimitBucket::WsSendMessageUser => &self.ws_send_message_user,
             RateLimitBucket::GeneralIp => &self.general_ip,
         }
     }
@@ -300,9 +316,21 @@ pub fn spawn_rate_limit_cleanup(
     })
 }
 
+const WS_SEND_MSG_PERIOD: Duration = Duration::from_nanos(333_333_333);
+const WS_SEND_MSG_BURST: NonZeroU32 = match NonZeroU32::new(15) {
+    Some(n) => n,
+    None => NonZeroU32::MIN,
+};
+
 fn per_minute_quota(per_min: u32) -> Quota {
     let nz = NonZeroU32::new(per_min.max(1)).unwrap_or(NonZeroU32::MIN);
     Quota::per_minute(nz)
+}
+
+fn ws_send_message_quota() -> Quota {
+    let base = Quota::with_period(WS_SEND_MSG_PERIOD)
+        .unwrap_or_else(|| Quota::per_second(WS_SEND_MSG_BURST));
+    base.allow_burst(WS_SEND_MSG_BURST)
 }
 
 #[cfg(test)]

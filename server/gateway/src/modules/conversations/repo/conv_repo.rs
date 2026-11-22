@@ -5,6 +5,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use crate::modules::blocks::is_blocked_between_pg;
 use crate::modules::invites::canonical_direct_pair_key;
@@ -90,7 +91,7 @@ pub(super) async fn list_for_user(
         .bind(limit.saturating_add(1))
         .fetch_all(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let limit_usize = usize::try_from(limit).unwrap_or(50);
     let has_more = rows.len() > limit_usize;
@@ -131,16 +132,13 @@ pub(super) async fn create_direct(
         .bind(peer_id)
         .fetch_optional(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     if peer_active.is_none() {
         return Err(AppError::NotFound);
     }
 
     let pair_key = canonical_direct_pair_key(creator_id, peer_id);
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let inserted = sqlx::query(SQL_INSERT_DIRECT_CONV)
         .bind(Uuid::now_v7())
@@ -149,19 +147,17 @@ pub(super) async fn create_direct(
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     let created = inserted.rows_affected() > 0;
 
     let conv = sqlx::query_as::<_, ConvHeaderRow>(SQL_SELECT_DIRECT_CONV_BY_KEY)
         .bind(&pair_key)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     insert_member_rows_in_tx(&mut tx, conv.id, &[creator_id, peer_id], now).await?;
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(CreateConversationOutcome {
         conversation: ConversationSummaryDto {
@@ -188,10 +184,7 @@ pub(super) async fn create_group(
     now: DateTime<Utc>,
 ) -> Result<CreateConversationOutcome, AppError> {
     let conv_id = Uuid::now_v7();
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     insert_group_header_and_members(&mut tx, conv_id, creator_id, title, other_member_ids, now)
         .await?;
@@ -214,9 +207,7 @@ pub(super) async fn create_group(
     )
     .await?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(CreateConversationOutcome {
         conversation: ConversationSummaryDto {
@@ -240,25 +231,20 @@ pub(super) async fn get_detail(
     caller_id: Uuid,
     conversation_id: Uuid,
 ) -> Result<ConversationDetailDto, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let is_member: Option<(i32,)> = sqlx::query_as(SQL_CHECK_MEMBERSHIP)
         .bind(conversation_id)
         .bind(caller_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     if is_member.is_none() {
         return Err(AppError::Forbidden);
     }
 
     let detail = pg_fetch_detail_in_tx(&mut tx, conversation_id).await?;
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(detail)
 }
 
@@ -270,10 +256,7 @@ pub(super) async fn update_group(
     avatar_media_id: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> Result<MutateConversationOutcome, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let role = pg_lock_group_and_caller_role(&mut tx, conversation_id, caller_id).await?;
     if !matches!(role, MemberRoleDto::Owner | MemberRoleDto::Admin) {
@@ -287,7 +270,7 @@ pub(super) async fn update_group(
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let updated_ev = pg_append_system_event(
         &mut tx,
@@ -305,9 +288,7 @@ pub(super) async fn update_group(
     .await?;
 
     let detail = pg_fetch_detail_in_tx(&mut tx, conversation_id).await?;
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(MutateConversationOutcome {
         detail,
@@ -330,7 +311,7 @@ async fn insert_group_header_and_members(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     sqlx::query(SQL_INSERT_GROUP_OWNER)
         .bind(conv_id)
@@ -338,7 +319,7 @@ async fn insert_group_header_and_members(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     insert_member_rows_in_tx(tx, conv_id, other_member_ids, now).await
 }
@@ -356,7 +337,7 @@ async fn insert_member_rows_in_tx(
             .bind(now)
             .execute(&mut **tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
     }
     Ok(())
 }

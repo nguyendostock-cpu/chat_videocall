@@ -129,6 +129,29 @@ async fn connect_and_migrate(db_url: &str) -> Option<sqlx::PgPool> {
     Some(pool)
 }
 
+fn build_test_config(
+    db_url: String,
+    http_addr: SocketAddr,
+    media_dir: &TempDir,
+    use_s3: bool,
+) -> Option<(GatewayConfig, bool)> {
+    let mut cfg = GatewayConfig::for_testing(db_url, media_dir.path().to_path_buf());
+    cfg.public_base_url = format!("http://{http_addr}");
+    cfg.graceful_shutdown_timeout = Duration::from_secs(2);
+    if !use_s3 {
+        return Some((cfg, false));
+    }
+    if let Some(s3) = s3_config_from_env() {
+        cfg.s3 = Some(s3);
+        return Some((cfg, true));
+    }
+    assert!(
+        !require_live_services(),
+        "TEST_REQUIRE_LIVE_DB=1 requires S3_ENDPOINT for S3 media tests"
+    );
+    None
+}
+
 /// Spawns a live hermetic `chat-gateway` against PG18 (and optionally `MinIO` S3).
 pub(crate) async fn spawn_test_gateway(use_s3: bool) -> Option<TestGateway> {
     let Some(db_url) = database_url_from_env() else {
@@ -139,7 +162,6 @@ pub(crate) async fn spawn_test_gateway(use_s3: bool) -> Option<TestGateway> {
         return None;
     };
     let pool = connect_and_migrate(&db_url).await?;
-
     let media_dir = TempDir::new().expect("temp media dir");
     let http_listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
         .await
@@ -149,27 +171,13 @@ pub(crate) async fn spawn_test_gateway(use_s3: bool) -> Option<TestGateway> {
         .expect("bind ephemeral metrics");
     let http_addr = http_listener.local_addr().expect("http local_addr");
     let metrics_addr = metrics_listener.local_addr().expect("metrics local_addr");
+    let (cfg, s3_enabled) = build_test_config(db_url, http_addr, &media_dir, use_s3)?;
 
-    let mut cfg = GatewayConfig::for_testing(db_url, media_dir.path().to_path_buf());
-    cfg.public_base_url = format!("http://{http_addr}");
-    cfg.graceful_shutdown_timeout = Duration::from_secs(2);
-    let mut s3_enabled = false;
-    if use_s3 {
-        if let Some(s3) = s3_config_from_env() {
-            cfg.s3 = Some(s3);
-            s3_enabled = true;
-        } else {
-            assert!(
-                !require_live_services(),
-                "TEST_REQUIRE_LIVE_DB=1 requires S3_ENDPOINT for S3 media tests"
-            );
-            return None;
-        }
-    }
-
-    let state = AppState::build(pool, &cfg)
+    let mut state = AppState::build(pool, &cfg)
         .await
         .expect("build live AppState");
+    // Isolate LocalFsStorage upload streaming tests from arbitrary developer/CI host disk fill %.
+    state.media.disk_probe = std::sync::Arc::new(chat_sync_engine::ttl_gc::NoopDiskUsageProbe);
     let ttl_gc = std::sync::Arc::clone(&state.ttl_gc);
     PARTITIONS_ONCE
         .get_or_init(|| async move {

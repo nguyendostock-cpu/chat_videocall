@@ -12,6 +12,7 @@ use super::{
     SQL_FETCH_INLINE_MESSAGES_LATERAL, SQL_FETCH_TOMBSTONES_SINCE, SQL_FETCH_USER_CONVERSATIONS,
     SQL_UPDATE_MEMBER_READ_CURSOR, WatermarkStore,
 };
+use crate::map_sqlx_error;
 use crate::watermark::types::{
     LateralInlineTarget, MAX_EDITED_MESSAGES_PER_SYNC, MAX_INLINE_HOT_ROOMS,
     MAX_TOMBSTONES_PER_SYNC, NormalizedReadCursor, StoredMessageRow, StoredTombstoneRow,
@@ -42,7 +43,7 @@ impl WatermarkStore for PgWatermarkStore {
             .bind(user_id)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn fetch_inline_messages_lateral(
@@ -70,7 +71,7 @@ impl WatermarkStore for PgWatermarkStore {
             .bind(i64::from(per_room_limit))
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn fetch_tombstones_since(
@@ -88,7 +89,7 @@ impl WatermarkStore for PgWatermarkStore {
             .bind(MAX_TOMBSTONES_PER_SYNC)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn fetch_edited_messages_since(
@@ -105,7 +106,7 @@ impl WatermarkStore for PgWatermarkStore {
             .bind(MAX_EDITED_MESSAGES_PER_SYNC)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn apply_sorted_read_acks(
@@ -116,11 +117,7 @@ impl WatermarkStore for PgWatermarkStore {
         if sorted_cursors.is_empty() {
             return Ok(0);
         }
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
         let mut updated_total: u64 = 0;
 
         for cursor in sorted_cursors {
@@ -133,13 +130,11 @@ impl WatermarkStore for PgWatermarkStore {
                 .bind(seq_i64)
                 .execute(&mut *tx)
                 .await
-                .map_err(|err| AppError::Storage(Box::new(err)))?;
+                .map_err(map_sqlx_error)?;
             updated_total = updated_total.saturating_add(result.rows_affected());
         }
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
         Ok(updated_total)
     }
 
@@ -153,7 +148,7 @@ impl WatermarkStore for PgWatermarkStore {
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(row.is_some())
     }
 
@@ -176,7 +171,7 @@ impl WatermarkStore for PgWatermarkStore {
             .bind(i64::from(limit_plus_one))
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 }
 

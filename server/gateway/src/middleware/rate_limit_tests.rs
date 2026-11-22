@@ -92,3 +92,33 @@ fn gcra_user_bucket_isolates_distinct_users() {
     assert!(user_a_6th.is_err());
     assert!(user_b_1st.is_ok());
 }
+
+#[test]
+fn gcra_ws_send_message_bucket_enforces_30_per_10s_with_burst_15() {
+    // Arrange
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimitState::with_clock(clock.clone(), 100);
+    let user_id = Uuid::now_v7();
+
+    // Act: burst of 15 messages passes immediately, 16th is rejected
+    for _ in 0..15 {
+        assert!(
+            limiter
+                .check_user(RateLimitBucket::WsSendMessageUser, user_id)
+                .is_ok()
+        );
+    }
+    let burst_overflow = limiter.check_user(RateLimitBucket::WsSendMessageUser, user_id);
+
+    // Advance 334ms (~1/30th of 10s) -> replenishes 1 message slot
+    clock.advance(Duration::from_millis(334));
+    let after_one_slot = limiter.check_user(RateLimitBucket::WsSendMessageUser, user_id);
+
+    // Assert
+    assert_eq!(
+        RateLimitBucket::WsSendMessageUser.as_str(),
+        "ws_send_message_user"
+    );
+    assert!(matches!(burst_overflow, Err(AppError::RateLimited { .. })));
+    assert!(after_one_slot.is_ok());
+}

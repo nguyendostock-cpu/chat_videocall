@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::types::DeviceRow;
 
@@ -82,7 +83,7 @@ impl DevicesRepository for PgDevicesRepository {
             .bind(user_id)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn update_push_tokens(
@@ -99,7 +100,7 @@ impl DevicesRepository for PgDevicesRepository {
             .bind(voip_push_token)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         Ok(result.rows_affected() > 0)
     }
@@ -110,23 +111,17 @@ impl DevicesRepository for PgDevicesRepository {
         target_device_id: Uuid,
         reason: &str,
     ) -> Result<Option<u32>, AppError> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
         let old_ver: Option<(i32,)> = sqlx::query_as(SQL_REVOKE_USER_DEVICE)
             .bind(target_device_id)
             .bind(user_id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         let Some((revoked_sver_i32,)) = old_ver else {
-            tx.rollback()
-                .await
-                .map_err(|err| AppError::Storage(Box::new(err)))?;
+            tx.rollback().await.map_err(map_sqlx_error)?;
             return Ok(None);
         };
 
@@ -137,11 +132,9 @@ impl DevicesRepository for PgDevicesRepository {
             .bind(reason)
             .execute(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(Some(u32::try_from(revoked_sver_i32).unwrap_or(1)))
     }

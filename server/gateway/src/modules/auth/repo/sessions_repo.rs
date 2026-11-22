@@ -5,6 +5,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::super::domain::constant_time_eq;
 use super::super::types::{
@@ -82,7 +83,7 @@ pub(super) async fn insert_initial_device_in_tx(
         .bind(params.now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(())
 }
 
@@ -90,26 +91,21 @@ pub(super) async fn complete_login_session(
     pool: &PgPool,
     params: LoginSessionParams,
 ) -> Result<LoginSessionOutcome, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     sqlx::query(SQL_RESET_LOGIN_LOCKOUT)
         .bind(params.user_id)
         .bind(params.now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let outcome = match params.requested_device_id {
         Some(req_did) => rotate_or_insert_device_in_tx(&mut tx, req_did, &params).await?,
         None => insert_new_device(&mut tx, &params).await?,
     };
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
     Ok(outcome)
 }
 
@@ -121,16 +117,13 @@ pub(super) async fn rotate_refresh_token(
     new_expires_at: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<RefreshTokenOutcome, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let Some(row) = sqlx::query_as::<_, RefreshDeviceRow>(SQL_LOCK_DEVICE_FOR_REFRESH)
         .bind(device_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?
+        .map_err(map_sqlx_error)?
     else {
         return Ok(RefreshTokenOutcome::ExpiredOrMissing);
     };
@@ -148,9 +141,7 @@ pub(super) async fn rotate_refresh_token(
     let session_ver = u32::try_from(row.session_ver).unwrap_or(1);
     if !constant_time_eq(&stored_hash, incoming_hash) {
         revoke_compromised_device(&mut tx, device_id, row.user_id, row.session_ver, now).await?;
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
         return Ok(RefreshTokenOutcome::ReusedCompromised {
             user_id: row.user_id,
             revoked_session_ver: session_ver,
@@ -164,11 +155,9 @@ pub(super) async fn rotate_refresh_token(
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(RefreshTokenOutcome::Rotated {
         user_id: row.user_id,
@@ -186,7 +175,7 @@ async fn rotate_or_insert_device_in_tx(
         .bind(params.user_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let Some((old_sver_i32, revoked_at)) = existing else {
         return insert_new_device(tx, params).await;
@@ -208,7 +197,7 @@ async fn rotate_or_insert_device_in_tx(
         .bind(params.now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     if revoked_at.is_none() {
         insert_revoked_event_in_tx(
@@ -246,7 +235,7 @@ async fn insert_new_device(
         .bind(params.now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     Ok(LoginSessionOutcome {
         device_id,

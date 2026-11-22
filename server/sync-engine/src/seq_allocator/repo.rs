@@ -10,6 +10,7 @@ use uuid::Uuid;
 use chat_common::error::AppError;
 
 use super::domain::{AllocateMessageInput, AllocatedMessage, compute_next_allocation_coords};
+use crate::map_sqlx_error;
 
 /// SQL: Step 1 & Step 3 idempotency lookup (unpartitioned global PK across midnight boundaries).
 pub const SQL_LOOKUP_IDEMPOTENCY: &str = "\
@@ -137,7 +138,7 @@ impl SeqStore for PgSeqStore {
             .bind(client_msg_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn allocate_under_lock(
@@ -148,18 +149,14 @@ impl SeqStore for PgSeqStore {
         idempotency_expires_at: DateTime<Utc>,
     ) -> Result<AllocatedMessage, AppError> {
         // MED-G2-01: Strictly DB-only transaction; zero external I/O inside FOR UPDATE lock.
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
         // Step 2: Acquire deterministic per-conversation row lock.
         let conv = sqlx::query_as::<_, LockedConversationRow>(SQL_LOCK_CONVERSATION)
             .bind(input.conversation_id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?
+            .map_err(map_sqlx_error)?
             .ok_or(AppError::NotFound)?;
 
         // Step 3: Double-check `message_idempotency` inside the lock to eliminate concurrent retry races.
@@ -169,11 +166,9 @@ impl SeqStore for PgSeqStore {
             .bind(input.client_msg_id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?
+            .map_err(map_sqlx_error)?
         {
-            tx.commit()
-                .await
-                .map_err(|err| AppError::Storage(Box::new(err)))?;
+            tx.commit().await.map_err(map_sqlx_error)?;
             return AllocatedMessage::from_idempotency(&existing);
         }
 
@@ -192,9 +187,7 @@ impl SeqStore for PgSeqStore {
         )
         .await?;
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(AllocatedMessage {
             conversation_id: input.conversation_id,
@@ -223,7 +216,7 @@ async fn persist_new_message_tx(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     sqlx::query(SQL_INSERT_IDEMPOTENCY)
         .bind(input.conversation_id)
@@ -236,7 +229,7 @@ async fn persist_new_message_tx(
         .bind(idempotency_expires_at)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     sqlx::query(SQL_INSERT_MESSAGE)
         .bind(input.conversation_id)
@@ -253,7 +246,7 @@ async fn persist_new_message_tx(
         .bind(input.normalized_metadata_json())
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     Ok(())
 }

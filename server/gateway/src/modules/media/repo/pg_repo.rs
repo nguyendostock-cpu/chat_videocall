@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use chat_common::config::MAX_DAILY_MEDIA_QUOTA_BYTES;
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::super::types::{MediaObjectRecord, NewMediaObject};
 use super::MediaRepository;
@@ -85,7 +86,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(row.map(|(role,)| role))
     }
 
@@ -109,7 +110,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(now)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(row.and_then(|(used,)| u64::try_from(used).ok()))
     }
 
@@ -128,7 +129,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(now)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 
@@ -158,7 +159,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(obj.created_at)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 
@@ -170,7 +171,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(media_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn mark_ready(
@@ -190,7 +191,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(now)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 
@@ -200,7 +201,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(now)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 }

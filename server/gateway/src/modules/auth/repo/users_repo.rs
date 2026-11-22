@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use crate::modules::invites::consume_signup_invite_in_tx;
 
@@ -69,10 +70,7 @@ pub(super) async fn register_user(
     pool: &PgPool,
     params: RegisterParams,
 ) -> Result<AuthUserDto, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     if params.require_valid_invite {
         let code = params.invite_code.as_deref().ok_or(AppError::Forbidden)?;
@@ -91,9 +89,7 @@ pub(super) async fn register_user(
 
     insert_initial_device_in_tx(&mut tx, &params).await?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(user)
 }
@@ -106,7 +102,7 @@ pub(super) async fn find_user_for_login(
         .bind(identifier)
         .fetch_optional(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))
+        .map_err(map_sqlx_error)
 }
 
 pub(super) async fn record_failed_login(
@@ -114,16 +110,13 @@ pub(super) async fn record_failed_login(
     user_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<(i16, Option<DateTime<Utc>>), AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let current: (i16,) = sqlx::query_as(SQL_LOCK_FAILED_LOGIN_COUNT)
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let next_count = current.0.saturating_add(1);
     let locked_until =
@@ -136,11 +129,9 @@ pub(super) async fn record_failed_login(
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok((next_count, locked_until))
 }
@@ -153,7 +144,7 @@ pub(super) async fn get_password_hash(
         .bind(user_id)
         .fetch_optional(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(row.map(|(h,)| h))
 }
 
@@ -164,10 +155,7 @@ pub(super) async fn change_password_and_revoke_others(
     new_password_hash: &str,
     now: DateTime<Utc>,
 ) -> Result<Vec<RevokedDeviceVersion>, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     sqlx::query(SQL_UPDATE_USER_PASSWORD)
         .bind(user_id)
@@ -175,13 +163,11 @@ pub(super) async fn change_password_and_revoke_others(
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let revoked = revoke_other_devices_in_tx(&mut tx, user_id, current_device_id, now).await?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(revoked)
 }
@@ -196,7 +182,7 @@ pub(super) async fn create_email_reset_token(
         .bind(email)
         .fetch_optional(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let Some((user_id,)) = user else {
         return Ok(None);
@@ -209,7 +195,7 @@ pub(super) async fn create_email_reset_token(
         .bind(expires_at)
         .execute(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     Ok(Some(user_id))
 }
@@ -220,17 +206,14 @@ pub(super) async fn reset_password_with_token(
     new_password_hash: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<(Uuid, Vec<RevokedDeviceVersion>)>, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let consumed: Option<(Uuid,)> = sqlx::query_as(SQL_CONSUME_RESET_TOKEN)
         .bind(token_hash)
         .bind(now)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let Some((user_id,)) = consumed else {
         return Ok(None);
@@ -242,13 +225,11 @@ pub(super) async fn reset_password_with_token(
         .bind(now)
         .execute(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let revoked = revoke_all_devices_in_tx(&mut tx, user_id, now).await?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(Some((user_id, revoked)))
 }
@@ -261,5 +242,5 @@ fn map_pg_storage_err(err: sqlx::Error) -> AppError {
             message: "Username or email already exists".to_owned(),
         };
     }
-    AppError::Storage(Box::new(err))
+    map_sqlx_error(err)
 }

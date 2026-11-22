@@ -11,6 +11,7 @@ use uuid::Uuid;
 use chat_common::error::AppError;
 
 use super::domain::should_advance_read_cursor;
+use crate::map_sqlx_error;
 use crate::watermark::compute_unread_count;
 
 /// SQL: Fetch all member IDs of a conversation in deterministic ascending order.
@@ -74,7 +75,7 @@ impl GroupFanoutStore for PgGroupFanoutStore {
             .bind(conversation_id)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(rows.into_iter().map(|row| row.user_id).collect())
     }
 
@@ -99,7 +100,7 @@ impl GroupFanoutStore for PgGroupFanoutStore {
             .bind(seq_i64)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 }

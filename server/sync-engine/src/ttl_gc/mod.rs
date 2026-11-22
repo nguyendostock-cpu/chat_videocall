@@ -8,9 +8,12 @@ use tracing::error;
 
 use chat_common::error::AppError;
 
+mod disk_probe;
 mod domain;
 mod repo;
 mod runner;
+
+pub use disk_probe::{DEFAULT_DISK_PROBE_CACHE_TTL, LocalPathDiskUsageProbe};
 
 pub use domain::{
     AUDIT_LOG_RETENTION_DAYS, AUX_DELETE_BATCH_SIZE, AUX_EXPIRED_GRACE_HOURS,

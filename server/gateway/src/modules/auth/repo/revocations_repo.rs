@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::super::types::RevokedDeviceVersion;
 
@@ -50,10 +51,7 @@ pub(super) async fn logout_device(
     device_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<Option<u32>, AppError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
 
     let old_ver: Option<(i32,)> = sqlx::query_as(SQL_LOGOUT_DEVICE)
         .bind(device_id)
@@ -61,7 +59,7 @@ pub(super) async fn logout_device(
         .bind(now)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let Some((old_sver_i32,)) = old_ver else {
         return Ok(None);
@@ -77,9 +75,7 @@ pub(super) async fn logout_device(
     )
     .await?;
 
-    tx.commit()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+    tx.commit().await.map_err(map_sqlx_error)?;
 
     Ok(Some(u32::try_from(old_sver_i32).unwrap_or(1)))
 }
@@ -96,7 +92,7 @@ pub(super) async fn revoke_other_devices_in_tx(
         .bind(now)
         .fetch_all(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     record_bulk_revoked_events(tx, user_id, &rows, "PASSWORD_CHANGED", now).await
 }
@@ -111,7 +107,7 @@ pub(super) async fn revoke_all_devices_in_tx(
         .bind(now)
         .fetch_all(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     record_bulk_revoked_events(tx, user_id, &rows, "PASSWORD_RESET", now).await
 }
@@ -128,7 +124,7 @@ pub(super) async fn revoke_compromised_device(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     insert_revoked_event_in_tx(
         tx,
@@ -157,7 +153,7 @@ pub(super) async fn insert_revoked_event_in_tx(
         .bind(expires_at)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(())
 }
 

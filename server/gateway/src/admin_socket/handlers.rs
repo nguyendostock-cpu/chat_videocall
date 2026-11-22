@@ -68,7 +68,7 @@ impl AdminSocketState {
             rate_limiter,
             broker,
             audit,
-            reload_provider: Arc::new(EnvConfigReloadProvider),
+            reload_provider: Arc::new(EnvConfigReloadProvider::new()),
             clock,
             started_at_secs,
         }

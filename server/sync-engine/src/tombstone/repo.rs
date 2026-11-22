@@ -13,6 +13,7 @@ use super::domain::{
     EditMessageInput, EditMessageOutcome, PartitionPruneWindow, RevokeMessageInput,
     convert_pk_coords, validate_edit_eligibility, validate_revoke_permission,
 };
+use crate::map_sqlx_error;
 use crate::watermark::StoredTombstoneRow;
 
 /// SQL: Verify actor membership & role in conversation (anti-IDOR).
@@ -37,7 +38,7 @@ SELECT m.conversation_id, \
        mo.object_key AS media_object_key, \
        mo.thumbnail_object_key AS media_thumbnail_object_key \
 FROM messages m \
-LEFT JOIN media_objects mo ON mo.id = m.media_id \
+LEFT JOIN media_objects mo ON mo.id = m.media_id AND mo.conversation_id = m.conversation_id AND mo.usage_scope = 'MESSAGE' \
 WHERE m.conversation_id = $1 \
   AND m.timeline_epoch = $2 \
   AND m.seq_id = $3 \
@@ -200,11 +201,9 @@ impl TombstoneStore for PgTombstoneStore {
             .bind(now)
             .execute(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(EditMessageOutcome {
             conversation_id: msg.conversation_id,
@@ -243,9 +242,7 @@ impl TombstoneStore for PgTombstoneStore {
         let tombstone =
             upsert_tombstone_tx(&mut tx, &msg, actor_user_id, now, tombstone_expires_at).await?;
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(RevokeDbCommit {
             tombstone,
@@ -255,9 +252,7 @@ impl TombstoneStore for PgTombstoneStore {
 }
 
 async fn begin_tx(pool: &PgPool) -> Result<Transaction<'_, Postgres>, AppError> {
-    pool.begin()
-        .await
-        .map_err(|err| AppError::Storage(Box::new(err)))
+    pool.begin().await.map_err(map_sqlx_error)
 }
 
 async fn fetch_member_role_tx(
@@ -270,7 +265,7 @@ async fn fetch_member_role_tx(
         .bind(actor_user_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     row.map(|(role,)| role).ok_or(AppError::Forbidden)
 }
 
@@ -291,7 +286,7 @@ async fn lock_pruned_message_tx(
         .bind(window.end_exclusive)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?
+        .map_err(map_sqlx_error)?
         .ok_or(AppError::NotFound)
 }
 
@@ -308,7 +303,7 @@ async fn mark_media_revoked_tx(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     let mut keys = Vec::with_capacity(2);
     if let Some(key) = &msg.media_object_key {
         keys.push(key.clone());
@@ -341,7 +336,7 @@ async fn clear_revoked_message_tx(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(())
 }
 
@@ -362,5 +357,5 @@ async fn upsert_tombstone_tx(
         .bind(tombstone_expires_at)
         .fetch_one(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))
+        .map_err(map_sqlx_error)
 }

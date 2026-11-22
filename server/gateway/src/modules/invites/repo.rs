@@ -8,6 +8,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use crate::modules::blocks::is_blocked_between_in_tx;
 
@@ -108,7 +109,7 @@ pub async fn consume_signup_invite_in_tx(
         .bind(now)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     if consumed.is_none() {
         return Err(AppError::Forbidden);
@@ -155,7 +156,7 @@ impl InvitesRepository for PgInvitesRepository {
             .bind(expires_at)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         Ok(())
     }
@@ -166,17 +167,13 @@ impl InvitesRepository for PgInvitesRepository {
         code: &str,
         now: DateTime<Utc>,
     ) -> Result<RedeemOutcome, AppError> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
         let row: LockedInviteRow = sqlx::query_as(SQL_LOCK_INVITE_FOR_REDEEM)
             .bind(code)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?
+            .map_err(map_sqlx_error)?
             .ok_or(AppError::NotFound)?;
 
         ensure_invite_redeemable(
@@ -198,9 +195,7 @@ impl InvitesRepository for PgInvitesRepository {
                 redeem_group_invite(&mut tx, row.id, row.conversation_id, redeemer_id).await?
             };
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(RedeemOutcome {
             conversation_id,
@@ -223,7 +218,7 @@ async fn verify_group_invite_role(
         .bind(creator_id)
         .fetch_optional(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     match role.as_ref().map(|(r,)| r.as_str()) {
         Some("OWNER" | "ADMIN") => Ok(()),
@@ -250,13 +245,13 @@ async fn redeem_direct_invite(
         .bind(created_by)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let (conv_id,): (Uuid,) = sqlx::query_as(SQL_SELECT_DIRECT_CONVERSATION_ID)
         .bind(&pair_key)
         .fetch_one(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     for member_id in [created_by, redeemer_id] {
         sqlx::query(SQL_INSERT_CONVERSATION_MEMBER)
@@ -264,14 +259,14 @@ async fn redeem_direct_invite(
             .bind(member_id)
             .execute(&mut **tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
     }
 
     sqlx::query(SQL_INCREMENT_INVITE_USED_COUNT)
         .bind(invite_id)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     Ok((conv_id, "DIRECT".to_owned(), false))
 }
@@ -291,7 +286,7 @@ async fn redeem_group_invite(
         .bind(redeemer_id)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let joined = inserted.rows_affected() > 0;
     if joined {
@@ -299,7 +294,7 @@ async fn redeem_group_invite(
             .bind(invite_id)
             .execute(&mut **tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
     }
 
     Ok((conv_id, "GROUP".to_owned(), joined))

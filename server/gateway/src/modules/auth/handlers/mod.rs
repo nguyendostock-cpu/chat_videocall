@@ -4,7 +4,7 @@ mod password_handlers;
 mod refresh_handlers;
 mod session_handlers;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -46,6 +46,7 @@ pub struct AuthState {
     pub audit: Arc<AuditLogger>,
     pub reset_notifier: Arc<dyn PasswordResetNotifier>,
     pub argon2_semaphore: Arc<Semaphore>,
+    pub argon2_permit_limit: Arc<Mutex<usize>>,
     pub argon2_acquire_timeout: Duration,
     pub clock: Arc<dyn Clock>,
 }
@@ -72,15 +73,42 @@ impl AuthState {
             audit,
             reset_notifier: Arc::new(NoopPasswordResetNotifier),
             argon2_semaphore: Arc::new(Semaphore::new(permits)),
+            argon2_permit_limit: Arc::new(Mutex::new(permits)),
             argon2_acquire_timeout: Duration::from_millis(250),
             clock,
         }
+    }
+
+    /// Reconciles live Argon2id semaphore permits with `config_store.load().argon2_max_concurrency`
+    /// after `SIGHUP` / `config-reload` (`HRK-G3-03`).
+    #[must_use]
+    pub fn sync_argon2_concurrency(&self) -> usize {
+        let desired = self.config_store.load().argon2_max_concurrency.max(1);
+        let mut current = match self.argon2_permit_limit.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if desired > *current {
+            let delta = desired.saturating_sub(*current);
+            self.argon2_semaphore.add_permits(delta);
+            *current = desired;
+        } else {
+            while *current > desired {
+                let Ok(permit) = self.argon2_semaphore.try_acquire() else {
+                    break;
+                };
+                permit.forget();
+                *current = current.saturating_sub(1);
+            }
+        }
+        *current
     }
 
     pub(super) async fn hash_password(
         &self,
         password: Redacted<String>,
     ) -> Result<String, AppError> {
+        let _ = self.sync_argon2_concurrency();
         hash_password_blocking(
             &self.argon2_semaphore,
             self.argon2_acquire_timeout,
@@ -94,6 +122,7 @@ impl AuthState {
         password: Redacted<String>,
         phc_hash: String,
     ) -> Result<bool, AppError> {
+        let _ = self.sync_argon2_concurrency();
         verify_password_blocking(
             &self.argon2_semaphore,
             self.argon2_acquire_timeout,
@@ -107,6 +136,7 @@ impl AuthState {
         &self,
         password: Redacted<String>,
     ) -> Result<(), AppError> {
+        let _ = self.sync_argon2_concurrency();
         dummy_verify_timing_safe(
             &self.argon2_semaphore,
             self.argon2_acquire_timeout,
