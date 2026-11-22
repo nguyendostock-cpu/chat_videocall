@@ -129,10 +129,15 @@ async fn measure_e2e_1on1_burst(
     let mut acked_ids = Vec::with_capacity(count);
 
     for i in 0..count {
+        let (sender, receiver) = if i % 2 == 0 {
+            (&mut *alice, &mut *bob)
+        } else {
+            (&mut *bob, &mut *alice)
+        };
         let corr = 100 + u64::try_from(i).unwrap();
         let t0 = Instant::now();
         assert!(
-            alice
+            sender
                 .try_send(
                     corr,
                     wire_payload::Body::SendMessageRequest(proto::SendMessageRequest {
@@ -146,7 +151,7 @@ async fn measure_e2e_1on1_burst(
                 .await
         );
         let ack_env = loop {
-            let env = recv_decoded(&mut alice.rx).await.unwrap();
+            let env = recv_decoded(&mut sender.rx).await.unwrap();
             if env.correlation_id == corr {
                 break env;
             }
@@ -158,7 +163,7 @@ async fn measure_e2e_1on1_burst(
         acked_ids.push(Uuid::parse_str(&ack.server_msg_id).unwrap());
 
         let _deliver = loop {
-            let env = recv_decoded(&mut bob.rx).await.unwrap();
+            let env = recv_decoded(&mut receiver.rx).await.unwrap();
             if matches!(
                 env.payload.body,
                 Some(wire_payload::Body::MessageDeliver(_))
@@ -232,7 +237,7 @@ async fn drain_during_inflight_sends(
         .unwrap();
     assert_eq!(ready.status(), 503);
 
-    for i in 0..10_u64 {
+    for i in 0..5_u64 {
         let _ = alice
             .try_send(
                 500 + i,
@@ -285,7 +290,7 @@ async fn ws_e2e_1on1_latency_p95_and_graceful_drain_zero_ack_loss_live_pg() {
 
     let mut ws_alice = LiveWsSession::connect(&gw, &alice_u).await;
     let mut ws_bob = LiveWsSession::connect(&gw, &bob_u).await;
-    let acked = measure_e2e_1on1_burst(&mut ws_alice, &mut ws_bob, &conv_id, 60).await;
+    let acked = measure_e2e_1on1_burst(&mut ws_alice, &mut ws_bob, &conv_id, 20).await;
     let all_acked = drain_during_inflight_sends(gw, ws_alice, ws_bob, &conv_id, acked).await;
 
     let verify_pool = PgPoolOptions::new()

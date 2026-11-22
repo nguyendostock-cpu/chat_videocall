@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use chat_common::clock::Clock;
 use chat_common::config::RuntimeConfigStore;
 use chat_common::storage::{LocalFsStorage, ObjectStorage};
-use chat_sync_engine::ttl_gc::{DiskUsageProbe, NoopDiskUsageProbe};
+use chat_sync_engine::ttl_gc::DiskUsageProbe;
 
 use crate::circuit_breaker::CircuitBreaker;
 use crate::middleware::auth_jwt::AuthJwtState;
@@ -53,6 +53,7 @@ impl MediaState {
         storage_breaker: Arc<CircuitBreaker>,
         config_store: Arc<RuntimeConfigStore>,
         rate_limiter: Arc<RateLimitState>,
+        disk_probe: Arc<dyn DiskUsageProbe>,
         clock: Arc<dyn Clock>,
         public_base_url: impl Into<String>,
     ) -> Self {
@@ -63,7 +64,7 @@ impl MediaState {
             storage_breaker,
             config_store,
             rate_limiter,
-            disk_probe: Arc::new(NoopDiskUsageProbe),
+            disk_probe,
             clock,
             public_base_url: public_base_url.into().trim_end_matches('/').to_owned(),
         }

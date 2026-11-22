@@ -62,6 +62,7 @@ struct AuthTestHarness {
     jwt: AuthJwtState,
     clock: Arc<FixedClock>,
     sem: Arc<Semaphore>,
+    auth_state: AuthState,
 }
 
 fn build_test_harness(allow_public_signup: bool) -> AuthTestHarness {
@@ -102,9 +103,11 @@ fn build_test_harness(allow_public_signup: bool) -> AuthTestHarness {
         audit,
         reset_notifier: Arc::new(NoopPasswordResetNotifier),
         argon2_semaphore: Arc::clone(&sem),
+        argon2_permit_limit: Arc::new(std::sync::Mutex::new(2)),
         argon2_acquire_timeout: Duration::ZERO,
         clock: Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
     };
+    let auth_state = auth.clone();
     let app = router().with_state(TestAppState {
         auth,
         jwt: jwt.clone(),
@@ -118,6 +121,7 @@ fn build_test_harness(allow_public_signup: bool) -> AuthTestHarness {
         jwt,
         clock,
         sem,
+        auth_state,
     }
 }
 
@@ -474,4 +478,39 @@ async fn login_progressive_lockout_triggers_after_5_wrong_attempts() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     let active_count = AtomicUsize::new(0);
     assert_eq!(active_count.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn argon2_concurrency_hot_reloads_permits_up_and_down() {
+    // Arrange: initial limit = 2
+    let h = build_test_harness(true);
+    assert_eq!(h.sem.available_permits(), 2);
+
+    // Act 1: hot-reload scale up 2 -> 4
+    h.auth_state
+        .config_store
+        .reload(RuntimeConfig {
+            argon2_max_concurrency: 4,
+            ..RuntimeConfig::default()
+        })
+        .unwrap();
+    let scaled_up = h.auth_state.sync_argon2_concurrency();
+
+    // Assert 1
+    assert_eq!(scaled_up, 4);
+    assert_eq!(h.sem.available_permits(), 4);
+
+    // Act 2: hot-reload scale down 4 -> 1
+    h.auth_state
+        .config_store
+        .reload(RuntimeConfig {
+            argon2_max_concurrency: 1,
+            ..RuntimeConfig::default()
+        })
+        .unwrap();
+    let scaled_down = h.auth_state.sync_argon2_concurrency();
+
+    // Assert 2
+    assert_eq!(scaled_down, 1);
+    assert_eq!(h.sem.available_permits(), 1);
 }

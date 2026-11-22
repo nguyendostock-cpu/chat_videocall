@@ -14,6 +14,7 @@ use super::domain::{
     sql_create_monthly_audit_partition, sql_detach_partition_concurrently, sql_drop_partition,
     sql_update_min_retained_for_partition,
 };
+use crate::map_sqlx_error;
 
 /// SQL: List all currently attached child partitions of `messages`.
 pub const SQL_LIST_MESSAGE_PARTITIONS: &str = "\
@@ -201,7 +202,7 @@ impl PgTtlGcStore {
             .bind(limit)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(res.rows_affected())
     }
 
@@ -216,11 +217,11 @@ impl PgTtlGcStore {
         sqlx::query(AssertSqlSafe(detach_sql))
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         sqlx::query(AssertSqlSafe(drop_sql))
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(())
     }
 }
@@ -232,7 +233,7 @@ impl TtlGcStore for PgTtlGcStore {
         sqlx::query(AssertSqlSafe(ddl))
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(daily_partition_name(date))
     }
 
@@ -240,7 +241,7 @@ impl TtlGcStore for PgTtlGcStore {
         let rows: Vec<(String,)> = sqlx::query_as(SQL_LIST_MESSAGE_PARTITIONS)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(rows.into_iter().map(|(name,)| name).collect())
     }
 
@@ -252,7 +253,7 @@ impl TtlGcStore for PgTtlGcStore {
         let result = sqlx::query(AssertSqlSafe(sql))
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(result.rows_affected())
     }
 
@@ -272,7 +273,7 @@ impl TtlGcStore for PgTtlGcStore {
         sqlx::query(AssertSqlSafe(ddl))
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(monthly_audit_partition_name(year, month))
     }
 
@@ -280,7 +281,7 @@ impl TtlGcStore for PgTtlGcStore {
         let rows: Vec<(String,)> = sqlx::query_as(SQL_LIST_AUDIT_PARTITIONS)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(rows.into_iter().map(|(name,)| name).collect())
     }
 
@@ -334,7 +335,7 @@ impl TtlGcStore for PgTtlGcStore {
             .bind(limit)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn select_expired_message_media_batch(
@@ -347,7 +348,7 @@ impl TtlGcStore for PgTtlGcStore {
             .bind(limit)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn select_early_eviction_media_batch(
@@ -358,7 +359,7 @@ impl TtlGcStore for PgTtlGcStore {
             .bind(limit)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn mark_media_expired_batch(
@@ -374,7 +375,7 @@ impl TtlGcStore for PgTtlGcStore {
             .bind(now)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(res.rows_affected())
     }
 }

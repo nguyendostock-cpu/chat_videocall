@@ -26,6 +26,7 @@ use chat_sync_engine::watermark::{WatermarkStore, WatermarkSyncService};
 use crate::middleware::RateLimitState;
 use crate::modules::blocks::UserBlockChecker;
 use crate::modules::conversations::ConversationsRepository;
+use crate::modules::media::MediaRepository;
 use crate::ws::{AuthenticatedSession, WsCommandDispatcher, WsHub};
 
 use handlers::{
@@ -46,6 +47,7 @@ where
     pub hub: Arc<WsHub>,
     pub broker: Arc<dyn MessageBroker>,
     pub conversations: Arc<dyn ConversationsRepository>,
+    pub media: Arc<dyn MediaRepository>,
     pub block_checker: Arc<dyn UserBlockChecker>,
     pub rate_limiter: Arc<RateLimitState>,
     pub seq_allocator: Arc<SeqAllocator<Sq>>,

@@ -8,6 +8,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::types::AdminRevokedDevice;
 
@@ -86,18 +87,14 @@ impl AdminRepository for PgAdminRepository {
         user_id: Uuid,
         now: DateTime<Utc>,
     ) -> Result<Vec<AdminRevokedDevice>, AppError> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
         let rows: Vec<(Uuid, i32)> = sqlx::query_as(SQL_KICK_USER_DEVICES)
             .bind(user_id)
             .bind(now)
             .fetch_all(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         let expires_at = now + ChronoDuration::minutes(15);
         for (device_id, sver_i32) in &rows {
@@ -108,12 +105,10 @@ impl AdminRepository for PgAdminRepository {
                 .bind(expires_at)
                 .execute(&mut *tx)
                 .await
-                .map_err(|err| AppError::Storage(Box::new(err)))?;
+                .map_err(map_sqlx_error)?;
         }
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(rows
             .into_iter()
@@ -130,18 +125,14 @@ impl AdminRepository for PgAdminRepository {
         device_id: Uuid,
         now: DateTime<Utc>,
     ) -> Result<Option<AdminRevokedDevice>, AppError> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        let mut tx = self.pool.begin().await.map_err(map_sqlx_error)?;
 
         let row: Option<(Uuid, i32)> = sqlx::query_as(SQL_REVOKE_SINGLE_DEVICE)
             .bind(device_id)
             .bind(now)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         let Some((user_id, sver_i32)) = row else {
             return Ok(None);
@@ -154,11 +145,9 @@ impl AdminRepository for PgAdminRepository {
             .bind(now + ChronoDuration::minutes(15))
             .execute(&mut *tx)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
-        tx.commit()
-            .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+        tx.commit().await.map_err(map_sqlx_error)?;
 
         Ok(Some(AdminRevokedDevice {
             user_id,
@@ -177,7 +166,7 @@ impl AdminRepository for PgAdminRepository {
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         if user_exists.is_none() {
             return Ok(false);
@@ -190,7 +179,7 @@ impl AdminRepository for PgAdminRepository {
             .bind(expires_at)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         Ok(true)
     }

@@ -8,6 +8,7 @@ use metrics_exporter_prometheus::PrometheusHandle;
 use sqlx::PgPool;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 /// Timeout for the `/readyz` `PostgreSQL` connectivity check.
 const READYZ_DB_TIMEOUT: Duration = Duration::from_secs(2);
@@ -40,7 +41,7 @@ impl ReadinessProbe for PgReadinessProbe {
         let ping = sqlx::query(SQL_PING_DB).execute(&self.pool);
         match tokio::time::timeout(READYZ_DB_TIMEOUT, ping).await {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(err)) => Err(AppError::Storage(Box::new(err))),
+            Ok(Err(err)) => Err(map_sqlx_error(err)),
             Err(_) => Err(AppError::ExternalUnavailable {
                 service: "postgres_ping_timeout",
             }),

@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::types::{BlockedUserDto, InMemoryBlockUser};
 
@@ -103,7 +104,7 @@ pub async fn is_blocked_between_pg(
         .bind(user_b)
         .fetch_optional(pool)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(row.is_some())
 }
 
@@ -121,7 +122,7 @@ pub async fn is_blocked_between_in_tx(
         .bind(user_b)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
     Ok(row.is_some())
 }
 
@@ -164,7 +165,7 @@ impl BlocksRepository for PgBlocksRepository {
             .bind(blocker_id)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn block_user(
@@ -182,7 +183,7 @@ impl BlocksRepository for PgBlocksRepository {
             .bind(target_user_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         if target_exists.is_none() {
             return Err(AppError::NotFound);
         }
@@ -192,7 +193,7 @@ impl BlocksRepository for PgBlocksRepository {
             .bind(now)
             .fetch_one(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(blocked_at)
     }
 
@@ -207,7 +208,7 @@ impl BlocksRepository for PgBlocksRepository {
             .bind(target_user_id)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
         Ok(res.rows_affected() > 0)
     }
 }

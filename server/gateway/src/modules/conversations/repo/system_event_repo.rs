@@ -5,6 +5,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::super::domain::{SystemEventSpec, build_system_event_parts};
 use super::super::types::{
@@ -77,7 +78,7 @@ pub(super) async fn pg_append_system_event(
         .bind(spec.conversation_id)
         .fetch_one(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let next_seq_i64 = head_seq_id
         .checked_add(1)
@@ -93,7 +94,7 @@ pub(super) async fn pg_append_system_event(
         .bind(now)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     sqlx::query(SQL_INSERT_SYSTEM_GROUP_MESSAGE)
         .bind(spec.conversation_id)
@@ -106,7 +107,7 @@ pub(super) async fn pg_append_system_event(
         .bind(metadata_json)
         .execute(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     Ok(EmittedSystemEvent {
         event,
@@ -123,14 +124,14 @@ pub(super) async fn pg_fetch_detail_in_tx(
         .bind(conversation_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?
+        .map_err(map_sqlx_error)?
         .ok_or(AppError::Forbidden)?;
 
     let member_rows = sqlx::query_as::<_, MemberDetailRow>(SQL_SELECT_CONV_MEMBERS)
         .bind(conversation_id)
         .fetch_all(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let mut members = Vec::with_capacity(member_rows.len());
     for row in member_rows {
@@ -167,7 +168,7 @@ pub(super) async fn pg_lock_group_and_caller_role(
         .bind(caller_id)
         .fetch_optional(&mut **tx)
         .await
-        .map_err(|err| AppError::Storage(Box::new(err)))?;
+        .map_err(map_sqlx_error)?;
 
     let Some((conv_type, role_str)) = row else {
         return Err(AppError::Forbidden);

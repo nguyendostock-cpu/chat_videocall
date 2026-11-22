@@ -77,7 +77,7 @@ JOIN LATERAL ( \
     ORDER BY msg.seq_id ASC \
     LIMIT $4 \
 ) m ON TRUE \
-LEFT JOIN media_objects mo ON mo.id = m.media_id \
+LEFT JOIN media_objects mo ON mo.id = m.media_id AND mo.conversation_id = m.conversation_id AND mo.usage_scope = 'MESSAGE' \
 ORDER BY m.conversation_id ASC, m.seq_id ASC";
 
 /// SQL: Monotonic revocation tombstones query using `idx_message_tombstones_conv_id` (`HRK-G2-02`).
@@ -112,7 +112,7 @@ SELECT m.server_msg_id, \
        mo.height AS media_height, \
        (mo.thumbnail_object_key IS NOT NULL) AS media_has_thumbnail \
 FROM messages m \
-LEFT JOIN media_objects mo ON mo.id = m.media_id \
+LEFT JOIN media_objects mo ON mo.id = m.media_id AND mo.conversation_id = m.conversation_id AND mo.usage_scope = 'MESSAGE' \
 WHERE m.conversation_id = ANY($1::UUID[]) \
   AND m.edited_at IS NOT NULL \
   AND m.edited_at >= $2 \
@@ -160,7 +160,7 @@ SELECT m.server_msg_id, \
        mo.height AS media_height, \
        (mo.thumbnail_object_key IS NOT NULL) AS media_has_thumbnail \
 FROM messages m \
-LEFT JOIN media_objects mo ON mo.id = m.media_id \
+LEFT JOIN media_objects mo ON mo.id = m.media_id AND mo.conversation_id = m.conversation_id AND mo.usage_scope = 'MESSAGE' \
 WHERE m.conversation_id = $1 \
   AND m.timeline_epoch = $2 \
   AND m.seq_id >= $3 \

@@ -17,7 +17,7 @@ use chat_sync_engine::broker::{
 
 use super::{
     AdminRepository, AdminRevokedDevice, AdminSocketState, ConfigReloadProvider,
-    handle_admin_stream,
+    EnvConfigReloadProvider, handle_admin_stream,
 };
 use crate::audit::{AuditLogger, InMemoryAuditSink};
 use crate::middleware::auth_jwt::AuthJwtState;
@@ -272,4 +272,38 @@ async fn admin_socket_executes_all_5_commands_cross_platform() {
     assert_eq!(reload_body["server_ttl_days"], 21);
     assert!(h.config_store.load().allow_public_signup);
     assert_eq!(h.audit_sink.snapshot().len(), 4);
+}
+
+#[test]
+fn env_config_reload_provider_parses_env_file_comments_exports_and_quotes() {
+    // Arrange
+    let dir = tempfile::tempdir().unwrap();
+    let env_file = dir.path().join("chat-gateway.env");
+    std::fs::write(
+        &env_file,
+        "\
+# Systemd EnvironmentFile comment
+   
+SERVER_TTL_DAYS=21
+export ALLOW_PUBLIC_SIGNUP=\"true\"
+SERVER_DRAINING='yes'
+ARGON2_MAX_CONCURRENCY=4
+",
+    )
+    .unwrap();
+    let provider = EnvConfigReloadProvider::with_env_file(&env_file);
+    let initial = RuntimeConfig::default();
+
+    // Act
+    let reloaded = provider.load_updated_config(&initial).expect("reload ok");
+
+    // Assert
+    assert_eq!(reloaded.server_ttl_days, 21);
+    assert!(reloaded.allow_public_signup);
+    assert!(reloaded.is_draining);
+    assert_eq!(reloaded.argon2_max_concurrency, 4);
+
+    // Negative case: invalid TTL outside 7..=30 is rejected
+    std::fs::write(&env_file, "SERVER_TTL_DAYS=99\n").unwrap();
+    assert!(provider.load_updated_config(&initial).is_err());
 }

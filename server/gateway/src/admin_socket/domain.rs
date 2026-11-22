@@ -1,5 +1,7 @@
 //! Pure Functional Core for admin socket command parsing, formatting & status computation.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -40,6 +42,46 @@ pub(crate) fn parse_bool_flag(raw: &str) -> Option<bool> {
         "false" | "0" | "no" => Some(false),
         _ => None,
     }
+}
+
+/// Parses a systemd-compatible `.env` file into `KEY -> VALUE` pairs (`HRK-G3-03`).
+///
+/// Ignores blank lines and `#` comments, strips optional `export ` prefixes, and unwraps
+/// matching outer single or double quotes.
+pub(crate) fn parse_env_file(contents: &str) -> HashMap<String, String> {
+    let mut entries = HashMap::new();
+    for raw_line in contents.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = trimmed
+            .strip_prefix("export ")
+            .map_or(trimmed, str::trim_start);
+        let Some((raw_key, raw_val)) = body.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        entries.insert(key.to_owned(), strip_env_quotes(raw_val.trim()));
+    }
+    entries
+}
+
+fn strip_env_quotes(val: &str) -> String {
+    if val.len() >= 2
+        && ((val.starts_with('"') && val.ends_with('"'))
+            || (val.starts_with('\'') && val.ends_with('\'')))
+    {
+        return val
+            .strip_prefix(['"', '\''])
+            .and_then(|s| s.strip_suffix(['"', '\'']))
+            .unwrap_or(val)
+            .to_owned();
+    }
+    val.to_owned()
 }
 
 /// Computes non-negative server uptime in seconds from wall timestamps.

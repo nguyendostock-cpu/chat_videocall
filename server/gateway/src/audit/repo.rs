@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::{AuditEvent, sanitize_metadata};
 
@@ -62,7 +63,7 @@ impl AuditSink for PgAuditSink {
             .bind(event.created_at)
             .execute(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         Ok(())
     }

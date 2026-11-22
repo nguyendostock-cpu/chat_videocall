@@ -14,6 +14,7 @@ use chat_sync_engine::watermark::WatermarkStore;
 use crate::middleware::RateLimitBucket;
 use crate::modules::blocks::assert_direct_message_allowed;
 use crate::modules::conversations::ConversationTypeDto;
+use crate::modules::media::{MediaObjectRecord, MediaUsageScope};
 use crate::ws::{AuthenticatedSession, FramePriority};
 
 use super::GatewayWsDeps;
@@ -30,37 +31,67 @@ where
     F: GroupFanoutStore,
 {
     deps.rate_limiter
-        .check_user(RateLimitBucket::GeneralUser, session.user_id)?;
+        .check_user(RateLimitBucket::WsSendMessageUser, session.user_id)?;
     let input = AllocateMessageInput::from_proto(session.user_id, &req)?;
 
-    let detail = deps
-        .conversations
-        .get_detail(session.user_id, input.conversation_id)
-        .await?;
-    if detail.conv_type == ConversationTypeDto::Direct
-        && let Some(peer) = detail.members.iter().find(|m| m.user_id != session.user_id)
-    {
-        assert_direct_message_allowed(deps.block_checker.as_ref(), session.user_id, peer.user_id)
+    ensure_direct_room_not_blocked(deps, session.user_id, input.conversation_id).await?;
+    let validated_media =
+        validate_message_media(deps, session.user_id, input.conversation_id, input.media_id)
             .await?;
-    }
 
     let allocated = deps.seq_allocator.allocate_message(&input).await?;
     if !allocated.is_duplicate {
-        let item = build_message_item(&input, &allocated, &req);
-        if let Err(err) = deps.group_fanout.fanout_message(&item).await {
-            warn!(
-                service = "gateway",
-                conversation_id = %allocated.conversation_id,
-                seq_id = allocated.seq_id,
-                error_code = err.error_code().as_str(),
-                "post-commit fanout failed; recipients will recover via watermark sync"
-            );
-        }
+        let item = build_message_item(&input, &allocated, &req, validated_media.as_ref());
+        fanout_committed_message(deps, &allocated, &item).await;
     }
 
     Ok(Some(proto::WirePayload {
         body: Some(wire_payload::Body::SendMessageAck(allocated.to_proto_ack())),
     }))
+}
+
+async fn ensure_direct_room_not_blocked<Sq, Wm, Tb, F>(
+    deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
+    sender_id: Uuid,
+    conversation_id: Uuid,
+) -> Result<(), AppError>
+where
+    Sq: SeqStore,
+    Wm: WatermarkStore,
+    Tb: TombstoneStore,
+    F: GroupFanoutStore,
+{
+    let detail = deps
+        .conversations
+        .get_detail(sender_id, conversation_id)
+        .await?;
+    if detail.conv_type == ConversationTypeDto::Direct
+        && let Some(peer) = detail.members.iter().find(|m| m.user_id != sender_id)
+    {
+        assert_direct_message_allowed(deps.block_checker.as_ref(), sender_id, peer.user_id).await?;
+    }
+    Ok(())
+}
+
+async fn fanout_committed_message<Sq, Wm, Tb, F>(
+    deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
+    allocated: &AllocatedMessage,
+    item: &proto::MessageItem,
+) where
+    Sq: SeqStore,
+    Wm: WatermarkStore,
+    Tb: TombstoneStore,
+    F: GroupFanoutStore,
+{
+    if let Err(err) = deps.group_fanout.fanout_message(item).await {
+        warn!(
+            service = "gateway",
+            conversation_id = %allocated.conversation_id,
+            seq_id = allocated.seq_id,
+            error_code = err.error_code().as_str(),
+            "post-commit fanout failed; recipients will recover via watermark sync"
+        );
+    }
 }
 
 pub(super) async fn handle_edit_message<Sq, Wm, Tb, F>(
@@ -262,10 +293,46 @@ where
     }
 }
 
+async fn validate_message_media<Sq, Wm, Tb, F>(
+    deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
+    sender_id: Uuid,
+    conversation_id: Uuid,
+    media_id: Option<Uuid>,
+) -> Result<Option<MediaObjectRecord>, AppError>
+where
+    Sq: SeqStore,
+    Wm: WatermarkStore,
+    Tb: TombstoneStore,
+    F: GroupFanoutStore,
+{
+    let Some(id) = media_id else {
+        return Ok(None);
+    };
+    let record = deps
+        .media
+        .get_media_object(id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let scope_matches = record.usage_scope == MediaUsageScope::Message.as_db_str();
+    let owner_matches = record.uploader_id == sender_id;
+    let conv_matches = record.conversation_id == Some(conversation_id);
+    if !scope_matches || !owner_matches || !conv_matches {
+        return Err(AppError::Forbidden);
+    }
+    if record.status != "READY" {
+        return Err(AppError::Conflict {
+            message: "media upload is not completed".to_owned(),
+        });
+    }
+    Ok(Some(record))
+}
+
 fn build_message_item(
     input: &AllocateMessageInput,
     allocated: &AllocatedMessage,
     req: &proto::SendMessageRequest,
+    media: Option<&MediaObjectRecord>,
 ) -> proto::MessageItem {
     proto::MessageItem {
         server_msg_id: allocated.server_msg_id.to_string(),
@@ -276,10 +343,7 @@ fn build_message_item(
         sender_id: input.sender_id.to_string(),
         msg_type: input.msg_type.to_proto() as i32,
         body_text: input.body_text.clone().unwrap_or_default(),
-        media: input.media_id.map(|id| proto::MediaMetadata {
-            media_id: id.to_string(),
-            ..proto::MediaMetadata::default()
-        }),
+        media: media.map(build_media_metadata),
         reply_to_msg_id: input
             .reply_to_msg_id
             .map_or_else(String::new, |id| id.to_string()),
@@ -288,5 +352,26 @@ fn build_message_item(
         revoked_at_ms: 0,
         e2ee_ciphertext: req.e2ee_ciphertext.clone(),
         system_event: None,
+    }
+}
+
+fn build_media_metadata(record: &MediaObjectRecord) -> proto::MediaMetadata {
+    let raw_size = record
+        .actual_size_bytes
+        .unwrap_or(record.declared_size_bytes);
+    proto::MediaMetadata {
+        media_id: record.id.to_string(),
+        file_name: record.file_name.clone(),
+        mime_type: record.detected_mime.clone().unwrap_or_default(),
+        size_bytes: u64::try_from(raw_size).unwrap_or(0),
+        width: record
+            .width
+            .and_then(|w| u32::try_from(w).ok())
+            .unwrap_or(0),
+        height: record
+            .height
+            .and_then(|h| u32::try_from(h).ok())
+            .unwrap_or(0),
+        has_thumbnail: record.thumbnail_object_key.is_some(),
     }
 }

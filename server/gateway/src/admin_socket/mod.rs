@@ -12,8 +12,9 @@ pub use repo::{AdminRepository, PgAdminRepository};
 pub use transport::{handle_admin_stream, serve_admin_socket, spawn_sighup_reloader};
 pub use types::{
     AdminConfigReloadResponse, AdminKickResponse, AdminResetPasswordTokenResponse,
-    AdminRevokeDeviceResponse, AdminRevokedDevice, AdminStatsResponse, ConfigReloadProvider,
-    DEFAULT_ADMIN_UNIX_SOCKET, DEFAULT_ADMIN_WINDOWS_ADDR, EnvConfigReloadProvider,
+    AdminRevokeDeviceResponse, AdminRevokedDevice, AdminStatsResponse, CONFIG_ENV_FILE_VAR,
+    ConfigReloadProvider, DEFAULT_ADMIN_UNIX_SOCKET, DEFAULT_ADMIN_WINDOWS_ADDR,
+    DEFAULT_CONFIG_ENV_FILE, EnvConfigReloadProvider,
 };
 
 #[cfg(test)]

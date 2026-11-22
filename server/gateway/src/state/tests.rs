@@ -84,6 +84,39 @@ async fn app_state_shares_single_revocation_cache_across_all_consumers() {
     );
 }
 
+#[tokio::test]
+async fn app_state_wires_live_local_path_disk_usage_probe() {
+    // Arrange
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://chat_app:pass@127.0.0.1:15432/chat_videocall")
+        .expect("lazy pool");
+    let cfg = GatewayConfig::for_testing(
+        "postgres://chat_app:pass@127.0.0.1:15432/chat_videocall",
+        PathBuf::from("./target/test-media-disk-probe"),
+    );
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap(),
+    ));
+
+    // Act
+    let state = AppState::build_with_clock(
+        pool,
+        &cfg,
+        Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
+        false,
+    )
+    .await
+    .expect("build AppState");
+    let disk_pct = state
+        .media
+        .disk_probe
+        .media_disk_usage_pct()
+        .expect("live disk usage probe");
+
+    // Assert: HRK-G3-03 real LocalPathDiskUsageProbe returns live > 0.0% utilization
+    assert!(disk_pct > 0.0 && disk_pct <= 100.0);
+}
+
 #[test]
 fn gateway_config_debug_redacts_secrets_and_builds_ed25519_codec() {
     // Arrange

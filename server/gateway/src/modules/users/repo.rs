@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_sync_engine::map_sqlx_error;
 
 use super::types::{UserProfileDto, UserSearchItemDto};
 
@@ -90,7 +91,7 @@ impl UsersRepository for PgUsersRepository {
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn update_me(
@@ -105,7 +106,7 @@ impl UsersRepository for PgUsersRepository {
                 .bind(user_id)
                 .fetch_optional(&self.pool)
                 .await
-                .map_err(|err| AppError::Storage(Box::new(err)))?;
+                .map_err(map_sqlx_error)?;
 
             if owned_avatar.is_none() {
                 return Err(AppError::InvalidInput {
@@ -121,7 +122,7 @@ impl UsersRepository for PgUsersRepository {
             .bind(avatar_media_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 
     async fn search_users(
@@ -136,6 +137,6 @@ impl UsersRepository for PgUsersRepository {
             .bind(limit)
             .fetch_all(&self.pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))
+            .map_err(map_sqlx_error)
     }
 }

@@ -18,6 +18,7 @@ use uuid::Uuid;
 use chat_common::clock::Clock;
 use chat_common::error::{AppError, ErrorCode};
 use chat_common::security::{Ed25519JwtCodec, Redacted};
+use chat_sync_engine::map_sqlx_error;
 
 use crate::ws::session::{MokaSessionRevocationCache, SessionRevocationChecker};
 
@@ -156,7 +157,7 @@ impl AuthJwtState {
         let rows: Vec<(Uuid, i32)> = sqlx::query_as(SQL_HYDRATE_REVOKED_SESSIONS)
             .fetch_all(pool)
             .await
-            .map_err(|err| AppError::Storage(Box::new(err)))?;
+            .map_err(map_sqlx_error)?;
 
         let mut loaded = 0_usize;
         for (device_id, raw_sver) in rows {
