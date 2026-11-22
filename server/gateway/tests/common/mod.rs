@@ -105,8 +105,8 @@ pub(crate) fn s3_config_from_env() -> Option<S3StorageConfig> {
 
 async fn connect_and_migrate(db_url: &str) -> Option<sqlx::PgPool> {
     let pool = match PgPoolOptions::new()
-        .max_connections(8)
-        .acquire_timeout(Duration::from_secs(3))
+        .max_connections(20)
+        .acquire_timeout(Duration::from_secs(10))
         .connect(db_url)
         .await
     {
