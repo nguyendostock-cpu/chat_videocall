@@ -1,0 +1,4 @@
+rust_input: crate::api
+rust_root: core-sdk/
+dart_output: client/lib/src/rust
+dart_format_line_length: 100
