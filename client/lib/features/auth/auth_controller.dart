@@ -1,53 +1,39 @@
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/entities/session/auth_session_state.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/auth/auth_state.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_errors.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Global auto-disposing stream of [CoreEvent] pushed from `core-sdk`.
-final coreEventsProvider = StreamProvider.autoDispose<CoreEvent>((ref) {
-  return ref.watch(chatCoreSdkProvider).events;
-});
-
-/// Global connection status derived from [ConnectionStateChangedEvent].
-final connectionStateProvider = NotifierProvider<ConnectionStateController, ConnectionStateDto>(
-  ConnectionStateController.new,
-);
-
-class ConnectionStateController extends Notifier<ConnectionStateDto> {
-  @override
-  ConnectionStateDto build() {
-    ref.listen<AsyncValue<CoreEvent>>(coreEventsProvider, (_, next) {
-      if (next case AsyncData<CoreEvent>(value: final ConnectionStateChangedEvent event)) {
-        state = event.state;
-      }
-    });
-    return ConnectionStateDto.connecting;
-  }
-}
-
-/// Manages authentication session, registration config, passwords, and force-logout handling.
+/// Manages authentication workflows, registration config, passwords, and device revocation.
 final authControllerProvider = NotifierProvider<AuthController, AuthState>(
   AuthController.new,
 );
 
-/// Convenience selector for current authenticated session to minimize widget rebuilds.
-final authSessionProvider = Provider<AuthSessionDto?>((ref) {
-  return ref.watch(authControllerProvider.select((state) => state.session));
-});
+/// Manages active devices for the signed-in account.
+final deviceManagementProvider =
+    AsyncNotifierProvider.autoDispose<DeviceManagementController, List<DeviceDto>>(
+  DeviceManagementController.new,
+);
 
 class AuthController extends Notifier<AuthState> {
   @override
   AuthState build() {
-    ref.listen<AsyncValue<CoreEvent>>(coreEventsProvider, (_, next) {
-      if (next case AsyncData<CoreEvent>(value: final ForceLoggedOutEvent event)) {
-        state = state.copyWith(
-          clearSession: true,
-          clearError: true,
-          clearInfo: true,
-          forceLogoutBannerKey: event.userHintKey,
-        );
-      }
+    ref.listen<AuthSessionState>(sessionProvider, (_, next) {
+      state = state.copyWith(
+        session: next.session,
+        clearSession: next.session == null,
+        forceLogoutBannerKey: next.forceLogoutBannerKey,
+        clearForceLogoutBanner: next.forceLogoutBannerKey == null,
+      );
     });
-    return const AuthState();
+    final initial = ref.read(sessionProvider);
+    return AuthState(
+      session: initial.session,
+      forceLogoutBannerKey: initial.forceLogoutBannerKey,
+    );
   }
 
   /// Fetches server auth capabilities (`allowPublicSignup`, size limits).
@@ -82,6 +68,7 @@ class AuthController extends Notifier<AuthState> {
             password: password,
           );
       if (!ref.mounted) return false;
+      ref.read(sessionProvider.notifier).setSession(session);
       state = state.copyWith(session: session, isLoading: false);
       return true;
     } on Object catch (error) {
@@ -117,6 +104,7 @@ class AuthController extends Notifier<AuthState> {
             inviteCode: (trimmedInvite != null && trimmedInvite.isNotEmpty) ? trimmedInvite : null,
           );
       if (!ref.mounted) return false;
+      ref.read(sessionProvider.notifier).setSession(session);
       state = state.copyWith(session: session, isLoading: false);
       return true;
     } on Object catch (error) {
@@ -131,11 +119,7 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> logout() async {
     state = state.copyWith(isLoading: true, clearError: true, clearInfo: true);
-    try {
-      await ref.read(chatCoreSdkProvider).authLogout();
-    } on Object {
-      // Clear local session even if network logout fails.
-    }
+    await ref.read(sessionProvider.notifier).logout();
     if (!ref.mounted) return;
     state = const AuthState();
   }
@@ -171,6 +155,7 @@ class AuthController extends Notifier<AuthState> {
             newPassword: newPassword,
           );
       if (!ref.mounted) return false;
+      ref.read(sessionProvider.notifier).clearSession();
       state = state.copyWith(
         isLoading: false,
         clearSession: true,
@@ -215,23 +200,16 @@ class AuthController extends Notifier<AuthState> {
 
   /// Clears local session immediately after self-revoking the active device.
   void clearSessionAfterSelfRevoke() {
-    state = state.copyWith(
-      clearSession: true,
-      clearError: true,
-      forceLogoutBannerKey: 'error.auth.session_revoked',
-    );
+    ref.read(sessionProvider.notifier).clearSession(
+          forceLogoutBannerKey: L10nKeys.errorSessionRevoked,
+        );
   }
 
   void clearMessages() {
+    ref.read(sessionProvider.notifier).clearForceLogoutBanner();
     state = state.copyWith(clearError: true, clearInfo: true);
   }
 }
-
-/// Manages active devices for the signed-in account.
-final deviceManagementProvider =
-    AsyncNotifierProvider.autoDispose<DeviceManagementController, List<DeviceDto>>(
-  DeviceManagementController.new,
-);
 
 class DeviceManagementController extends AsyncNotifier<List<DeviceDto>> {
   @override

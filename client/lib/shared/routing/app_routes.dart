@@ -1,0 +1,34 @@
+/// Canonical route path constants shared across `app/router.dart` and `pages/`.
+abstract final class AppRoutes {
+  static const String home = '/';
+  static const String login = '/login';
+  static const String register = '/register';
+  static const String forgotPassword = '/forgot-password';
+  static const String resetPassword = '/reset-password';
+  static const String chatRoom = '/conversations/:conversationId';
+  static const String groupDetails = '/conversations/:conversationId/details';
+  static const String search = '/search';
+  static const String contacts = '/contacts';
+  static const String settings = '/settings';
+  static const String changePassword = '/settings/change-password';
+  static const String devices = '/settings/devices';
+
+  static String chatRoomPath(String conversationId, {int? anchorRowId}) {
+    final encodedId = Uri.encodeComponent(conversationId);
+    if (anchorRowId == null) {
+      return '/conversations/$encodedId';
+    }
+    return '/conversations/$encodedId?anchorRowId=$anchorRowId';
+  }
+
+  static String groupDetailsPath(String conversationId) {
+    return '/conversations/${Uri.encodeComponent(conversationId)}/details';
+  }
+
+  static String searchPath({String? conversationId}) {
+    if (conversationId == null || conversationId.isEmpty) {
+      return search;
+    }
+    return '$search?conversationId=${Uri.encodeComponent(conversationId)}';
+  }
+}

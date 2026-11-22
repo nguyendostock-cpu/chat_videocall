@@ -4,6 +4,6 @@ pub mod admin_socket;
 pub mod audit;
 pub mod circuit_breaker;
 pub mod middleware;
-pub mod routes;
+pub mod modules;
 pub mod state;
 pub mod ws;

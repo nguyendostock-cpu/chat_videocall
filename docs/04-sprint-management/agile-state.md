@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
-| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 3 WP-09 + WP-10)` | Đã xong Wave 0–2B (`146` Rust + `19` Flutter = `165` tests xanh); chuẩn bị chạy song song `dev-wp09` và `dev-wp10` (`workspace: share`) kèm `monitor` |
+| **Gate 3** | Implementation, QA Verification & Production Readiness | `IN_PROGRESS (Phase 1: Wave 2.5 DONE → Ready for Wave 3 WP-09 + WP-10)` | Đã hoàn tất Wave 0–2B & Wave 2.5 (`152` Rust + `23` Flutter = `175` tests xanh, `214` file prod ≤ `391` dòng, `critic-w25` `[APPROVED FOR GATE]`); sẵn sàng mở khóa `WP-09` & `WP-10` |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -53,14 +53,16 @@
 
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `monitor` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `RUNNING` | Giám sát chống kẹt trên bảng Swarm |
-| `dev-wp02` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2A)` | `server/gateway/src/{middleware/**,routes/{auth,devices,users,invites,probes}.rs,audit.rs,admin_socket.rs}`, `server/admin-cli/src/**` (đã gộp về main: `50+3` tests PASS) |
-| `dev-wp07` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2A)` | `core-sdk/src/{transport/**,sync/**,media/**}` (đã gộp về main: `39/39` tests PASS) |
-| `devops-release` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2A)` | `docs/06-release-deployment/{release-plan,deployment-checklist,rollback-plan}.md`, `clippy.toml` (đã gộp về working copy chính) |
-| `devops-compose` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2B)` | `deploy/docker-compose.yml`, `.env.example` (đã gộp & dựng sạch PG18.7 `:15432` + `pgsty/silo` `:9000` + Nginx) |
-| `dev-wp06` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2B)` | `server/gateway/src/routes/{conversations,blocks,media}.rs`, `server/sync-engine/src/{tombstone,group_fanout}.rs` (đã gộp về main: `61 + 25` tests PASS) |
-| `dev-wp09` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 3)` | `server/gateway/src/{main,lib,state}.rs`, `server/gateway/src/routes/mod.rs`, `server/sync-engine/src/lib.rs`, `server/gateway/tests/**` |
-| `dev-wp10` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `RUNNING (Wave 3)` | `core-sdk/src/{lib.rs,api/{mod,dto}.rs}`, `flutter_rust_bridge.yaml`, `client/lib/src/rust/**`, `client/lib/core/sdk_bridge_provider.dart` |
+| `dev-wp02` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2A)` | Tiền-Wave-2.5 `routes/{auth,devices,users,invites,probes}`, `audit`, `admin_socket`, `admin-cli` (đã tái cấu trúc VSA ở Wave 2.5) |
+| `dev-wp07` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2A)` | Tiền-Wave-2.5 `core-sdk/src/{transport,sync,media}` (đã tái cấu trúc mô-đun ≤ 400 dòng ở Wave 2.5) |
+| `devops-release` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2A)` | `docs/06-release-deployment/{release-plan,deployment-checklist,rollback-plan}.md`, `clippy.toml` |
+| `devops-compose` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2B)` | `deploy/docker-compose.yml`, `.env.example` (PG18.7 `:15432` + `pgsty/silo` `:9000` + Nginx) |
+| `dev-wp06` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2B)` | Tiền-Wave-2.5 `routes/{conversations,blocks,media}`, `sync-engine/{tombstone,group_fanout}` (đã tái cấu trúc VSA ở Wave 2.5) |
+| `tech-lead` & `architect` | `agile-tech-lead` / `agile-architect` | `gemini-4-neon-high` / `xhigh` | `share` | `DONE (Wave 2.5-A)` | Cập nhật `coding-standards.md`, `system-architecture.md`, `sprint-backlog.md`, `clippy.toml`, `check-dependency-policy.{ps1,sh}`, `ci.yml` (`8b237a4`) |
+| `ref-common-sync`, `ref-gateway-domains`, `ref-gateway-ws`, `ref-core-sdk` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 2.5-B)` | Refactor toàn bộ Rust Workspace sang VSA `mod.rs`/`types`/`domain`/`repo`/`handlers`, tách test riêng, `≤ 400` dòng prod, `152` tests PASS |
+| `ref-flutter-fsd` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `DONE (Wave 2.5-B)` | Refactor `client/lib/**` sang Flutter FSD 6 tầng (`app → pages → widgets → features → entities → shared`), `23` tests PASS trong Docker |
+| `critic-w25` | `agile-critic` | `gemini-4-carbon-high` | `inherit` | `DONE (Wave 2.5-C)` | Kiểm toán độc lập toàn cục tại `docs/05-quality-assurance/critique-reviews/wave-2.5-refactor-critique.md` — Phán quyết **`[APPROVED FOR GATE]`** |
+| `WP-09` & `WP-10` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `READY_NEXT (Wave 3)` | Chờ phiên tiếp theo mở khóa đấu nối `gateway/{main,lib,state,modules/mod}.rs` + `.sqlx` (`WP-09`) và `core-sdk/src/api/**` FRB v2 (`WP-10`) |
 
 ## 4. Nhật ký Dự Án
 
@@ -72,3 +74,8 @@
 - **2026-11-22 (Wave 1b phần 1 — `WP-03`, `WP-08` DONE)**: Commit `893bf22` lên `main`; kiểm chứng `WP-03` (`26/26` WS & CircuitBreaker tests PASS) và `WP-08` (`dart format` 28 files, `flutter analyze` 0 lỗi, `19/19` Widget & Provider tests PASS).
 - **2026-11-22 (Wave 2A — `WP-02`, `WP-07`, `devops-release` DONE)**: Đã gộp `WP-02` (`50+3` tests PASS), `WP-07` (`39/39` tests PASS), `clippy.toml` và bộ tài liệu `docs/06-release-deployment/{release-plan,deployment-checklist,rollback-plan}.md`; kiểm chứng toàn workspace `cargo fmt` + `cargo clippy --all-targets --all-features -- -D warnings` (0 warnings) + `128` Rust unit tests + `check-dependency-policy.ps1` đều PASS.
 - **2026-11-22 (Wave 2B — `devops-compose`, `WP-06` DONE)**: Đã gộp `deploy/docker-compose.yml` + `.env.example` (`postgres:18.7-alpine` `:15432`, `pgsty/silo` `:9000-9001`, `nginx:1.30.7-alpine` `:8443/:9443`) và 5 tệp `WP-06`; kiểm chứng toàn workspace đạt `cargo fmt` (`0`), `cargo clippy --all-targets --all-features -- -D warnings` (`0`), `146` Rust unit tests PASS (`chat-admin-cli` 3, `chat-common` 16, `chat-gateway` 61, `chat-proto` 2, `chat-sync-engine` 25, `core-sdk` 39) và `check-dependency-policy.ps1` (`0` vi phạm).
+- **2026-11-22 (Wave 2.5 — Rà soát Thiết kế, Khóa Linter Kiến Trúc & Refactor VSA/FSD `<= 400` dòng DONE)**:
+  - Đợt 2.5-A (`8b237a4`): `tech-lead` & `architect` cập nhật `coding-standards.md`, `system-architecture.md`, `sprint-backlog.md`, `clippy.toml` (`cognitive_complexity <= 15`, `too_many_lines <= 60`), `.github/workflows/ci.yml` và nâng cấp `scripts/check-dependency-policy.{ps1,sh}` khóa cứng `<= 400` dòng prod, cấm inline `mod tests {`, cấm junk-drawer, khóa ranh giới VSA Backend & Flutter FSD 6 tầng.
+  - Đợt 2.5-B & C: 5 workers refactor song song và gộp sạch lên `main`; bật `cognitive_complexity = "warn"` & `too_many_lines = "warn"` trong `Cargo.toml`. Toàn bộ **214** tệp prod (176 Rust + 38 Dart) đều `<= 400` dòng (max **391** dòng tại `server/gateway/src/ws/session/dispatch.rs`), giữ nguyên `core-sdk/src/storage/fts_vi.rs` (`370` dòng, `fts_vi_tests.rs` tách riêng).
+  - Kiểm chứng toàn cục sau sửa cuối: `cargo fmt` PASS, `cargo clippy --workspace --all-targets --all-features -- -D warnings` (`0` warnings), `cargo test --workspace --lib --bins` (**`152` passed, `0` failed**: `chat-admin-cli` 3, `chat-common` 16, `chat-gateway` 62, `chat-proto` 2, `chat-sync-engine` 25, `core-sdk` 44), `cargo test --workspace --doc` PASS, Docker `chat-flutter-sdk:local` (`dart format` 44 files `0` changed, `flutter analyze --fatal-infos --fatal-warnings` `0` issues, `flutter test` **`23/23` passed**), `scripts/check-dependency-policy.ps1` (`0` violations).
+  - `critic-w25` hoàn tất kiểm toán độc lập tại `docs/05-quality-assurance/critique-reviews/wave-2.5-refactor-critique.md` với phán quyết **`[APPROVED FOR GATE]`** (`0` Blocker, `0` High Risk). Đã đóng toàn bộ Swarm workers và sẵn sàng sang **Wave 3 (`WP-09` + `WP-10`)**.

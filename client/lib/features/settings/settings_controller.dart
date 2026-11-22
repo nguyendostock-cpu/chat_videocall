@@ -1,4 +1,6 @@
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +10,10 @@ final linuxKeyringMissingProvider = Provider<bool>((ref) => false);
 /// Local theme preference toggled from Settings.
 final themeModeProvider = NotifierProvider<ThemeModeController, ThemeMode>(
   ThemeModeController.new,
+);
+
+final settingsControllerProvider = NotifierProvider.autoDispose<SettingsController, SettingsState>(
+  SettingsController.new,
 );
 
 class ThemeModeController extends Notifier<ThemeMode> {
@@ -51,10 +57,6 @@ class SettingsState {
     );
   }
 }
-
-final settingsControllerProvider = NotifierProvider.autoDispose<SettingsController, SettingsState>(
-  SettingsController.new,
-);
 
 class SettingsController extends Notifier<SettingsState> {
   @override

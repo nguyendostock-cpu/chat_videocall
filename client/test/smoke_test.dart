@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:chat_client/core/l10n_keys.dart';
-import 'package:chat_client/core/sdk_interface.dart';
-import 'package:chat_client/main.dart';
+import 'package:chat_client/app/app.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';

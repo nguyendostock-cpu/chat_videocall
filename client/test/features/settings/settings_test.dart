@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:chat_client/core/sdk_interface.dart';
 import 'package:chat_client/features/settings/settings_controller.dart';
-import 'package:chat_client/features/settings/settings_screen.dart';
+import 'package:chat_client/pages/settings/settings_page.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,7 +65,7 @@ void main() {
     });
   });
 
-  group('SettingsScreen Widget', () {
+  group('SettingsPage Widget', () {
     testWidgets(
       'should show Linux keyring warning banner and execute maintenance & log export',
       (tester) async {
@@ -85,7 +85,7 @@ void main() {
               chatCoreSdkProvider.overrideWithValue(sdk),
               linuxKeyringMissingProvider.overrideWithValue(true),
             ],
-            child: const MaterialApp(home: SettingsScreen()),
+            child: const MaterialApp(home: SettingsPage()),
           ),
         );
 

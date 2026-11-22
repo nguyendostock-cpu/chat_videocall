@@ -1,4 +1,6 @@
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class FtsSearchState {
@@ -35,6 +37,7 @@ final ftsSearchProvider =
   FtsSearchController.new,
 );
 
+/// Controls Vietnamese FTS5 message search queries scoped globally or to one conversation.
 class FtsSearchController extends Notifier<FtsSearchState> {
   FtsSearchController(this.conversationId);
 

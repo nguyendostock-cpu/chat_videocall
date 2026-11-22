@@ -34,6 +34,8 @@ print_stdout = "deny"
 print_stderr = "deny"
 await_holding_lock = "deny"
 large_futures = "warn"
+cognitive_complexity = "warn"
+too_many_lines = "warn"
 # Reduce unnecessary pedantic noise per coding-standards.md §3.1
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"

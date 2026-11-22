@@ -1,5 +1,7 @@
-import 'package:chat_client/core/sdk_interface.dart';
-import 'package:chat_client/features/auth/auth_controller.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_events.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final groupDetailsProvider =
@@ -7,6 +9,7 @@ final groupDetailsProvider =
   GroupDetailsController.new,
 );
 
+/// Manages group conversation details, members, roles, and group invites.
 class GroupDetailsController extends AsyncNotifier<ConversationDetailDto> {
   GroupDetailsController(this.conversationId);
 

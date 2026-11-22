@@ -178,118 +178,86 @@ async fn run_batcher_loop(
     let mut deadline: Option<Instant> = None;
 
     loop {
-        if let Some(flush_at) = deadline {
-            tokio::select! {
-                maybe_msg = input_rx.recv() => {
-                    match maybe_msg {
-                        Some(BatcherInput::Record { conversation_id, timeline_epoch, last_read_seq_id }) => {
-                            batcher.record_read(conversation_id, timeline_epoch, last_read_seq_id);
-                        }
-                        Some(BatcherInput::FlushNow) => {
-                            deadline = None;
-                            if let Some(batch) = batcher.take_batch()
-                                && output_tx.send(batch).await.is_err()
-                            {
-                                break;
-                            }
-                        }
-                        None => {
-                            if let Some(batch) = batcher.take_batch() {
-                                let _ = output_tx.send(batch).await;
-                            }
-                            break;
-                        }
-                    }
-                }
-                () = sleep_until(flush_at) => {
-                    deadline = None;
-                    if let Some(batch) = batcher.take_batch()
-                        && output_tx.send(batch).await.is_err()
-                    {
-                        break;
-                    }
-                }
+        let keep_running = match deadline {
+            Some(flush_at) => {
+                step_armed_window(
+                    &mut batcher,
+                    &mut input_rx,
+                    &output_tx,
+                    &mut deadline,
+                    flush_at,
+                )
+                .await
             }
-        } else {
-            match input_rx.recv().await {
-                Some(BatcherInput::Record {
-                    conversation_id,
-                    timeline_epoch,
-                    last_read_seq_id,
-                }) => {
-                    batcher.record_read(conversation_id, timeline_epoch, last_read_seq_id);
-                    deadline = Some(Instant::now() + batcher.window());
-                }
-                Some(BatcherInput::FlushNow) => {}
-                None => break,
-            }
+            None => step_idle_window(&mut batcher, &mut input_rx, &mut deadline).await,
+        };
+        if !keep_running {
+            break;
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use tokio::sync::mpsc;
-
-    use super::{AsyncReadAckBatcher, MAX_BATCH_WINDOW_MS, MIN_BATCH_WINDOW_MS, ReadAckBatcher};
-
-    #[test]
-    fn batcher_keeps_max_seq_per_conversation_epoch_and_sorts_deterministically() {
-        // Arrange
-        let mut batcher = ReadAckBatcher::new(Duration::from_millis(10)); // clamped to 50ms
-        let clamped_high = ReadAckBatcher::new(Duration::from_millis(500)); // clamped to 150ms
-
-        // Act
-        batcher.record_read("room-b", 1, 10);
-        batcher.record_read("room-b", 1, 25);
-        batcher.record_read("room-b", 1, 18); // older seq must not overwrite 25
-        batcher.record_read("room-a", 1, 7);
-        batcher.record_read("room-a", 2, 3); // distinct epoch preserved
-
-        let batch = batcher.take_batch().expect("non-empty batch");
-
-        // Assert
-        assert_eq!(batcher.window(), Duration::from_millis(MIN_BATCH_WINDOW_MS));
-        assert_eq!(
-            clamped_high.window(),
-            Duration::from_millis(MAX_BATCH_WINDOW_MS)
-        );
-        assert!(batcher.is_empty());
-        assert_eq!(batch.cursors.len(), 3);
-        assert_eq!(batch.cursors[0].conversation_id, "room-a");
-        assert_eq!(batch.cursors[0].timeline_epoch, 1);
-        assert_eq!(batch.cursors[0].last_read_seq_id, 7);
-        assert_eq!(batch.cursors[1].conversation_id, "room-a");
-        assert_eq!(batch.cursors[1].timeline_epoch, 2);
-        assert_eq!(batch.cursors[1].last_read_seq_id, 3);
-        assert_eq!(batch.cursors[2].conversation_id, "room-b");
-        assert_eq!(batch.cursors[2].last_read_seq_id, 25);
-    }
-
-    #[tokio::test]
-    async fn async_batcher_coalesces_burst_within_window_into_single_frame() {
-        // Arrange
-        let (out_tx, mut out_rx) = mpsc::channel(16);
-        let handle = AsyncReadAckBatcher::spawn(Duration::from_millis(60), out_tx);
-
-        // Act
-        assert!(handle.record_read("conv-2", 1, 5).await);
-        assert!(handle.record_read("conv-1", 1, 10).await);
-        assert!(handle.record_read("conv-1", 1, 42).await);
-        assert!(handle.record_read("conv-1", 1, 12).await);
-
-        let batch = tokio::time::timeout(Duration::from_millis(400), out_rx.recv())
-            .await
-            .expect("must flush within timeout")
-            .expect("batch must arrive");
-
-        // Assert
-        assert_eq!(batch.cursors.len(), 2);
-        assert_eq!(batch.cursors[0].conversation_id, "conv-1");
-        assert_eq!(batch.cursors[0].last_read_seq_id, 42);
-        assert_eq!(batch.cursors[1].conversation_id, "conv-2");
-        assert_eq!(batch.cursors[1].last_read_seq_id, 5);
+async fn step_idle_window(
+    batcher: &mut ReadAckBatcher,
+    input_rx: &mut mpsc::Receiver<BatcherInput>,
+    deadline: &mut Option<Instant>,
+) -> bool {
+    match input_rx.recv().await {
+        Some(BatcherInput::Record {
+            conversation_id,
+            timeline_epoch,
+            last_read_seq_id,
+        }) => {
+            batcher.record_read(conversation_id, timeline_epoch, last_read_seq_id);
+            *deadline = Some(Instant::now() + batcher.window());
+            true
+        }
+        Some(BatcherInput::FlushNow) => true,
+        None => false,
     }
 }
+
+async fn step_armed_window(
+    batcher: &mut ReadAckBatcher,
+    input_rx: &mut mpsc::Receiver<BatcherInput>,
+    output_tx: &mpsc::Sender<proto::BatchReadAck>,
+    deadline: &mut Option<Instant>,
+    flush_at: Instant,
+) -> bool {
+    tokio::select! {
+        maybe_msg = input_rx.recv() => {
+            match maybe_msg {
+                Some(BatcherInput::Record { conversation_id, timeline_epoch, last_read_seq_id }) => {
+                    batcher.record_read(conversation_id, timeline_epoch, last_read_seq_id);
+                    true
+                }
+                Some(BatcherInput::FlushNow) => {
+                    *deadline = None;
+                    flush_batch(batcher, output_tx).await
+                }
+                None => {
+                    let _ = flush_batch(batcher, output_tx).await;
+                    false
+                }
+            }
+        }
+        () = sleep_until(flush_at) => {
+            *deadline = None;
+            flush_batch(batcher, output_tx).await
+        }
+    }
+}
+
+async fn flush_batch(
+    batcher: &mut ReadAckBatcher,
+    output_tx: &mpsc::Sender<proto::BatchReadAck>,
+) -> bool {
+    let Some(batch) = batcher.take_batch() else {
+        return true;
+    };
+    output_tx.send(batch).await.is_ok()
+}
+
+#[cfg(test)]
+#[path = "ack_batcher_tests.rs"]
+mod tests;

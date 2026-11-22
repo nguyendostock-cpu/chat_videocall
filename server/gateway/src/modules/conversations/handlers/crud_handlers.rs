@@ -1,0 +1,141 @@
+//! Conversation CRUD HTTP handlers: list, create, get detail & update metadata (`WP-06`).
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use uuid::Uuid;
+
+use crate::middleware::auth_jwt::{AuthPrincipal, HttpError, RequestId};
+use crate::middleware::rate_limit::RateLimitBucket;
+
+use super::super::types::{
+    CreateConversationRequest, ListConversationsQuery, ListConversationsResponse,
+    UpdateConversationRequest, ValidatedCreateConversation, ValidatedUpdateGroup,
+};
+use super::{ConversationsState, publish_system_events};
+
+/// `GET /api/v1/conversations?cursor=<ts>&limit=50`
+pub async fn list_conversations(
+    State(state): State<ConversationsState>,
+    principal: AuthPrincipal,
+    req_id: RequestId,
+    Query(query): Query<ListConversationsQuery>,
+) -> Result<impl IntoResponse, HttpError> {
+    state
+        .rate_limiter
+        .check_user(RateLimitBucket::GeneralUser, principal.user_id)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let limit = i64::from(query.limit.unwrap_or(50).clamp(1, 100));
+    let (conversations, next_cursor) = state
+        .repo
+        .list_for_user(principal.user_id, query.cursor, limit)
+        .await
+        .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
+
+    Ok((
+        StatusCode::OK,
+        Json(ListConversationsResponse {
+            conversations,
+            next_cursor,
+        }),
+    ))
+}
+
+/// `POST /api/v1/conversations`
+pub async fn create_conversation(
+    State(state): State<ConversationsState>,
+    principal: AuthPrincipal,
+    req_id: RequestId,
+    Json(body): Json<CreateConversationRequest>,
+) -> Result<impl IntoResponse, HttpError> {
+    state
+        .rate_limiter
+        .check_user(RateLimitBucket::GeneralUser, principal.user_id)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let cmd = ValidatedCreateConversation::parse(principal.user_id, &body)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+    let now = state.clock.now_utc();
+
+    let outcome = match cmd {
+        ValidatedCreateConversation::Direct { peer_id } => state
+            .repo
+            .create_direct(principal.user_id, peer_id, now)
+            .await
+            .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?,
+        ValidatedCreateConversation::Group { title, others } => state
+            .repo
+            .create_group(principal.user_id, &title, &others, now)
+            .await
+            .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?,
+    };
+
+    publish_system_events(
+        state.broker.as_ref(),
+        outcome.conversation.id,
+        &outcome.events,
+    )
+    .await;
+
+    let status = if outcome.created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(outcome.conversation)))
+}
+
+/// `GET /api/v1/conversations/{conversation_id}`
+pub async fn get_conversation(
+    State(state): State<ConversationsState>,
+    principal: AuthPrincipal,
+    req_id: RequestId,
+    Path(conversation_id): Path<Uuid>,
+) -> Result<impl IntoResponse, HttpError> {
+    state
+        .rate_limiter
+        .check_user(RateLimitBucket::GeneralUser, principal.user_id)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let detail = state
+        .repo
+        .get_detail(principal.user_id, conversation_id)
+        .await
+        .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
+
+    Ok((StatusCode::OK, Json(detail)))
+}
+
+/// `PATCH /api/v1/conversations/{conversation_id}`
+pub async fn update_conversation(
+    State(state): State<ConversationsState>,
+    principal: AuthPrincipal,
+    req_id: RequestId,
+    Path(conversation_id): Path<Uuid>,
+    Json(body): Json<UpdateConversationRequest>,
+) -> Result<impl IntoResponse, HttpError> {
+    state
+        .rate_limiter
+        .check_user(RateLimitBucket::GeneralUser, principal.user_id)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let patch = ValidatedUpdateGroup::parse(&body)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let outcome = state
+        .repo
+        .update_group(
+            principal.user_id,
+            conversation_id,
+            patch.title.as_deref(),
+            patch.avatar_media_id,
+            state.clock.now_utc(),
+        )
+        .await
+        .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
+
+    publish_system_events(state.broker.as_ref(), conversation_id, &outcome.events).await;
+    Ok((StatusCode::OK, Json(outcome.detail)))
+}

@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:chat_client/core/sdk_interface.dart';
 import 'package:chat_client/features/contacts/contacts_controller.dart';
-import 'package:chat_client/features/contacts/contacts_screen.dart';
+import 'package:chat_client/pages/contacts/contacts_page.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,7 +98,7 @@ void main() {
     });
   });
 
-  group('ContactsScreen Widget', () {
+  group('ContactsPage Widget', () {
     testWidgets('should display profile, create invite, and unblock user', (tester) async {
       // Arrange
       when(() => sdk.getMyProfile()).thenAnswer(
@@ -136,7 +136,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
-          child: const MaterialApp(home: ContactsScreen()),
+          child: const MaterialApp(home: ContactsPage()),
         ),
       );
       await tester.pumpAndSettle();

@@ -1,15 +1,17 @@
 import 'dart:async';
 
-import 'package:chat_client/core/l10n_keys.dart';
-import 'package:chat_client/core/router.dart';
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/features/auth/auth_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
-import 'package:chat_client/features/chat/chat_room_screen.dart';
-import 'package:chat_client/features/chat/conversation_list_controller.dart';
-import 'package:chat_client/features/chat/conversation_list_screen.dart';
-import 'package:chat_client/features/chat/fts_search_screen.dart';
-import 'package:chat_client/features/chat/group_details_screen.dart';
+import 'package:chat_client/features/chat/chat_room_state.dart';
+import 'package:chat_client/pages/chat/chat_room_page.dart';
+import 'package:chat_client/pages/chat/conversation_list_page.dart';
+import 'package:chat_client/pages/chat/fts_search_page.dart';
+import 'package:chat_client/pages/chat/group_details_page.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,7 +44,7 @@ void main() {
     await eventsController.close();
   });
 
-  group('ConversationListController & Screen', () {
+  group('ConversationListController & Page', () {
     test('should remove conversation when ConversationRemovedEvent arrives', () async {
       // Arrange
       when(() => sdk.listConversations(limit: 50)).thenAnswer(
@@ -100,7 +102,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
-          child: const MaterialApp(home: ConversationListScreen()),
+          child: const MaterialApp(home: ConversationListPage()),
         ),
       );
 
@@ -114,7 +116,7 @@ void main() {
     });
   });
 
-  group('ChatRoomController & Screen', () {
+  group('ChatRoomController & Page', () {
     test('should track MEDIA_EXPIRED when downloadMedia throws mediaExpired', () async {
       // Arrange
       const args = ChatRoomArgs(conversationId: 'c1');
@@ -231,7 +233,7 @@ void main() {
               mediaFilePathPickerProvider.overrideWithValue((_) async => '/tmp/photo.jpg'),
             ],
             child: MaterialApp(
-              home: ChatRoomScreen(conversationId: args.conversationId),
+              home: ChatRoomPage(conversationId: args.conversationId),
             ),
           ),
         );
@@ -258,7 +260,7 @@ void main() {
     );
   });
 
-  group('GroupDetailsScreen & FtsSearchScreen', () {
+  group('GroupDetailsPage & FtsSearchPage', () {
     testWidgets('should update group title and add members using HRK-G2-03 APIs', (tester) async {
       // Arrange
       const session = AuthSessionDto(
@@ -322,7 +324,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: GroupDetailsScreen(conversationId: 'g1')),
+          child: const MaterialApp(home: GroupDetailsPage(conversationId: 'g1')),
         ),
       );
       await tester.pumpAndSettle();
@@ -385,11 +387,11 @@ void main() {
         routes: <RouteBase>[
           GoRoute(
             path: AppRoutes.search,
-            builder: (_, __) => const FtsSearchScreen(),
+            builder: (_, __) => const FtsSearchPage(),
           ),
           GoRoute(
             path: AppRoutes.chatRoom,
-            builder: (_, state) => ChatRoomScreen(
+            builder: (_, state) => ChatRoomPage(
               conversationId: state.pathParameters['conversationId'] ?? '',
               anchorRowId: int.tryParse(state.uri.queryParameters['anchorRowId'] ?? ''),
             ),
@@ -418,7 +420,7 @@ void main() {
       await tester.tap(find.text('Phòng: c1'));
       await tester.pumpAndSettle();
 
-      // Assert navigated to ChatRoomScreen with anchored message
+      // Assert navigated to ChatRoomPage with anchored message
       expect(find.text('Phòng c1'), findsOneWidget);
       expect(find.text('Kiểm tra đồng hồ hệ thống'), findsOneWidget);
     });

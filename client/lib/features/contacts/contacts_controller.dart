@@ -1,8 +1,24 @@
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_errors.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final myProfileProvider = AsyncNotifierProvider.autoDispose<MyProfileController, UserProfileDto>(
   MyProfileController.new,
+);
+
+final userSearchProvider = NotifierProvider.autoDispose<UserSearchController, UserSearchState>(
+  UserSearchController.new,
+);
+
+final blockedUsersProvider =
+    AsyncNotifierProvider.autoDispose<BlockedUsersController, List<BlockedUserDto>>(
+  BlockedUsersController.new,
+);
+
+final inviteControllerProvider = NotifierProvider.autoDispose<InviteController, InviteState>(
+  InviteController.new,
 );
 
 class MyProfileController extends AsyncNotifier<UserProfileDto> {
@@ -37,10 +53,6 @@ class UserSearchState {
   final String? errorMessage;
 }
 
-final userSearchProvider = NotifierProvider.autoDispose<UserSearchController, UserSearchState>(
-  UserSearchController.new,
-);
-
 class UserSearchController extends Notifier<UserSearchState> {
   @override
   UserSearchState build() => const UserSearchState();
@@ -62,11 +74,6 @@ class UserSearchController extends Notifier<UserSearchState> {
     }
   }
 }
-
-final blockedUsersProvider =
-    AsyncNotifierProvider.autoDispose<BlockedUsersController, List<BlockedUserDto>>(
-  BlockedUsersController.new,
-);
 
 class BlockedUsersController extends AsyncNotifier<List<BlockedUserDto>> {
   @override
@@ -110,10 +117,6 @@ class InviteState {
   final bool isLoading;
   final String? errorMessage;
 }
-
-final inviteControllerProvider = NotifierProvider.autoDispose<InviteController, InviteState>(
-  InviteController.new,
-);
 
 class InviteController extends Notifier<InviteState> {
   @override

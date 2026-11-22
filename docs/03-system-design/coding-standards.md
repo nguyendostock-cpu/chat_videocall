@@ -97,10 +97,10 @@ print_stdout = "deny"
 print_stderr = "deny"
 await_holding_lock = "deny"
 large_futures = "warn"
-# Bật bổ sung đồng bộ sau tái cấu trúc Wave 2.5-B (ngưỡng khóa tại clippy.toml: 15 / 60 / 7):
-# cognitive_complexity = "warn"
-# too_many_lines = "warn"
-# too_many_arguments = "warn"
+# Đã bật cứng trong Cargo.toml sau Wave 2.5-B (ngưỡng khóa tại clippy.toml: 15 / 60 / 7):
+cognitive_complexity = "warn"
+too_many_lines = "warn"
+# too_many_arguments = "warn" (kiểm soát trực tiếp bởi pedantic)
 # Giảm nhiễu pedantic không cần thiết:
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
@@ -330,7 +330,8 @@ cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_co
 SQLX_OFFLINE=true cargo check --workspace --all-targets
 
 # 4. Chạy toàn bộ Unit Tests & Doc Tests
-cargo test --workspace --lib --bins --doc
+cargo test --workspace --lib --bins
+cargo test --workspace --doc
 
 # 5. Chạy Integration Tests (cần Docker Postgres 18 + MinIO cho server)
 cargo test --workspace --tests

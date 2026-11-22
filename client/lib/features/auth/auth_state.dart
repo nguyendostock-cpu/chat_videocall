@@ -1,4 +1,4 @@
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
 
 /// Immutable authentication state managed by [AuthController].
 class AuthState {

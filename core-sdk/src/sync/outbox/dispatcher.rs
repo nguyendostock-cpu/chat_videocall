@@ -1,0 +1,314 @@
+//! Per-room FIFO Outbox draining, ACK handling, and Permanent Error Isolation (`US-016`).
+
+use std::collections::HashSet;
+use std::fmt;
+
+use chat_proto::v1 as proto;
+use chat_proto::v1::wire_payload;
+use prost::Message as _;
+use tokio::sync::mpsc;
+use tracing::{debug, warn};
+
+use crate::storage::{LocalStorage, OutboxItemRow};
+use crate::transport::{BackoffConfig, CoreErrorCode, SdkEvent, TransportError, WsTransport};
+
+use super::domain::{
+    DispatchOutcome, OUTBOX_STATUS_FAILED_PERMANENT, OUTBOX_STATUS_PENDING, OutboxDrainReport,
+    SEND_STATUS_FAILED_RETRYABLE, SEND_STATUS_SENT, compute_next_retry_at_ms,
+    decode_outbox_payload, group_items_per_room_fifo, is_permanent_outbox_error,
+    is_send_payload_type, map_permanent_message_status,
+};
+
+/// Per-room FIFO offline Outbox dispatcher backed by [`LocalStorage`].
+#[derive(Clone)]
+pub struct OutboxDispatcher {
+    pub(super) storage: LocalStorage,
+    backoff_config: BackoffConfig,
+    event_tx: Option<mpsc::Sender<SdkEvent>>,
+}
+
+impl fmt::Debug for OutboxDispatcher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutboxDispatcher")
+            .field("backoff_config", &self.backoff_config)
+            .field("has_event_sink", &self.event_tx.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl OutboxDispatcher {
+    /// Creates a new Outbox dispatcher over `storage`.
+    #[must_use]
+    pub const fn new(
+        storage: LocalStorage,
+        backoff_config: BackoffConfig,
+        event_tx: Option<mpsc::Sender<SdkEvent>>,
+    ) -> Self {
+        Self {
+            storage,
+            backoff_config,
+            event_tx,
+        }
+    }
+
+    /// Drains ready `PENDING` outbox entries in **per-room FIFO** order while enforcing
+    /// **Permanent Error Isolation** (`US-016` AC#4).
+    pub async fn drain_ready<T: WsTransport>(
+        &self,
+        transport: &T,
+        now_ms: i64,
+        max_items: u32,
+    ) -> Result<OutboxDrainReport, TransportError> {
+        let ready_items = self
+            .storage
+            .reader()
+            .get_ready_outbox_items(now_ms, max_items)
+            .await?;
+        let per_room = group_items_per_room_fifo(ready_items);
+
+        let mut report = OutboxDrainReport::default();
+        let mut paused_rooms: HashSet<String> = HashSet::new();
+
+        for (conv_id, items) in per_room {
+            for item in items {
+                if paused_rooms.contains(&conv_id) {
+                    break;
+                }
+                match self.dispatch_single_item(transport, &item, now_ms).await? {
+                    DispatchOutcome::Sent => {
+                        report.sent_count = report.sent_count.saturating_add(1);
+                    }
+                    DispatchOutcome::PermanentFailure => {
+                        report.permanent_failed_count =
+                            report.permanent_failed_count.saturating_add(1);
+                    }
+                    DispatchOutcome::RetryScheduled => {
+                        report.retry_scheduled_count =
+                            report.retry_scheduled_count.saturating_add(1);
+                        paused_rooms.insert(conv_id.clone());
+                    }
+                }
+            }
+        }
+
+        report.paused_rooms_count = paused_rooms.len();
+        Ok(report)
+    }
+
+    pub(super) fn emit_event(&self, event: SdkEvent) {
+        if let Some(ref tx) = self.event_tx {
+            let _ = tx.try_send(event);
+        }
+    }
+
+    async fn dispatch_single_item<T: WsTransport>(
+        &self,
+        transport: &T,
+        item: &OutboxItemRow,
+        now_ms: i64,
+    ) -> Result<DispatchOutcome, TransportError> {
+        let payload = decode_outbox_payload(item)?;
+        match transport.send_request(payload).await {
+            Ok(reply) => {
+                self.handle_ack_reply(item, reply).await?;
+                Ok(DispatchOutcome::Sent)
+            }
+            Err(err) if is_permanent_outbox_error(err.code()) => {
+                self.handle_permanent_failure(item, &err, now_ms).await?;
+                Ok(DispatchOutcome::PermanentFailure)
+            }
+            Err(err) => {
+                self.handle_retryable_failure(item, &err, now_ms).await?;
+                Ok(DispatchOutcome::RetryScheduled)
+            }
+        }
+    }
+
+    async fn handle_permanent_failure(
+        &self,
+        item: &OutboxItemRow,
+        err: &TransportError,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        let msg_status = map_permanent_message_status(err.code());
+        warn!(
+            target: "core_sdk::sync::outbox",
+            conversation_id = %item.conversation_id,
+            client_msg_id = %item.client_msg_id,
+            error_code = err.code().as_str(),
+            message_status = msg_status,
+            "isolating permanent outbox failure without blocking subsequent messages"
+        );
+        let _ = self
+            .storage
+            .writer()
+            .update_outbox_state(
+                &item.client_msg_id,
+                OUTBOX_STATUS_FAILED_PERMANENT,
+                item.attempt_count.saturating_add(1),
+                now_ms,
+                Some(err.code().as_str().to_owned()),
+            )
+            .await?;
+        self.sync_failed_message_status(item, msg_status).await
+    }
+
+    async fn handle_retryable_failure(
+        &self,
+        item: &OutboxItemRow,
+        err: &TransportError,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        let next_attempt = item.attempt_count.saturating_add(1);
+        let next_retry_at_ms = compute_next_retry_at_ms(
+            self.backoff_config,
+            item.attempt_count,
+            err.retry_after_ms(),
+            now_ms,
+        );
+        debug!(
+            target: "core_sdk::sync::outbox",
+            conversation_id = %item.conversation_id,
+            client_msg_id = %item.client_msg_id,
+            error_code = err.code().as_str(),
+            next_attempt,
+            next_retry_at_ms,
+            "scheduling retryable outbox item with backoff"
+        );
+        let _ = self
+            .storage
+            .writer()
+            .update_outbox_state(
+                &item.client_msg_id,
+                OUTBOX_STATUS_PENDING,
+                next_attempt,
+                next_retry_at_ms,
+                Some(err.code().as_str().to_owned()),
+            )
+            .await?;
+        self.sync_failed_message_status(item, SEND_STATUS_FAILED_RETRYABLE)
+            .await
+    }
+
+    async fn sync_failed_message_status(
+        &self,
+        item: &OutboxItemRow,
+        msg_status: &str,
+    ) -> Result<(), TransportError> {
+        if !is_send_payload_type(&item.payload_type) {
+            return Ok(());
+        }
+        if let Some(msg) = self
+            .find_message_by_conv_and_client_id(&item.conversation_id, &item.client_msg_id)
+            .await?
+        {
+            self.update_message_send_status(&msg, msg_status).await?;
+            self.emit_event(SdkEvent::MessageUpserted {
+                conversation_id: item.conversation_id.clone(),
+                client_msg_id: item.client_msg_id.clone(),
+                server_msg_id: msg.server_msg_id,
+                seq_id: msg.seq_id.and_then(|s| u64::try_from(s).ok()),
+                send_status: msg_status.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn handle_ack_reply(
+        &self,
+        item: &OutboxItemRow,
+        reply: proto::WirePayload,
+    ) -> Result<(), TransportError> {
+        match reply.body {
+            Some(wire_payload::Body::SendMessageAck(ack)) => self.apply_send_ack(item, ack).await,
+            Some(wire_payload::Body::EditMessageAck(ack)) => self.apply_edit_ack(item, ack).await,
+            Some(wire_payload::Body::RevokeMessageAck(ack)) => {
+                self.apply_revoke_ack(item, ack).await
+            }
+            _ => Err(TransportError::new(
+                CoreErrorCode::Internal,
+                "unexpected reply payload for outbox item",
+            )),
+        }
+    }
+
+    async fn apply_send_ack(
+        &self,
+        item: &OutboxItemRow,
+        ack: proto::SendMessageAck,
+    ) -> Result<(), TransportError> {
+        let epoch = i64::from(ack.timeline_epoch);
+        let seq = i64::try_from(ack.seq_id).unwrap_or(i64::MAX);
+        let _ = self
+            .storage
+            .writer()
+            .ack_optimistic_message(
+                &ack.conversation_id,
+                &ack.client_msg_id,
+                &ack.server_msg_id,
+                epoch,
+                seq,
+            )
+            .await?;
+        let _ = self
+            .storage
+            .writer()
+            .delete_outbox_item(&item.client_msg_id)
+            .await?;
+        self.emit_event(SdkEvent::MessageUpserted {
+            conversation_id: ack.conversation_id,
+            client_msg_id: ack.client_msg_id,
+            server_msg_id: Some(ack.server_msg_id),
+            seq_id: Some(ack.seq_id),
+            send_status: SEND_STATUS_SENT.to_owned(),
+        });
+        Ok(())
+    }
+
+    async fn apply_edit_ack(
+        &self,
+        item: &OutboxItemRow,
+        ack: proto::EditMessageAck,
+    ) -> Result<(), TransportError> {
+        if let Ok(req) = proto::EditMessageRequest::decode(item.payload_blob.as_slice()) {
+            let _ = self
+                .storage
+                .writer()
+                .edit_message(
+                    &ack.conversation_id,
+                    &ack.server_msg_id,
+                    req.new_body_text,
+                    ack.edited_at_ms,
+                )
+                .await?;
+        }
+        let _ = self
+            .storage
+            .writer()
+            .delete_outbox_item(&item.client_msg_id)
+            .await?;
+        Ok(())
+    }
+
+    async fn apply_revoke_ack(
+        &self,
+        item: &OutboxItemRow,
+        ack: proto::RevokeMessageAck,
+    ) -> Result<(), TransportError> {
+        let _ = self
+            .storage
+            .writer()
+            .revoke_message(&ack.conversation_id, &ack.server_msg_id, ack.revoked_at_ms)
+            .await?;
+        let _ = self
+            .storage
+            .writer()
+            .delete_outbox_item(&item.client_msg_id)
+            .await?;
+        self.emit_event(SdkEvent::MessageRevoked {
+            conversation_id: ack.conversation_id,
+            server_msg_id: ack.server_msg_id,
+        });
+        Ok(())
+    }
+}

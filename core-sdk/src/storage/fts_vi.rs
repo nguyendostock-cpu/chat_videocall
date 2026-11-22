@@ -23,35 +23,14 @@ struct ViNormTokenizer {
     _marker: u8,
 }
 
-/// Returns `true` if `ch` is a combining diacritical mark stripped during Vietnamese folding.
-#[inline]
-const fn is_combining_mark(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0300}'..='\u{036F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}'
-    )
-}
-
-/// Normalizes a single Vietnamese/Unicode token into `out`:
-/// - Applies `NFD` decomposition and strips combining diacritical marks (`U+0300..=U+036F`).
-/// - Explicitly maps `'đ'` (`U+0111`) and `'Đ'` (`U+0110`) to `'d'`.
-/// - Converts remaining characters to lowercase.
-fn normalize_token_into(raw: &str, out: &mut String) {
-    out.clear();
-    for ch in raw.nfd() {
-        if is_combining_mark(ch) {
-            continue;
-        }
-        match ch {
-            'đ' | 'Đ' => out.push('d'),
-            other => {
-                for lower in other.to_lowercase() {
-                    out.push(lower);
-                }
-            }
-        }
-    }
-}
+type Fts5TokenCallback = unsafe extern "C" fn(
+    p_ctx: *mut c_void,
+    tflags: c_int,
+    p_token: *const c_char,
+    n_token: c_int,
+    i_start: c_int,
+    i_end: c_int,
+) -> c_int;
 
 /// Normalizes an arbitrary string using the exact `vi_norm` folding rules (utility for tests/callers).
 #[must_use]
@@ -59,46 +38,6 @@ pub fn normalize_vi_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     normalize_token_into(input, &mut out);
     out
-}
-
-/// Iterates alphanumeric tokens (preserving trailing combining marks for already-decomposed `NFD`
-/// input) with exact `(start_byte, end_byte)` offsets relative to `raw_bytes`.
-fn for_each_token_span<E, F>(raw_bytes: &[u8], mut on_token: F) -> Result<(), E>
-where
-    F: FnMut(&str, usize, usize) -> Result<(), E>,
-{
-    let mut chunk_offset: usize = 0;
-
-    for chunk in raw_bytes.utf8_chunks() {
-        let valid = chunk.valid();
-        let mut token_start: Option<usize> = None;
-
-        for (rel_idx, ch) in valid.char_indices() {
-            let is_word_char =
-                ch.is_alphanumeric() || (token_start.is_some() && is_combining_mark(ch));
-            if is_word_char {
-                if token_start.is_none() {
-                    token_start = Some(rel_idx);
-                }
-            } else if let Some(start) = token_start.take()
-                && let Some(slice) = valid.get(start..rel_idx)
-            {
-                on_token(slice, chunk_offset + start, chunk_offset + rel_idx)?;
-            }
-        }
-
-        if let Some(start) = token_start
-            && let Some(slice) = valid.get(start..valid.len())
-        {
-            on_token(slice, chunk_offset + start, chunk_offset + valid.len())?;
-        }
-
-        chunk_offset = chunk_offset
-            .saturating_add(valid.len())
-            .saturating_add(chunk.invalid().len());
-    }
-
-    Ok(())
 }
 
 /// Sanitizes an untrusted user search query into a safe `FTS5 MATCH` expression (`MED-G2-04`).
@@ -147,51 +86,11 @@ pub fn register_vi_norm_tokenizer(conn: &Connection) -> Result<(), StorageError>
     // SAFETY:
     // 1. `conn.handle()` returns a valid, open `*mut ffi::sqlite3` handle owned by `conn` for the
     //    duration of this synchronous call.
-    // 2. `sqlite3_prepare_v2`, `sqlite3_bind_pointer`, `sqlite3_step`, and `sqlite3_finalize` are
-    //    invoked on that same connection handle following the official SQLite FTS5 API contract.
-    // 3. `stmt` is unconditionally finalized before returning on every code path.
-    // 4. `api_ptr` is populated by SQLite's built-in `fts5(?1)` function and null-checked before
-    //    dereferencing.
-    // 5. `xCreateTokenizer` copies the three function pointers out of `fts5_tokenizer` by value.
+    // 2. `lookup_fts5_api` follows the official SQLite FTS5 API contract and finalizes its
+    //    statement on every exit path.
+    // 3. `xCreateTokenizer` copies the three function pointers out of `fts5_tokenizer` by value.
     unsafe {
-        let db = conn.handle();
-        let sql = c"SELECT fts5(?1)";
-        let mut stmt: *mut ffi::sqlite3_stmt = ptr::null_mut();
-
-        let prep_rc = ffi::sqlite3_prepare_v2(db, sql.as_ptr(), -1, &raw mut stmt, ptr::null_mut());
-        if prep_rc != ffi::SQLITE_OK || stmt.is_null() {
-            if !stmt.is_null() {
-                ffi::sqlite3_finalize(stmt);
-            }
-            return Err(StorageError::TokenizerInit(format!(
-                "failed to prepare SELECT fts5(?1): rc={prep_rc}"
-            )));
-        }
-
-        let mut api_ptr: *mut ffi::fts5_api = ptr::null_mut();
-        let ptr_type = c"fts5_api_ptr";
-        let bind_rc = ffi::sqlite3_bind_pointer(
-            stmt,
-            1,
-            (&raw mut api_ptr).cast::<c_void>(),
-            ptr_type.as_ptr(),
-            None,
-        );
-        if bind_rc != ffi::SQLITE_OK {
-            ffi::sqlite3_finalize(stmt);
-            return Err(StorageError::TokenizerInit(format!(
-                "sqlite3_bind_pointer(fts5_api_ptr) failed: rc={bind_rc}"
-            )));
-        }
-
-        let step_rc = ffi::sqlite3_step(stmt);
-        let fin_rc = ffi::sqlite3_finalize(stmt);
-        if step_rc != ffi::SQLITE_ROW || fin_rc != ffi::SQLITE_OK || api_ptr.is_null() {
-            return Err(StorageError::TokenizerInit(format!(
-                "failed to obtain fts5_api pointer: step_rc={step_rc}, fin_rc={fin_rc}"
-            )));
-        }
-
+        let api_ptr = lookup_fts5_api(conn.handle())?;
         let Some(create_tokenizer) = (*api_ptr).xCreateTokenizer else {
             return Err(StorageError::TokenizerInit(
                 "fts5_api.xCreateTokenizer is null".to_owned(),
@@ -216,6 +115,119 @@ pub fn register_vi_norm_tokenizer(conn: &Connection) -> Result<(), StorageError>
                 "xCreateTokenizer(vi_norm) failed: rc={reg_rc}"
             )));
         }
+    }
+
+    Ok(())
+}
+
+/// Retrieves the `fts5_api` function-table pointer from an open `SQLite` connection handle.
+#[allow(unsafe_code)]
+unsafe fn lookup_fts5_api(db: *mut ffi::sqlite3) -> Result<*mut ffi::fts5_api, StorageError> {
+    let sql = c"SELECT fts5(?1)";
+    let mut stmt: *mut ffi::sqlite3_stmt = ptr::null_mut();
+
+    // SAFETY: `db` is an open sqlite3 handle; `stmt` is unconditionally finalized on all paths.
+    unsafe {
+        let prep_rc = ffi::sqlite3_prepare_v2(db, sql.as_ptr(), -1, &raw mut stmt, ptr::null_mut());
+        if prep_rc != ffi::SQLITE_OK || stmt.is_null() {
+            if !stmt.is_null() {
+                ffi::sqlite3_finalize(stmt);
+            }
+            return Err(StorageError::TokenizerInit(format!(
+                "failed to prepare SELECT fts5(?1): rc={prep_rc}"
+            )));
+        }
+
+        let mut api_ptr: *mut ffi::fts5_api = ptr::null_mut();
+        let bind_rc = ffi::sqlite3_bind_pointer(
+            stmt,
+            1,
+            (&raw mut api_ptr).cast::<c_void>(),
+            c"fts5_api_ptr".as_ptr(),
+            None,
+        );
+        if bind_rc != ffi::SQLITE_OK {
+            ffi::sqlite3_finalize(stmt);
+            return Err(StorageError::TokenizerInit(format!(
+                "sqlite3_bind_pointer(fts5_api_ptr) failed: rc={bind_rc}"
+            )));
+        }
+
+        let step_rc = ffi::sqlite3_step(stmt);
+        let fin_rc = ffi::sqlite3_finalize(stmt);
+        if step_rc != ffi::SQLITE_ROW || fin_rc != ffi::SQLITE_OK || api_ptr.is_null() {
+            return Err(StorageError::TokenizerInit(format!(
+                "failed to obtain fts5_api pointer: step_rc={step_rc}, fin_rc={fin_rc}"
+            )));
+        }
+
+        Ok(api_ptr)
+    }
+}
+
+/// Returns `true` if `ch` is a combining diacritical mark stripped during Vietnamese folding.
+#[inline]
+const fn is_combining_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0300}'..='\u{036F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}'
+    )
+}
+
+/// Normalizes a single Vietnamese/Unicode token into `out`:
+/// - Applies `NFD` decomposition and strips combining diacritical marks (`U+0300..=U+036F`).
+/// - Explicitly maps `'đ'` (`U+0111`) and `'Đ'` (`U+0110`) to `'d'`.
+/// - Converts remaining characters to lowercase.
+fn normalize_token_into(raw: &str, out: &mut String) {
+    out.clear();
+    for ch in raw.nfd() {
+        if is_combining_mark(ch) {
+            continue;
+        }
+        match ch {
+            'đ' | 'Đ' => out.push('d'),
+            other => {
+                for lower in other.to_lowercase() {
+                    out.push(lower);
+                }
+            }
+        }
+    }
+}
+
+/// Iterates alphanumeric tokens (preserving trailing combining marks for already-decomposed `NFD`
+/// input) with exact `(start_byte, end_byte)` offsets relative to `raw_bytes`.
+fn for_each_token_span<E, F>(raw_bytes: &[u8], mut on_token: F) -> Result<(), E>
+where
+    F: FnMut(&str, usize, usize) -> Result<(), E>,
+{
+    let mut chunk_offset: usize = 0;
+
+    for chunk in raw_bytes.utf8_chunks() {
+        let valid = chunk.valid();
+        let mut token_start: Option<usize> = None;
+
+        for (rel_idx, ch) in valid.char_indices() {
+            let is_word_char =
+                ch.is_alphanumeric() || (token_start.is_some() && is_combining_mark(ch));
+            if is_word_char {
+                token_start.get_or_insert(rel_idx);
+            } else if let Some(start) = token_start.take()
+                && let Some(slice) = valid.get(start..rel_idx)
+            {
+                on_token(slice, chunk_offset + start, chunk_offset + rel_idx)?;
+            }
+        }
+
+        if let Some(start) = token_start
+            && let Some(slice) = valid.get(start..valid.len())
+        {
+            on_token(slice, chunk_offset + start, chunk_offset + valid.len())?;
+        }
+
+        chunk_offset = chunk_offset
+            .saturating_add(valid.len())
+            .saturating_add(chunk.invalid().len());
     }
 
     Ok(())
@@ -275,25 +287,13 @@ unsafe extern "C" fn vi_norm_x_tokenize(
     _flags: c_int,
     p_text: *const c_char,
     n_text: c_int,
-    x_token: Option<
-        unsafe extern "C" fn(
-            p_ctx: *mut c_void,
-            tflags: c_int,
-            p_token: *const c_char,
-            n_token: c_int,
-            i_start: c_int,
-            i_end: c_int,
-        ) -> c_int,
-    >,
+    x_token: Option<Fts5TokenCallback>,
 ) -> c_int {
     // SAFETY:
-    // 1. All pointer arguments are validated for null and non-positive lengths before creating
-    //    any Rust slice (`n_text <= 0 || p_text.is_null()` returns `SQLITE_OK` immediately).
-    // 2. `raw_bytes` borrows `p_text[..byte_len]` strictly within the callback stack frame as
-    //    guaranteed by the SQLite FTS5 contract.
-    // 3. `norm_buf` lives on the Rust stack and its pointer/length are passed synchronously to
-    //    `xToken`, which copies the token bytes before returning.
-    // 4. `catch_unwind` guarantees no Rust panic can ever unwind across C FFI.
+    // 1. Pointer arguments are validated for null and non-positive lengths before creating any
+    //    Rust slice (`n_text <= 0 || p_text.is_null()` returns `SQLITE_OK` immediately).
+    // 2. `raw_bytes` borrows `p_text[..byte_len]` strictly within this synchronous callback frame.
+    // 3. `catch_unwind` guarantees no Rust panic can ever unwind across C FFI.
     let result = catch_unwind(AssertUnwindSafe(|| {
         let Some(token_cb) = x_token else {
             return ffi::SQLITE_ERROR;
@@ -314,35 +314,8 @@ unsafe extern "C" fn vi_norm_x_tokenize(
             if norm_buf.is_empty() {
                 return Ok(());
             }
-
-            let Ok(norm_len) = c_int::try_from(norm_buf.len()) else {
-                return Err(ffi::SQLITE_ERROR);
-            };
-            let Ok(i_start) = c_int::try_from(start_byte) else {
-                return Err(ffi::SQLITE_ERROR);
-            };
-            let Ok(i_end) = c_int::try_from(end_byte) else {
-                return Err(ffi::SQLITE_ERROR);
-            };
-
-            // SAFETY: `token_cb` is the SQLite-provided callback; `norm_buf` is valid for
-            // `norm_len` bytes during this synchronous call; `i_start..i_end` are exact byte
-            // offsets inside `p_text[..n_text]`.
-            let rc = unsafe {
-                token_cb(
-                    p_ctx,
-                    0,
-                    norm_buf.as_ptr().cast::<c_char>(),
-                    norm_len,
-                    i_start,
-                    i_end,
-                )
-            };
-            if rc == ffi::SQLITE_OK {
-                Ok(())
-            } else {
-                Err(rc)
-            }
+            // SAFETY: `token_cb` and `p_ctx` come from SQLite and `norm_buf` outlives the call.
+            unsafe { emit_fts5_token(token_cb, p_ctx, &norm_buf, start_byte, end_byte) }
         });
 
         match token_res {
@@ -354,148 +327,44 @@ unsafe extern "C" fn vi_norm_x_tokenize(
     result.unwrap_or(ffi::SQLITE_ERROR)
 }
 
-#[cfg(test)]
-mod tests {
-    use rusqlite::{Connection, params};
-    use unicode_normalization::UnicodeNormalization;
+/// Emits a single normalized token with original UTF-8 byte offsets to `SQLite`'s `xToken`.
+#[allow(unsafe_code)]
+unsafe fn emit_fts5_token(
+    token_cb: Fts5TokenCallback,
+    p_ctx: *mut c_void,
+    norm_token: &str,
+    start_byte: usize,
+    end_byte: usize,
+) -> Result<(), c_int> {
+    let Ok(norm_len) = c_int::try_from(norm_token.len()) else {
+        return Err(ffi::SQLITE_ERROR);
+    };
+    let Ok(i_start) = c_int::try_from(start_byte) else {
+        return Err(ffi::SQLITE_ERROR);
+    };
+    let Ok(i_end) = c_int::try_from(end_byte) else {
+        return Err(ffi::SQLITE_ERROR);
+    };
 
-    use super::{normalize_vi_text, register_vi_norm_tokenizer, sanitize_fts5_query};
-
-    fn open_memory_fts_db() -> Connection {
-        let conn = Connection::open_in_memory().expect("open in-memory sqlite");
-        register_vi_norm_tokenizer(&conn).expect("register vi_norm");
-        conn.execute_batch("CREATE VIRTUAL TABLE docs USING fts5(body, tokenize='vi_norm');")
-            .expect("create fts5 table");
-        conn
-    }
-
-    #[test]
-    fn normalize_vi_text_folds_diacritics_and_d_stroke_both_cases() {
-        // Arrange
-        let input = "đồng bộ dữ liệu ĐỒNG HỒ Tiếng Việt";
-
-        // Act
-        let normalized = normalize_vi_text(input);
-
-        // Assert
-        assert_eq!(normalized, "dong bo du lieu dong ho tieng viet");
-    }
-
-    #[test]
-    fn sanitize_fts5_query_strips_operators_and_returns_none_when_empty() {
-        // Arrange & Act & Assert
-        assert_eq!(sanitize_fts5_query(""), None);
-        assert_eq!(sanitize_fts5_query("   \t\n  "), None);
-        assert_eq!(sanitize_fts5_query("*** --- ??? \"\" ^ ()"), None);
-        assert_eq!(sanitize_fts5_query("OR AND NOT NEAR"), None);
-        assert_eq!(
-            sanitize_fts5_query("dong bo"),
-            Some("\"dong\"* \"bo\"*".to_owned())
-        );
-        assert_eq!(
-            sanitize_fts5_query("\"dong\"* OR -bo"),
-            Some("\"dong\"* \"bo\"*".to_owned())
-        );
-        assert_eq!(
-            sanitize_fts5_query("ĐỒNG HỒ"),
-            Some("\"dong\"* \"ho\"*".to_owned())
-        );
-    }
-
-    #[test]
-    fn fts5_vi_norm_matches_d_stroke_and_preserves_original_snippet_offsets() {
-        // Arrange
-        let conn = open_memory_fts_db();
-        conn.execute(
-            "INSERT INTO docs(body) VALUES (?1)",
-            params!["đồng bộ dữ liệu ĐỒNG HỒ"],
+    // SAFETY: `token_cb` is the SQLite-provided callback; `norm_token` is valid for `norm_len`
+    // bytes during this synchronous call; `i_start..i_end` are exact offsets in `p_text[..n_text]`.
+    let rc = unsafe {
+        token_cb(
+            p_ctx,
+            0,
+            norm_token.as_ptr().cast::<c_char>(),
+            norm_len,
+            i_start,
+            i_end,
         )
-        .expect("insert document");
-
-        // Act
-        let q1 = sanitize_fts5_query("dong bo").expect("non-empty query");
-        let q2 = sanitize_fts5_query("dong ho").expect("non-empty query");
-        let q3 = sanitize_fts5_query("\"dong\"* OR -ho").expect("non-empty query");
-
-        let snippet1: String = conn
-            .query_row(
-                "SELECT snippet(docs, 0, '<b>', '</b>', '…', 12) FROM docs WHERE docs MATCH ?1",
-                params![q1],
-                |row| row.get(0),
-            )
-            .expect("query dong bo");
-        let snippet2: String = conn
-            .query_row(
-                "SELECT snippet(docs, 0, '<b>', '</b>', '…', 12) FROM docs WHERE docs MATCH ?1",
-                params![q2],
-                |row| row.get(0),
-            )
-            .expect("query dong ho");
-        let count3: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM docs WHERE docs MATCH ?1",
-                params![q3],
-                |row| row.get(0),
-            )
-            .expect("query special chars");
-
-        // Assert
-        assert!(
-            snippet1.contains("<b>đồng</b>") && snippet1.contains("<b>bộ</b>"),
-            "unexpected snippet1: {snippet1}"
-        );
-        assert!(
-            snippet2.contains("<b>ĐỒNG</b>") && snippet2.contains("<b>HỒ</b>"),
-            "unexpected snippet2: {snippet2}"
-        );
-        assert_eq!(count3, 1);
-    }
-
-    #[test]
-    fn fts5_vi_norm_handles_nfd_input_empty_emoji_zwj_nul_and_16kib_vietnamese() {
-        // Arrange
-        let conn = open_memory_fts_db();
-        let nfd_vietnamese: String = "đồng hồ báo thức".nfd().collect();
-        let emoji_zwj = "👨‍👩‍👧‍👦🚀 đồng_bộ 🔥👩🏽‍💻";
-        let with_nul = "đồng\0bộ\0dữ liệu";
-        let unit = "Đồng bộ dữ liệu tiếng Việt có dấu đầy đủ 12345. ";
-        let mut large_16k = String::with_capacity(16_384);
-        while large_16k.len() + unit.len() <= 16_384 {
-            large_16k.push_str(unit);
-        }
-
-        // Act
-        conn.execute("INSERT INTO docs(body) VALUES (?1)", params![""])
-            .expect("insert empty");
-        conn.execute(
-            "INSERT INTO docs(body) VALUES (?1)",
-            params![nfd_vietnamese],
-        )
-        .expect("insert nfd");
-        conn.execute("INSERT INTO docs(body) VALUES (?1)", params![emoji_zwj])
-            .expect("insert emoji zwj");
-        conn.execute("INSERT INTO docs(body) VALUES (?1)", params![with_nul])
-            .expect("insert embedded nul");
-        conn.execute("INSERT INTO docs(body) VALUES (?1)", params![large_16k])
-            .expect("insert 16 KiB vietnamese");
-
-        let nfd_hits: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM docs WHERE docs MATCH ?1",
-                params![sanitize_fts5_query("dong ho bao thuc").expect("query")],
-                |r| r.get(0),
-            )
-            .expect("nfd search");
-        let total_dong_hits: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM docs WHERE docs MATCH ?1",
-                params![sanitize_fts5_query("dong").expect("query")],
-                |r| r.get(0),
-            )
-            .expect("broad search");
-
-        // Assert
-        assert_eq!(nfd_hits, 1);
-        assert_eq!(total_dong_hits, 4);
+    };
+    if rc == ffi::SQLITE_OK {
+        Ok(())
+    } else {
+        Err(rc)
     }
 }
+
+#[cfg(test)]
+#[path = "fts_vi_tests.rs"]
+mod tests;

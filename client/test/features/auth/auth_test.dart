@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:chat_client/core/l10n_keys.dart';
-import 'package:chat_client/core/sdk_interface.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/auth/auth_controller.dart';
-import 'package:chat_client/features/auth/device_management_screen.dart';
-import 'package:chat_client/features/auth/register_screen.dart';
+import 'package:chat_client/pages/auth/device_management_page.dart';
+import 'package:chat_client/pages/auth/register_page.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -138,7 +139,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
-          child: const MaterialApp(home: RegisterScreen()),
+          child: const MaterialApp(home: RegisterPage()),
         ),
       );
       await tester.pumpAndSettle();
@@ -180,7 +181,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
-          child: const MaterialApp(home: DeviceManagementScreen()),
+          child: const MaterialApp(home: DeviceManagementPage()),
         ),
       );
       await tester.pumpAndSettle();

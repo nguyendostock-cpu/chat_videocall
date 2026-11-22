@@ -372,7 +372,8 @@ flowchart TB
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --all-features -- -D warnings
   SQLX_OFFLINE=true cargo check --workspace --all-targets
-  cargo test --workspace --lib --bins --doc
+  cargo test --workspace --lib --bins
+cargo test --workspace --doc
   bash scripts/check-dependency-policy.sh
   ```
   - **DoD**: Toàn bộ Rust Server biên dịch không 1 warning với `SQLX_OFFLINE=true`; 0 vi phạm chính sách kiến trúc VSA & trần `<= 400` dòng (`check-dependency-policy` exit `0`); khởi chạy sạch với `deploy/docker-compose.yml` (Postgres 18.7 + MinIO/Silo), chạy migration tự động và pass toàn bộ 5 miền integration tests (`auth_test`, `conversations_test`, `sync_test`, `media_test`, `ops_test`) cùng smoke test `/healthz`, `/readyz`, `SIGTERM` drain.
