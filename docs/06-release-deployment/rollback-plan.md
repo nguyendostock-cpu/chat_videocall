@@ -109,11 +109,25 @@ BACKUP_ENCRYPTION_PASSPHRASE="<passphrase>" \
   ./deploy/backup/restore-with-epoch-bump.sh \
   /var/backups/chat-server/chat_persistent_<TIMESTAMP>.dump.enc
 ```
-Script `deploy/backup/restore-with-epoch-bump.sh` sẽ thực thi nguyên tử chuỗi bước sau:
+Script `deploy/backup/restore-with-epoch-bump.sh` sẽ thực thi nguyên tử chuỗi bước sau (đồng thời gắn `trap 'on_err $LINENO' ERR` để tự động gửi cảnh báo JSON `Sev-1` — hoặc `Sev-2` khi `--dry-run` — tới `ALERT_WEBHOOK_URL` nếu lỗi ở bất kỳ công đoạn nào):
 1. Kiểm tra `sha256sum -c` khớp tuyệt đối tệp `.sha256`.
 2. Giải mã archive `.dump.enc` ra tệp tạm trong `/tmp` (tự động xóa qua `trap cleanup EXIT`).
-3. Khôi phục toàn bộ DDL + dữ liệu **Tầng 1 & Tầng 2** qua `pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction`. *(Tầng 3 `messages*` và `message_idempotency` không nằm trong backup theo thiết kế Local-First `A2` — lịch sử cũ vẫn được lưu an toàn trên SQLite của từng Client).*
-4. Thực thi giao dịch SQL bắt buộc tăng epoch toàn hệ thống:
+3. Làm sạch schema `public` theo đúng `SCHEMA_RESET_SQL` trước khi chạy `pg_restore --no-owner --no-privileges --single-transaction` để tránh lỗi PostgreSQL 18 `cannot drop inherited constraint` trên các phân vùng con (`messages_*`, `audit_logs_*`) khi dùng `--clean --if-exists`:
+   ```sql
+   BEGIN;
+   DROP SCHEMA IF EXISTS public CASCADE;
+   CREATE SCHEMA public;
+   COMMIT;
+   ```
+   *(Tầng 3 `messages*` và `message_idempotency` không nằm trong backup theo thiết kế Local-First `A2` — lịch sử cũ vẫn được lưu an toàn trên SQLite của từng Client).*
+   > [!IMPORTANT]
+   > **Lưu ý phân quyền role runtime ít đặc quyền (`chat_app`)**: Nếu môi trường production tách biệt role owner/migrator với role runtime `chat_app`, hãy chạy `restore-with-epoch-bump.sh` bằng role sở hữu DB (hoặc superuser) rồi cấp lại quyền schema ngay sau bước `CREATE SCHEMA public;` / `pg_restore`:
+   > ```sql
+   > GRANT ALL ON SCHEMA public TO chat_app;
+   > GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO chat_app;
+   > GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO chat_app;
+   > ```
+4. Thực thi giao dịch `EPOCH_BUMP_SQL` bắt buộc tăng epoch toàn hệ thống:
    ```sql
    BEGIN;
    UPDATE system_metadata

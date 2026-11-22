@@ -67,6 +67,28 @@ jobs:
         with:
           targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
+      - name: Configure Android NDK toolchain for Rust cc/linker
+        if: matrix.targets == 'aarch64-linux-android'
+        run: |
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [[ -z "$NDK_HOME" ]]; then
+            NDK_HOME="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n1)"
+          fi
+          TOOLCHAIN_BIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          API_LEVEL=26
+          if [[ ! -x "${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang" ]]; then
+            API_LEVEL=24
+          fi
+          CC_BIN="${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang"
+          CXX_BIN="${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang++"
+          AR_BIN="${TOOLCHAIN_BIN}/llvm-ar"
+          test -x "$CC_BIN" && test -x "$CXX_BIN" && test -x "$AR_BIN"
+          {
+            echo "CC_aarch64_linux_android=${CC_BIN}"
+            echo "CXX_aarch64_linux_android=${CXX_BIN}"
+            echo "AR_aarch64_linux_android=${AR_BIN}"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${CC_BIN}"
+          } >> "$GITHUB_ENV"
       - name: Check core-sdk target (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -74,6 +96,101 @@ jobs:
       - name: Check core-sdk target (Unix)
         if: runner.os != 'Windows'
         run: bash scripts/ci-cross-compile-5os.sh ${{ matrix.targets }}
+
+  rust-postgres-integration:
+    name: Rust PG18 & MinIO Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          PGDATA: /var/lib/postgresql/18/docker
+          POSTGRES_USER: chat_app
+          POSTGRES_PASSWORD: ci_postgres_password
+          POSTGRES_DB: chat_videocall
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U chat_app -d chat_videocall"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_REQUIRE_LIVE_DB: "1"
+      DATABASE_URL: postgres://chat_app:ci_postgres_password@127.0.0.1:5432/chat_videocall
+      TEST_DATABASE_URL: postgres://chat_app:ci_postgres_password@127.0.0.1:5432/chat_videocall
+      S3_ENDPOINT: http://127.0.0.1:9000
+      TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      S3_REGION: us-east-1
+      S3_BUCKET: chat-media
+      S3_ACCESS_KEY_ID: minioadmin
+      S3_SECRET_ACCESS_KEY: ci_minio_password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.94.1
+        uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Start MinIO (pgsty/silo) and bootstrap chat-media bucket
+        run: |
+          docker run -d --name ci-minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin \
+            -e MINIO_ROOT_PASSWORD=ci_minio_password \
+            pgsty/silo:latest server /data
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:9000/minio/health/live
+          docker run --rm --network host \
+            -e MC_HOST_local="http://minioadmin:ci_minio_password@127.0.0.1:9000" \
+            pgsty/mc:latest mb --ignore-existing local/chat-media
+      - name: Run sync-engine & gateway PG18/MinIO integration tests
+        run: |
+          cargo test -p chat-sync-engine --tests
+          cargo test -p chat-gateway --tests
+      - name: Stop MinIO container
+        if: always()
+        run: docker rm -f ci-minio || true
+
+  codegen-drift-check:
+    name: Protobuf & FRB v2 Generated Code Drift Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.94.1
+        uses: dtolnay/rust-toolchain@1.94.1
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Verify Protobuf generated fallback matches proto/v1/*.proto
+        run: |
+          cargo build -p chat-proto
+          gen_file="$(find target/debug/build -path '*/chat-proto-*/out/chat.v1.rs' | head -n1)"
+          test -n "$gen_file"
+          diff -u proto/src/generated/chat.v1.rs "$gen_file"
+      - name: Cache flutter_rust_bridge_codegen 2.13.0
+        uses: actions/cache@v4
+        id: frb-cache
+        with:
+          path: ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: ${{ runner.os }}-frb-codegen-2.13.0
+      - name: Install flutter_rust_bridge_codegen 2.13.0
+        if: steps.frb-cache.outputs.cache-hit != 'true'
+        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      - name: Get Flutter packages
+        working-directory: client
+        run: flutter pub get
+      - name: Regenerate FRB v2 bindings and verify zero drift
+        run: |
+          flutter_rust_bridge_codegen generate
+          git diff --exit-code proto/src/generated/ core-sdk/src/frb_generated.rs client/lib/src/rust/
 
   flutter-client:
     name: Flutter Format, Analyze & Tests
