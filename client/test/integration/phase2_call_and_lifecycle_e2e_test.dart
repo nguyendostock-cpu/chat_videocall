@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:chat_client/app/app.dart';
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/pages/call/call_page.dart';
+import 'package:chat_client/pages/chat/chat_room_page.dart';
+import 'package:chat_client/pages/chat/conversation_list_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
 import 'package:chat_client/shared/platform/callkit_bridge.dart';
@@ -38,6 +41,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(CallMediaKindDto.audio);
+    registerFallbackValue(PageDirection.before);
     registerFallbackValue(
       const CallMediaStateDto(
         micMuted: false,
@@ -78,6 +82,7 @@ void main() {
           ),
         ).thenAnswer((_) async {});
         when(() => callKit.actions).thenAnswer((_) => callKitActions.stream);
+        when(callKit.getVoipPushToken).thenAnswer((_) async => null);
         when(() => androidCall.events).thenAnswer((_) => androidEvents.stream);
         when(() => desktopNotify.events).thenAnswer((_) => desktopEvents.stream);
         when(callSdk.getIceServers).thenAnswer(
@@ -222,7 +227,7 @@ void main() {
           ),
         ).called(1);
 
-        // Act 2: Remote Answer + Media Connected
+        // Act 2: Remote Answer directly activates call & cancels CallKit watchdog (no fake CONNECTED)
         callEvents.add(
           const CallSignalEventDto(
             callId: 'call-e2e-1',
@@ -230,15 +235,10 @@ void main() {
             payloadJson: '{"sdp_answer":"v=0-answer-e2e"}',
           ),
         );
-        callEvents.add(
-          const CallSignalEventDto(
-            callId: 'call-e2e-1',
-            eventType: 'CONNECTED',
-            payloadJson: '{}',
-          ),
-        );
         await tester.pumpAndSettle();
         expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+        expect(container.read(callControllerProvider).connectedAtMs, isNotNull);
+        verify(() => callKit.reportCallConnected(callId: 'call-e2e-1')).called(1);
 
         // Act 3: Audio-First Fallback -> shows banner and pauses Texture rendering
         callEvents.add(
@@ -277,6 +277,461 @@ void main() {
         verify(() => androidCall.endTelecomConnection(callId: 'call-e2e-1', reason: 'NORMAL'))
             .called(1);
         verify(() => androidCall.stopCallForegroundService(callId: 'call-e2e-1')).called(1);
+      },
+    );
+
+    testWidgets(
+      'should auto-mount CallController at ChatClientApp root, sync VoIP token, auto-push CallPage, '
+      'activate on accept without MEDIA_CONNECTED, ignore local ANSWERED_ELSEWHERE, deduplicate WS '
+      'SDP replay, and open ChatRoomPage with peer title on notification click',
+      (tester) async {
+        // Arrange
+        final coreSdk = _MockChatCoreSdk();
+        final callSdk = _MockChatCallSdk();
+        final callKit = _MockCallKitBridge();
+        final androidCall = _MockAndroidCallBridge();
+        final desktopNotify = _MockDesktopNotificationBridge();
+        final webRtc = _MockWebRtcMediaBridge();
+        final coreEvents = StreamController<CoreEvent>.broadcast();
+        final callEvents = StreamController<CallSignalEventDto>.broadcast();
+        final callKitActions = StreamController<CallKitActionEvent>.broadcast();
+        final androidEvents = StreamController<AndroidCallEvent>.broadcast();
+        final desktopEvents = StreamController<DesktopNotificationEvent>.broadcast();
+        addTearDown(() async {
+          await coreEvents.close();
+          await callEvents.close();
+          await callKitActions.close();
+          await androidEvents.close();
+          await desktopEvents.close();
+        });
+
+        when(() => coreSdk.events).thenAnswer((_) => coreEvents.stream);
+        when(() => coreSdk.listConversations(limit: 50)).thenAnswer(
+          (_) async => const <ConversationSummaryDto>[
+            ConversationSummaryDto(
+              id: 'conv-minh',
+              isGroup: false,
+              title: 'Minh Châu',
+              unreadCount: 1,
+              lastMessagePreview: 'Alo nghe máy nhé',
+              lastMessageAtMs: 1700009000,
+            ),
+          ],
+        );
+        when(
+          () => coreSdk.getMessagesPage(
+            conversationId: 'conv-minh',
+            direction: any(named: 'direction'),
+            limit: any(named: 'limit'),
+            anchorRowId: any(named: 'anchorRowId'),
+          ),
+        ).thenAnswer((_) async => const <MessageDto>[]);
+        when(
+          () => coreSdk.markConversationRead(
+            conversationId: any(named: 'conversationId'),
+            seqId: any(named: 'seqId'),
+          ),
+        ).thenAnswer((_) async {});
+
+        when(callSdk.watchCallEvents).thenAnswer((_) => callEvents.stream);
+        when(
+          () => callSdk.updatePushTokens(
+            pushToken: any(named: 'pushToken'),
+            voipPushToken: any(named: 'voipPushToken'),
+          ),
+        ).thenAnswer((_) async {});
+        when(callSdk.getIceServers).thenAnswer(
+          (_) async => const IceServersConfigDto(ttlSecs: 43200, iceServers: <IceServerDto>[]),
+        );
+        when(
+          () => callSdk.handleIncomingCallPush(
+            callId: any(named: 'callId'),
+            conversationId: any(named: 'conversationId'),
+            callerUserId: any(named: 'callerUserId'),
+            callerDisplayName: any(named: 'callerDisplayName'),
+            mediaKind: any(named: 'mediaKind'),
+            createdAtMs: any(named: 'createdAtMs'),
+            sdpOffer: any(named: 'sdpOffer'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => webRtc.createAnswer(
+            callId: 'call-root-1',
+            remoteSdpOffer: 'v=0-offer-root',
+            videoEnabled: true,
+            iceServers: any(named: 'iceServers'),
+          ),
+        ).thenAnswer(
+          (_) async => const WebRtcSessionResult(
+            sdp: 'v=0-answer-root',
+            localTextureId: 31,
+            remoteTextureId: 32,
+          ),
+        );
+        when(() => callSdk.callAnswer(callId: 'call-root-1', sdpAnswer: 'v=0-answer-root'))
+            .thenAnswer((_) async {});
+        when(() => callSdk.callHangup(callId: 'call-root-1', reason: 'NORMAL'))
+            .thenAnswer((_) async {});
+        when(
+          () => webRtc.createOffer(
+            callId: any(named: 'callId'),
+            videoEnabled: false,
+            iceServers: any(named: 'iceServers'),
+          ),
+        ).thenAnswer((_) async => const WebRtcSessionResult(sdp: 'v=0-out-offer'));
+        when(
+          () => webRtc.rebindSession(
+            fromCallId: any(named: 'fromCallId'),
+            toCallId: 'call-out-minh',
+          ),
+        ).thenAnswer((_) async => true);
+        when(
+          () => callSdk.callStart1to1(
+            conversationId: 'conv-minh',
+            mediaKind: CallMediaKindDto.audio,
+            sdpOffer: 'v=0-out-offer',
+          ),
+        ).thenAnswer((_) async => 'call-out-minh');
+        when(() => webRtc.disposeSession(callId: any(named: 'callId'))).thenAnswer((_) async {});
+
+        when(() => callKit.actions).thenAnswer((_) => callKitActions.stream);
+        when(callKit.getVoipPushToken).thenAnswer((_) async => 'cached-voip-root-99');
+        when(
+          () => callKit.reportIncomingCall(
+            callId: any(named: 'callId'),
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => callKit.reportOutgoingCall(
+            callId: any(named: 'callId'),
+            calleeName: any(named: 'calleeName'),
+            hasVideo: any(named: 'hasVideo'),
+          ),
+        ).thenAnswer((_) async {});
+        when(() => callKit.reportCallConnected(callId: any(named: 'callId')))
+            .thenAnswer((_) async {});
+        when(() => callKit.endCall(callId: any(named: 'callId'), reason: any(named: 'reason')))
+            .thenAnswer((_) async {});
+
+        when(() => androidCall.events).thenAnswer((_) => androidEvents.stream);
+        when(
+          () => androidCall.registerTelecomConnection(
+            callId: any(named: 'callId'),
+            callerName: any(named: 'callerName'),
+            isOutgoing: any(named: 'isOutgoing'),
+          ),
+        ).thenAnswer((_) async => true);
+        when(
+          () => androidCall.showIncomingCallNotification(
+            callId: any(named: 'callId'),
+            conversationId: any(named: 'conversationId'),
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+            createdAtMs: any(named: 'createdAtMs'),
+          ),
+        ).thenAnswer((_) async => true);
+        when(() => androidCall.dismissIncomingCallNotification(callId: any(named: 'callId')))
+            .thenAnswer((_) async => true);
+        when(
+          () => androidCall.startCallForegroundService(
+            callId: any(named: 'callId'),
+            hasVideo: any(named: 'hasVideo'),
+          ),
+        ).thenAnswer((_) async {});
+        when(() => androidCall.stopCallForegroundService(callId: any(named: 'callId')))
+            .thenAnswer((_) async {});
+        when(
+          () => androidCall.endTelecomConnection(
+            callId: any(named: 'callId'),
+            reason: any(named: 'reason'),
+          ),
+        ).thenAnswer((_) async => true);
+
+        when(() => desktopNotify.events).thenAnswer((_) => desktopEvents.stream);
+        when(
+          () => desktopNotify.notifyIncomingCall(
+            callId: any(named: 'callId'),
+            conversationId: any(named: 'conversationId'),
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+            activeConversationId: any(named: 'activeConversationId'),
+            isAppForeground: any(named: 'isAppForeground'),
+            isDndEnabled: any(named: 'isDndEnabled'),
+          ),
+        ).thenAnswer((_) async => true);
+
+        const initialSession = AuthSessionDto(
+          user: UserProfileDto(id: 'u-bob', username: 'bob', displayName: 'Bob'),
+          deviceId: 'dev-callee-win',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            chatCoreSdkProvider.overrideWithValue(coreSdk),
+            chatCallSdkProvider.overrideWithValue(callSdk),
+            callKitBridgeProvider.overrideWithValue(callKit),
+            androidCallBridgeProvider.overrideWithValue(androidCall),
+            desktopNotificationBridgeProvider.overrideWithValue(desktopNotify),
+            webRtcMediaBridgeProvider.overrideWithValue(webRtc),
+            initialAuthSessionProvider.overrideWithValue(initialSession),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // Act 1: Mount ChatClientApp directly (NO manual callControllerProvider read!)
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const ChatClientApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Assert: landed on ConversationListPage & cached VoIP token synced automatically
+        expect(find.byType(ConversationListPage), findsOneWidget);
+        verify(callKit.getVoipPushToken).called(1);
+        verify(() => callSdk.updatePushTokens(voipPushToken: 'cached-voip-root-99')).called(1);
+
+        // Act 2: Push-wake followed by WS INCOMING_INVITE replay -> no double ring, auto-push CallPage
+        callKitActions.add(
+          const CallKitActionEvent(
+            kind: CallKitActionKind.incomingPush,
+            callId: 'call-root-1',
+            conversationId: 'conv-minh',
+            callerUserId: 'u-minh',
+            callerName: 'Minh Châu',
+            hasVideo: true,
+            createdAtMs: 1700009100,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(CallPage), findsOneWidget);
+
+        callEvents.add(
+          const CallSignalEventDto(
+            callId: 'call-root-1',
+            eventType: 'INCOMING_INVITE',
+            payloadJson: '{"conversation_id":"conv-minh","caller_user_id":"u-minh",'
+                '"caller_display_name":"Minh Châu","media_kind":"VIDEO",'
+                '"sdp_offer":"v=0-offer-root"}',
+          ),
+        );
+        await tester.pumpAndSettle();
+        verifyNever(
+          () => callKit.reportIncomingCall(
+            callId: 'call-root-1',
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+          ),
+        );
+        verify(
+          () => desktopNotify.notifyIncomingCall(
+            callId: 'call-root-1',
+            conversationId: 'conv-minh',
+            callerName: 'Minh Châu',
+            hasVideo: true,
+            activeConversationId: any(named: 'activeConversationId'),
+            isAppForeground: any(named: 'isAppForeground'),
+            isDndEnabled: any(named: 'isDndEnabled'),
+          ),
+        ).called(1);
+
+        // Act 3: Tap Accept Video -> Active + CallKit reportCallConnected (NO fake MEDIA_CONNECTED)
+        await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionAcceptVideo)));
+        await tester.pumpAndSettle();
+        expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+        verify(() => callKit.reportCallConnected(callId: 'call-root-1')).called(1);
+
+        // Act 4: ANSWERED_ELSEWHERE echoing local deviceId -> ignored safely (BLK-G3-P2-01)
+        callEvents.add(
+          const CallSignalEventDto(
+            callId: 'call-root-1',
+            eventType: 'ANSWERED_ELSEWHERE',
+            payloadJson: '{"winning_device_id":"dev-callee-win"}',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+        verifyNever(
+          () => callKit.endCall(callId: any(named: 'callId'), reason: any(named: 'reason')),
+        );
+
+        // Hangup & return to home
+        await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionHangup)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionClose)));
+        await tester.pumpAndSettle();
+        expect(find.byType(ConversationListPage), findsOneWidget);
+
+        // Act 5: Desktop notification click navigates to ChatRoomPage displaying peer title (MED-G3-P2-01)
+        desktopEvents.add(
+          const DesktopNotificationEvent(
+            kind: DesktopNotificationEventKind.notificationClicked,
+            notificationId: 'notif-minh',
+            conversationId: 'conv-minh',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ChatRoomPage), findsOneWidget);
+        expect(find.text('Minh Châu'), findsOneWidget);
+
+        // Act 6: Starting call from ChatRoomPage passes real conversation title 'Minh Châu'
+        await tester.tap(find.byIcon(Icons.call));
+        await tester.pumpAndSettle();
+        expect(find.byType(CallPage), findsOneWidget);
+        expect(container.read(callControllerProvider).peerDisplayName, 'Minh Châu');
+        verify(
+          () => callKit.reportOutgoingCall(
+            callId: 'call-out-minh',
+            calleeName: 'Minh Châu',
+            hasVideo: false,
+          ),
+        ).called(1);
+      },
+    );
+
+    testWidgets(
+      'should auto-navigate to CallPage from ConversationListPage when watchCallEvents emits '
+      'INCOMING_INVITE directly',
+      (tester) async {
+        // Arrange
+        final coreSdk = _MockChatCoreSdk();
+        final callSdk = _MockChatCallSdk();
+        final callKit = _MockCallKitBridge();
+        final androidCall = _MockAndroidCallBridge();
+        final desktopNotify = _MockDesktopNotificationBridge();
+        final webRtc = _MockWebRtcMediaBridge();
+        final coreEvents = StreamController<CoreEvent>.broadcast();
+        final callEvents = StreamController<CallSignalEventDto>.broadcast();
+        final callKitActions = StreamController<CallKitActionEvent>.broadcast();
+        final androidEvents = StreamController<AndroidCallEvent>.broadcast();
+        final desktopEvents = StreamController<DesktopNotificationEvent>.broadcast();
+        addTearDown(() async {
+          await coreEvents.close();
+          await callEvents.close();
+          await callKitActions.close();
+          await androidEvents.close();
+          await desktopEvents.close();
+        });
+
+        when(() => coreSdk.events).thenAnswer((_) => coreEvents.stream);
+        when(() => coreSdk.listConversations(limit: 50))
+            .thenAnswer((_) async => const <ConversationSummaryDto>[]);
+        when(callSdk.watchCallEvents).thenAnswer((_) => callEvents.stream);
+        when(callSdk.getIceServers).thenAnswer(
+          (_) async => const IceServersConfigDto(ttlSecs: 43200, iceServers: <IceServerDto>[]),
+        );
+        when(
+          () => webRtc.createAnswer(
+            callId: 'call-ws-direct-1',
+            remoteSdpOffer: 'v=0-ws-direct-offer',
+            videoEnabled: false,
+            iceServers: any(named: 'iceServers'),
+          ),
+        ).thenAnswer((_) async => const WebRtcSessionResult(sdp: 'v=0-ws-direct-answer'));
+        when(
+          () => callSdk.callAnswer(
+            callId: 'call-ws-direct-1',
+            sdpAnswer: 'v=0-ws-direct-answer',
+          ),
+        ).thenAnswer((_) async {});
+        when(() => callKit.actions).thenAnswer((_) => callKitActions.stream);
+        when(callKit.getVoipPushToken).thenAnswer((_) async => null);
+        when(
+          () => callKit.reportIncomingCall(
+            callId: any(named: 'callId'),
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+          ),
+        ).thenAnswer((_) async {});
+        when(() => callKit.reportCallConnected(callId: 'call-ws-direct-1'))
+            .thenAnswer((_) async {});
+        when(() => androidCall.events).thenAnswer((_) => androidEvents.stream);
+        when(
+          () => androidCall.registerTelecomConnection(
+            callId: any(named: 'callId'),
+            callerName: any(named: 'callerName'),
+            isOutgoing: any(named: 'isOutgoing'),
+          ),
+        ).thenAnswer((_) async => true);
+        when(
+          () => androidCall.showIncomingCallNotification(
+            callId: any(named: 'callId'),
+            conversationId: any(named: 'conversationId'),
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+            createdAtMs: any(named: 'createdAtMs'),
+          ),
+        ).thenAnswer((_) async => true);
+        when(() => androidCall.dismissIncomingCallNotification(callId: any(named: 'callId')))
+            .thenAnswer((_) async => true);
+        when(
+          () => androidCall.startCallForegroundService(
+            callId: any(named: 'callId'),
+            hasVideo: any(named: 'hasVideo'),
+          ),
+        ).thenAnswer((_) async {});
+        when(() => desktopNotify.events).thenAnswer((_) => desktopEvents.stream);
+        when(
+          () => desktopNotify.notifyIncomingCall(
+            callId: any(named: 'callId'),
+            conversationId: any(named: 'conversationId'),
+            callerName: any(named: 'callerName'),
+            hasVideo: any(named: 'hasVideo'),
+            activeConversationId: any(named: 'activeConversationId'),
+            isAppForeground: any(named: 'isAppForeground'),
+            isDndEnabled: any(named: 'isDndEnabled'),
+          ),
+        ).thenAnswer((_) async => true);
+
+        const initialSession = AuthSessionDto(
+          user: UserProfileDto(id: 'u-bob', username: 'bob', displayName: 'Bob'),
+          deviceId: 'dev-callee-ws',
+        );
+        final container = ProviderContainer(
+          overrides: [
+            chatCoreSdkProvider.overrideWithValue(coreSdk),
+            chatCallSdkProvider.overrideWithValue(callSdk),
+            callKitBridgeProvider.overrideWithValue(callKit),
+            androidCallBridgeProvider.overrideWithValue(androidCall),
+            desktopNotificationBridgeProvider.overrideWithValue(desktopNotify),
+            webRtcMediaBridgeProvider.overrideWithValue(webRtc),
+            initialAuthSessionProvider.overrideWithValue(initialSession),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const ChatClientApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ConversationListPage), findsOneWidget);
+
+        // Act: inject INCOMING_INVITE directly on watchCallEvents() and accept
+        callEvents.add(
+          const CallSignalEventDto(
+            callId: 'call-ws-direct-1',
+            eventType: 'INCOMING_INVITE',
+            payloadJson: '{"conversation_id":"conv-lan","caller_user_id":"u-lan",'
+                '"caller_display_name":"Lan Anh","media_kind":"AUDIO",'
+                '"sdp_offer":"v=0-ws-direct-offer"}',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Assert auto-pushed CallPage, then Accept transitions to Active + CallKit connected
+        expect(find.byType(CallPage), findsOneWidget);
+        expect(find.text('Lan Anh'), findsOneWidget);
+
+        await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionAcceptAudio)));
+        await tester.pumpAndSettle();
+        expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+        verify(() => callKit.reportCallConnected(callId: 'call-ws-direct-1')).called(1);
       },
     );
   });

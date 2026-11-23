@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/call_notification_prefs.dart';
+import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
@@ -56,15 +57,30 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     super.dispose();
   }
 
-  Future<void> _startCall(CallMediaKind kind) async {
+  Future<void> _startCall(CallMediaKind kind, String peerDisplayName) async {
     final callId = await ref.read(callControllerProvider.notifier).startOutgoingCall(
           conversationId: widget.conversationId,
           peerUserId: widget.conversationId,
-          peerDisplayName: 'Phòng ${widget.conversationId}',
+          peerDisplayName: peerDisplayName,
           mediaKind: kind,
         );
     if (!mounted || callId == null) return;
     await context.push(AppRoutes.callPath(callId));
+  }
+
+  String _resolveConversationTitle(AsyncValue<List<ConversationSummaryDto>> conversationsAsync) {
+    final conversations = conversationsAsync.asData?.value;
+    if (conversations != null) {
+      for (final item in conversations) {
+        if (item.id == widget.conversationId) {
+          final trimmed = item.title.trim();
+          if (trimmed.isNotEmpty) {
+            return trimmed;
+          }
+        }
+      }
+    }
+    return 'Phòng ${widget.conversationId}';
   }
 
   Future<void> _openReportDialog() async {
@@ -137,20 +153,21 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final hasMoreOlder = ref.watch(provider.select((s) => s.hasMoreOlder));
     final isLoadingMore = ref.watch(provider.select((s) => s.isLoadingMore));
     final currentUserId = ref.watch(authSessionProvider)?.user.id;
+    final roomTitle = ref.watch(conversationListProvider.select(_resolveConversationTitle));
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Phòng ${widget.conversationId}'),
+        title: Text(roomTitle),
         actions: <Widget>[
           if (!widget.isGroup) ...<Widget>[
             IconButton(
               tooltip: 'Gọi thoại 1-1',
-              onPressed: () => unawaited(_startCall(CallMediaKind.audio)),
+              onPressed: () => unawaited(_startCall(CallMediaKind.audio, roomTitle)),
               icon: const Icon(Icons.call),
             ),
             IconButton(
               tooltip: 'Gọi video 1-1',
-              onPressed: () => unawaited(_startCall(CallMediaKind.video)),
+              onPressed: () => unawaited(_startCall(CallMediaKind.video, roomTitle)),
               icon: const Icon(Icons.videocam),
             ),
           ],

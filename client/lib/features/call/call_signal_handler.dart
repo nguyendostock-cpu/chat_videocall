@@ -127,6 +127,7 @@ class CallSignalCoordinator {
     required String? activeConversationId,
     required bool isAppForeground,
     required bool isDndEnabled,
+    String? localDeviceId,
   }) async {
     final parsed = ParsedCallSignalPayload.parse(event.payloadJson);
     final kind = event.eventType.trim().toUpperCase();
@@ -134,6 +135,17 @@ class CallSignalCoordinator {
     switch (kind) {
       case 'INCOMING_INVITE':
       case 'INVITE':
+        if (current.callId == event.callId && current.isActiveSession) {
+          return (
+            nextState: current.copyWith(
+              conversationId: parsed.conversationId ?? current.conversationId,
+              peerUserId: parsed.callerUserId ?? current.peerUserId,
+              peerDisplayName: parsed.callerDisplayName ?? current.peerDisplayName,
+            ),
+            pendingOfferSdp: parsed.sdp,
+            ended: false,
+          );
+        }
         final mediaKind = parsed.mediaKind ?? CallMediaKind.audio;
         final callerName = parsed.callerDisplayName ?? 'Người dùng';
         await notifyIncomingBridges(
@@ -172,7 +184,13 @@ class CallSignalCoordinator {
             isOffer: false,
           );
         }
-        return _update(current.copyWith(phase: CallUiPhase.connecting));
+        await callKit.reportCallConnected(callId: event.callId);
+        return _update(
+          current.copyWith(
+            phase: CallUiPhase.active,
+            connectedAtMs: current.connectedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
       case 'CONNECTED':
       case 'MEDIA_CONNECTED':
         if (current.callId != event.callId) return _noop();
@@ -216,27 +234,50 @@ class CallSignalCoordinator {
             ),
           ),
         );
+      case 'ANSWERED_ELSEWHERE':
+        if (current.callId != event.callId) return _noop();
+        if (localDeviceId != null &&
+            localDeviceId.isNotEmpty &&
+            parsed.winningDeviceId != null &&
+            parsed.winningDeviceId == localDeviceId) {
+          return _noop();
+        }
+        return _endRemoteCall(
+          current: current,
+          callId: event.callId,
+          reason: parsed.reason ?? kind,
+        );
       case 'REJECT':
       case 'CANCEL':
       case 'HANGUP':
       case 'BUSY':
       case 'TIMEOUT':
-      case 'ANSWERED_ELSEWHERE':
         if (current.callId != event.callId) return _noop();
-        final reason = parsed.reason ?? kind;
-        await cleanupSession(callId: event.callId, reason: reason);
-        return (
-          nextState: current.copyWith(
-            phase: CallUiPhase.ended,
-            endedAtMs: DateTime.now().millisecondsSinceEpoch,
-            endReason: reason,
-          ),
-          pendingOfferSdp: null,
-          ended: true,
+        return _endRemoteCall(
+          current: current,
+          callId: event.callId,
+          reason: parsed.reason ?? kind,
         );
       default:
         return _noop();
     }
+  }
+
+  Future<({CallSessionView? nextState, String? pendingOfferSdp, bool ended})> _endRemoteCall({
+    required CallSessionView current,
+    required String callId,
+    required String reason,
+  }) async {
+    await cleanupSession(callId: callId, reason: reason);
+    return (
+      nextState: current.copyWith(
+        phase: CallUiPhase.ended,
+        endedAtMs: DateTime.now().millisecondsSinceEpoch,
+        endReason: reason,
+      ),
+      pendingOfferSdp: null,
+      ended: true,
+    );
   }
 
   ({CallSessionView? nextState, String? pendingOfferSdp, bool ended}) _noop() {

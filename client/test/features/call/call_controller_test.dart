@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/call_history_event.dart';
 import 'package:chat_client/entities/call/call_notification_prefs.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/pending_chat_navigation_provider.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
 import 'package:chat_client/shared/platform/callkit_bridge.dart';
 import 'package:chat_client/shared/platform/desktop_notification_bridge.dart';
 import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
-import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -66,6 +68,7 @@ void main() {
       ),
     ).thenAnswer((_) async {});
     when(() => callKit.actions).thenAnswer((_) => callKitActionsController.stream);
+    when(() => callKit.getVoipPushToken()).thenAnswer((_) async => null);
     when(() => androidCall.events).thenAnswer((_) => androidEventsController.stream);
     when(() => desktopNotify.events).thenAnswer((_) => desktopEventsController.stream);
     when(
@@ -160,7 +163,7 @@ void main() {
     await desktopEventsController.close();
   });
 
-  ProviderContainer createContainer() {
+  ProviderContainer createContainer({AuthSessionDto? initialSession}) {
     final container = ProviderContainer(
       overrides: [
         chatCallSdkProvider.overrideWithValue(callSdk),
@@ -168,6 +171,7 @@ void main() {
         androidCallBridgeProvider.overrideWithValue(androidCall),
         desktopNotificationBridgeProvider.overrideWithValue(desktopNotify),
         webRtcMediaBridgeProvider.overrideWithValue(webRtc),
+        if (initialSession != null) initialAuthSessionProvider.overrideWithValue(initialSession),
       ],
     );
     addTearDown(container.dispose);
@@ -254,7 +258,7 @@ void main() {
         ),
       ).called(1);
 
-      // Act 2: Answer + Connected + Audio-First fallback event
+      // Act 2: Answer directly activates call & reports CallKit connected (BLK-G3-P2-03)
       callEventsController.add(
         const CallSignalEventDto(
           callId: 'call-100',
@@ -263,8 +267,12 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
-      expect(container.read(callControllerProvider).phase, CallUiPhase.connecting);
+      final afterAnswer = container.read(callControllerProvider);
+      expect(afterAnswer.phase, CallUiPhase.active);
+      expect(afterAnswer.connectedAtMs, isNotNull);
+      verify(() => callKit.reportCallConnected(callId: 'call-100')).called(1);
 
+      // Idempotent CONNECTED event preserves connectedAtMs
       callEventsController.add(
         const CallSignalEventDto(
           callId: 'call-100',
@@ -274,6 +282,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+      expect(container.read(callControllerProvider).connectedAtMs, afterAnswer.connectedAtMs);
 
       callEventsController.add(
         const CallSignalEventDto(
@@ -366,7 +375,10 @@ void main() {
       ).called(1);
 
       await notifier.acceptIncomingCall(withVideo: true);
-      expect(container.read(callControllerProvider).phase, CallUiPhase.connecting);
+      final accepted = container.read(callControllerProvider);
+      expect(accepted.phase, CallUiPhase.active);
+      expect(accepted.connectedAtMs, isNotNull);
+      verify(() => callKit.reportCallConnected(callId: 'call-in-1')).called(1);
 
       await notifier.triggerIceRestart();
 
@@ -380,6 +392,276 @@ void main() {
         ),
       ).called(1);
     });
+
+    test('should preserve CallKit 10s watchdog and not report connected when callAnswer fails',
+        () async {
+      // Arrange
+      when(
+        () => callSdk.handleIncomingCallPush(
+          callId: 'call-fail-1',
+          conversationId: 'conv-fail',
+          callerUserId: 'u-alice',
+          callerDisplayName: 'Alice',
+          mediaKind: CallMediaKindDto.audio,
+          createdAtMs: 1700000001,
+          sdpOffer: 'v=0-fail-offer',
+        ),
+      ).thenAnswer((_) async {});
+      when(() => callSdk.getIceServers()).thenAnswer(
+        (_) async => const IceServersConfigDto(ttlSecs: 43200, iceServers: <IceServerDto>[]),
+      );
+      when(
+        () => webRtc.createAnswer(
+          callId: 'call-fail-1',
+          remoteSdpOffer: 'v=0-fail-offer',
+          videoEnabled: false,
+          iceServers: any(named: 'iceServers'),
+        ),
+      ).thenAnswer(
+        (_) async => const WebRtcSessionResult(sdp: 'v=0-fail-answer'),
+      );
+      when(() => callSdk.callAnswer(callId: 'call-fail-1', sdpAnswer: 'v=0-fail-answer')).thenThrow(
+        const CoreError(
+          code: CoreErrorCode.serviceUnavailable,
+          isRetryable: true,
+          userHintKey: L10nKeys.errorServiceUnavailable,
+        ),
+      );
+
+      final container = createContainer();
+      final notifier = container.read(callControllerProvider.notifier);
+      await notifier.receiveIncomingPush(
+        callId: 'call-fail-1',
+        conversationId: 'conv-fail',
+        callerUserId: 'u-alice',
+        callerDisplayName: 'Alice',
+        mediaKind: CallMediaKind.audio,
+        createdAtMs: 1700000001,
+        sdpOffer: 'v=0-fail-offer',
+      );
+
+      // Act
+      await notifier.acceptIncomingCall(withVideo: false);
+
+      // Assert
+      final view = container.read(callControllerProvider);
+      expect(view.phase, CallUiPhase.incomingRinging);
+      expect(view.errorMessage, isNotNull);
+      verifyNever(() => callKit.reportCallConnected(callId: any(named: 'callId')));
+    });
+
+    test('should ignore ANSWERED_ELSEWHERE for local winning device and end for remote device',
+        () async {
+      // Arrange
+      const session = AuthSessionDto(
+        user: UserProfileDto(id: 'u-bob', username: 'bob', displayName: 'Bob'),
+        deviceId: 'dev-win-local',
+      );
+      when(
+        () => callSdk.handleIncomingCallPush(
+          callId: 'call-ae-1',
+          conversationId: 'conv-ae',
+          callerUserId: 'u-alice',
+          callerDisplayName: 'Alice',
+          mediaKind: CallMediaKindDto.audio,
+          createdAtMs: 1700001000,
+          sdpOffer: 'v=0-ae-offer',
+        ),
+      ).thenAnswer((_) async {});
+      when(() => callSdk.getIceServers()).thenAnswer(
+        (_) async => const IceServersConfigDto(ttlSecs: 43200, iceServers: <IceServerDto>[]),
+      );
+      when(
+        () => webRtc.createAnswer(
+          callId: 'call-ae-1',
+          remoteSdpOffer: 'v=0-ae-offer',
+          videoEnabled: false,
+          iceServers: any(named: 'iceServers'),
+        ),
+      ).thenAnswer((_) async => const WebRtcSessionResult(sdp: 'v=0-ae-answer'));
+      when(() => callSdk.callAnswer(callId: 'call-ae-1', sdpAnswer: 'v=0-ae-answer'))
+          .thenAnswer((_) async {});
+
+      final container = createContainer(initialSession: session);
+      final sub = container.listen(callControllerProvider, (_, __) {});
+      addTearDown(sub.close);
+
+      final notifier = container.read(callControllerProvider.notifier);
+      await notifier.receiveIncomingPush(
+        callId: 'call-ae-1',
+        conversationId: 'conv-ae',
+        callerUserId: 'u-alice',
+        callerDisplayName: 'Alice',
+        mediaKind: CallMediaKind.audio,
+        createdAtMs: 1700001000,
+        sdpOffer: 'v=0-ae-offer',
+      );
+      await notifier.acceptIncomingCall(withVideo: false);
+      expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+
+      // Act 1: ANSWERED_ELSEWHERE echoing local deviceId -> ignored (BLK-G3-P2-01)
+      callEventsController.add(
+        const CallSignalEventDto(
+          callId: 'call-ae-1',
+          eventType: 'ANSWERED_ELSEWHERE',
+          payloadJson: '{"winning_device_id":"dev-win-local"}',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 1
+      expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+      verifyNever(
+        () => callKit.endCall(callId: any(named: 'callId'), reason: any(named: 'reason')),
+      );
+
+      // Act 2: ANSWERED_ELSEWHERE from another device -> ends call cleanly
+      callEventsController.add(
+        const CallSignalEventDto(
+          callId: 'call-ae-1',
+          eventType: 'ANSWERED_ELSEWHERE',
+          payloadJson: '{"winning_device_id":"dev-other-2"}',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 2
+      final endedView = container.read(callControllerProvider);
+      expect(endedView.phase, CallUiPhase.ended);
+      expect(endedView.endReason, 'ANSWERED_ELSEWHERE');
+      verify(() => callKit.endCall(callId: 'call-ae-1', reason: 'ANSWERED_ELSEWHERE')).called(1);
+    });
+
+    test('should deduplicate WS INCOMING_INVITE replay after push wake and store real SDP offer',
+        () async {
+      // Arrange
+      when(
+        () => callSdk.handleIncomingCallPush(
+          callId: 'call-wake-1',
+          conversationId: 'conv-wake',
+          callerUserId: 'u-alice',
+          callerDisplayName: 'Alice',
+          mediaKind: CallMediaKindDto.audio,
+          createdAtMs: 1700002000,
+        ),
+      ).thenAnswer((_) async {});
+      when(() => callSdk.getIceServers()).thenAnswer(
+        (_) async => const IceServersConfigDto(ttlSecs: 43200, iceServers: <IceServerDto>[]),
+      );
+      when(
+        () => webRtc.createAnswer(
+          callId: 'call-wake-1',
+          remoteSdpOffer: 'v=0-real-ws-offer',
+          videoEnabled: false,
+          iceServers: any(named: 'iceServers'),
+        ),
+      ).thenAnswer((_) async => const WebRtcSessionResult(sdp: 'v=0-real-answer'));
+      when(() => callSdk.callAnswer(callId: 'call-wake-1', sdpAnswer: 'v=0-real-answer'))
+          .thenAnswer((_) async {});
+
+      final container = createContainer();
+      final sub = container.listen(callControllerProvider, (_, __) {});
+      addTearDown(sub.close);
+
+      // Act 1: PushKit/FCM wake without SDP
+      await container.read(callControllerProvider.notifier).receiveIncomingPush(
+            callId: 'call-wake-1',
+            conversationId: 'conv-wake',
+            callerUserId: 'u-alice',
+            callerDisplayName: 'Alice',
+            mediaKind: CallMediaKind.audio,
+            createdAtMs: 1700002000,
+            notifyCallKitIncoming: false,
+          );
+
+      // Act 2: Replayed WS INCOMING_INVITE carrying real SDP offer
+      callEventsController.add(
+        const CallSignalEventDto(
+          callId: 'call-wake-1',
+          eventType: 'INCOMING_INVITE',
+          payloadJson: '{"conversation_id":"conv-wake","caller_user_id":"u-alice-real",'
+              '"caller_display_name":"Alice Real","sdp_offer":"v=0-real-ws-offer"}',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert: no duplicate incoming ring on CallKit/Android/Desktop
+      verifyNever(
+        () => callKit.reportIncomingCall(
+          callId: any(named: 'callId'),
+          callerName: any(named: 'callerName'),
+          hasVideo: any(named: 'hasVideo'),
+        ),
+      );
+      verify(
+        () => androidCall.showIncomingCallNotification(
+          callId: 'call-wake-1',
+          conversationId: 'conv-wake',
+          callerName: 'Alice',
+          hasVideo: false,
+          createdAtMs: 1700002000,
+        ),
+      ).called(1);
+      expect(container.read(callControllerProvider).peerDisplayName, 'Alice Real');
+      expect(container.read(callControllerProvider).peerUserId, 'u-alice-real');
+
+      // Act 3: Accept uses replayed real SDP offer
+      await container.read(callControllerProvider.notifier).acceptIncomingCall(withVideo: false);
+      expect(container.read(callControllerProvider).phase, CallUiPhase.active);
+      verify(
+        () => webRtc.createAnswer(
+          callId: 'call-wake-1',
+          remoteSdpOffer: 'v=0-real-ws-offer',
+          videoEnabled: false,
+          iceServers: any(named: 'iceServers'),
+        ),
+      ).called(1);
+    });
+
+    test('should sync cached VoIP push token on authenticated build and login transition',
+        () async {
+      // Arrange: authenticated initial build
+      when(callKit.getVoipPushToken).thenAnswer((_) async => 'cached-voip-hex-42');
+      const session = AuthSessionDto(
+        user: UserProfileDto(id: 'u-ios', username: 'ios', displayName: 'iOS User'),
+        deviceId: 'dev-ios-1',
+      );
+      final authedContainer = createContainer(initialSession: session);
+      final authedSub = authedContainer.listen(callControllerProvider, (_, __) {});
+      addTearDown(authedSub.close);
+
+      // Act 1
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 1
+      verify(callKit.getVoipPushToken).called(1);
+      verify(() => callSdk.updatePushTokens(voipPushToken: 'cached-voip-hex-42')).called(1);
+
+      // Arrange 2: unauthenticated build transitioning to logged-in session
+      final loginContainer = ProviderContainer(
+        overrides: [
+          chatCallSdkProvider.overrideWithValue(callSdk),
+          callKitBridgeProvider.overrideWithValue(callKit),
+          androidCallBridgeProvider.overrideWithValue(androidCall),
+          desktopNotificationBridgeProvider.overrideWithValue(desktopNotify),
+          webRtcMediaBridgeProvider.overrideWithValue(webRtc),
+          coreEventsProvider.overrideWith((_) => const Stream<CoreEvent>.empty()),
+        ],
+      );
+      addTearDown(loginContainer.dispose);
+      final loginSub = loginContainer.listen(callControllerProvider, (_, __) {});
+      addTearDown(loginSub.close);
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(callKit.getVoipPushToken);
+
+      // Act 2: login transition null -> session
+      loginContainer.read(sessionProvider.notifier).setSession(session);
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 2
+      verify(callKit.getVoipPushToken).called(1);
+      verify(() => callSdk.updatePushTokens(voipPushToken: 'cached-voip-hex-42')).called(1);
+    });
   });
 
   group('CallOsEventRouter via CallController (iOS, Android & Desktop EventChannels)', () {
@@ -390,7 +672,7 @@ void main() {
         () => callSdk.handleIncomingCallPush(
           callId: 'call-kit-1',
           conversationId: 'conv-kit',
-          callerUserId: any(named: 'callerUserId'),
+          callerUserId: 'u-alice-ios',
           callerDisplayName: 'Alice iOS',
           mediaKind: CallMediaKindDto.video,
           createdAtMs: 1700005000,
@@ -423,12 +705,13 @@ void main() {
       // Assert 1
       verify(() => callSdk.updatePushTokens(voipPushToken: 'voip-token-hex-123')).called(1);
 
-      // Act 2: Incoming push from CallKit -> starts incomingRinging
+      // Act 2: Incoming push from CallKit -> starts incomingRinging with real callerUserId
       callKitActionsController.add(
         const CallKitActionEvent(
           kind: CallKitActionKind.incomingPush,
           callId: 'call-kit-1',
           conversationId: 'conv-kit',
+          callerUserId: 'u-alice-ios',
           callerName: 'Alice iOS',
           hasVideo: true,
           createdAtMs: 1700005000,
@@ -436,6 +719,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       expect(container.read(callControllerProvider).phase, CallUiPhase.incomingRinging);
+      expect(container.read(callControllerProvider).peerUserId, 'u-alice-ios');
 
       // Act 3: network_lost_timeout ends call with NETWORK_LOST
       callKitActionsController.add(
@@ -461,7 +745,7 @@ void main() {
         () => callSdk.handleIncomingCallPush(
           callId: 'call-and-9',
           conversationId: 'conv-and',
-          callerUserId: any(named: 'callerUserId'),
+          callerUserId: 'u-bob-android',
           callerDisplayName: 'Bob Android',
           mediaKind: CallMediaKindDto.audio,
           createdAtMs: 1700006000,
@@ -480,6 +764,7 @@ void main() {
           kind: AndroidCallEventKind.incomingPush,
           callId: 'call-and-9',
           conversationId: 'conv-and',
+          callerUserId: 'u-bob-android',
           callerName: 'Bob Android',
           hasVideo: false,
           createdAtMs: 1700006000,
@@ -487,6 +772,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       expect(container.read(callControllerProvider).callId, 'call-and-9');
+      expect(container.read(callControllerProvider).peerUserId, 'u-bob-android');
 
       desktopEventsController.add(
         const DesktopNotificationEvent(
@@ -510,6 +796,7 @@ void main() {
 
       // Assert 2
       expect(container.read(activeConversationIdProvider), 'conv-target-77');
+      expect(container.read(pendingChatNavigationProvider)?.conversationId, 'conv-target-77');
     });
   });
 

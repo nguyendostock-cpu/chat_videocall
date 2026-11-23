@@ -24,6 +24,7 @@ class CallKitActionEvent {
     this.muted,
     this.audioRoute,
     this.conversationId,
+    this.callerUserId,
     this.callerName,
     this.hasVideo,
     this.createdAtMs,
@@ -36,6 +37,7 @@ class CallKitActionEvent {
   final bool? muted;
   final String? audioRoute;
   final String? conversationId;
+  final String? callerUserId;
   final String? callerName;
   final bool? hasVideo;
   final int? createdAtMs;
@@ -256,6 +258,7 @@ class CallKitBridge {
           kind: CallKitActionKind.incomingPush,
           callId: callId,
           conversationId: _readString(args, 'conversationId'),
+          callerUserId: _readString(args, 'callerUserId') ?? _readString(args, 'caller_user_id'),
           callerName: _readString(args, 'callerName'),
           hasVideo: _readBool(args, 'hasVideo'),
           createdAtMs: _readInt(args, 'createdAtMs'),
