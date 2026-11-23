@@ -71,6 +71,16 @@ pub trait SfuMediaBackend: Send + Sync + fmt::Debug {
     ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
         Ok(Vec::new())
     }
+
+    /// Removes an abruptly disconnected `(user_id, device_id)` from all active SFU rooms and tears
+    /// down its UDP sockets/routes without recording a permanent device revocation (`HRK-G3-P3-01`).
+    async fn disconnect_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        self.evict_device_session(user_id, device_id).await
+    }
 }
 
 #[cfg(test)]

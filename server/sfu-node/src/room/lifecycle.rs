@@ -40,11 +40,13 @@ impl SfuRoomRegistry {
             peer_user_id: user_id,
             json_payload: encode_json(&serde_json::json!({ "user_id": user_id }))?,
         });
+        let closed_producer_ids: Vec<Uuid> =
+            closed_producers.iter().map(|p| p.producer_id).collect();
         let json_result = encode_json(&serde_json::json!({
             "room_id": room_id,
             "user_id": user_id,
             "left": true,
-            "closed_producer_ids": closed_producers,
+            "closed_producer_ids": closed_producer_ids,
         }))?;
         Ok((
             PeerRoutesToDrop {
@@ -118,6 +120,27 @@ impl SfuRoomRegistry {
                 now.saturating_add(SFU_REVOCATION_TTL_SECS),
             );
         }
+        self.remove_device_from_rooms(user_id, device_id, now, "SESSION_REVOKED")
+    }
+
+    /// Removes an abruptly disconnected `(user_id, device_id)` from all matching active SFU rooms
+    /// (`HRK-G3-P3-01`) without recording a device revocation so transient reconnects remain allowed.
+    pub fn disconnect_device_session(
+        &mut self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<(Vec<PeerRoutesToDrop>, Vec<SfuEmittedEvent>), SfuError> {
+        let now = self.clock.now_unix_secs();
+        self.remove_device_from_rooms(user_id, device_id, now, "WS_DISCONNECTED")
+    }
+
+    fn remove_device_from_rooms(
+        &mut self,
+        user_id: Uuid,
+        device_id: Uuid,
+        now_unix_secs: i64,
+        reason: &str,
+    ) -> Result<(Vec<PeerRoutesToDrop>, Vec<SfuEmittedEvent>), SfuError> {
         let target_rooms: Vec<String> = self
             .rooms
             .iter()
@@ -137,7 +160,7 @@ impl SfuRoomRegistry {
                 room.participants.remove(&user_id);
                 let closed = purge_peer_media_state(room, user_id);
                 let was_active = matches!(room.state, RoomStateKind::Active);
-                room.update_empty_state(now, was_active);
+                room.update_empty_state(now_unix_secs, was_active);
                 closed
             };
             all_events.extend(build_producer_closed_events(
@@ -151,7 +174,7 @@ impl SfuRoomRegistry {
                 peer_user_id: user_id,
                 json_payload: encode_json(&serde_json::json!({
                     "user_id": user_id,
-                    "reason": "SESSION_REVOKED",
+                    "reason": reason,
                 }))?,
             });
             drops.push(PeerRoutesToDrop { room_id, user_id });

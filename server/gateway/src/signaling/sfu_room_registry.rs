@@ -76,10 +76,33 @@ impl SfuUpgradeRegistry {
         device_id: Uuid,
         now_ms: i64,
     ) {
-        self.ensure_room_record(room_id.to_owned(), conversation_id, None, now_ms);
+        self.ensure_room_record(room_id.to_owned(), conversation_id, None, None, now_ms);
         if let Some(room) = self.rooms.get_mut(room_id) {
             room.participants.insert(user_id, device_id);
         }
+    }
+
+    /// Returns and clears `linked_p2p_call_id` once both original 1-1 P2P peers have joined the
+    /// upgraded SFU room, completing Make-Before-Break cutover (`BLK-G3-P3-03`).
+    pub fn take_completed_cutover_p2p_call_id(&mut self, room_id: &str) -> Option<String> {
+        let room = self.rooms.get_mut(room_id)?;
+        let (initiator_id, peer_id) = room.linked_p2p_peers?;
+        if room.participants.contains_key(&initiator_id) && room.participants.contains_key(&peer_id)
+        {
+            room.linked_p2p_peers = None;
+            return room.linked_p2p_call_id.take();
+        }
+        None
+    }
+
+    /// Returns `true` when `(user_id, device_id)` is currently joined in any active SFU room.
+    #[must_use]
+    pub fn has_device_in_any_room(&self, user_id: Uuid, device_id: Uuid) -> bool {
+        self.rooms.values().any(|room| {
+            room.participants
+                .get(&user_id)
+                .is_some_and(|&joined_did| device_id.is_nil() || joined_did == device_id)
+        })
     }
 
     /// Removes a participant leaving an SFU room.
@@ -153,16 +176,16 @@ impl SfuUpgradeRegistry {
         self.rooms.keys().cloned().collect()
     }
 
-    /// Removes an SFU room record once reaped or closed.
-    pub fn remove_room(&mut self, room_id: &str) {
-        if let Some(removed) = self.rooms.remove(room_id)
-            && let Some(list) = self.rooms_by_conv.get_mut(&removed.conversation_id)
-        {
+    /// Removes an SFU room record once reaped or closed, returning any unreleased linked P2P call ID.
+    pub fn remove_room(&mut self, room_id: &str) -> Option<String> {
+        let removed = self.rooms.remove(room_id)?;
+        if let Some(list) = self.rooms_by_conv.get_mut(&removed.conversation_id) {
             list.retain(|id| id != room_id);
             if list.is_empty() {
                 self.rooms_by_conv.remove(&removed.conversation_id);
             }
         }
+        removed.linked_p2p_call_id
     }
 
     pub(super) fn ensure_room_record(
@@ -170,6 +193,7 @@ impl SfuUpgradeRegistry {
         room_id: String,
         conversation_id: Uuid,
         linked_p2p_call_id: Option<String>,
+        linked_p2p_peers: Option<(Uuid, Uuid)>,
         now_ms: i64,
     ) {
         if self.rooms.contains_key(&room_id) {
@@ -181,6 +205,7 @@ impl SfuUpgradeRegistry {
                 room_id: room_id.clone(),
                 conversation_id,
                 linked_p2p_call_id,
+                linked_p2p_peers,
                 participants: HashMap::new(),
                 kicked_users: HashSet::new(),
                 created_at_ms: now_ms,

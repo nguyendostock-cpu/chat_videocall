@@ -187,6 +187,53 @@ impl CallRegistry {
         Ok(build_terminate_outcome(&removed, peer_id, outcome, now_ms))
     }
 
+    /// Releases a 1-1 P2P session after Make-Before-Break cutover to SFU completes
+    /// so neither participant remains stuck in `Busy` for future 1-1 calls (`BLK-G3-P3-03`).
+    pub fn release_upgraded_call(&mut self, call_id: &str) -> Option<CallSession> {
+        self.remove_session(call_id)
+    }
+
+    /// Returns `true` when `(user_id, device_id)` owns a ringing caller slot or active P2P device.
+    #[must_use]
+    pub fn has_device_call(&self, user_id: Uuid, device_id: Uuid) -> bool {
+        let Some(call_id) = self.by_user.get(&user_id) else {
+            return false;
+        };
+        self.by_call_id
+            .get(call_id)
+            .is_some_and(|session| session_matches_disconnect_device(session, user_id, device_id))
+    }
+
+    /// Evicts an orphaned ringing (caller) or active (caller/winning callee) P2P call when
+    /// `(user_id, device_id)` disconnects abruptly (`HRK-G3-P3-01`).
+    pub fn evict_orphaned_call_for_device(
+        &mut self,
+        user_id: Uuid,
+        device_id: Uuid,
+        now_ms: i64,
+    ) -> Option<TerminateOutcome> {
+        let call_id = self.by_user.get(&user_id)?.clone();
+        let matches = self
+            .by_call_id
+            .get(&call_id)
+            .is_some_and(|session| session_matches_disconnect_device(session, user_id, device_id));
+        if !matches {
+            return None;
+        }
+        let removed = self.remove_session(&call_id)?;
+        let peer_id = if removed.caller_user_id == user_id {
+            removed.callee_user_id
+        } else {
+            removed.caller_user_id
+        };
+        let outcome = if removed.answered_at_ms.is_some() {
+            CallEndOutcome::Completed
+        } else {
+            CallEndOutcome::Canceled
+        };
+        Some(build_terminate_outcome(&removed, peer_id, outcome, now_ms))
+    }
+
     /// Resolves peer target for `CallIceCandidate`, `CallIceRestart`, and `CallMediaStateUpdate`.
     pub fn resolve_media_relay_target(
         &self,
@@ -257,4 +304,19 @@ impl CallRegistry {
         self.by_user.remove(&removed.callee_user_id);
         Some(removed)
     }
+}
+
+fn session_matches_disconnect_device(
+    session: &CallSession,
+    user_id: Uuid,
+    device_id: Uuid,
+) -> bool {
+    let matches_caller = session.caller_user_id == user_id
+        && (device_id.is_nil() || session.caller_device_id == device_id);
+    if matches_caller {
+        return true;
+    }
+    session.phase == CallPhase::Active
+        && session.callee_user_id == user_id
+        && (device_id.is_nil() || session.callee_winning_device_id == Some(device_id))
 }

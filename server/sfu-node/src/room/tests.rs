@@ -240,3 +240,74 @@ fn registry_enforces_max_64_consumers_per_peer_and_control_json_cap() {
     assert!(parse_json_required::<serde_json::Value>(&oversized, "TEST").is_err());
     assert!(parse_json_or_default::<super::CreateTransportParams>(&oversized, "TEST").is_err());
 }
+
+fn join_params_bytes(seed: [u8; 32], room_id: &str, uid: Uuid, did: Uuid, now: i64) -> Vec<u8> {
+    let tok = sign_token(seed, room_id, uid, did, now);
+    serde_json::to_vec(&serde_json::json!({ "call_join_token": tok })).unwrap()
+}
+
+#[test]
+fn producer_closed_events_include_kind_and_source_kind_and_disconnect_allows_rejoin() {
+    use super::{MediaKindParam, ProduceParams};
+    use crate::router::TransportDirection;
+    use crate::svc::SfuTrackSourceKind;
+
+    let now = 1_763_900_500_i64;
+    let (mut reg, _, seed) = build_registry(now);
+    let spec = SfuRoomSpec {
+        room_id: "room-pc".to_owned(),
+        conversation_id: Uuid::now_v7(),
+        max_participants: 16,
+        created_at_unix_secs: now,
+    };
+    reg.allocate_room(spec).expect("alloc");
+    assert_eq!(reg.active_room_count(), 1);
+
+    let ((u1, d1), (u2, d2)) = (
+        (Uuid::now_v7(), Uuid::now_v7()),
+        (Uuid::now_v7(), Uuid::now_v7()),
+    );
+    let (p1, p2) = (
+        join_params_bytes(seed, "room-pc", u1, d1, now),
+        join_params_bytes(seed, "room-pc", u2, d2, now),
+    );
+    reg.join_peer("room-pc", u1, d1, &p1).expect("u1 join");
+    reg.join_peer("room-pc", u2, d2, &p2).expect("u2 join");
+
+    let (tid, local) = (Uuid::now_v7(), "127.0.0.1:45100".parse().unwrap());
+    reg.commit_transport("room-pc", u2, tid, TransportDirection::Send, local)
+        .expect("transport");
+    let produce = ProduceParams {
+        transport_id: tid,
+        kind: MediaKindParam::Video,
+        ssrc: Some(0xDEAD_BEEF),
+        source_kind: SfuTrackSourceKind::ScreenShare,
+    };
+    let (prod_id, _, _) = reg
+        .register_producer("room-pc", u2, produce)
+        .expect("produce");
+
+    let (drops, events) = reg
+        .disconnect_device_session(u2, d2)
+        .expect("disconnect u2");
+    assert_eq!(drops.len(), 1);
+    let closed_ev = events
+        .iter()
+        .find(|e| e.kind == SfuEventKind::ProducerClosed)
+        .unwrap();
+    let closed_json: serde_json::Value = serde_json::from_slice(&closed_ev.json_payload).unwrap();
+    assert_eq!(closed_json["producer_id"], prod_id.to_string());
+    assert_eq!(closed_json["kind"], "video");
+    assert_eq!(closed_json["source_kind"], "screen_share");
+    let left_ev = events
+        .iter()
+        .find(|e| e.kind == SfuEventKind::PeerLeft)
+        .unwrap();
+    let left_json: serde_json::Value = serde_json::from_slice(&left_ev.json_payload).unwrap();
+    assert_eq!(left_json["reason"], "WS_DISCONNECTED");
+
+    reg.join_peer("room-pc", u2, d2, &p2)
+        .expect("u2 rejoins after transient WS drop");
+    reg.close_room("room-pc").expect("close room");
+    assert_eq!(reg.active_room_count(), 0);
+}

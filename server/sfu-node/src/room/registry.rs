@@ -245,6 +245,12 @@ impl SfuRoomRegistry {
         )
     }
 
+    /// Returns the exact count of currently allocated active SFU rooms (`OBS-P3-001`).
+    #[must_use]
+    pub fn active_room_count(&self) -> usize {
+        self.rooms.len()
+    }
+
     /// Lists active room summaries.
     #[must_use]
     pub fn list_rooms(&self) -> Vec<SfuRoomSummary> {
@@ -259,7 +265,7 @@ impl SfuRoomRegistry {
         SfuHealthStatus {
             healthy: healthy_workers > 0,
             active_workers: healthy_workers,
-            active_rooms: self.rooms.len(),
+            active_rooms: self.active_room_count(),
             active_participants,
         }
     }

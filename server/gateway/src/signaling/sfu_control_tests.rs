@@ -207,6 +207,62 @@ fn validated_sfu_control_rejects_json_params_over_16kib() {
     assert_eq!(err.error_code(), ErrorCode::InvalidInput);
 }
 
+#[test]
+fn validated_sfu_control_join_injects_token_preserves_fields_and_enforces_16kib_cap() {
+    let tok = "ed25519.JOIN_TOKEN_SECRET_VALUE";
+    for raw_params in [
+        Vec::new(),
+        b"{}".to_vec(),
+        br#"{"device_id":"dev-1","reconnect":true}"#.to_vec(),
+        br#"{"call_join_token":""}"#.to_vec(),
+    ] {
+        let parsed = ValidatedSfuControl::parse(proto::SfuControlRequest {
+            room_id: "room-join-norm".to_owned(),
+            action: "JOIN".to_owned(),
+            call_join_token: tok.to_owned(),
+            json_params: raw_params,
+        })
+        .expect("normalized JOIN params");
+        let val: serde_json::Value = serde_json::from_slice(&parsed.json_params).unwrap();
+        assert_eq!(val["call_join_token"], tok);
+        assert!(!format!("{parsed:?}").contains("JOIN_TOKEN_SECRET_VALUE"));
+    }
+
+    let reconnect = ValidatedSfuControl::parse(proto::SfuControlRequest {
+        room_id: "room-join-norm".to_owned(),
+        action: "JOIN".to_owned(),
+        call_join_token: tok.to_owned(),
+        json_params: br#"{"device_id":"dev-1","reconnect":true}"#.to_vec(),
+    })
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&reconnect.json_params).unwrap();
+    assert_eq!(v["device_id"], "dev-1");
+    assert_eq!(v["reconnect"], true);
+
+    let bad_array = ValidatedSfuControl::parse(proto::SfuControlRequest {
+        room_id: "room-join-norm".to_owned(),
+        action: "JOIN".to_owned(),
+        call_join_token: tok.to_owned(),
+        json_params: b"[1,2,3]".to_vec(),
+    })
+    .unwrap_err();
+    assert_eq!(bad_array.error_code(), ErrorCode::InvalidInput);
+
+    let near_cap = serde_json::to_vec(&serde_json::json!({
+        "pad": "a".repeat(MAX_SFU_JSON_PARAMS_BYTES - 24)
+    }))
+    .unwrap();
+    assert!(near_cap.len() <= MAX_SFU_JSON_PARAMS_BYTES);
+    let over_after_inject = ValidatedSfuControl::parse(proto::SfuControlRequest {
+        room_id: "room-join-norm".to_owned(),
+        action: "JOIN".to_owned(),
+        call_join_token: tok.to_owned(),
+        json_params: near_cap,
+    })
+    .unwrap_err();
+    assert_eq!(over_after_inject.error_code(), ErrorCode::InvalidInput);
+}
+
 #[tokio::test]
 async fn sfu_broker_session_revocation_evicts_device_and_post_reap_blocks_replay() {
     let h = new_sfu_harness(1_760_000_000_000);

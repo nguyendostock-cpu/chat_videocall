@@ -195,10 +195,15 @@ impl SfuUpgradeRegistry {
         conversation_id: Uuid,
         now_ms: i64,
     ) {
+        let p2p_peers = self
+            .by_p2p_call
+            .get(p2p_call_id)
+            .map(|upgrade| (upgrade.caller_user_id, upgrade.callee_user_id));
         self.ensure_room_record(
             room_id.clone(),
             conversation_id,
             Some(p2p_call_id.to_owned()),
+            p2p_peers,
             now_ms,
         );
         let remove_pending = if let Some(upgrade) = self.by_p2p_call.get_mut(p2p_call_id) {

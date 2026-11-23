@@ -177,18 +177,37 @@ pub(super) fn ensure_peer_consumer_quota(
     Ok(())
 }
 
-pub(super) fn purge_peer_media_state(room: &mut RoomRecord, user_id: Uuid) -> Vec<Uuid> {
-    let closed_producers: Vec<Uuid> = room
+/// Metadata captured for each producer closed when a peer leaves, is kicked, or disconnects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ClosedProducerInfo {
+    pub(super) producer_id: Uuid,
+    pub(super) kind: MediaKindParam,
+    pub(super) source_kind: SfuTrackSourceKind,
+}
+
+pub(super) fn purge_peer_media_state(
+    room: &mut RoomRecord,
+    user_id: Uuid,
+) -> Vec<ClosedProducerInfo> {
+    let closed_producers: Vec<ClosedProducerInfo> = room
         .producers
-        .iter()
-        .filter(|(_, p)| p.user_id == user_id)
-        .map(|(id, _)| *id)
+        .values()
+        .filter(|p| p.user_id == user_id)
+        .map(|p| ClosedProducerInfo {
+            producer_id: p.producer_id,
+            kind: p.kind,
+            source_kind: p.source_kind,
+        })
         .collect();
-    for pid in &closed_producers {
-        room.producers.remove(pid);
+    for info in &closed_producers {
+        room.producers.remove(&info.producer_id);
     }
-    room.consumers
-        .retain(|_, c| c.user_id != user_id && !closed_producers.contains(&c.producer_id));
+    room.consumers.retain(|_, c| {
+        c.user_id != user_id
+            && !closed_producers
+                .iter()
+                .any(|info| info.producer_id == c.producer_id)
+    });
     room.transports.retain(|_, t| t.user_id != user_id);
     closed_producers
 }
@@ -196,13 +215,15 @@ pub(super) fn purge_peer_media_state(room: &mut RoomRecord, user_id: Uuid) -> Ve
 pub(super) fn build_producer_closed_events(
     room_id: &str,
     user_id: Uuid,
-    producer_ids: &[Uuid],
+    closed_producers: &[ClosedProducerInfo],
 ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
-    let mut events = Vec::with_capacity(producer_ids.len());
-    for producer_id in producer_ids {
+    let mut events = Vec::with_capacity(closed_producers.len());
+    for info in closed_producers {
         let json_payload = encode_json(&serde_json::json!({
-            "producer_id": producer_id,
+            "producer_id": info.producer_id,
             "user_id": user_id,
+            "kind": info.kind,
+            "source_kind": info.source_kind,
         }))?;
         events.push(SfuEmittedEvent {
             room_id: room_id.to_owned(),
