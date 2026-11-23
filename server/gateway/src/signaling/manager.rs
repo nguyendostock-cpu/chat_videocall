@@ -1,4 +1,4 @@
-//! Imperative shell orchestrating 1-1 P2P call signaling (`WP-15`, `US-017`, `US-006`).
+//! Imperative shell orchestrating 1-1 P2P & Phase 3 SFU call signaling (`WP-15`, `WP-24`).
 //!
 //! Coordinates [`CallRegistry`], [`DirectRoomChecker`], [`CallRateLimiter`], [`WsDeliverer`],
 //! [`PushPort`], [`CallEventRecorder`], and injectable [`Clock`] with zero locks held across `.await`.
@@ -16,17 +16,17 @@ use chat_common::error::AppError;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 
-use crate::push::CallCancelPushReason;
 use crate::ws::{AuthenticatedSession, FramePriority};
 
 use super::domain::CallRegistry;
 use super::outcomes::InviteDecision;
 use super::relay::{
     call_cancel_payload, cancel_replaced_glare_call, dispatch_accepted_invite, dispatch_answered,
-    finalize_reject, finalize_timeout, record_and_broadcast_call_event, relay_ice_candidate,
-    relay_ice_restart, relay_media_state, relay_ringing, send_cancel_push,
+    finalize_reject, finalize_timeout, relay_ice_candidate, relay_ice_restart, relay_media_state,
+    relay_ringing,
 };
 use super::repo::{CallEventRecorder, CallRateLimiter, DirectRoomChecker, PushPort, WsDeliverer};
+use super::sfu_relay::SfuSignalingContext;
 use super::types::{
     DEFAULT_RING_TIMEOUT_MS, RedactedSignalSummary, ValidatedCallAnswer, ValidatedCallInvite,
     parse_call_id, sanitize_reason,
@@ -70,11 +70,12 @@ impl CallSignalingDeps {
     }
 }
 
-/// Stateful 1-1 P2P call signaling coordinator ready for `WP-19a` wiring into `GatewayWsDispatcher`.
+/// Stateful 1-1 P2P & Make-Before-Break SFU call signaling coordinator.
 #[derive(Debug)]
 pub struct CallSignalingManager {
-    registry: Mutex<CallRegistry>,
-    deps: CallSignalingDeps,
+    pub(super) registry: Mutex<CallRegistry>,
+    pub(super) deps: CallSignalingDeps,
+    pub(super) sfu: SfuSignalingContext,
 }
 
 impl CallSignalingManager {
@@ -84,6 +85,7 @@ impl CallSignalingManager {
         Self {
             registry: Mutex::new(CallRegistry::default()),
             deps,
+            sfu: SfuSignalingContext::default(),
         }
     }
 
@@ -119,7 +121,7 @@ impl CallSignalingManager {
         )
     }
 
-    /// Routes one authenticated 1-1 call signaling frame with Zero-PII logging.
+    /// Routes one authenticated 1-1 or SFU call signaling frame with Zero-PII logging.
     pub async fn handle_signal(
         &self,
         session: &AuthenticatedSession,
@@ -130,17 +132,41 @@ impl CallSignalingManager {
             user_id = %session.user_id,
             device_id = %session.device_id,
             signal = ?RedactedSignalSummary(&body),
-            "handling 1-1 call signaling frame"
+            "handling call signaling frame"
         );
         match body {
             wire_payload::Body::CallInvite(m) => self.handle_invite(session, m).await,
-            wire_payload::Body::CallRinging(m) => {
-                relay_ringing(&self.deps, &self.lock_registry(), session, &m)
-            }
             wire_payload::Body::CallAnswer(m) => self.handle_answer(session, m).await,
             wire_payload::Body::CallReject(m) => self.handle_reject(session, &m).await,
             wire_payload::Body::CallCancel(m) => self.handle_cancel(session, &m).await,
             wire_payload::Body::CallHangup(m) => self.handle_hangup(session, &m).await,
+            other => self.handle_extended_signal(session, other).await,
+        }
+    }
+
+    async fn handle_extended_signal(
+        &self,
+        session: &AuthenticatedSession,
+        body: wire_payload::Body,
+    ) -> Result<Option<proto::WirePayload>, AppError> {
+        match body {
+            wire_payload::Body::CallInviteThirdParty(m) => {
+                self.handle_invite_third_party(session, &m).await
+            }
+            wire_payload::Body::SfuControlRequest(m) => self.handle_sfu_control(session, m).await,
+            other => self.handle_media_relay_signal(session, other),
+        }
+    }
+
+    fn handle_media_relay_signal(
+        &self,
+        session: &AuthenticatedSession,
+        body: wire_payload::Body,
+    ) -> Result<Option<proto::WirePayload>, AppError> {
+        match body {
+            wire_payload::Body::CallRinging(m) => {
+                relay_ringing(&self.deps, &self.lock_registry(), session, &m)
+            }
             wire_payload::Body::CallIceCandidate(m) => {
                 relay_ice_candidate(&self.deps, &self.lock_registry(), session, m)
             }
@@ -151,23 +177,23 @@ impl CallSignalingManager {
                 relay_media_state(&self.deps, &self.lock_registry(), session, &m)
             }
             _ => Err(AppError::InvalidInput {
-                message: "unsupported 1-1 call signaling payload".to_owned(),
+                message: "unsupported call signaling payload".to_owned(),
             }),
         }
     }
 
-    /// Sweeps ringing calls older than `ring_timeout_ms` (`45s`), emitting `CallTimeout`,
-    /// dismissing push alerts, and recording `MESSAGE_TYPE_CALL_EVENT` (`missed`).
+    /// Sweeps ringing calls and pending upgrades older than `ring_timeout_ms` (`45s`).
     pub async fn sweep_expired_ringing(&self) -> usize {
         let now_ms = self.deps.clock.now_unix_millis();
         let expired = {
             let mut reg = self.lock_registry();
             reg.collect_expired_ringing(now_ms, self.deps.ring_timeout_ms)
         };
-        let count = expired.len();
+        let mut count = expired.len();
         for timeout in expired {
             finalize_timeout(&self.deps, timeout, now_ms).await;
         }
+        count = count.saturating_add(self.sweep_expired_upgrades(now_ms).await);
         count
     }
 
@@ -268,6 +294,9 @@ impl CallSignalingManager {
         session: &AuthenticatedSession,
         raw: proto::CallAnswer,
     ) -> Result<Option<proto::WirePayload>, AppError> {
+        if self.try_handle_upgrade_answer(session, &raw).await? {
+            return Ok(None);
+        }
         let parsed = ValidatedCallAnswer::parse(raw)?;
         let now_ms = self.deps.clock.now_unix_millis();
         let outcome = {
@@ -291,6 +320,12 @@ impl CallSignalingManager {
     ) -> Result<Option<proto::WirePayload>, AppError> {
         let call_id = parse_call_id(&raw.call_id)?;
         let reason = sanitize_reason(&raw.reason, "DECLINED");
+        if self
+            .try_handle_upgrade_reject(session, raw, &reason)
+            .await?
+        {
+            return Ok(None);
+        }
         let now_ms = self.deps.clock.now_unix_millis();
         let outcome = {
             let mut reg = self.lock_registry();
@@ -300,84 +335,7 @@ impl CallSignalingManager {
         Ok(None)
     }
 
-    async fn handle_cancel(
-        &self,
-        session: &AuthenticatedSession,
-        raw: &proto::CallCancel,
-    ) -> Result<Option<proto::WirePayload>, AppError> {
-        let call_id = parse_call_id(&raw.call_id)?;
-        let reason = sanitize_reason(&raw.reason, "CANCELED");
-        let now_ms = self.deps.clock.now_unix_millis();
-        let outcome = {
-            let mut reg = self.lock_registry();
-            reg.apply_cancel(&call_id, session.user_id, now_ms)?
-        };
-        let cancel_wire = call_cancel_payload(outcome.call_id.clone(), &reason);
-        let _ =
-            self.deps
-                .ws
-                .send_to_user(outcome.callee_user_id, &cancel_wire, FramePriority::Control);
-        send_cancel_push(
-            &self.deps,
-            &outcome,
-            CallCancelPushReason::Canceled,
-            None,
-            now_ms,
-        )
-        .await;
-        record_and_broadcast_call_event(
-            &self.deps,
-            &outcome.record,
-            outcome.caller_user_id,
-            outcome.callee_user_id,
-        )
-        .await;
-        Ok(None)
-    }
-
-    async fn handle_hangup(
-        &self,
-        session: &AuthenticatedSession,
-        raw: &proto::CallHangup,
-    ) -> Result<Option<proto::WirePayload>, AppError> {
-        let call_id = parse_call_id(&raw.call_id)?;
-        let reason = sanitize_reason(&raw.reason, "NORMAL");
-        let now_ms = self.deps.clock.now_unix_millis();
-        let outcome = {
-            let mut reg = self.lock_registry();
-            reg.apply_hangup(&call_id, session.user_id, now_ms)?
-        };
-        let hangup_wire = proto::WirePayload {
-            body: Some(wire_payload::Body::CallHangup(proto::CallHangup {
-                call_id: outcome.call_id.clone(),
-                reason,
-            })),
-        };
-        let _ =
-            self.deps
-                .ws
-                .send_to_user(outcome.peer_user_id, &hangup_wire, FramePriority::Control);
-        if outcome.was_ringing {
-            send_cancel_push(
-                &self.deps,
-                &outcome,
-                CallCancelPushReason::Hangup,
-                None,
-                now_ms,
-            )
-            .await;
-        }
-        record_and_broadcast_call_event(
-            &self.deps,
-            &outcome.record,
-            outcome.caller_user_id,
-            outcome.callee_user_id,
-        )
-        .await;
-        Ok(None)
-    }
-
-    fn lock_registry(&self) -> MutexGuard<'_, CallRegistry> {
+    pub(super) fn lock_registry(&self) -> MutexGuard<'_, CallRegistry> {
         match self.registry.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {

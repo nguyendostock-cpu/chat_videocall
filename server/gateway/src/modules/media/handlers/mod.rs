@@ -8,7 +8,7 @@ mod stream_handlers;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::FromRef;
+use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::routing::{get, post, put};
 use sqlx::PgPool;
 
@@ -71,6 +71,9 @@ impl MediaState {
     }
 }
 
+/// Dedicated body cap (26 MiB) for `PUT /api/v1/media/{media_id}/upload-stream` (`SEC-G2-M01`).
+const MAX_UPLOAD_STREAM_BODY_BYTES: usize = 26 * 1024 * 1024;
+
 /// Mounts `/api/v1/media/*` Presigned URL & `LocalFsStorage` streaming routes.
 pub fn router<S>() -> Router<S>
 where
@@ -85,6 +88,9 @@ where
             "/api/v1/media/{media_id}/download-url",
             get(get_download_url),
         )
-        .route("/api/v1/media/{media_id}/upload-stream", put(upload_stream))
+        .route(
+            "/api/v1/media/{media_id}/upload-stream",
+            put(upload_stream).layer(DefaultBodyLimit::max(MAX_UPLOAD_STREAM_BODY_BYTES)),
+        )
         .route("/api/v1/media/{media_id}/stream", get(download_stream))
 }
