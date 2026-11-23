@@ -1,8 +1,8 @@
 # Kế Hoạch Rollback & Cứu Hộ Dữ Liệu (`rollback-plan.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`) & `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`)
-- **Mục tiêu khôi phục (MVP VPS 2 GB)**: `RPO ≤ 24 giờ` (backup hàng ngày Tầng 1 & Tầng 2) | `RTO ≤ 30 phút`
+- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`), `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`) & `0.3.0` (`GĐ3` `chat-sfu-node` SFU trên VPS 4 GB)
+- **Mục tiêu khôi phục (VPS 2 GB / VPS 4 GB)**: `RPO ≤ 24 giờ` (backup hàng ngày Tầng 1 & Tầng 2) | `RTO ≤ 30 phút`
 - **Cập nhật lần cuối**: 2026-11-23
 
 ---
@@ -16,7 +16,8 @@ Kích hoạt rollback ngay nếu xuất hiện **bất kỳ** dấu hiệu nào 
 | :--- | :--- | :--- |
 | **Readiness chết kéo dài** | `GET /readyz` không trả `200` **> 1 phút** | `scripts/synthetic-probe.sh` (mỗi 5p) / `systemd` / Nginx upstream error |
 | **Crash loop tiến trình** | `chat-gateway` khởi động lại liên tục hoặc `SIGTERM` thoát khác `0` | `systemctl status chat-gateway` / `journalctl -u chat-gateway` |
-| **Nguy cơ OOM trên VPS 2 GB** | RAM toàn VPS **> 85%** (`> 1,740 MB`) kéo dài **5 phút**, `chat-gateway` chạm `MemoryMax=512M`, hoặc `coturn` vượt **`150 MB`** / bị Linux OOM Killer chấm dứt | `/metrics`, `free -m`, `docker stats`, `dmesg -T \| grep -i oom` |
+| **Nguy cơ OOM trên VPS 2 GB / 4 GB** | VPS 2 GB: RAM **> 85%** (`> 1,740 MB`) 5p, `chat-gateway` chạm `MemoryMax=512M` hoặc `coturn > 150 MB`. VPS 4 GB (GĐ3): tổng Peak RSS vượt **`3,000 MB`** hoặc RAM **> 85%** (`> 3,480 MB`) 5p, `chat-sfu-node > 650 MB`, `coturn > 250 MB` | `/metrics`, `free -m`, `docker stats`, `dmesg -T \| grep -i oom` |
+| **Sự cố SFU GĐ3 (`chat-sfu-node`)** | `CallJoinToken` xác thực lỗi hàng loạt, `kick_participant > 3s`, rò phòng SFU (`> 10` phòng) hoặc cạn dải UDP `40000..=49999`, hoặc `RECONNECT_MEDIA` thất bại `> 5s` | `/readyz`, `/metrics` (`sfu_*`), `journalctl -u chat-gateway` |
 | **Cạn đĩa SSD** | Dung lượng đĩa **> 80%**, hoặc `LocalFsStorage` kích hoạt Early Eviction liên tục | `df -h`, metric `media_disk_usage_pct` |
 | **Mất tin nhắn hoặc hỏng đồng bộ** | Tỷ lệ mất tin nhắn sau khi đã gửi `SendMessageAck` **> 0%**, hoặc vòng lặp đồng bộ sai `seq_id` | Báo cáo lỗi / `SYNC_GAP_EXPIRED` bất thường / lỗi DB constraint |
 | **Hở bảo mật nghiêm trọng** | `/metrics` truy cập được từ Internet (`200` thay vì `403`/`404`), lỗi kiểm tra `revoked_sessions`, `403 SignatureDoesNotMatch` hàng loạt trên Presigned URL, hoặc **`coturn` cho phép relay tới `127.0.0.1`/RFC1918 (thiếu `denied-peer-ip`)** | `scripts/synthetic-probe.sh` / kiểm tra Smoke Test / `turnutils_uclient -e 127.0.0.1` |
@@ -97,6 +98,15 @@ BASE_URL="https://chat.<domain>" bash scripts/synthetic-probe.sh
     docker compose -f deploy/docker-compose.yml --profile turn stop coturn
   ```
   *(Khi `coturn` dừng, Nginx L4 vẫn định tuyến `chat.<domain>` bình thường và kiểm tra `nginx -t` không bị lỗi nhờ dynamic resolver)*.
+
+### Bước 5 — Cô Lập Khẩn Cấp `chat-sfu-node` SFU (GĐ3 VPS 4 GB — Giữ Nguyên Chat/WSS & Gọi 1-1 P2P)
+- **Trường hợp SFU gây tăng RSS vượt `650 MB` (tổng VPS 4 GB vượt `3,000 MB`), nghẽn UDP `40000–49999`, hoặc lỗi nâng cấp P2P → SFU**:
+  1. Tắt nhanh tính năng SFU trong `/etc/chat-server/chat-gateway.env` (hoặc override Compose) và khởi động lại mượt (`SIGTERM` drain 30s):
+     ```bash
+     sudo sed -i 's/^SFU_ENABLED=true/SFU_ENABLED=false/' /etc/chat-server/chat-gateway.env
+     sudo systemctl restart chat-gateway
+     ```
+  2. Xác nhận `/readyz` trả `200 OK`, Chat WSS và cuộc gọi 1-1 P2P/`coturn` hoạt động bình thường; kiểm tra `nginx.conf` vẫn giữ nguyên phân tách giới hạn thân gói tin `64k` (`/api/`) và `26m` (`^/api/v1/media/[^/]+/upload-stream$`) theo `SEC-G2-M01`.
 
 ---
 

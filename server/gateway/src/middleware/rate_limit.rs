@@ -54,6 +54,8 @@ pub enum RateLimitBucket {
     IceServersUser,
     /// Binary WebSocket `CallInvite` (`<= 5/min/user`, `US-017`).
     CallInitiateUser,
+    /// `POST /api/v1/calls/{call_id}/sfu-token` (`<= 20/min/user`, `US-025`, `WP-22`).
+    SfuTokenUser,
 }
 
 impl RateLimitBucket {
@@ -72,6 +74,7 @@ impl RateLimitBucket {
             Self::AbuseReportUser => "abuse_report_user",
             Self::IceServersUser => "ice_servers_user",
             Self::CallInitiateUser => "call_initiate_user",
+            Self::SfuTokenUser => "sfu_token_user",
         }
     }
 }
@@ -154,6 +157,7 @@ pub struct RateLimitState<C: GovernorClock = DefaultClock> {
     abuse_report_user: BoundedBucket<C>,
     ice_servers_user: BoundedBucket<C>,
     call_initiate_user: BoundedBucket<C>,
+    sfu_token_user: BoundedBucket<C>,
 }
 
 impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
@@ -169,6 +173,7 @@ impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
             .field("abuse_report_user_keys", &self.abuse_report_user.len())
             .field("ice_servers_user_keys", &self.ice_servers_user.len())
             .field("call_initiate_user_keys", &self.call_initiate_user.len())
+            .field("sfu_token_user_keys", &self.sfu_token_user.len())
             .finish_non_exhaustive()
     }
 }
@@ -205,6 +210,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             abuse_report_user: mk(per_hour_quota(10)),
             ice_servers_user: mk(per_minute_quota(10)),
             call_initiate_user: mk(per_minute_quota(5)),
+            sfu_token_user: mk(per_minute_quota(20)),
             clock,
         }
     }
@@ -239,7 +245,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
         &self.clock
     }
 
-    const fn all_buckets(&self) -> [&BoundedBucket<C>; 11] {
+    const fn all_buckets(&self) -> [&BoundedBucket<C>; 12] {
         [
             &self.auth_config_ip,
             &self.auth_strict_ip,
@@ -252,6 +258,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             &self.abuse_report_user,
             &self.ice_servers_user,
             &self.call_initiate_user,
+            &self.sfu_token_user,
         ]
     }
 
@@ -268,6 +275,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             RateLimitBucket::AbuseReportUser => &self.abuse_report_user,
             RateLimitBucket::IceServersUser => &self.ice_servers_user,
             RateLimitBucket::CallInitiateUser => &self.call_initiate_user,
+            RateLimitBucket::SfuTokenUser => &self.sfu_token_user,
         }
     }
 }

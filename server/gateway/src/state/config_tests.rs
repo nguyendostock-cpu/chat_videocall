@@ -170,3 +170,69 @@ fn gateway_config_from_lookup_rejects_half_configured_jwt_pem_and_bad_cidr() {
     assert_eq!(jwt_err.error_code(), ErrorCode::InvalidInput);
     assert_eq!(cidr_err.error_code(), ErrorCode::InvalidInput);
 }
+
+#[test]
+fn gateway_config_from_lookup_loads_sfu_config() {
+    // Arrange
+    let valid_lookup = env_lookup(&[
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("SFU_ENABLED", "true"),
+        ("SFU_SIGNALING_ENDPOINT", "wss://chat.example.com/v1/ws"),
+        ("SFU_ANNOUNCED_IP", "198.51.100.42"),
+        ("SFU_WORKER_COUNT", "3"),
+        ("SFU_MAX_ROOMS", "12"),
+        ("SFU_MAX_PARTICIPANTS_PER_ROOM", "24"),
+        ("SFU_JOIN_TOKEN_TTL_SECS", "999"),
+        ("SFU_EMPTY_ROOM_TIMEOUT_SECS", "90"),
+        ("SFU_UDP_PORT_MIN", "42000"),
+        ("SFU_UDP_PORT_MAX", "42999"),
+    ]);
+
+    // Act
+    let cfg = GatewayConfig::from_lookup(&valid_lookup).expect("load gateway sfu config");
+
+    // Assert
+    assert!(cfg.sfu.enabled);
+    assert_eq!(cfg.sfu.signaling_endpoint, "wss://chat.example.com/v1/ws");
+    assert_eq!(cfg.sfu.announced_ip, "198.51.100.42");
+    assert_eq!(cfg.sfu.worker_count, 3);
+    assert_eq!(cfg.sfu.max_rooms, 12);
+    assert_eq!(cfg.sfu.max_participants_per_room, 16);
+    assert_eq!(cfg.sfu.join_token_ttl_secs, 300);
+    assert_eq!(cfg.sfu.empty_room_timeout_secs, 90);
+    assert_eq!(cfg.sfu.udp_port_min, 42_000);
+    assert_eq!(cfg.sfu.udp_port_max, 42_999);
+}
+
+#[test]
+fn gateway_config_from_lookup_redacts_sfu_secret_and_rejects_bad_ports() {
+    // Arrange
+    let secret_lookup = env_lookup(&[
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("SFU_SIGNING_SECRET", "GATEWAY_SFU_SECRET_ABC"),
+    ]);
+    let bad_ports = env_lookup(&[
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("SFU_UDP_PORT_MIN", "45000"),
+        ("SFU_UDP_PORT_MAX", "44000"),
+    ]);
+
+    // Act
+    let cfg = GatewayConfig::from_lookup(&secret_lookup).expect("load gateway sfu secret");
+    let debug_str = format!("{cfg:?}");
+    let err = GatewayConfig::from_lookup(&bad_ports).unwrap_err();
+
+    // Assert
+    assert!(!debug_str.contains("GATEWAY_SFU_SECRET_ABC"));
+    assert!(debug_str.contains("[REDACTED]"));
+    assert_eq!(err.error_code(), ErrorCode::InvalidInput);
+}

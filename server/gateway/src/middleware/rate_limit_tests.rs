@@ -246,3 +246,46 @@ fn gcra_call_initiate_bucket_enforces_5_per_min_per_user_and_reclaims_idle() {
     assert_eq!(evicted, 2);
     assert_eq!(limiter.total_tracked_keys(), 0);
 }
+
+#[test]
+fn gcra_sfu_token_bucket_enforces_20_per_min_per_user_and_reclaims_idle() {
+    // Arrange
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimitState::with_clock(clock.clone(), 100);
+    let user_a = Uuid::now_v7();
+    let user_b = Uuid::now_v7();
+
+    // Act: 20 token requests pass, 21st returns RateLimited; 3s replenishes 1 slot (60s / 20 = 3s)
+    for _ in 0..20 {
+        assert!(
+            limiter
+                .check_user(RateLimitBucket::SfuTokenUser, user_a)
+                .is_ok()
+        );
+    }
+    let twenty_first = limiter.check_user(RateLimitBucket::SfuTokenUser, user_a);
+    let user_b_first = limiter.check_user(RateLimitBucket::SfuTokenUser, user_b);
+    let tracked_before_cleanup = limiter.total_tracked_keys();
+
+    clock.advance(Duration::from_secs(3));
+    let after_replenish = limiter.check_user(RateLimitBucket::SfuTokenUser, user_a);
+
+    clock.advance(Duration::from_secs(120));
+    let evicted = limiter.cleanup_idle_keys();
+
+    // Assert
+    assert_eq!(RateLimitBucket::SfuTokenUser.as_str(), "sfu_token_user");
+    assert!(matches!(
+        twenty_first,
+        Err(AppError::RateLimited { retry_after_secs }) if retry_after_secs >= 1
+    ));
+    assert_eq!(
+        twenty_first.unwrap_err().error_code(),
+        ErrorCode::RateLimited
+    );
+    assert!(user_b_first.is_ok());
+    assert_eq!(tracked_before_cleanup, 2);
+    assert!(after_replenish.is_ok());
+    assert_eq!(evicted, 2);
+    assert_eq!(limiter.total_tracked_keys(), 0);
+}

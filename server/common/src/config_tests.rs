@@ -1,9 +1,15 @@
 use std::collections::HashMap;
 
 use super::{
-    DEFAULT_MAX_CALLS_PER_MIN, DEFAULT_TTL_DAYS, DEFAULT_TURN_DOMAIN, DEFAULT_TURN_MAX_BPS,
-    DEFAULT_TURN_REALM, DEFAULT_TURN_TTL_SECS, MAX_TURN_TTL_SECS, MIN_TURN_TTL_SECS,
-    PushDispatchConfig, RuntimeConfig, RuntimeConfigStore, TurnServerConfig,
+    DEFAULT_MAX_CALLS_PER_MIN, DEFAULT_SFU_ANNOUNCED_IP, DEFAULT_SFU_EMPTY_ROOM_TIMEOUT_SECS,
+    DEFAULT_SFU_JOIN_TOKEN_TTL_SECS, DEFAULT_SFU_MAX_PARTICIPANTS_PER_ROOM, DEFAULT_SFU_MAX_ROOMS,
+    DEFAULT_SFU_SIGNALING_ENDPOINT, DEFAULT_SFU_UDP_PORT_MAX, DEFAULT_SFU_UDP_PORT_MIN,
+    DEFAULT_SFU_WORKER_COUNT, DEFAULT_TTL_DAYS, DEFAULT_TURN_DOMAIN, DEFAULT_TURN_MAX_BPS,
+    DEFAULT_TURN_REALM, DEFAULT_TURN_TTL_SECS, MAX_SFU_JOIN_TOKEN_TTL_SECS,
+    MAX_SFU_PARTICIPANTS_PER_ROOM, MAX_SFU_WORKER_COUNT, MAX_TURN_TTL_SECS,
+    MIN_SFU_JOIN_TOKEN_TTL_SECS, MIN_SFU_PARTICIPANTS_PER_ROOM, MIN_SFU_WORKER_COUNT,
+    MIN_TURN_TTL_SECS, PushDispatchConfig, RuntimeConfig, RuntimeConfigStore, SfuConfig,
+    TurnServerConfig,
 };
 
 fn env_lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -222,4 +228,103 @@ fn push_dispatch_config_redacts_all_secrets_in_debug() {
     assert!(!debug_str.contains("FCM_TOP_SECRET"));
     assert!(!debug_str.contains("BEARER_TOP_SECRET_TOKEN"));
     assert_eq!(debug_str.matches("[REDACTED]").count(), 3);
+}
+
+#[test]
+fn sfu_config_uses_safe_defaults() {
+    // Arrange
+    let empty = env_lookup(&[]);
+
+    // Act
+    let defaults = SfuConfig::from_lookup(&empty).expect("defaults valid");
+
+    // Assert
+    assert!(!defaults.enabled);
+    assert_eq!(defaults.signaling_endpoint, DEFAULT_SFU_SIGNALING_ENDPOINT);
+    assert_eq!(defaults.announced_ip, DEFAULT_SFU_ANNOUNCED_IP);
+    assert_eq!(defaults.worker_count, DEFAULT_SFU_WORKER_COUNT);
+    assert_eq!(defaults.max_rooms, DEFAULT_SFU_MAX_ROOMS);
+    assert_eq!(
+        defaults.max_participants_per_room,
+        DEFAULT_SFU_MAX_PARTICIPANTS_PER_ROOM
+    );
+    assert_eq!(
+        defaults.join_token_ttl_secs,
+        DEFAULT_SFU_JOIN_TOKEN_TTL_SECS
+    );
+    assert_eq!(
+        defaults.empty_room_timeout_secs,
+        DEFAULT_SFU_EMPTY_ROOM_TIMEOUT_SECS
+    );
+    assert_eq!(defaults.udp_port_min, DEFAULT_SFU_UDP_PORT_MIN);
+    assert_eq!(defaults.udp_port_max, DEFAULT_SFU_UDP_PORT_MAX);
+    assert!(defaults.signing_secret.is_none());
+}
+
+#[test]
+fn sfu_config_clamps_worker_participants_and_join_ttl_bounds() {
+    // Arrange
+    let clamped_low = env_lookup(&[
+        ("SFU_ENABLED", "true"),
+        ("SFU_WORKER_COUNT", "0"),
+        ("SFU_MAX_PEERS_PER_ROOM", "1"),
+        ("SFU_JOIN_TOKEN_TTL_SECS", "15"),
+        ("SFU_UDP_MIN_PORT", "41000"),
+        ("SFU_UDP_MAX_PORT", "41999"),
+    ]);
+    let clamped_high = env_lookup(&[
+        ("SFU_WORKER_COUNT", "99"),
+        ("SFU_MAX_PARTICIPANTS_PER_ROOM", "64"),
+        ("SFU_JOIN_TOKEN_TTL_SECS", "3600"),
+    ]);
+
+    // Act
+    let low = SfuConfig::from_lookup(&clamped_low).expect("low clamped valid");
+    let high = SfuConfig::from_lookup(&clamped_high).expect("high clamped valid");
+
+    // Assert
+    assert!(low.enabled);
+    assert_eq!(low.worker_count, MIN_SFU_WORKER_COUNT);
+    assert_eq!(low.max_participants_per_room, MIN_SFU_PARTICIPANTS_PER_ROOM);
+    assert_eq!(low.join_token_ttl_secs, MIN_SFU_JOIN_TOKEN_TTL_SECS);
+    assert_eq!(low.udp_port_min, 41_000);
+    assert_eq!(low.udp_port_max, 41_999);
+    assert_eq!(high.worker_count, MAX_SFU_WORKER_COUNT);
+    assert_eq!(
+        high.max_participants_per_room,
+        MAX_SFU_PARTICIPANTS_PER_ROOM
+    );
+    assert_eq!(high.join_token_ttl_secs, MAX_SFU_JOIN_TOKEN_TTL_SECS);
+}
+
+#[test]
+fn sfu_config_rejects_inverted_udp_ports_and_redacts_secret_in_debug() {
+    // Arrange
+    let inverted_ports =
+        env_lookup(&[("SFU_UDP_PORT_MIN", "45000"), ("SFU_UDP_PORT_MAX", "44000")]);
+    let zero_rooms = env_lookup(&[("SFU_MAX_ROOMS", "0")]);
+    let with_secret = env_lookup(&[
+        ("SFU_ENABLED", "true"),
+        ("SFU_SIGNALING_ENDPOINT", "wss://chat.example.com/v1/ws"),
+        ("SFU_ANNOUNCED_IP", "203.0.113.10"),
+        ("SFU_SIGNING_SECRET", "SFU_TOP_SECRET_KEY_VALUE"),
+    ]);
+
+    // Act
+    let port_err = SfuConfig::from_lookup(&inverted_ports);
+    let room_err = SfuConfig::from_lookup(&zero_rooms);
+    let valid = SfuConfig::from_lookup(&with_secret).expect("valid sfu config");
+    let debug_str = format!("{valid:?}");
+
+    // Assert
+    assert!(port_err.is_err());
+    assert!(room_err.is_err());
+    assert_eq!(valid.signaling_endpoint, "wss://chat.example.com/v1/ws");
+    assert_eq!(valid.announced_ip, "203.0.113.10");
+    assert_eq!(
+        valid.signing_secret.as_ref().map(|s| s.expose().as_str()),
+        Some("SFU_TOP_SECRET_KEY_VALUE")
+    );
+    assert!(!debug_str.contains("SFU_TOP_SECRET_KEY_VALUE"));
+    assert!(debug_str.contains("[REDACTED]"));
 }

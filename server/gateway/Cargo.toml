@@ -17,6 +17,7 @@ base64 = { workspace = true }
 bytes = { workspace = true }
 chat-common = { workspace = true }
 chat-proto = { workspace = true }
+chat-sfu-node = { workspace = true }
 chat-sync-engine = { workspace = true }
 chrono = { workspace = true }
 ed25519-dalek = { workspace = true }
