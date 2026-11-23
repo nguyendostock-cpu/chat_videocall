@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:chat_client/app/app.dart';
+import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/screen_share_controller.dart';
 import 'package:chat_client/pages/call/call_page.dart';
@@ -191,7 +193,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(CallPage), findsOneWidget);
 
-      // Assert 2
+      // Assert 2: Invite sheet sends real userId (never conversationId), rolls back then cuts over
       for (final fail in <bool>[true, false]) {
         env.api.failUpgrade = fail;
         await tapAndSettle(tester, find.byIcon(Icons.person_add_alt_1_outlined));
@@ -201,9 +203,25 @@ void main() {
           tester,
           find.text(L10nKeys.resolve(L10nKeys.callGroupInviteSendAndUpgrade)),
         );
+        expect(env.api.lastUpgradeInviteUserIds, const <String>['u-charlie']);
         expect(find.byType(fail ? CallPage : GroupCallPage), findsOneWidget);
         if (fail) expectKey(L10nKeys.callGroupUpgradeFallbackP2p);
       }
+
+      // Assert 3: MEDIA_READY completes MBB cutover and releases legacy P2P CallController cleanly
+      env.ctrl.add(
+        const frb_events.CoreEventEnvelope(
+          kind: frb_events.CoreEventKind.sfuEventReceived,
+          roomId: 'sfu-mbb-1',
+          sfuEventType: 'MEDIA_READY',
+          sfuPeerUserId: 'u-me',
+          sfuJsonPayload: '{}',
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scope = ProviderScope.containerOf(tester.element(find.byType(GroupCallPage)));
+      expect(scope.read(callControllerProvider).phase, CallUiPhase.idle);
+      expect(scope.read(groupCallControllerProvider).phase, GroupCallPhase.active);
     },
   );
 

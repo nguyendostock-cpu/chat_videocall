@@ -26,15 +26,22 @@ class GroupCallTimers {
 
   void scheduleReconnect({
     required int jitterMs,
-    required VoidCallback onNegotiate,
     required VoidCallback onDeadlineExceeded,
+    VoidCallback? onNegotiate,
   }) {
     cancelReconnect();
-    _reconnectTimer = Timer(Duration(milliseconds: jitterMs), onNegotiate);
+    if (onNegotiate != null) {
+      _reconnectTimer = Timer(Duration(milliseconds: jitterMs), onNegotiate);
+    }
     _reconnectDeadlineTimer = Timer(
       const Duration(milliseconds: kReconnectMediaDeadlineMs),
       onDeadlineExceeded,
     );
+  }
+
+  /// Starts only the `5s` reconnect watchdog (`core-sdk` owns sending `JOIN` on `RECONNECT_MEDIA`).
+  void scheduleReconnectDeadline({required VoidCallback onDeadlineExceeded}) {
+    scheduleReconnect(jitterMs: 0, onDeadlineExceeded: onDeadlineExceeded);
   }
 
   void cancelReconnect() {

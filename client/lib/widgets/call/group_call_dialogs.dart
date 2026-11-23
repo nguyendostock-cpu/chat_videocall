@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/screen_share_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
@@ -85,7 +87,8 @@ Future<void> showLinuxPortalMissingDialog({
   shareNotifier.resetDialogStatus();
 }
 
-/// Opens [InviteThirdPartySheet] to invite additional participants (`<= 16` total).
+/// Opens [InviteThirdPartySheet] to invite additional participants (`<= 16` total)
+/// without ever triggering P2P upgrade/rollback inside an already-active SFU room (`BLK-G3-P3-03`).
 Future<void> showGroupCallInviteSheet({
   required BuildContext context,
   required WidgetRef ref,
@@ -94,21 +97,49 @@ Future<void> showGroupCallInviteSheet({
   required String locale,
 }) async {
   final callState = ref.read(groupCallControllerProvider);
+  final isActiveGroup = callState.phase == GroupCallPhase.active ||
+      callState.phase == GroupCallPhase.reconnectingMedia;
+  final baseCandidates = candidates.isNotEmpty
+      ? candidates
+      : await ref
+          .read(callInviteCandidatesProvider.future)
+          .catchError((Object _) => const <InviteCandidateItem>[]);
+  if (!context.mounted) return;
+  final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
+  final excluded = <String>{
+    if (localUserId.isNotEmpty) localUserId,
+    for (final p in callState.participants) p.userId,
+  };
+  final filteredCandidates = mergeInviteCandidates(
+    baseCandidates: baseCandidates,
+    excludedUserIds: excluded,
+  );
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     builder: (sheetCtx) => InviteThirdPartySheet(
-      candidates: candidates,
+      candidates: filteredCandidates,
       currentParticipantCount: callState.participants.length,
+      isActiveGroupCall: isActiveGroup,
       locale: locale,
       onConfirmInvite: (selectedIds) async {
         Navigator.of(sheetCtx).pop();
-        await ref.read(groupCallControllerProvider.notifier).upgradeFromP2p(
-              p2pCallId: callState.callId,
-              conversationId: conversationId,
-              roomTitle: callState.roomTitle,
-              inviteUserIds: selectedIds,
-            );
+        final notifier = ref.read(groupCallControllerProvider.notifier);
+        if (isActiveGroup) {
+          await notifier.inviteToActiveGroupCall(
+            conversationId: conversationId,
+            inviteUserIds: selectedIds,
+          );
+          return;
+        }
+        if (callState.callId.isNotEmpty) {
+          await notifier.upgradeFromP2p(
+            p2pCallId: callState.callId,
+            conversationId: conversationId,
+            roomTitle: callState.roomTitle,
+            inviteUserIds: selectedIds,
+          );
+        }
       },
     ),
   );

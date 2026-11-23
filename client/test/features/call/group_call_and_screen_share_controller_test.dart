@@ -93,7 +93,7 @@ void main() {
         isTrue,
       );
 
-      // Act 4: RECONNECT_MEDIA stays in call, then MEDIA_READY restores active
+      // Act 4: RECONNECT_MEDIA stays in call WITHOUT duplicate JOIN, then MEDIA_READY restores
       harness.sfuEvents.add(
         const SfuEventEnvelope(
           roomId: 'room-g1',
@@ -101,8 +101,15 @@ void main() {
           payload: <String, Object?>{'jitter_ms': 10, 'reason': 'SFU_WORKER_RESTART'},
         ),
       );
-      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 25));
       expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.reconnectingMedia);
+      verify(
+        () => harness.gateway.sfuSendControl(
+          roomId: 'room-g1',
+          action: 'JOIN',
+          params: any(named: 'params'),
+        ),
+      ).called(1);
 
       harness.sfuEvents.add(const SfuEventEnvelope(roomId: 'room-g1', eventType: 'MEDIA_READY'));
       await Future<void>.delayed(Duration.zero);

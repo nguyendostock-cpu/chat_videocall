@@ -270,6 +270,35 @@ class CallController extends Notifier<CallSessionView> {
     state = CallSessionView.idle();
   }
 
+  /// Synchronizes 1-1 P2P screen-share state without affecting SFU rooms.
+  Future<void> setScreenShareActive(bool active) async {
+    if (!state.isActiveSession || state.controls.screenShareActive == active) return;
+    await _syncControls(state.controls.copyWith(screenShareActive: active));
+  }
+
+  /// Releases legacy 1-1 P2P state and native textures after Make-Before-Break SFU `MEDIA_READY`
+  /// without emitting `CallHangup` that would disrupt the upgraded SFU room (`BLK-G3-P3-03`).
+  Future<void> releaseAfterSfuCutover({String? p2pCallId}) async {
+    if (state.phase == CallUiPhase.idle) return;
+    if (p2pCallId != null && p2pCallId.isNotEmpty && state.callId != p2pCallId) {
+      return;
+    }
+    final textures = <int>[
+      if (state.localTextureId != null) state.localTextureId!,
+      if (state.remoteTextureId != null) state.remoteTextureId!,
+    ];
+    final legacyCallId = state.callId;
+    _pendingRemoteOfferSdp = null;
+    state = CallSessionView.idle();
+    final webRtc = ref.read(webRtcMediaBridgeProvider);
+    if (textures.isNotEmpty) {
+      await webRtc.disposeRendererTextures(textures);
+    }
+    if (legacyCallId.isNotEmpty) {
+      await webRtc.disposeSession(callId: legacyCallId);
+    }
+  }
+
   Future<void> handleSignalEvent(CallSignalEventDto event) async {
     final result = await _coordinator.applySignal(
       current: state,

@@ -5,6 +5,7 @@ import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
@@ -86,9 +87,20 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   }
 
   Future<void> _startCall(CallMediaKind kind, String peerDisplayName) async {
+    var peerUserId = '';
+    try {
+      final detail = await ref.read(chatCoreSdkProvider).getConversationDetails(
+            widget.conversationId,
+          );
+      final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
+      peerUserId = findDirectPeerUserId(detail: detail, localUserId: localUserId) ?? '';
+    } on Object {
+      // Keep empty peerUserId rather than misusing conversationId as userId.
+    }
+    if (!mounted) return;
     final callId = await ref.read(callControllerProvider.notifier).startOutgoingCall(
           conversationId: widget.conversationId,
-          peerUserId: widget.conversationId,
+          peerUserId: peerUserId,
           peerDisplayName: peerDisplayName,
           mediaKind: kind,
         );

@@ -10,7 +10,6 @@ import 'package:chat_client/widgets/call/call_stage_colors.dart';
 import 'package:chat_client/widgets/call/group_call_controls_bar.dart';
 import 'package:chat_client/widgets/call/group_call_dialogs.dart';
 import 'package:chat_client/widgets/call/group_call_stage_views.dart';
-import 'package:chat_client/widgets/call/invite_third_party_sheet.dart';
 import 'package:chat_client/widgets/call/screen_share_stage.dart';
 import 'package:chat_client/widgets/call/sfu_video_grid.dart';
 import 'package:flutter/material.dart';
