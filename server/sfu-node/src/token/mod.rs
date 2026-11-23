@@ -1,4 +1,4 @@
-//! `CallJoinTokenClaims` verification scaffold locked strictly to `Algorithm::EdDSA` (`ADR-009`).
+//! `CallJoinTokenClaims` verification locked strictly to `Algorithm::EdDSA` (`ADR-009`).
 
 use std::fmt;
 
@@ -11,6 +11,8 @@ use crate::backend::SfuError;
 
 /// Minimum allowed `CallJoinToken` lifetime in seconds (`60s`).
 pub const MIN_CALL_JOIN_TOKEN_TTL_SECS: u64 = 60;
+/// Maximum allowed forward clock skew on `iat` in seconds (`30s`).
+pub const MAX_TOKEN_CLOCK_SKEW_SECS: i64 = 30;
 
 /// Parameters required to issue a short-lived SFU join token (`<= 300s`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +23,25 @@ pub struct CallJoinTokenRequest {
     pub can_publish: bool,
     pub can_screen_share: bool,
     pub ttl_secs: u64,
+}
+
+impl CallJoinTokenRequest {
+    /// Validates room identifier and hard `60..=300s` TTL bounds prior to signing.
+    pub fn validate(&self) -> Result<(), SfuError> {
+        if self.room_id.trim().is_empty() {
+            return Err(SfuError::InvalidInput {
+                message: "room_id must not be empty".to_owned(),
+            });
+        }
+        if !(MIN_CALL_JOIN_TOKEN_TTL_SECS..=MAX_CALL_JOIN_TOKEN_TTL_SECS).contains(&self.ttl_secs) {
+            return Err(SfuError::InvalidInput {
+                message: format!(
+                    "ttl_secs must be within {MIN_CALL_JOIN_TOKEN_TTL_SECS}..={MAX_CALL_JOIN_TOKEN_TTL_SECS}"
+                ),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Ed25519 (`Algorithm::EdDSA`-only) verifier for SFU `CallJoinToken` JWTs.
@@ -81,6 +102,17 @@ impl SfuTokenVerifier {
         expected_room_id: &str,
         now_unix_secs: i64,
     ) -> Result<CallJoinTokenClaims, SfuError> {
+        if token.trim().is_empty() {
+            return Err(SfuError::Unauthorized {
+                reason: "missing_call_join_token",
+            });
+        }
+        if expected_room_id.trim().is_empty() {
+            return Err(SfuError::InvalidInput {
+                message: "expected_room_id must not be empty".to_owned(),
+            });
+        }
+
         let mut validation = Validation::new(Algorithm::EdDSA);
         validation.set_issuer(&[&self.issuer]);
         validation.set_audience(&[&self.audience]);
@@ -102,9 +134,32 @@ impl SfuTokenVerifier {
         validate_join_claims_window(&data.claims, expected_room_id, now_unix_secs)?;
         Ok(data.claims)
     }
+
+    /// Verifies a `CallJoinToken` and additionally binds `sub` and `did` to the calling peer.
+    pub fn verify_join_token_for_peer(
+        &self,
+        token: &str,
+        expected_room_id: &str,
+        expected_user_id: Uuid,
+        expected_device_id: Uuid,
+        now_unix_secs: i64,
+    ) -> Result<CallJoinTokenClaims, SfuError> {
+        let claims = self.verify_join_token(token, expected_room_id, now_unix_secs)?;
+        if claims.sub != expected_user_id {
+            return Err(SfuError::Unauthorized {
+                reason: "subject_mismatch",
+            });
+        }
+        if claims.did != expected_device_id {
+            return Err(SfuError::Unauthorized {
+                reason: "device_mismatch",
+            });
+        }
+        Ok(claims)
+    }
 }
 
-/// Validates room binding, expiration, and hard `<= 300s` TTL invariant on `CallJoinTokenClaims`.
+/// Validates room binding, clock window, and hard `<= 300s` TTL invariant on `CallJoinTokenClaims`.
 pub fn validate_join_claims_window(
     claims: &CallJoinTokenClaims,
     expected_room_id: &str,
@@ -118,6 +173,11 @@ pub fn validate_join_claims_window(
     if claims.exp <= now_unix_secs {
         return Err(SfuError::Unauthorized {
             reason: "token_expired",
+        });
+    }
+    if claims.iat > now_unix_secs.saturating_add(MAX_TOKEN_CLOCK_SKEW_SECS) {
+        return Err(SfuError::Unauthorized {
+            reason: "token_not_yet_valid",
         });
     }
     let max_ttl = i64::try_from(MAX_CALL_JOIN_TOKEN_TTL_SECS).unwrap_or(300);

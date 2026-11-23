@@ -1,6 +1,17 @@
-//! Zero-Decryption UDP RTP/SRTP header parser & UDP port range skeleton (`ADR-009`).
+//! Zero-Decryption UDP RTP/SRTP header parser & real `tokio::net::UdpSocket` forwarding pool
+//! (`ADR-009`, `WP-23`).
 
-use crate::backend::SfuError;
+mod rtp_parser;
+mod udp_forwarding;
+mod udp_pool;
+mod udp_routes;
+
+use crate::backend::{SfuError, SfuLayerSelection};
+
+pub use rtp_parser::{parse_rtp_fixed_header, parse_rtp_packet_metadata};
+pub use udp_pool::{
+    AllocatedTransport, ForwardingPoolCounters, TransportDirection, UdpForwardingPool,
+};
 
 /// Minimum length in bytes of a fixed RFC 3550 RTP header.
 pub const RTP_FIXED_HEADER_MIN_BYTES: usize = 12;
@@ -10,6 +21,32 @@ pub const RTP_VERSION_2: u8 = 2;
 pub const DEFAULT_UDP_PORT_MIN: u16 = 40_000;
 /// Default inclusive end of the SFU UDP media port range.
 pub const DEFAULT_UDP_PORT_MAX: u16 = 49_999;
+/// RFC 8285 one-byte header extension profile identifier.
+pub const RFC8285_ONE_BYTE_PROFILE: u16 = 0xBEDE;
+/// RFC 8285 two-byte header extension profile mask (`0x1000..=0x100F`).
+pub const RFC8285_TWO_BYTE_PROFILE_MASK: u16 = 0xFFF0;
+/// RFC 8285 two-byte header extension profile prefix.
+pub const RFC8285_TWO_BYTE_PROFILE_PREFIX: u16 = 0x1000;
+/// Default RFC 8285 extension ID mapped to RFC 6464 client-to-mixer Audio-Level.
+pub const DEFAULT_AUDIO_LEVEL_EXT_ID: u8 = 1;
+/// Default RFC 8285 extension ID mapped to RFC 9626 Frame Marking / SVC descriptor.
+pub const DEFAULT_SVC_EXT_ID: u8 = 2;
+
+/// Negotiated RFC 8285 header extension IDs inspected without decrypting SRTP payloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtpExtensionMapping {
+    pub audio_level_ext_id: Option<u8>,
+    pub svc_ext_id: Option<u8>,
+}
+
+impl Default for RtpExtensionMapping {
+    fn default() -> Self {
+        Self {
+            audio_level_ext_id: Some(DEFAULT_AUDIO_LEVEL_EXT_ID),
+            svc_ext_id: Some(DEFAULT_SVC_EXT_ID),
+        }
+    }
+}
 
 /// Parsed RFC 3550 RTP fixed header metadata (SRTP payload stays opaque / encrypted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +61,35 @@ pub struct RtpPacketHeaderView {
     pub timestamp: u32,
     pub ssrc: u32,
     pub header_len_bytes: usize,
+}
+
+/// Parsed RFC 6464 Audio-Level extension (`V` voice activity bit + 7-bit `-dBov`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtpAudioLevelExtension {
+    pub voice_activity: bool,
+    pub audio_level_dbov: u8,
+}
+
+/// Parsed RFC 9626 / SVC layer metadata (`spatial: 0..=2`, `temporal: 0..=2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SvcHeaderDescriptor {
+    pub layers: SfuLayerSelection,
+    pub is_keyframe: bool,
+    pub start_of_frame: bool,
+    pub end_of_frame: bool,
+    pub tl0_pic_idx: Option<u8>,
+}
+
+/// Full unencrypted RTP header view extracted prior to verbatim SRTP forwarding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RtpMetadataView {
+    pub fixed: RtpPacketHeaderView,
+    pub csrcs: Vec<u32>,
+    pub extension_profile: Option<u16>,
+    pub audio_level: Option<RtpAudioLevelExtension>,
+    pub svc_descriptor: Option<SvcHeaderDescriptor>,
+    pub total_header_len_bytes: usize,
+    pub payload_len_bytes: usize,
 }
 
 /// Validated inclusive UDP port range allocated for SFU transports.
@@ -53,6 +119,15 @@ impl UdpPortRange {
         Ok(Self { min_port, max_port })
     }
 
+    /// Ephemeral OS-assigned port range (`:0`) for automated integration tests.
+    #[must_use]
+    pub const fn ephemeral() -> Self {
+        Self {
+            min_port: 0,
+            max_port: 0,
+        }
+    }
+
     /// Number of ports available in the inclusive range.
     #[must_use]
     pub const fn len(self) -> usize {
@@ -66,38 +141,5 @@ impl UdpPortRange {
     }
 }
 
-/// Parses the 12-byte RFC 3550 fixed RTP header without decrypting or copying payload bytes.
-pub fn parse_rtp_fixed_header(packet: &[u8]) -> Result<RtpPacketHeaderView, SfuError> {
-    let Some(&[b0, b1, seq0, seq1, ts0, ts1, ts2, ts3, s0, s1, s2, s3]) =
-        packet.first_chunk::<RTP_FIXED_HEADER_MIN_BYTES>()
-    else {
-        return Err(SfuError::InvalidInput {
-            message: "RTP packet shorter than 12 bytes".to_owned(),
-        });
-    };
-    let version = b0 >> 6;
-    if version != RTP_VERSION_2 {
-        return Err(SfuError::InvalidInput {
-            message: format!("unsupported RTP version {version}"),
-        });
-    }
-    let csrc_count = b0 & 0x0F;
-    let header_len_bytes = RTP_FIXED_HEADER_MIN_BYTES + usize::from(csrc_count) * 4;
-    if packet.len() < header_len_bytes {
-        return Err(SfuError::InvalidInput {
-            message: "RTP packet truncated inside CSRC list".to_owned(),
-        });
-    }
-    Ok(RtpPacketHeaderView {
-        version,
-        padding: (b0 & 0x20) != 0,
-        extension: (b0 & 0x10) != 0,
-        csrc_count,
-        marker: (b1 & 0x80) != 0,
-        payload_type: b1 & 0x7F,
-        sequence_number: u16::from_be_bytes([seq0, seq1]),
-        timestamp: u32::from_be_bytes([ts0, ts1, ts2, ts3]),
-        ssrc: u32::from_be_bytes([s0, s1, s2, s3]),
-        header_len_bytes,
-    })
-}
+#[cfg(test)]
+mod tests;
