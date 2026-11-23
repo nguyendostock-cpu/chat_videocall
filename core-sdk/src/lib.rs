@@ -25,6 +25,8 @@ mod frb_generated;
 
 pub mod api;
 /// flutter_rust_bridge:ignore
+pub mod call_fsm;
+/// flutter_rust_bridge:ignore
 pub mod media;
 /// flutter_rust_bridge:ignore
 pub mod secrets;

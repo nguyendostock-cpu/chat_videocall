@@ -1,4 +1,4 @@
-//! Startup configuration loader for `chat-gateway` (`WP-09`).
+//! Startup configuration loader for `chat-gateway` (`WP-09`, `WP-13`).
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -8,7 +8,10 @@ use std::time::Duration;
 use rand::Rng as _;
 use tracing::warn;
 
-use chat_common::config::RuntimeConfig;
+use chat_common::config::{
+    PushDispatchConfig, RuntimeConfig, TurnServerConfig, optional_env, parse_bool_lookup,
+    parse_first_lookup, parse_lookup, required_lookup,
+};
 use chat_common::error::AppError;
 use chat_common::security::{Ed25519JwtCodec, Redacted};
 use chat_common::storage::S3StorageConfig;
@@ -54,6 +57,8 @@ pub struct GatewayConfig {
     pub local_media_dir: PathBuf,
     pub trusted_proxies: TrustedProxies,
     pub runtime: RuntimeConfig,
+    pub turn: TurnServerConfig,
+    pub push: PushDispatchConfig,
     pub ttl_gc_interval: Duration,
     pub graceful_shutdown_timeout: Duration,
     pub run_migrations: bool,
@@ -79,6 +84,8 @@ impl fmt::Debug for GatewayConfig {
             .field("s3_configured", &self.s3.is_some())
             .field("local_media_dir", &self.local_media_dir)
             .field("runtime", &self.runtime)
+            .field("turn", &self.turn)
+            .field("push", &self.push)
             .field("run_migrations", &self.run_migrations)
             .finish_non_exhaustive()
     }
@@ -87,52 +94,66 @@ impl fmt::Debug for GatewayConfig {
 impl GatewayConfig {
     /// Loads validated gateway configuration from process environment variables.
     pub fn from_env() -> Result<Self, AppError> {
-        let database_url = required_env("DATABASE_URL")?;
-        let http_bind_addr = parse_socket_env(
+        Self::from_lookup(&optional_env)
+    }
+
+    /// Loads validated gateway configuration using an injectable environment lookup closure.
+    pub fn from_lookup<F>(lookup: &F) -> Result<Self, AppError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let database_url = required_lookup(lookup, "DATABASE_URL")?;
+        let http_bind_addr = parse_first_lookup(
+            lookup,
             &["HTTP_BIND_ADDR", "GATEWAY_BIND_ADDR"],
             DEFAULT_HTTP_BIND_ADDR,
         )?;
         let metrics_bind_addr =
-            parse_socket_env(&["METRICS_BIND_ADDR"], DEFAULT_METRICS_BIND_ADDR)?;
-        let admin_socket_addr = default_admin_addr_from_env();
-        let db_max_connections =
-            parse_u32_env("DB_MAX_CONNECTIONS", DEFAULT_DB_MAX_CONNECTIONS)?.clamp(2, 100);
-        let (jwt_seed, jwt_private_pem, jwt_public_pem) = parse_jwt_key_env()?;
-        let audit_log_salt = parse_salt_env()?;
-        let s3 = parse_s3_env()?;
-        let runtime = parse_runtime_env()?;
+            parse_lookup(lookup, "METRICS_BIND_ADDR", DEFAULT_METRICS_BIND_ADDR)?;
+        let (jwt_seed, jwt_private_pem, jwt_public_pem) = parse_jwt_key_env(lookup)?;
+        let runtime = parse_runtime_env(lookup)?;
+        let ttl_secs = parse_lookup(
+            lookup,
+            "TTL_GC_INTERVAL_SECS",
+            DEFAULT_TTL_GC_INTERVAL.as_secs(),
+        )?
+        .max(10);
+        let shutdown_secs = parse_lookup(
+            lookup,
+            "GRACEFUL_SHUTDOWN_TIMEOUT_SECS",
+            DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT.as_secs(),
+        )?
+        .clamp(1, 120);
 
         let cfg = Self {
             http_bind_addr,
             metrics_bind_addr,
-            admin_socket_addr,
+            admin_socket_addr: default_admin_addr_from_env(lookup),
             database_url: Redacted::new(database_url),
-            db_max_connections,
+            db_max_connections: parse_lookup(
+                lookup,
+                "DB_MAX_CONNECTIONS",
+                DEFAULT_DB_MAX_CONNECTIONS,
+            )?
+            .clamp(2, 100),
             jwt_seed,
             jwt_private_pem,
             jwt_public_pem,
-            jwt_issuer: optional_env("JWT_ISSUER").unwrap_or_else(|| DEFAULT_JWT_ISSUER.to_owned()),
-            jwt_audience: optional_env("JWT_AUDIENCE")
-                .unwrap_or_else(|| DEFAULT_JWT_AUDIENCE.to_owned()),
-            audit_log_salt,
-            public_base_url: optional_env("PUBLIC_BASE_URL")
+            jwt_issuer: lookup("JWT_ISSUER").unwrap_or_else(|| DEFAULT_JWT_ISSUER.to_owned()),
+            jwt_audience: lookup("JWT_AUDIENCE").unwrap_or_else(|| DEFAULT_JWT_AUDIENCE.to_owned()),
+            audit_log_salt: parse_salt_env(lookup)?,
+            public_base_url: lookup("PUBLIC_BASE_URL")
                 .unwrap_or_else(|| format!("http://{http_bind_addr}")),
-            s3,
-            local_media_dir: optional_env("LOCAL_MEDIA_DIR")
+            s3: parse_s3_env(lookup)?,
+            local_media_dir: lookup("LOCAL_MEDIA_DIR")
                 .map_or_else(|| PathBuf::from("./data/media"), PathBuf::from),
-            trusted_proxies: parse_trusted_proxies_env()?,
+            trusted_proxies: parse_trusted_proxies_env(lookup)?,
             runtime,
-            ttl_gc_interval: Duration::from_secs(
-                parse_u64_env("TTL_GC_INTERVAL_SECS", DEFAULT_TTL_GC_INTERVAL.as_secs())?.max(10),
-            ),
-            graceful_shutdown_timeout: Duration::from_secs(
-                parse_u64_env(
-                    "GRACEFUL_SHUTDOWN_TIMEOUT_SECS",
-                    DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT.as_secs(),
-                )?
-                .clamp(1, 120),
-            ),
-            run_migrations: parse_bool_env("RUN_MIGRATIONS", true),
+            turn: TurnServerConfig::from_lookup(lookup)?,
+            push: PushDispatchConfig::from_lookup(lookup),
+            ttl_gc_interval: Duration::from_secs(ttl_secs),
+            graceful_shutdown_timeout: Duration::from_secs(shutdown_secs),
+            run_migrations: parse_bool_lookup(lookup, "RUN_MIGRATIONS", true),
         };
         cfg.runtime.validate()?;
         Ok(cfg)
@@ -161,6 +182,8 @@ impl GatewayConfig {
                 allow_public_signup: true,
                 ..RuntimeConfig::default()
             },
+            turn: TurnServerConfig::default(),
+            push: PushDispatchConfig::default(),
             ttl_gc_interval: DEFAULT_TTL_GC_INTERVAL,
             graceful_shutdown_timeout: Duration::from_secs(5),
             run_migrations: true,
@@ -211,65 +234,13 @@ fn default_admin_addr() -> String {
     }
 }
 
-fn default_admin_addr_from_env() -> String {
-    optional_env("ADMIN_SOCKET_PATH")
-        .or_else(|| optional_env("ADMIN_BIND_ADDR"))
+fn default_admin_addr_from_env<F>(lookup: &F) -> String
+where
+    F: Fn(&str) -> Option<String>,
+{
+    lookup("ADMIN_SOCKET_PATH")
+        .or_else(|| lookup("ADMIN_BIND_ADDR"))
         .unwrap_or_else(default_admin_addr)
-}
-
-fn required_env(name: &str) -> Result<String, AppError> {
-    optional_env(name).ok_or_else(|| AppError::InvalidInput {
-        message: format!("missing required environment variable {name}"),
-    })
-}
-
-fn optional_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-}
-
-fn parse_socket_env(names: &[&str], default: SocketAddr) -> Result<SocketAddr, AppError> {
-    for &name in names {
-        if let Some(raw) = optional_env(name) {
-            return raw
-                .parse::<SocketAddr>()
-                .map_err(|_| AppError::InvalidInput {
-                    message: format!("invalid socket address in {name}"),
-                });
-        }
-    }
-    Ok(default)
-}
-
-fn parse_u32_env(name: &str, default: u32) -> Result<u32, AppError> {
-    let Some(raw) = optional_env(name) else {
-        return Ok(default);
-    };
-    raw.parse::<u32>().map_err(|_| AppError::InvalidInput {
-        message: format!("invalid integer in {name}"),
-    })
-}
-
-fn parse_u64_env(name: &str, default: u64) -> Result<u64, AppError> {
-    let Some(raw) = optional_env(name) else {
-        return Ok(default);
-    };
-    raw.parse::<u64>().map_err(|_| AppError::InvalidInput {
-        message: format!("invalid integer in {name}"),
-    })
-}
-
-fn parse_bool_env(name: &str, default: bool) -> bool {
-    let Some(raw) = optional_env(name) else {
-        return default;
-    };
-    match raw.to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => true,
-        "0" | "false" | "no" | "off" => false,
-        _ => default,
-    }
 }
 
 type JwtKeyTuple = (
@@ -278,13 +249,16 @@ type JwtKeyTuple = (
     Option<String>,
 );
 
-fn parse_jwt_key_env() -> Result<JwtKeyTuple, AppError> {
-    if let Some(seed_hex) = optional_env("JWT_ED25519_SEED_HEX") {
+fn parse_jwt_key_env<F>(lookup: &F) -> Result<JwtKeyTuple, AppError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if let Some(seed_hex) = lookup("JWT_ED25519_SEED_HEX") {
         let seed = decode_hex_32(&seed_hex, "JWT_ED25519_SEED_HEX")?;
         return Ok((Some(Redacted::new(seed)), None, None));
     }
-    let priv_pem = optional_env("JWT_PRIVATE_PEM").map(Redacted::new);
-    let pub_pem = optional_env("JWT_PUBLIC_PEM");
+    let priv_pem = lookup("JWT_PRIVATE_PEM").map(Redacted::new);
+    let pub_pem = lookup("JWT_PUBLIC_PEM");
     if priv_pem.is_some() != pub_pem.is_some() {
         return Err(AppError::InvalidInput {
             message: "JWT_PRIVATE_PEM and JWT_PUBLIC_PEM must both be set".to_owned(),
@@ -293,8 +267,11 @@ fn parse_jwt_key_env() -> Result<JwtKeyTuple, AppError> {
     Ok((None, priv_pem, pub_pem))
 }
 
-fn parse_salt_env() -> Result<Redacted<[u8; 32]>, AppError> {
-    if let Some(salt_hex) = optional_env("AUDIT_LOG_SALT_HEX") {
+fn parse_salt_env<F>(lookup: &F) -> Result<Redacted<[u8; 32]>, AppError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    if let Some(salt_hex) = lookup("AUDIT_LOG_SALT_HEX") {
         return Ok(Redacted::new(decode_hex_32(
             &salt_hex,
             "AUDIT_LOG_SALT_HEX",
@@ -315,24 +292,30 @@ fn decode_hex_32(raw: &str, name: &str) -> Result<[u8; 32], AppError> {
     Ok(bytes)
 }
 
-fn parse_s3_env() -> Result<Option<S3StorageConfig>, AppError> {
-    let Some(endpoint) = optional_env("S3_ENDPOINT") else {
+fn parse_s3_env<F>(lookup: &F) -> Result<Option<S3StorageConfig>, AppError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let Some(endpoint) = lookup("S3_ENDPOINT") else {
         return Ok(None);
     };
-    let access_key_id = required_env("S3_ACCESS_KEY_ID")?;
-    let secret_access_key = required_env("S3_SECRET_ACCESS_KEY")?;
+    let access_key_id = required_lookup(lookup, "S3_ACCESS_KEY_ID")?;
+    let secret_access_key = required_lookup(lookup, "S3_SECRET_ACCESS_KEY")?;
     Ok(Some(S3StorageConfig {
         endpoint,
-        region: optional_env("S3_REGION").unwrap_or_else(|| "us-east-1".to_owned()),
-        bucket: optional_env("S3_BUCKET").unwrap_or_else(|| "chat-media".to_owned()),
+        region: lookup("S3_REGION").unwrap_or_else(|| "us-east-1".to_owned()),
+        bucket: lookup("S3_BUCKET").unwrap_or_else(|| "chat-media".to_owned()),
         access_key_id: Redacted::new(access_key_id),
         secret_access_key: Redacted::new(secret_access_key),
-        path_style: parse_bool_env("S3_PATH_STYLE", true),
+        path_style: parse_bool_lookup(lookup, "S3_PATH_STYLE", true),
     }))
 }
 
-fn parse_trusted_proxies_env() -> Result<TrustedProxies, AppError> {
-    let Some(raw) = optional_env("TRUSTED_PROXIES") else {
+fn parse_trusted_proxies_env<F>(lookup: &F) -> Result<TrustedProxies, AppError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let Some(raw) = lookup("TRUSTED_PROXIES") else {
         return Ok(TrustedProxies::loopback_only());
     };
     let mut peers = Vec::new();
@@ -350,40 +333,27 @@ fn parse_trusted_proxies_env() -> Result<TrustedProxies, AppError> {
     Ok(TrustedProxies::new(peers))
 }
 
-fn parse_runtime_env() -> Result<RuntimeConfig, AppError> {
+fn parse_runtime_env<F>(lookup: &F) -> Result<RuntimeConfig, AppError>
+where
+    F: Fn(&str) -> Option<String>,
+{
     let mut rt = RuntimeConfig::default();
-    if let Some(raw) = optional_env("SERVER_TTL_DAYS") {
-        rt.server_ttl_days = raw.parse::<u16>().map_err(|_| AppError::InvalidInput {
-            message: "invalid SERVER_TTL_DAYS".to_owned(),
-        })?;
-    }
-    rt.allow_public_signup = parse_bool_env("ALLOW_PUBLIC_SIGNUP", rt.allow_public_signup);
-    rt.is_draining = parse_bool_env("SERVER_DRAINING", rt.is_draining);
-    if let Some(raw) = optional_env("EDIT_WINDOW_SECS") {
-        rt.edit_window_secs = raw.parse::<u64>().map_err(|_| AppError::InvalidInput {
-            message: "invalid EDIT_WINDOW_SECS".to_owned(),
-        })?;
-    }
-    if let Some(raw) = optional_env("WS_CONN_SEND_CAP_BYTES") {
-        rt.ws_conn_send_cap_bytes = raw.parse::<usize>().map_err(|_| AppError::InvalidInput {
-            message: "invalid WS_CONN_SEND_CAP_BYTES".to_owned(),
-        })?;
-    }
-    if let Some(raw) = optional_env("WS_GLOBAL_SEND_CAP_BYTES") {
-        rt.ws_global_send_cap_bytes = raw.parse::<usize>().map_err(|_| AppError::InvalidInput {
-            message: "invalid WS_GLOBAL_SEND_CAP_BYTES".to_owned(),
-        })?;
-    }
-    if let Some(raw) = optional_env("ARGON2_MAX_CONCURRENCY") {
-        rt.argon2_max_concurrency = raw.parse::<usize>().map_err(|_| AppError::InvalidInput {
-            message: "invalid ARGON2_MAX_CONCURRENCY".to_owned(),
-        })?;
-    }
-    if let Some(raw) = optional_env("WS_MSGS_PER_10S") {
-        rt.ws_msgs_per_10s = raw.parse::<u32>().map_err(|_| AppError::InvalidInput {
-            message: "invalid WS_MSGS_PER_10S".to_owned(),
-        })?;
-    }
+    rt.server_ttl_days = parse_lookup(lookup, "SERVER_TTL_DAYS", rt.server_ttl_days)?;
+    rt.allow_public_signup =
+        parse_bool_lookup(lookup, "ALLOW_PUBLIC_SIGNUP", rt.allow_public_signup);
+    rt.is_draining = parse_bool_lookup(lookup, "SERVER_DRAINING", rt.is_draining);
+    rt.edit_window_secs = parse_lookup(lookup, "EDIT_WINDOW_SECS", rt.edit_window_secs)?;
+    rt.ws_conn_send_cap_bytes =
+        parse_lookup(lookup, "WS_CONN_SEND_CAP_BYTES", rt.ws_conn_send_cap_bytes)?;
+    rt.ws_global_send_cap_bytes = parse_lookup(
+        lookup,
+        "WS_GLOBAL_SEND_CAP_BYTES",
+        rt.ws_global_send_cap_bytes,
+    )?;
+    rt.argon2_max_concurrency =
+        parse_lookup(lookup, "ARGON2_MAX_CONCURRENCY", rt.argon2_max_concurrency)?;
+    rt.ws_msgs_per_10s = parse_lookup(lookup, "WS_MSGS_PER_10S", rt.ws_msgs_per_10s)?;
+    rt.max_calls_per_min = parse_lookup(lookup, "MAX_CALLS_PER_MIN", rt.max_calls_per_min)?;
     rt.validate()?;
     Ok(rt)
 }

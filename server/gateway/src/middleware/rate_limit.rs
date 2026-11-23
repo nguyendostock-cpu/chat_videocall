@@ -1,4 +1,4 @@
-//! Bounded-memory `governor` GCRA rate-limiting middleware & background reaper (`WP-02`, `US-035`).
+//! Bounded-memory `governor` GCRA rate-limiting middleware & background reaper (`WP-02`, `WP-13`, `US-035`).
 
 use std::fmt;
 use std::net::IpAddr;
@@ -48,6 +48,12 @@ pub enum RateLimitBucket {
     WsSendMessageUser,
     /// General unauthenticated IP fallback (`<= 60/min/IP`).
     GeneralIp,
+    /// `POST /api/v1/reports` (`<= 10/hour/user`, `US-006`).
+    AbuseReportUser,
+    /// `GET /api/v1/calls/ice-servers` (`<= 10/min/user`, `US-037`).
+    IceServersUser,
+    /// Binary WebSocket `CallInvite` (`<= 5/min/user`, `US-017`).
+    CallInitiateUser,
 }
 
 impl RateLimitBucket {
@@ -63,6 +69,9 @@ impl RateLimitBucket {
             Self::GeneralUser => "general_user",
             Self::WsSendMessageUser => "ws_send_message_user",
             Self::GeneralIp => "general_ip",
+            Self::AbuseReportUser => "abuse_report_user",
+            Self::IceServersUser => "ice_servers_user",
+            Self::CallInitiateUser => "call_initiate_user",
         }
     }
 }
@@ -131,7 +140,7 @@ impl<C: GovernorClock> BoundedBucket<C> {
     }
 }
 
-/// Shared GCRA rate-limiter state across gateway HTTP routes (`api-design.md` §3.1 & §3.2).
+/// Shared GCRA rate-limiter state across gateway HTTP and WS routes (`api-design.md` §3.1 & §3.2).
 pub struct RateLimitState<C: GovernorClock = DefaultClock> {
     clock: C,
     auth_config_ip: BoundedBucket<C>,
@@ -142,6 +151,9 @@ pub struct RateLimitState<C: GovernorClock = DefaultClock> {
     general_user: BoundedBucket<C>,
     ws_send_message_user: BoundedBucket<C>,
     general_ip: BoundedBucket<C>,
+    abuse_report_user: BoundedBucket<C>,
+    ice_servers_user: BoundedBucket<C>,
+    call_initiate_user: BoundedBucket<C>,
 }
 
 impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
@@ -154,6 +166,9 @@ impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
                 "ws_send_message_user_keys",
                 &self.ws_send_message_user.len(),
             )
+            .field("abuse_report_user_keys", &self.abuse_report_user.len())
+            .field("ice_servers_user_keys", &self.ice_servers_user.len())
+            .field("call_initiate_user_keys", &self.call_initiate_user.len())
             .finish_non_exhaustive()
     }
 }
@@ -177,47 +192,19 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
     /// in unit tests) and hard key-count ceiling per bucket.
     #[must_use]
     pub fn with_clock(clock: C, max_keys_per_bucket: usize) -> Self {
+        let mk = |quota| BoundedBucket::new(quota, clock.clone(), max_keys_per_bucket);
         Self {
-            auth_config_ip: BoundedBucket::new(
-                per_minute_quota(30),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            auth_strict_ip: BoundedBucket::new(
-                per_minute_quota(5),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            auth_refresh_ip: BoundedBucket::new(
-                per_minute_quota(20),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            password_change_user: BoundedBucket::new(
-                per_minute_quota(5),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            user_search_user: BoundedBucket::new(
-                per_minute_quota(30),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            general_user: BoundedBucket::new(
-                per_minute_quota(120),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            ws_send_message_user: BoundedBucket::new(
-                ws_send_message_quota(),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
-            general_ip: BoundedBucket::new(
-                per_minute_quota(60),
-                clock.clone(),
-                max_keys_per_bucket,
-            ),
+            auth_config_ip: mk(per_minute_quota(30)),
+            auth_strict_ip: mk(per_minute_quota(5)),
+            auth_refresh_ip: mk(per_minute_quota(20)),
+            password_change_user: mk(per_minute_quota(5)),
+            user_search_user: mk(per_minute_quota(30)),
+            general_user: mk(per_minute_quota(120)),
+            ws_send_message_user: mk(ws_send_message_quota()),
+            general_ip: mk(per_minute_quota(60)),
+            abuse_report_user: mk(per_hour_quota(10)),
+            ice_servers_user: mk(per_minute_quota(10)),
+            call_initiate_user: mk(per_minute_quota(5)),
             clock,
         }
     }
@@ -235,35 +222,37 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
 
     /// Evicts expired GCRA entries and shrinks backing hash maps across all buckets.
     pub fn cleanup_idle_keys(&self) -> usize {
-        let mut evicted = 0_usize;
-        evicted = evicted.saturating_add(self.auth_config_ip.cleanup());
-        evicted = evicted.saturating_add(self.auth_strict_ip.cleanup());
-        evicted = evicted.saturating_add(self.auth_refresh_ip.cleanup());
-        evicted = evicted.saturating_add(self.password_change_user.cleanup());
-        evicted = evicted.saturating_add(self.user_search_user.cleanup());
-        evicted = evicted.saturating_add(self.general_user.cleanup());
-        evicted = evicted.saturating_add(self.ws_send_message_user.cleanup());
-        evicted = evicted.saturating_add(self.general_ip.cleanup());
-        evicted
+        self.all_buckets()
+            .into_iter()
+            .fold(0_usize, |acc, bucket| acc.saturating_add(bucket.cleanup()))
     }
 
     /// Returns total number of tracked keys across all buckets (for diagnostics/metrics).
     #[must_use]
     pub fn total_tracked_keys(&self) -> usize {
-        self.auth_config_ip.len()
-            + self.auth_strict_ip.len()
-            + self.auth_refresh_ip.len()
-            + self.password_change_user.len()
-            + self.user_search_user.len()
-            + self.general_user.len()
-            + self.ws_send_message_user.len()
-            + self.general_ip.len()
+        self.all_buckets().into_iter().map(BoundedBucket::len).sum()
     }
 
     /// Reference to the underlying governor clock.
     #[must_use]
     pub const fn clock(&self) -> &C {
         &self.clock
+    }
+
+    const fn all_buckets(&self) -> [&BoundedBucket<C>; 11] {
+        [
+            &self.auth_config_ip,
+            &self.auth_strict_ip,
+            &self.auth_refresh_ip,
+            &self.password_change_user,
+            &self.user_search_user,
+            &self.general_user,
+            &self.ws_send_message_user,
+            &self.general_ip,
+            &self.abuse_report_user,
+            &self.ice_servers_user,
+            &self.call_initiate_user,
+        ]
     }
 
     const fn bucket(&self, bucket: RateLimitBucket) -> &BoundedBucket<C> {
@@ -276,6 +265,9 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             RateLimitBucket::GeneralUser => &self.general_user,
             RateLimitBucket::WsSendMessageUser => &self.ws_send_message_user,
             RateLimitBucket::GeneralIp => &self.general_ip,
+            RateLimitBucket::AbuseReportUser => &self.abuse_report_user,
+            RateLimitBucket::IceServersUser => &self.ice_servers_user,
+            RateLimitBucket::CallInitiateUser => &self.call_initiate_user,
         }
     }
 }
@@ -325,6 +317,11 @@ const WS_SEND_MSG_BURST: NonZeroU32 = match NonZeroU32::new(15) {
 fn per_minute_quota(per_min: u32) -> Quota {
     let nz = NonZeroU32::new(per_min.max(1)).unwrap_or(NonZeroU32::MIN);
     Quota::per_minute(nz)
+}
+
+fn per_hour_quota(per_hour: u32) -> Quota {
+    let nz = NonZeroU32::new(per_hour.max(1)).unwrap_or(NonZeroU32::MIN);
+    Quota::per_hour(nz)
 }
 
 fn ws_send_message_quota() -> Quota {

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -140,4 +141,101 @@ fn gateway_config_debug_redacts_secrets_and_builds_ed25519_codec() {
             .verify_access_token(token.expose(), 1_763_769_610)
             .is_ok()
     );
+}
+
+#[test]
+fn gateway_config_from_lookup_loads_phase2_turn_push_and_runtime() {
+    // Arrange
+    let env: HashMap<String, String> = [
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:db_secret_pw@127.0.0.1:5432/chat_videocall",
+        ),
+        ("MAX_CALLS_PER_MIN", "15"),
+        ("TURN_SHARED_SECRET", "turn_hmac_secret_value"),
+        ("TURN_DOMAIN", "turn.chat.example"),
+        ("TURN_REALM", "chat.example"),
+        ("TURN_TTL_SECS", "50000"),
+        ("TURN_MAX_BPS", "2500000"),
+        ("APNS_VOIP_TOPIC", "com.chat.app.voip"),
+        ("APNS_USE_SANDBOX", "1"),
+        ("FCM_PROJECT_ID", "chat-project"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    let lookup = |k: &str| env.get(k).cloned();
+
+    // Act
+    let cfg = GatewayConfig::from_lookup(&lookup).expect("load gateway config");
+
+    // Assert
+    assert_eq!(cfg.runtime.max_calls_per_min, 15);
+    assert_eq!(cfg.turn.domain, "turn.chat.example");
+    assert_eq!(cfg.turn.realm, "chat.example");
+    assert_eq!(cfg.turn.ttl_secs, 50_000);
+    assert_eq!(cfg.turn.max_bps, 2_500_000);
+    assert_eq!(
+        cfg.turn.shared_secret.as_ref().map(|s| s.expose().as_str()),
+        Some("turn_hmac_secret_value")
+    );
+    assert_eq!(
+        cfg.push.apns_voip_topic.as_deref(),
+        Some("com.chat.app.voip")
+    );
+    assert!(cfg.push.apns_use_sandbox);
+    assert_eq!(cfg.push.fcm_project_id.as_deref(), Some("chat-project"));
+}
+
+#[test]
+fn gateway_config_from_lookup_redacts_phase2_secrets_in_debug() {
+    // Arrange
+    let env: HashMap<String, String> = [
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:db_secret_pw@127.0.0.1:5432/chat_videocall",
+        ),
+        ("TURN_SHARED_SECRET", "turn_hmac_secret_value"),
+        ("APNS_PRIVATE_KEY_PEM", "PRIVATE_APNS_PEM_SECRET"),
+        ("FCM_SERVICE_ACCOUNT_JSON", "{\"secret\":\"FCM_SA_SECRET\"}"),
+        ("PUSH_AUTH_BEARER", "PUSH_BEARER_SECRET"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    let lookup = |k: &str| env.get(k).cloned();
+
+    // Act
+    let cfg = GatewayConfig::from_lookup(&lookup).expect("load gateway config");
+    let debug_str = format!("{cfg:?}");
+
+    // Assert
+    assert!(!debug_str.contains("db_secret_pw"));
+    assert!(!debug_str.contains("turn_hmac_secret_value"));
+    assert!(!debug_str.contains("PRIVATE_APNS_PEM_SECRET"));
+    assert!(!debug_str.contains("FCM_SA_SECRET"));
+    assert!(!debug_str.contains("PUSH_BEARER_SECRET"));
+    assert!(debug_str.contains("[REDACTED]"));
+}
+
+#[test]
+fn gateway_config_from_lookup_rejects_invalid_max_calls_per_min() {
+    // Arrange
+    let env: HashMap<String, String> = [
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:pw@127.0.0.1:5432/chat_videocall",
+        ),
+        ("MAX_CALLS_PER_MIN", "61"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    let lookup = |k: &str| env.get(k).cloned();
+
+    // Act
+    let result = GatewayConfig::from_lookup(&lookup);
+
+    // Assert
+    assert!(result.is_err());
 }

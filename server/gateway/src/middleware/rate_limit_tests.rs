@@ -122,3 +122,127 @@ fn gcra_ws_send_message_bucket_enforces_30_per_10s_with_burst_15() {
     assert!(matches!(burst_overflow, Err(AppError::RateLimited { .. })));
     assert!(after_one_slot.is_ok());
 }
+
+#[test]
+fn gcra_abuse_report_bucket_enforces_10_per_hour_per_user_and_reclaims_idle() {
+    // Arrange
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimitState::with_clock(clock.clone(), 100);
+    let user_a = Uuid::now_v7();
+    let user_b = Uuid::now_v7();
+
+    // Act: 10 abuse reports fit in 1-hour burst, 11th is rate-limited
+    for _ in 0..10 {
+        assert!(
+            limiter
+                .check_user(RateLimitBucket::AbuseReportUser, user_a)
+                .is_ok()
+        );
+    }
+    let eleventh = limiter.check_user(RateLimitBucket::AbuseReportUser, user_a);
+    let other_user_first = limiter.check_user(RateLimitBucket::AbuseReportUser, user_b);
+    let tracked_before_cleanup = limiter.total_tracked_keys();
+
+    // Advance 360s (3600s / 10 = 6m per cell) -> 1 slot replenishes for user_a
+    clock.advance(Duration::from_secs(360));
+    let after_replenish = limiter.check_user(RateLimitBucket::AbuseReportUser, user_a);
+
+    // Advance past full 1-hour replenishment window -> cleanup reclaims both keys
+    clock.advance(Duration::from_secs(7_200));
+    let evicted = limiter.cleanup_idle_keys();
+
+    // Assert
+    assert_eq!(
+        RateLimitBucket::AbuseReportUser.as_str(),
+        "abuse_report_user"
+    );
+    assert!(matches!(
+        eleventh,
+        Err(AppError::RateLimited { retry_after_secs }) if retry_after_secs >= 1
+    ));
+    assert_eq!(eleventh.unwrap_err().error_code(), ErrorCode::RateLimited);
+    assert!(other_user_first.is_ok());
+    assert_eq!(tracked_before_cleanup, 2);
+    assert!(after_replenish.is_ok());
+    assert_eq!(evicted, 2);
+    assert_eq!(limiter.total_tracked_keys(), 0);
+}
+
+#[test]
+fn gcra_ice_servers_bucket_enforces_10_per_min_per_user_and_reclaims_idle() {
+    // Arrange
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimitState::with_clock(clock.clone(), 100);
+    let user_id = Uuid::now_v7();
+
+    // Act: 10 requests succeed, 11th fails; 6s replenishes 1 slot (60s / 10 = 6s)
+    for _ in 0..10 {
+        assert!(
+            limiter
+                .check_user(RateLimitBucket::IceServersUser, user_id)
+                .is_ok()
+        );
+    }
+    let eleventh = limiter.check_user(RateLimitBucket::IceServersUser, user_id);
+    assert_eq!(limiter.total_tracked_keys(), 1);
+
+    clock.advance(Duration::from_secs(6));
+    let after_replenish = limiter.check_user(RateLimitBucket::IceServersUser, user_id);
+
+    clock.advance(Duration::from_secs(120));
+    let evicted = limiter.cleanup_idle_keys();
+
+    // Assert
+    assert_eq!(RateLimitBucket::IceServersUser.as_str(), "ice_servers_user");
+    assert!(matches!(
+        eleventh,
+        Err(AppError::RateLimited { retry_after_secs }) if retry_after_secs >= 1
+    ));
+    assert_eq!(eleventh.unwrap_err().error_code(), ErrorCode::RateLimited);
+    assert!(after_replenish.is_ok());
+    assert_eq!(evicted, 1);
+    assert_eq!(limiter.total_tracked_keys(), 0);
+}
+
+#[test]
+fn gcra_call_initiate_bucket_enforces_5_per_min_per_user_and_reclaims_idle() {
+    // Arrange
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimitState::with_clock(clock.clone(), 100);
+    let caller_a = Uuid::now_v7();
+    let caller_b = Uuid::now_v7();
+
+    // Act: 5 call initiations succeed, 6th fails; 12s replenishes 1 slot (60s / 5 = 12s)
+    for _ in 0..5 {
+        assert!(
+            limiter
+                .check_user(RateLimitBucket::CallInitiateUser, caller_a)
+                .is_ok()
+        );
+    }
+    let sixth = limiter.check_user(RateLimitBucket::CallInitiateUser, caller_a);
+    let caller_b_first = limiter.check_user(RateLimitBucket::CallInitiateUser, caller_b);
+    let tracked_before_cleanup = limiter.total_tracked_keys();
+
+    clock.advance(Duration::from_secs(12));
+    let after_replenish = limiter.check_user(RateLimitBucket::CallInitiateUser, caller_a);
+
+    clock.advance(Duration::from_secs(120));
+    let evicted = limiter.cleanup_idle_keys();
+
+    // Assert
+    assert_eq!(
+        RateLimitBucket::CallInitiateUser.as_str(),
+        "call_initiate_user"
+    );
+    assert!(matches!(
+        sixth,
+        Err(AppError::RateLimited { retry_after_secs }) if retry_after_secs >= 1
+    ));
+    assert_eq!(sixth.unwrap_err().error_code(), ErrorCode::RateLimited);
+    assert!(caller_b_first.is_ok());
+    assert_eq!(tracked_before_cleanup, 2);
+    assert!(after_replenish.is_ok());
+    assert_eq!(evicted, 2);
+    assert_eq!(limiter.total_tracked_keys(), 0);
+}

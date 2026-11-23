@@ -8,11 +8,13 @@ use crate::middleware::real_ip::TrustedProxies;
 
 pub mod auth;
 pub mod blocks;
+pub mod calls;
 pub mod conversations;
 pub mod devices;
 pub mod invites;
 pub mod media;
 pub mod probes;
+pub mod reports;
 pub mod users;
 
 /// Merges all `/api/v1/*` domain routers from the 7 REST VSA slices (`WP-09`).
