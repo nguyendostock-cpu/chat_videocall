@@ -55,6 +55,21 @@ class WaylandPortalScreenCast {
 
   static bool IsFlowActive(const std::shared_ptr<RequestFlow>& f);
   static void OnPortalCallReply(GObject* source, GAsyncResult* res, gpointer user_data);
+  static void SubscribeRequestResponse(const std::shared_ptr<RequestFlow>& flow,
+                                       const std::string& token,
+                                       GDBusSignalCallback callback);
+  static void OnCreateSessionResponse(GDBusConnection* conn, const gchar*, const gchar*,
+                                      const gchar*, const gchar*, GVariant* parameters,
+                                      gpointer user_data);
+  static void OnSelectSourcesResponse(GDBusConnection* conn, const gchar*, const gchar*,
+                                      const gchar*, const gchar*, GVariant* parameters,
+                                      gpointer user_data);
+  static void OnStartResponse(GDBusConnection* conn, const gchar*, const gchar*,
+                              const gchar*, const gchar*, GVariant* parameters,
+                              gpointer user_data);
+  static void OnSessionClosedSignal(GDBusConnection*, const gchar*, const gchar*,
+                                    const gchar*, const gchar*, GVariant*, gpointer user_data);
+
   void UnsubscribeRequestSignal();
   void CloseRemoteSession();
 
