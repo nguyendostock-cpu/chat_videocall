@@ -1,12 +1,19 @@
-//! Lightweight read-only `SQLite` enrichment queries for `SdkEvent -> CoreEvent` translation.
+//! `SdkEvent -> CoreEvent` translation and lightweight read-only `SQLite` enrichment queries.
 
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 
 use crate::storage::{ConversationRow, LocalStorage, MessageRow};
+use crate::transport::SdkEvent;
 
+use super::dto::{ConnectionStateDto, CoreEvent};
+use super::dto_calls::CallSignalEventDto;
 use super::dto_chat::{ConversationSummaryDto, MessageDto, MessageTypeDto};
-use super::mappers::{map_conversation_row, map_message_row};
+use super::error::CoreErrorCode;
+use super::mappers::{
+    map_connection_state, map_conversation_row, map_marker_kind, map_media_transfer_state,
+    map_message_row,
+};
 
 const SQL_GET_CONVERSATION_BY_ID: &str = r"
 SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
@@ -25,7 +32,116 @@ FROM messages
 WHERE conversation_id = ?1 AND client_msg_id = ?2
 ";
 
-pub(super) async fn load_conversation_or_fallback(
+pub(super) async fn translate_sdk_event(
+    storage: &LocalStorage,
+    event: SdkEvent,
+) -> Option<CoreEvent> {
+    match event {
+        SdkEvent::ConnectionStateChanged { state } => Some(CoreEvent::ConnectionStateChanged {
+            state: map_connection_state(state),
+        }),
+        SdkEvent::ForceLoggedOut {
+            code,
+            user_hint_key,
+        } => Some(CoreEvent::ForceLoggedOut {
+            code: CoreErrorCode::from_transport(code),
+            user_hint_key,
+        }),
+        SdkEvent::ConversationUpserted { conversation_id } => {
+            let conversation = load_conversation_or_fallback(storage, &conversation_id).await;
+            Some(CoreEvent::ConversationUpserted { conversation })
+        }
+        SdkEvent::ConversationRemoved { conversation_id } => {
+            Some(CoreEvent::ConversationRemoved { conversation_id })
+        }
+        SdkEvent::ConversationMembersChanged { conversation_id } => {
+            Some(CoreEvent::ConversationMembersChanged { conversation_id })
+        }
+        SdkEvent::MessageUpserted {
+            conversation_id,
+            client_msg_id,
+            server_msg_id,
+            seq_id,
+            send_status,
+        } => {
+            let dto = load_message_or_fallback(
+                storage,
+                &conversation_id,
+                &client_msg_id,
+                server_msg_id,
+                seq_id,
+                send_status,
+            )
+            .await;
+            Some(CoreEvent::MessageUpserted {
+                message: Box::new(dto),
+            })
+        }
+        other => translate_aux_sdk_event(other),
+    }
+}
+
+fn translate_aux_sdk_event(event: SdkEvent) -> Option<CoreEvent> {
+    match event {
+        SdkEvent::MessageRevoked {
+            conversation_id,
+            server_msg_id,
+        } => Some(CoreEvent::MessageRevoked {
+            conversation_id,
+            server_msg_id,
+        }),
+        SdkEvent::TimelineMarkerInserted {
+            conversation_id,
+            kind,
+        } => Some(CoreEvent::TimelineMarkerInserted {
+            conversation_id,
+            kind: map_marker_kind(kind),
+        }),
+        SdkEvent::ReadReceiptUpdated {
+            conversation_id,
+            user_id,
+            last_read_seq_id,
+        } => Some(CoreEvent::ReadReceiptUpdated {
+            conversation_id,
+            user_id,
+            last_read_seq_id,
+        }),
+        SdkEvent::MediaTransferProgress {
+            media_id,
+            transferred_bytes,
+            total_bytes,
+            state,
+            local_path,
+        } => Some(CoreEvent::MediaTransferProgress {
+            media_id,
+            transferred_bytes,
+            total_bytes,
+            state: map_media_transfer_state(state),
+            local_path,
+        }),
+        SdkEvent::ServerDraining { .. } => Some(CoreEvent::ConnectionStateChanged {
+            state: ConnectionStateDto::Draining,
+        }),
+        SdkEvent::UserBlockSynced {
+            blocked_user_id,
+            is_blocked,
+            ..
+        } => Some(CoreEvent::UserBlockSynced {
+            user_id: blocked_user_id,
+            is_blocked,
+        }),
+        SdkEvent::CallSignalPayload { .. } => Some(CoreEvent::CallSignalReceived {
+            event: CallSignalEventDto {
+                call_id: String::new(),
+                event_type: "SIGNAL".to_owned(),
+                payload_json: "{}".to_owned(),
+            },
+        }),
+        _ => None,
+    }
+}
+
+async fn load_conversation_or_fallback(
     storage: &LocalStorage,
     conversation_id: &str,
 ) -> ConversationSummaryDto {
@@ -76,7 +192,7 @@ pub(super) async fn load_conversation_or_fallback(
     )
 }
 
-pub(super) async fn load_message_or_fallback(
+async fn load_message_or_fallback(
     storage: &LocalStorage,
     conversation_id: &str,
     client_msg_id: &str,

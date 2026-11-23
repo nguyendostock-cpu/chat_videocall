@@ -2,20 +2,19 @@
 
 use std::sync::{Arc, OnceLock};
 
-use chat_proto::v1 as proto;
-use chat_proto::v1::wire_payload;
 use chrono::Utc;
 use tokio::sync::{broadcast, mpsc, watch};
 use tracing::{debug, warn};
+
+use chat_proto::v1 as proto;
+use chat_proto::v1::wire_payload;
 
 use crate::storage::LocalStorage;
 use crate::transport::{SdkEvent, WsPushEvent, WsTransport as _};
 
 use super::dto::{ConnectionStateDto, CoreEvent};
-use super::dto_calls::CallSignalEventDto;
 use super::error::CoreErrorCode;
-use super::event_queries::{load_conversation_or_fallback, load_message_or_fallback};
-use super::mappers::{map_connection_state, map_marker_kind, map_media_transfer_state};
+use super::event_queries::translate_sdk_event;
 use super::runtime::CoreRuntime;
 use super::ws_connector::{notify_ws_disconnected, record_server_draining_delay};
 
@@ -92,22 +91,6 @@ pub(super) async fn run_read_ack_sender(
     }
 }
 
-async fn forward_read_ack_batch(runtime: &CoreRuntime, batch: proto::BatchReadAck) {
-    let Some(ws) = runtime.current_ws().await else {
-        return;
-    };
-    let payload = proto::WirePayload {
-        body: Some(wire_payload::Body::BatchReadAck(batch)),
-    };
-    if let Err(err) = ws.send_fire_and_forget(payload).await {
-        warn!(
-            target: "core_sdk::api::event_bridge",
-            error_code = err.code().as_str(),
-            "failed to forward BatchReadAck over WebSocket"
-        );
-    }
-}
-
 /// Background task consuming server-pushed WebSocket events for an active WS session.
 pub(super) async fn run_ws_push_consumer(
     runtime: Arc<CoreRuntime>,
@@ -130,6 +113,22 @@ pub(super) async fn run_ws_push_consumer(
                 }
             }
         }
+    }
+}
+
+async fn forward_read_ack_batch(runtime: &CoreRuntime, batch: proto::BatchReadAck) {
+    let Some(ws) = runtime.current_ws().await else {
+        return;
+    };
+    let payload = proto::WirePayload {
+        body: Some(wire_payload::Body::BatchReadAck(batch)),
+    };
+    if let Err(err) = ws.send_fire_and_forget(payload).await {
+        warn!(
+            target: "core_sdk::api::event_bridge",
+            error_code = err.code().as_str(),
+            "failed to forward BatchReadAck over WebSocket"
+        );
     }
 }
 
@@ -231,7 +230,8 @@ async fn handle_server_payload(runtime: &Arc<CoreRuntime>, payload: proto::WireP
             super::sfu_bridge::handle_reconnect_media(runtime, rec, now_ms);
         }
         Some(other) => {
-            let _ = super::call_events::handle_call_server_payload(runtime, other, now_ms).await;
+            let _handled =
+                super::call_events::handle_call_server_payload(runtime, other, now_ms).await;
         }
         None => {}
     }
@@ -278,110 +278,4 @@ async fn fill_detected_live_gap(
             .fill_live_gap(&ws, gap_req, seq_id, now_ms)
             .await,
     );
-}
-
-async fn translate_sdk_event(storage: &LocalStorage, event: SdkEvent) -> Option<CoreEvent> {
-    match event {
-        SdkEvent::ConnectionStateChanged { state } => Some(CoreEvent::ConnectionStateChanged {
-            state: map_connection_state(state),
-        }),
-        SdkEvent::ForceLoggedOut {
-            code,
-            user_hint_key,
-        } => Some(CoreEvent::ForceLoggedOut {
-            code: CoreErrorCode::from_transport(code),
-            user_hint_key,
-        }),
-        SdkEvent::ConversationUpserted { conversation_id } => {
-            let conversation = load_conversation_or_fallback(storage, &conversation_id).await;
-            Some(CoreEvent::ConversationUpserted { conversation })
-        }
-        SdkEvent::ConversationRemoved { conversation_id } => {
-            Some(CoreEvent::ConversationRemoved { conversation_id })
-        }
-        SdkEvent::ConversationMembersChanged { conversation_id } => {
-            Some(CoreEvent::ConversationMembersChanged { conversation_id })
-        }
-        SdkEvent::MessageUpserted {
-            conversation_id,
-            client_msg_id,
-            server_msg_id,
-            seq_id,
-            send_status,
-        } => {
-            let dto = load_message_or_fallback(
-                storage,
-                &conversation_id,
-                &client_msg_id,
-                server_msg_id,
-                seq_id,
-                send_status,
-            )
-            .await;
-            Some(CoreEvent::MessageUpserted {
-                message: Box::new(dto),
-            })
-        }
-        other => translate_aux_sdk_event(other),
-    }
-}
-
-fn translate_aux_sdk_event(event: SdkEvent) -> Option<CoreEvent> {
-    match event {
-        SdkEvent::MessageRevoked {
-            conversation_id,
-            server_msg_id,
-        } => Some(CoreEvent::MessageRevoked {
-            conversation_id,
-            server_msg_id,
-        }),
-        SdkEvent::TimelineMarkerInserted {
-            conversation_id,
-            kind,
-        } => Some(CoreEvent::TimelineMarkerInserted {
-            conversation_id,
-            kind: map_marker_kind(kind),
-        }),
-        SdkEvent::ReadReceiptUpdated {
-            conversation_id,
-            user_id,
-            last_read_seq_id,
-        } => Some(CoreEvent::ReadReceiptUpdated {
-            conversation_id,
-            user_id,
-            last_read_seq_id,
-        }),
-        SdkEvent::MediaTransferProgress {
-            media_id,
-            transferred_bytes,
-            total_bytes,
-            state,
-            local_path,
-        } => Some(CoreEvent::MediaTransferProgress {
-            media_id,
-            transferred_bytes,
-            total_bytes,
-            state: map_media_transfer_state(state),
-            local_path,
-        }),
-        SdkEvent::ServerDraining { .. } => Some(CoreEvent::ConnectionStateChanged {
-            state: ConnectionStateDto::Draining,
-        }),
-        SdkEvent::UserBlockSynced {
-            blocked_user_id,
-            is_blocked,
-            ..
-        } => Some(CoreEvent::UserBlockSynced {
-            user_id: blocked_user_id,
-            is_blocked,
-        }),
-        SdkEvent::CallSignalPayload { .. } => Some(CoreEvent::CallSignalReceived {
-            event: CallSignalEventDto {
-                call_id: String::new(),
-                event_type: "SIGNAL".to_owned(),
-                payload_json: "{}".to_owned(),
-            },
-        }),
-        _ => None,
-    }
 }

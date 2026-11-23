@@ -1,11 +1,14 @@
-//! Storage opening, secret store construction, and runtime bootstrap helpers for `CoreRuntime`.
+//! Global runtime slot, storage opening, secret store construction, and bootstrap lifecycle
+//! for `CoreRuntime`.
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
-use chat_proto::v1 as proto;
 use tokio::sync::{RwLock as AsyncRwLock, mpsc, watch};
+use tracing::info;
+
+use chat_proto::v1 as proto;
 
 use crate::media::MediaTransferService;
 use crate::secrets::{
@@ -21,17 +24,86 @@ use crate::transport::{
 };
 
 use super::call_state::CallRuntimeState;
-use super::dto::{AppLifecyclePhase, CoreEvent, CoreInitConfig, NetworkStatus};
+use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfig, NetworkStatus};
 use super::error::{CoreError, CoreErrorCode};
 use super::event_bridge::{publish_event, run_read_ack_sender, run_sdk_event_bridge};
 use super::mappers::to_memory_profile;
-use super::runtime::{CoreRuntime, META_CURRENT_USER_ID, META_DEVICE_ID, read_non_empty_meta};
+use super::runtime::{CoreRuntime, CoreRuntimeParts, META_CURRENT_USER_ID, META_DEVICE_ID};
 use super::ws_connector::WsSupervisorState;
 
 const SDK_EVENT_CHANNEL_CAPACITY: usize = 256;
 const READ_ACK_CHANNEL_CAPACITY: usize = 64;
 
-pub(super) fn validate_init_config(config: &CoreInitConfig) -> Result<(), CoreError> {
+static RUNTIME_SLOT: OnceLock<RwLock<Option<Arc<CoreRuntime>>>> = OnceLock::new();
+
+/// Reads a `local_meta` entry, treating whitespace-only strings as absent (`BLK-G3-02`).
+pub(super) async fn read_non_empty_meta(
+    storage: &LocalStorage,
+    key: &str,
+) -> Result<Option<String>, CoreError> {
+    let raw = storage.reader().get_local_meta(key).await?;
+    Ok(raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))
+}
+
+/// Returns a cloned handle to the active [`CoreRuntime`], or [`CoreError::not_initialized`].
+pub(super) fn get_runtime() -> Result<Arc<CoreRuntime>, CoreError> {
+    let slot = runtime_slot();
+    let guard = slot
+        .read()
+        .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+    guard.clone().ok_or_else(CoreError::not_initialized)
+}
+
+/// Initializes (or re-initializes) the singleton [`CoreRuntime`] from `config`.
+pub(super) async fn init_runtime(config: CoreInitConfig) -> Result<(), CoreError> {
+    init_runtime_internal(config, false).await
+}
+
+#[cfg(test)]
+pub(super) async fn init_runtime_with_volatile_secrets(
+    config: CoreInitConfig,
+) -> Result<(), CoreError> {
+    init_runtime_internal(config, true).await
+}
+
+/// Gracefully shuts down the active [`CoreRuntime`] and flushes `SQLite` WAL.
+pub(super) async fn shutdown_runtime() -> Result<(), CoreError> {
+    let previous = swap_runtime(None)?;
+    if let Some(rt) = previous {
+        rt.shutdown().await;
+    }
+    publish_event(CoreEvent::ConnectionStateChanged {
+        state: ConnectionStateDto::Offline,
+    });
+    Ok(())
+}
+
+async fn init_runtime_internal(
+    config: CoreInitConfig,
+    force_volatile_desktop_secrets: bool,
+) -> Result<(), CoreError> {
+    validate_init_config(&config)?;
+    let storage = open_storage_blocking(&config).await?;
+    let runtime = build_and_start_runtime(config, storage, force_volatile_desktop_secrets).await?;
+
+    let previous = swap_runtime(Some(Arc::clone(&runtime)))?;
+    if let Some(old_rt) = previous {
+        old_rt.shutdown().await;
+    }
+
+    info!(
+        target: "core_sdk::api::runtime",
+        platform = runtime.config().platform.as_wire_str(),
+        app_version = %runtime.config().app_version,
+        "core-sdk runtime initialized"
+    );
+    publish_event(CoreEvent::ConnectionStateChanged {
+        state: ConnectionStateDto::Offline,
+    });
+    Ok(())
+}
+
+fn validate_init_config(config: &CoreInitConfig) -> Result<(), CoreError> {
     let empty_field = config.db_dir_path.trim().is_empty()
         || config.media_cache_dir_path.trim().is_empty()
         || config.server_base_url.trim().is_empty()
@@ -44,9 +116,7 @@ pub(super) fn validate_init_config(config: &CoreInitConfig) -> Result<(), CoreEr
     Ok(())
 }
 
-pub(super) async fn open_storage_blocking(
-    config: &CoreInitConfig,
-) -> Result<LocalStorage, CoreError> {
+async fn open_storage_blocking(config: &CoreInitConfig) -> Result<LocalStorage, CoreError> {
     let db_path = PathBuf::from(&config.db_dir_path).join("chat_core.db");
     let profile = to_memory_profile(config.platform);
     let mut db_cfg = DbConfig::new(db_path, profile);
@@ -60,7 +130,7 @@ pub(super) async fn open_storage_blocking(
     Ok(storage)
 }
 
-pub(super) async fn build_and_start_runtime(
+async fn build_and_start_runtime(
     config: CoreInitConfig,
     storage: LocalStorage,
     force_volatile_desktop_secrets: bool,
@@ -99,7 +169,7 @@ pub(super) async fn build_and_start_runtime(
         Duration::from_secs(ADAPTIVE_MIN_STEP_DOWN_SECS),
     ));
 
-    let runtime = Arc::new(CoreRuntime::from_parts(super::runtime::CoreRuntimeParts {
+    let runtime = Arc::new(CoreRuntime::from_parts(CoreRuntimeParts {
         config,
         storage: storage.clone(),
         secret_store,
@@ -150,4 +220,15 @@ fn build_secret_store(
         let desktop = Arc::new(KeyringSecretStore::new(DEFAULT_SECRET_SERVICE));
         (desktop, None)
     }
+}
+
+fn runtime_slot() -> &'static RwLock<Option<Arc<CoreRuntime>>> {
+    RUNTIME_SLOT.get_or_init(|| RwLock::new(None))
+}
+
+fn swap_runtime(next: Option<Arc<CoreRuntime>>) -> Result<Option<Arc<CoreRuntime>>, CoreError> {
+    let mut guard = runtime_slot()
+        .write()
+        .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+    Ok(std::mem::replace(&mut *guard, next))
 }

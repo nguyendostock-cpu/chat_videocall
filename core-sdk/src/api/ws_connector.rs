@@ -1,17 +1,16 @@
 //! Background WebSocket reconnect supervisor, initial watermark sync, and outbox drain tasks.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::secrets::SecretString;
 use crate::transport::{
-    AdaptiveHeartbeatConfig, BackoffConfig, CoreErrorCode as TransportCode, ExponentialBackoff,
-    WsClientConfig, WsClientHandle, WsLifecycleState, WsPushEvent,
+    CoreErrorCode as TransportCode, ExponentialBackoff, WsClientConfig, WsClientHandle,
+    WsLifecycleState, WsPushEvent,
 };
 
 use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, NetworkStatus};
@@ -19,89 +18,7 @@ use super::error::CoreErrorCode;
 use super::event_bridge::run_ws_push_consumer;
 use super::mappers::to_proto_platform;
 use super::runtime::{CoreRuntime, publish_event};
-
-/// Shared synchronization state preventing overlapping WS reconnect supervisor loops.
-pub(super) struct WsSupervisorState {
-    running: AtomicBool,
-    wake: Notify,
-    reset_backoff: AtomicBool,
-    pending_drain_delay_ms: AtomicU64,
-    backoff_config: RwLock<BackoffConfig>,
-    heartbeat_override: RwLock<Option<AdaptiveHeartbeatConfig>>,
-}
-
-impl WsSupervisorState {
-    #[must_use]
-    pub(super) fn new() -> Self {
-        Self {
-            running: AtomicBool::new(false),
-            wake: Notify::new(),
-            reset_backoff: AtomicBool::new(false),
-            pending_drain_delay_ms: AtomicU64::new(0),
-            backoff_config: RwLock::new(BackoffConfig::default()),
-            heartbeat_override: RwLock::new(None),
-        }
-    }
-
-    pub(super) fn wake(&self) {
-        self.wake.notify_one();
-    }
-
-    fn try_start(&self) -> bool {
-        self.running
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-
-    fn request_backoff_reset(&self) {
-        self.reset_backoff.store(true, Ordering::Release);
-    }
-
-    fn take_backoff_reset(&self) -> bool {
-        self.reset_backoff.swap(false, Ordering::AcqRel)
-    }
-
-    fn set_drain_delay_ms(&self, delay_ms: u64) {
-        self.pending_drain_delay_ms
-            .store(delay_ms, Ordering::Release);
-    }
-
-    fn take_drain_delay_ms(&self) -> u64 {
-        self.pending_drain_delay_ms.swap(0, Ordering::AcqRel)
-    }
-
-    fn backoff_config(&self) -> BackoffConfig {
-        self.backoff_config
-            .read()
-            .map_or_else(|_| BackoffConfig::default(), |guard| *guard)
-    }
-
-    fn heartbeat_override(&self) -> Option<AdaptiveHeartbeatConfig> {
-        self.heartbeat_override.read().ok().and_then(|g| *g)
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_backoff_override(&self, cfg: BackoffConfig) {
-        if let Ok(mut guard) = self.backoff_config.write() {
-            *guard = cfg;
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_heartbeat_override(&self, cfg: AdaptiveHeartbeatConfig) {
-        if let Ok(mut guard) = self.heartbeat_override.write() {
-            *guard = Some(cfg);
-        }
-    }
-}
-
-struct SupervisorRunGuard<'a>(&'a AtomicBool);
-
-impl Drop for SupervisorRunGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
+pub(super) use super::ws_supervisor::WsSupervisorState;
 
 enum AttemptOutcome {
     Connected(WsClientHandle, mpsc::Receiver<WsPushEvent>),
@@ -134,7 +51,7 @@ pub(super) fn record_server_draining_delay(runtime: &CoreRuntime, delay_ms: u64)
 
 /// Resets exponential backoff & adaptive heartbeat step-down, triggering immediate WS reconnect.
 pub(super) fn notify_network_online(runtime: &Arc<CoreRuntime>) {
-    let _ = runtime.heartbeat_tracker().on_network_changed();
+    let _reset_interval = runtime.heartbeat_tracker().on_network_changed();
     runtime.ws_supervisor().set_drain_delay_ms(0);
     runtime.ws_supervisor().request_backoff_reset();
     spawn_connect_ws_if_ready(runtime);
@@ -204,7 +121,7 @@ fn can_attempt_ws_connect(runtime: &CoreRuntime) -> bool {
 
 async fn run_ws_reconnect_supervisor(runtime: Arc<CoreRuntime>) {
     let connected = {
-        let _guard = SupervisorRunGuard(&runtime.ws_supervisor().running);
+        let _guard = runtime.ws_supervisor().run_guard();
         supervisor_connect_loop(&runtime).await
     };
     if let Some((handle, push_rx)) = connected {
@@ -229,7 +146,10 @@ async fn supervisor_connect_loop(
 
         let drain_ms = runtime.ws_supervisor().take_drain_delay_ms();
         if drain_ms > 0 {
-            sleep_interruptible(runtime, Duration::from_millis(drain_ms), &mut shutdown_rx).await;
+            runtime
+                .ws_supervisor()
+                .sleep_interruptible(Duration::from_millis(drain_ms), &mut shutdown_rx)
+                .await;
             if !can_attempt_ws_connect(runtime) || runtime.current_ws().await.is_some() {
                 return None;
             }
@@ -250,7 +170,10 @@ async fn supervisor_connect_loop(
                     state: ConnectionStateDto::Offline,
                 });
                 let delay = backoff.next_delay();
-                sleep_interruptible(runtime, delay, &mut shutdown_rx).await;
+                runtime
+                    .ws_supervisor()
+                    .sleep_interruptible(delay, &mut shutdown_rx)
+                    .await;
             }
         }
     }
@@ -343,18 +266,6 @@ async fn handle_terminal_auth_failure(runtime: &Arc<CoreRuntime>, code: Transpor
     });
 }
 
-async fn sleep_interruptible(
-    runtime: &CoreRuntime,
-    delay: Duration,
-    shutdown_rx: &mut watch::Receiver<bool>,
-) {
-    tokio::select! {
-        () = tokio::time::sleep(delay) => {}
-        () = runtime.ws_supervisor().wake.notified() => {}
-        _ = shutdown_rx.changed() => {}
-    }
-}
-
 async fn finish_ws_connected(
     runtime: &Arc<CoreRuntime>,
     handle: WsClientHandle,
@@ -387,5 +298,11 @@ async fn finish_ws_connected(
             "initial watermark sync failed"
         );
     }
-    let _ = runtime.outbox().drain_ready(&handle, now_ms, 64).await;
+    if let Err(err) = runtime.outbox().drain_ready(&handle, now_ms, 64).await {
+        warn!(
+            target: "core_sdk::api::ws_connector",
+            error_code = err.code().as_str(),
+            "post-connect outbox drain failed"
+        );
+    }
 }

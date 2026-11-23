@@ -1,4 +1,4 @@
-//! Thread-safe runtime holder for Phase 3 SFU session, Make-Before-Break upgrade, and kick locks.
+//! Thread-safe runtime holder for Phase 3 SFU session, room membership, and kick locks.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -6,38 +6,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
-use tokio::sync::oneshot;
 
-use crate::secrets::SecretString;
 use crate::sfu::{
-    DirectSfuJoinInput, MakeBeforeBreakUpgradeInput, ScreenShareStateMachine, SfuControlActionKind,
-    SfuSessionEffect, SfuSessionManager, SfuSessionPhase, SfuViewportProfile, ViewportController,
+    DirectSfuJoinInput, ScreenShareStateMachine, SfuControlActionKind, SfuSessionEffect,
+    SfuSessionManager, SfuSessionPhase, SfuViewportProfile, ViewportController,
 };
 use crate::transport::CoreErrorCode as TransportErrorCode;
 
-use super::dto_calls::SfuJoinInfoDto;
 use super::error::{CoreError, CoreErrorCode};
-
-struct PendingUpgradeWaiter {
-    p2p_call_id: String,
-    tx: oneshot::Sender<Result<SfuJoinInfoDto, CoreError>>,
-}
+use super::sfu_upgrade_state::PendingUpgradeWaiter;
+pub(super) use super::sfu_upgrade_state::UpgradeToSfuCtx;
 
 #[derive(Debug, Default)]
 pub(super) struct SfuEventOutcome {
     pub(super) room_matched: bool,
     pub(super) p2p_call_id: Option<String>,
     pub(super) local_kicked: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct UpgradeToSfuCtx<'a> {
-    pub(super) local_user_id: &'a str,
-    pub(super) local_device_id: &'a str,
-    pub(super) peer_hint: &'a str,
-    pub(super) profile: SfuViewportProfile,
-    pub(super) expires_in_secs: u64,
-    pub(super) now_ms: i64,
 }
 
 /// Thread-safe holder for [`SfuSessionManager`], [`ViewportController`], and [`ScreenShareStateMachine`].
@@ -47,7 +31,7 @@ pub(super) struct SfuRuntimeState {
     pub(super) screen_share: Mutex<Option<ScreenShareStateMachine>>,
     pub(super) known_producers: Mutex<HashSet<String>>,
     pub(super) kicked_rooms: Mutex<HashSet<String>>,
-    pending_upgrade: Mutex<Option<PendingUpgradeWaiter>>,
+    pub(super) pending_upgrade: Mutex<Option<PendingUpgradeWaiter>>,
     pub(super) active_p2p_call_id: Mutex<Option<String>>,
     pub(super) viewport_generation: AtomicU64,
 }
@@ -132,6 +116,7 @@ impl SfuRuntimeState {
         if let Ok(mut g) = self.pending_upgrade.lock()
             && let Some(waiter) = g.take()
         {
+            // Caller may already have dropped its oneshot receiver.
             let _ = waiter
                 .tx
                 .send(Err(CoreError::from_code(CoreErrorCode::ServiceUnavailable)));
@@ -147,77 +132,6 @@ impl SfuRuntimeState {
             return Err(CoreError::from_code(CoreErrorCode::Conflict));
         }
         Ok(())
-    }
-
-    pub(super) fn prepare_p2p_upgrade_invite(
-        &self,
-        call_id: &str,
-        local_user_id: &str,
-        local_device_id: &str,
-        peer_user_id: &str,
-        invite_user_ids: Vec<String>,
-        now_ms: i64,
-    ) -> Result<
-        (
-            proto::WirePayload,
-            oneshot::Receiver<Result<SfuJoinInfoDto, CoreError>>,
-        ),
-        CoreError,
-    > {
-        if self.has_open_room() {
-            return Err(CoreError::from_code(CoreErrorCode::Conflict));
-        }
-        let payload = {
-            let mut mgr = self
-                .manager
-                .lock()
-                .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
-            if matches!(mgr.phase(), SfuSessionPhase::Idle | SfuSessionPhase::Ended) {
-                *mgr = SfuSessionManager::new(local_user_id, local_device_id);
-                let peer = if peer_user_id.trim().is_empty() {
-                    "peer"
-                } else {
-                    peer_user_id.trim()
-                };
-                mgr.attach_active_p2p_call(call_id, peer)?;
-            }
-            let effects = mgr.invite_third_party(call_id, invite_user_ids, now_ms)?;
-            extract_first_wire(effects)
-                .ok_or_else(|| CoreError::from_code(CoreErrorCode::Internal))?
-        };
-        let (tx, rx) = oneshot::channel();
-        if let Ok(mut g) = self.pending_upgrade.lock() {
-            *g = Some(PendingUpgradeWaiter {
-                p2p_call_id: call_id.to_owned(),
-                tx,
-            });
-        }
-        if let Ok(mut g) = self.active_p2p_call_id.lock() {
-            *g = Some(call_id.to_owned());
-        }
-        Ok((payload, rx))
-    }
-
-    pub(super) fn fail_pending_upgrade(&self, call_id: &str, reason: &str, err: CoreError) {
-        if let Ok(mut mgr) = self.manager.lock() {
-            match mgr.phase() {
-                SfuSessionPhase::AwaitingThirdPartyAccept => {
-                    let _ = mgr.on_third_party_invite_rejected(call_id, reason);
-                }
-                SfuSessionPhase::UpgradingFromP2p => {
-                    if let Some(room_id) = mgr.descriptor().map(|d| d.room_id.clone()) {
-                        let _ = mgr.on_sfu_control_error(&room_id, err.code.to_transport(), reason);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Ok(mut g) = self.pending_upgrade.lock()
-            && g.as_ref().is_some_and(|w| w.p2p_call_id == call_id)
-            && let Some(waiter) = g.take()
-        {
-            let _ = waiter.tx.send(Err(err));
-        }
     }
 
     pub(super) fn join_group_room(
@@ -240,72 +154,13 @@ impl SfuRuntimeState {
             if matches!(mgr.phase(), SfuSessionPhase::Idle | SfuSessionPhase::Ended) {
                 *mgr = SfuSessionManager::new(local_user_id, local_device_id);
             }
-            let _ = mgr.join_group_call(input, now_ms)?;
+            let _effects = mgr.join_group_call(input, now_ms)?;
         }
         if let Ok(mut g) = self.active_p2p_call_id.lock() {
             *g = None;
         }
         self.init_room_controllers(&room_id, &room_id, profile);
         Ok(())
-    }
-
-    pub(super) fn apply_upgrade_to_sfu(
-        &self,
-        ctx: UpgradeToSfuCtx<'_>,
-        msg: &proto::CallUpgradeToSfu,
-    ) -> Result<SfuJoinInfoDto, CoreError> {
-        if self.is_kicked_room(&msg.room_id) {
-            return Err(CoreError::from_code(CoreErrorCode::Forbidden));
-        }
-        {
-            let mut mgr = self
-                .manager
-                .lock()
-                .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
-            if matches!(mgr.phase(), SfuSessionPhase::Idle | SfuSessionPhase::Ended) {
-                *mgr = SfuSessionManager::new(ctx.local_user_id, ctx.local_device_id);
-                let peer = if ctx.peer_hint.trim().is_empty() {
-                    "peer"
-                } else {
-                    ctx.peer_hint.trim()
-                };
-                mgr.attach_active_p2p_call(&msg.call_id, peer)?;
-            }
-            let _ = mgr.begin_make_before_break_upgrade(
-                MakeBeforeBreakUpgradeInput {
-                    call_id: msg.call_id.clone(),
-                    room_id: msg.room_id.clone(),
-                    signaling_endpoint: msg.sfu_signaling_endpoint.clone(),
-                    call_join_token: SecretString::new(msg.call_join_token.clone()),
-                    expires_in_secs: ctx.expires_in_secs,
-                    can_publish: true,
-                    can_screen_share: true,
-                    participant_user_ids: msg.participant_user_ids.clone(),
-                },
-                ctx.now_ms,
-            )?;
-        }
-        if let Ok(mut g) = self.active_p2p_call_id.lock() {
-            *g = Some(msg.call_id.clone());
-        }
-        self.init_room_controllers(&msg.call_id, &msg.room_id, ctx.profile);
-        let dto = SfuJoinInfoDto {
-            call_id: msg.call_id.clone(),
-            room_id: msg.room_id.clone(),
-            sfu_endpoint: msg.sfu_signaling_endpoint.clone(),
-            call_join_token: msg.call_join_token.clone(),
-            expires_in_secs: ctx.expires_in_secs,
-            participant_user_ids: msg.participant_user_ids.clone(),
-            can_publish: true,
-            can_screen_share: true,
-        };
-        if let Ok(mut g) = self.pending_upgrade.lock()
-            && g.as_ref().is_some_and(|w| w.p2p_call_id == msg.call_id)
-            && let Some(waiter) = g.take()
-        {
-            let _ = waiter.tx.send(Ok(dto.clone()));
-        }
-        Ok(dto)
     }
 
     pub(super) fn build_control_request(
@@ -375,7 +230,7 @@ impl SfuRuntimeState {
     }
 }
 
-fn extract_first_wire(effects: Vec<SfuSessionEffect>) -> Option<proto::WirePayload> {
+pub(super) fn extract_first_wire(effects: Vec<SfuSessionEffect>) -> Option<proto::WirePayload> {
     effects.into_iter().find_map(|eff| match eff {
         SfuSessionEffect::SendWireSignal(wire) => Some(*wire),
         _ => None,
