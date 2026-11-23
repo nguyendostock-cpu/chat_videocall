@@ -280,6 +280,11 @@ async fn finish_ws_connected(
         push_rx,
         shutdown_rx,
     ));
+    sync_background_lifecycle(runtime, &handle).await;
+    run_initial_sync_and_outbox(runtime, &handle).await;
+}
+
+async fn sync_background_lifecycle(runtime: &Arc<CoreRuntime>, handle: &WsClientHandle) {
     if runtime.config().platform.is_mobile()
         && runtime.lifecycle_phase() == AppLifecyclePhase::Background
     {
@@ -290,19 +295,22 @@ async fn finish_ws_connected(
             )
             .await;
     }
+}
+
+async fn run_initial_sync_and_outbox(runtime: &Arc<CoreRuntime>, handle: &WsClientHandle) {
     let now_ms = Utc::now().timestamp_millis();
-    if let Err(err) = runtime.sync().sync_all(&handle, now_ms).await {
-        warn!(
-            target: "core_sdk::api::ws_connector",
-            error_code = err.code().as_str(),
-            "initial watermark sync failed"
-        );
+    if let Err(err) = runtime.sync().sync_all(handle, now_ms).await {
+        log_connector_warning("initial watermark sync failed", err.code().as_str());
     }
-    if let Err(err) = runtime.outbox().drain_ready(&handle, now_ms, 64).await {
-        warn!(
-            target: "core_sdk::api::ws_connector",
-            error_code = err.code().as_str(),
-            "post-connect outbox drain failed"
-        );
+    if let Err(err) = runtime.outbox().drain_ready(handle, now_ms, 64).await {
+        log_connector_warning("post-connect outbox drain failed", err.code().as_str());
     }
+}
+
+fn log_connector_warning(message: &str, error_code: &str) {
+    warn!(
+        target: "core_sdk::api::ws_connector",
+        error_code,
+        "{message}"
+    );
 }

@@ -80,38 +80,42 @@ impl SfuRuntimeState {
     }
 
     pub(super) fn fail_pending_upgrade(&self, call_id: &str, reason: &str, err: CoreError) {
-        if let Ok(mut mgr) = self.manager.lock() {
-            match mgr.phase() {
-                SfuSessionPhase::AwaitingThirdPartyAccept => {
-                    if let Err(fsm_err) = mgr.on_third_party_invite_rejected(call_id, reason) {
-                        debug!(
-                            target: "core_sdk::api::sfu_state",
-                            error = %fsm_err,
-                            "ignored third-party reject rollback mismatch"
-                        );
-                    }
-                }
-                SfuSessionPhase::UpgradingFromP2p => {
-                    if let Some(room_id) = mgr.descriptor().map(|d| d.room_id.clone())
-                        && let Err(fsm_err) =
-                            mgr.on_sfu_control_error(&room_id, err.code.to_transport(), reason)
-                    {
-                        debug!(
-                            target: "core_sdk::api::sfu_state",
-                            error = %fsm_err,
-                            "ignored SFU control error rollback mismatch"
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.rollback_fsm_on_upgrade_failure(call_id, reason, &err);
         if let Ok(mut g) = self.pending_upgrade.lock()
             && g.as_ref().is_some_and(|w| w.p2p_call_id == call_id)
             && let Some(waiter) = g.take()
         {
             // Caller may already have timed out waiting for the upgrade response.
             let _ = waiter.tx.send(Err(err));
+        }
+    }
+
+    fn rollback_fsm_on_upgrade_failure(&self, call_id: &str, reason: &str, err: &CoreError) {
+        let Ok(mut mgr) = self.manager.lock() else {
+            return;
+        };
+        let rollback_outcome = match mgr.phase() {
+            SfuSessionPhase::AwaitingThirdPartyAccept => Some((
+                "third-party reject",
+                mgr.on_third_party_invite_rejected(call_id, reason),
+            )),
+            SfuSessionPhase::UpgradingFromP2p => {
+                mgr.descriptor().map(|d| d.room_id.clone()).map(|room_id| {
+                    (
+                        "SFU control error",
+                        mgr.on_sfu_control_error(&room_id, err.code.to_transport(), reason),
+                    )
+                })
+            }
+            _ => None,
+        };
+        if let Some((stage, Err(fsm_err))) = rollback_outcome {
+            debug!(
+                target: "core_sdk::api::sfu_state",
+                stage,
+                error = %fsm_err,
+                "ignored upgrade rollback mismatch"
+            );
         }
     }
 

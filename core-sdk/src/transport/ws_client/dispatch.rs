@@ -62,6 +62,16 @@ pub(super) fn fail_all_pending(pending: &Arc<Mutex<PendingMap>>, reason: &str) {
     }
 }
 
+async fn forward_push_event(push_tx: &mpsc::Sender<WsPushEvent>, event: WsPushEvent, label: &str) {
+    if push_tx.send(event).await.is_err() {
+        warn!(
+            target: "core_sdk::transport::ws_client",
+            event = label,
+            "dropped WS push event because consumer closed"
+        );
+    }
+}
+
 async fn emit_server_draining(
     draining: proto::ServerDraining,
     push_tx: &mpsc::Sender<WsPushEvent>,
@@ -76,20 +86,16 @@ async fn emit_server_draining(
         shutdown_deadline_ms = draining.shutdown_deadline_ms,
         "received ServerDraining notice"
     );
-    if push_tx
-        .send(WsPushEvent::ServerDraining {
+    forward_push_event(
+        push_tx,
+        WsPushEvent::ServerDraining {
             reconnect_delay_ms: delay_ms,
             shutdown_deadline_ms: draining.shutdown_deadline_ms,
             reason: draining.reason,
-        })
-        .await
-        .is_err()
-    {
-        warn!(
-            target: "core_sdk::transport::ws_client",
-            "dropped ServerDraining push event because consumer closed"
-        );
-    }
+        },
+        "ServerDraining",
+    )
+    .await;
 }
 
 async fn emit_force_logout(logout: proto::ForceLogout, push_tx: &mpsc::Sender<WsPushEvent>) {
@@ -100,38 +106,31 @@ async fn emit_force_logout(logout: proto::ForceLogout, push_tx: &mpsc::Sender<Ws
         revoked_session_ver = logout.revoked_session_ver,
         "received ForceLogout from server"
     );
-    if push_tx
-        .send(WsPushEvent::ForceLogout {
+    forward_push_event(
+        push_tx,
+        WsPushEvent::ForceLogout {
             code,
             revoked_session_ver: logout.revoked_session_ver,
             reason: logout.reason,
-        })
-        .await
-        .is_err()
-    {
-        warn!(
-            target: "core_sdk::transport::ws_client",
-            "dropped ForceLogout push event because consumer closed"
-        );
-    }
+        },
+        "ForceLogout",
+    )
+    .await;
 }
 
 async fn dispatch_correlated_error(corr_id: u64, err: proto::ErrorFrame, ctx: &WsIoLoopCtx) {
     if let Some(waiter) = take_pending(&ctx.pending, corr_id) {
         // Caller may have dropped its oneshot receiver after timeout.
         let _ = waiter.send(Err(TransportError::from_error_frame(&err)));
-    } else if ctx
-        .push_tx
-        .send(WsPushEvent::ServerPush(Box::new(proto::WirePayload {
-            body: Some(wire_payload::Body::ErrorFrame(err)),
-        })))
-        .await
-        .is_err()
-    {
-        warn!(
-            target: "core_sdk::transport::ws_client",
-            "dropped uncorrelated ErrorFrame push because consumer closed"
-        );
+    } else {
+        forward_push_event(
+            &ctx.push_tx,
+            WsPushEvent::ServerPush(Box::new(proto::WirePayload {
+                body: Some(wire_payload::Body::ErrorFrame(err)),
+            })),
+            "uncorrelated ErrorFrame",
+        )
+        .await;
     }
 }
 
