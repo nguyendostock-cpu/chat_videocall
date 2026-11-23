@@ -819,3 +819,86 @@ fn zero_pii_debug_redacts_sdp_and_ice_candidate_ips() {
         assert!(!combined.contains(secret), "leaked {secret}");
     }
 }
+
+#[tokio::test]
+async fn replay_ringing_invite_delivers_sdp_to_callee_and_clears_on_answer() {
+    // Arrange
+    let h = new_harness(50_000);
+    let (alice, bob) = ordered_user_pair();
+    let conv = Uuid::new_v4();
+    h.rooms.register_direct(conv, alice, bob);
+    let dev_a = Uuid::new_v4();
+    let dev_b_wake = Uuid::new_v4();
+    let dev_b_late = Uuid::new_v4();
+    let sess_a = session_for(alice, dev_a);
+    let sess_b_wake = session_for(bob, dev_b_wake);
+    let sess_b_late = session_for(bob, dev_b_late);
+
+    h.manager
+        .handle_signal(&sess_a, invite_body("call-replay-1", conv))
+        .await
+        .unwrap();
+    let _ = h.ws.take();
+
+    // Act 1: caller gets 0; callee wake reconnect gets full CallInvite + SDP
+    assert_eq!(h.manager.replay_ringing_invite_for_session(&sess_a), 0);
+    assert_eq!(h.manager.replay_ringing_invite_for_session(&sess_b_wake), 1);
+    let replayed = h.ws.take();
+    assert_eq!(replayed.len(), 1);
+    assert_eq!(replayed[0].priority, FramePriority::Control);
+    assert!(matches!(
+        &replayed[0].target,
+        DeliveredTarget::Device(u, d) if *u == bob && *d == dev_b_wake
+    ));
+    assert!(matches!(
+        &replayed[0].payload.body,
+        Some(wire_payload::Body::CallInvite(inv))
+            if inv.call_id == "call-replay-1"
+                && inv.caller_user_id == alice.to_string()
+                && inv.caller_device_id == dev_a.to_string()
+                && inv.sdp_offer == "v=0\r\no=- 1 2 IN IP4 198.51.100.10\r\n"
+    ));
+
+    // Act 2: after CallAnswer, pending_sdp_offer is cleared and replay returns 0
+    h.manager
+        .handle_signal(
+            &sess_b_wake,
+            wire_payload::Body::CallAnswer(proto::CallAnswer {
+                call_id: "call-replay-1".to_owned(),
+                callee_device_id: String::new(),
+                sdp_answer: "v=0\r\nanswer".to_owned(),
+            }),
+        )
+        .await
+        .unwrap();
+    let _ = h.ws.take();
+    assert_eq!(h.manager.replay_ringing_invite_for_session(&sess_b_late), 0);
+    assert!(h.ws.take().is_empty());
+}
+
+#[tokio::test]
+async fn replay_ringing_invite_stops_after_timeout_and_redacts_session_sdp() {
+    // Arrange
+    let h = new_harness(50_000);
+    let (alice, bob) = ordered_user_pair();
+    let conv = Uuid::new_v4();
+    h.rooms.register_direct(conv, alice, bob);
+    let sess_a = session_for(alice, Uuid::new_v4());
+    let sess_b = session_for(bob, Uuid::new_v4());
+
+    h.manager
+        .handle_signal(&sess_a, invite_body("call-replay-expired", conv))
+        .await
+        .unwrap();
+    let _ = h.ws.take();
+
+    // Act: advance past 45s ring timeout -> replay returns 0 even before sweeper runs
+    h.clock.set(Utc.timestamp_millis_opt(95_000).unwrap());
+    let replayed = h.manager.replay_ringing_invite_for_session(&sess_b);
+    let mgr_debug = format!("{:?}", h.manager);
+
+    // Assert
+    assert_eq!(replayed, 0);
+    assert!(h.ws.take().is_empty());
+    assert!(!mgr_debug.contains("198.51.100.10"));
+}

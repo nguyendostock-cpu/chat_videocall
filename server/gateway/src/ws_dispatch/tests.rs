@@ -730,6 +730,50 @@ async fn dispatch_handles_p2p_call_signaling_lifecycle() {
     assert!(matches!(after_end, Err(AppError::NotFound)));
 }
 
+#[tokio::test]
+async fn on_connected_replays_ringing_call_invite_for_offline_and_second_callee_device() {
+    // Arrange
+    let h = build_harness();
+    let (alice, bob, conv_id) = setup_direct_room(&h).await;
+    let alice_sess = make_session(alice);
+    let call_id = Uuid::now_v7().to_string();
+    let offer_sdp = "v=0\r\no=- 77 1 IN IP4 127.0.0.1\r\ns=wake-offer";
+
+    let invite = proto::WirePayload {
+        body: Some(wire_payload::Body::CallInvite(proto::CallInvite {
+            call_id: call_id.clone(),
+            conversation_id: conv_id.to_string(),
+            media_kind: proto::CallMediaKind::Audio as i32,
+            sdp_offer: offer_sdp.to_owned(),
+            ..proto::CallInvite::default()
+        })),
+    };
+    h.dispatcher
+        .dispatch(&alice_sess, 21, invite)
+        .await
+        .unwrap();
+
+    // Act: Bob device 1 wakes up from offline and connects, then Bob device 2 also connects while ringing.
+    let bob_dev1 = make_session(bob);
+    let mut bob_reg1 = register_hub_session(&h.hub, &bob_dev1);
+    h.dispatcher.on_connected(&bob_dev1).await;
+
+    let bob_dev2 = make_session(bob);
+    let mut bob_reg2 = register_hub_session(&h.hub, &bob_dev2);
+    h.dispatcher.on_connected(&bob_dev2).await;
+
+    // Assert: both newly connected callee devices receive the replayed CallInvite with exact SDP.
+    for rx in [&mut bob_reg1.receiver, &mut bob_reg2.receiver] {
+        let frame = rx.try_recv().expect("replayed CallInvite on connect");
+        let decoded = codec::decode_envelope(&frame.bytes).unwrap();
+        assert!(matches!(
+            decoded.payload.body,
+            Some(wire_payload::Body::CallInvite(ref inv))
+                if inv.call_id == call_id && inv.sdp_offer == offer_sdp
+        ));
+    }
+}
+
 fn media_send_payload(conv_id: Uuid, client_msg_id: Uuid, media_id: Uuid) -> proto::WirePayload {
     proto::WirePayload {
         body: Some(wire_payload::Body::SendMessageRequest(

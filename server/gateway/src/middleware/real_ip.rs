@@ -1,6 +1,9 @@
-//! Real client IP extraction (`PROXY` protocol v1/v2 & trusted-peer headers, `WP-02`).
+//! Real client IP extraction (`PROXY` protocol v1/v2 & CIDR trusted-peer headers, `WP-02`, `HRK-G3-P2-02`).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+#[path = "real_ip_proxy.rs"]
+mod proxy_protocol;
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRef, FromRequestParts, Request, State};
 use axum::http::HeaderMap;
@@ -10,22 +13,100 @@ use axum::response::Response;
 
 use chat_common::error::AppError;
 
-/// Maximum PROXY protocol v1 header length per `HAProxy` specification (107 bytes).
-const PROXY_V1_MAX_LEN: usize = 107;
-/// Binary signature for `HAProxy` PROXY protocol v2 (12 bytes).
-const PROXY_V2_SIGNATURE: [u8; 12] = [
-    0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A,
-];
+#[cfg(test)]
+use proxy_protocol::PROXY_V2_SIGNATURE;
+pub use proxy_protocol::{parse_proxy_protocol_v1, parse_proxy_protocol_v2};
 
 /// Verified real client IP extracted by [`real_ip_middleware`] or [`ClientIp`] extractor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClientIp(pub IpAddr);
 
-/// List of trusted reverse proxies (e.g. local Nginx L4/L7 `127.0.0.1` / `::1`) allowed to
-/// forward `X-Real-IP` / `X-Forwarded-For` headers or PROXY protocol headers.
+/// IPv4 or IPv6 network CIDR entry (single IPs normalize to `/32` or `/128`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpCidr {
+    V4 { network: u32, mask: u32 },
+    V6 { network: u128, mask: u128 },
+}
+
+impl IpCidr {
+    /// Creates a host-only CIDR entry (`/32` for IPv4, `/128` for IPv6).
+    #[must_use]
+    pub fn from_ip(ip: IpAddr) -> Self {
+        match ip {
+            IpAddr::V4(v4) => Self::V4 {
+                network: u32::from(v4),
+                mask: u32::MAX,
+            },
+            IpAddr::V6(v6) => Self::V6 {
+                network: u128::from(v6),
+                mask: u128::MAX,
+            },
+        }
+    }
+
+    /// Parses a single IP (`127.0.0.1`, `::1`) or CIDR (`172.16.0.0/12`, `fc00::/7`).
+    pub fn parse(raw: &str) -> Result<Self, AppError> {
+        let trimmed = raw.trim();
+        let Some((ip_str, prefix_str)) = trimmed.split_once('/') else {
+            let ip = trimmed
+                .parse::<IpAddr>()
+                .map_err(|_| AppError::InvalidInput {
+                    message: format!("invalid trusted proxy IP/CIDR: {trimmed}"),
+                })?;
+            return Ok(Self::from_ip(ip));
+        };
+        if prefix_str.is_empty() || !prefix_str.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(AppError::InvalidInput {
+                message: format!("invalid CIDR prefix in trusted proxy: {trimmed}"),
+            });
+        }
+        let ip = ip_str
+            .parse::<IpAddr>()
+            .map_err(|_| AppError::InvalidInput {
+                message: format!("invalid IP in trusted proxy CIDR: {trimmed}"),
+            })?;
+        let prefix = prefix_str
+            .parse::<u8>()
+            .map_err(|_| AppError::InvalidInput {
+                message: format!("invalid CIDR prefix in trusted proxy: {trimmed}"),
+            })?;
+        match ip {
+            IpAddr::V4(v4) if prefix <= 32 => {
+                let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
+                Ok(Self::V4 {
+                    network: u32::from(v4) & mask,
+                    mask,
+                })
+            }
+            IpAddr::V6(v6) if prefix <= 128 => {
+                let mask = u128::MAX.checked_shl(128 - u32::from(prefix)).unwrap_or(0);
+                Ok(Self::V6 {
+                    network: u128::from(v6) & mask,
+                    mask,
+                })
+            }
+            _ => Err(AppError::InvalidInput {
+                message: format!("CIDR prefix out of range in trusted proxy: {trimmed}"),
+            }),
+        }
+    }
+
+    /// Returns `true` when `ip` falls inside this CIDR network.
+    #[must_use]
+    pub fn contains(self, ip: IpAddr) -> bool {
+        match (self, ip) {
+            (Self::V4 { network, mask }, IpAddr::V4(v4)) => (u32::from(v4) & mask) == network,
+            (Self::V6 { network, mask }, IpAddr::V6(v6)) => (u128::from(v6) & mask) == network,
+            _ => false,
+        }
+    }
+}
+
+/// Allowlist of trusted reverse proxies (single IPs and IPv4/IPv6 CIDRs) allowed to forward
+/// `X-Real-IP` / `X-Forwarded-For` headers or PROXY protocol headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedProxies {
-    peers: Vec<IpAddr>,
+    cidrs: Vec<IpCidr>,
 }
 
 impl Default for TrustedProxies {
@@ -38,24 +119,43 @@ impl TrustedProxies {
     /// Trusts only loopback proxies (`127.0.0.1` and `::1`), matching single-VPS Nginx L4/L7.
     #[must_use]
     pub fn loopback_only() -> Self {
-        Self {
-            peers: vec![
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                IpAddr::V6(Ipv6Addr::LOCALHOST),
-            ],
-        }
+        Self::new(vec![
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ])
     }
 
     /// Creates a [`TrustedProxies`] allowlist from explicit proxy IP addresses.
     #[must_use]
-    pub const fn new(peers: Vec<IpAddr>) -> Self {
-        Self { peers }
+    pub fn new(peers: Vec<IpAddr>) -> Self {
+        Self {
+            cidrs: peers.into_iter().map(IpCidr::from_ip).collect(),
+        }
     }
 
-    /// Returns `true` when `peer` is an explicitly trusted proxy address.
+    /// Creates a [`TrustedProxies`] allowlist from parsed [`IpCidr`] entries.
+    #[must_use]
+    pub const fn from_cidrs(cidrs: Vec<IpCidr>) -> Self {
+        Self { cidrs }
+    }
+
+    /// Parses a comma-separated list of single IPs and/or IPv4/IPv6 CIDRs.
+    /// Falls back to [`TrustedProxies::loopback_only`] when no non-empty entries exist.
+    pub fn parse_csv(raw: &str) -> Result<Self, AppError> {
+        let mut cidrs = Vec::new();
+        for segment in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            cidrs.push(IpCidr::parse(segment)?);
+        }
+        if cidrs.is_empty() {
+            return Ok(Self::loopback_only());
+        }
+        Ok(Self { cidrs })
+    }
+
+    /// Returns `true` when `peer` matches any trusted proxy IP or CIDR range.
     #[must_use]
     pub fn is_trusted(&self, peer: IpAddr) -> bool {
-        self.peers.contains(&peer)
+        self.cidrs.iter().any(|cidr| cidr.contains(peer))
     }
 }
 
@@ -140,186 +240,6 @@ where
             .map(|ci| ci.0.ip());
         Ok(Self(extract_client_ip(peer_ip, &parts.headers, &trusted)))
     }
-}
-
-/// Parses an `HAProxy` PROXY protocol v1 text header (`PROXY TCP4 <src> <dst> <sport> <dport>\r\n`).
-///
-/// Returns `(client_socket_addr, consumed_bytes)` on success.
-pub fn parse_proxy_protocol_v1(buf: &[u8]) -> Result<(SocketAddr, usize), AppError> {
-    let (line, consumed) = extract_proxy_v1_line(buf)?;
-    let (proto_val, ip_str, port_str) = split_proxy_v1_fields(line)?;
-
-    let src_ip: IpAddr = ip_str.parse().map_err(|_| AppError::InvalidInput {
-        message: "invalid PROXY v1 source IP".to_owned(),
-    })?;
-    let src_port: u16 = port_str.parse().map_err(|_| AppError::InvalidInput {
-        message: "invalid PROXY v1 source port".to_owned(),
-    })?;
-
-    let valid_family = matches!(
-        (proto_val, src_ip),
-        ("TCP4", IpAddr::V4(_)) | ("TCP6", IpAddr::V6(_))
-    );
-    if !valid_family {
-        return Err(AppError::InvalidInput {
-            message: "PROXY v1 address family mismatch".to_owned(),
-        });
-    }
-
-    Ok((SocketAddr::new(src_ip, src_port), consumed))
-}
-
-/// Parses an `HAProxy` PROXY protocol v2 binary header.
-///
-/// Returns `(Some(client_addr), total_header_bytes)` for `PROXY` command over IPv4/IPv6,
-/// `(None, total_header_bytes)` for `LOCAL` health-check frames, or an error on invalid input.
-pub fn parse_proxy_protocol_v2(buf: &[u8]) -> Result<(Option<SocketAddr>, usize), AppError> {
-    let (command, fam_proto, total_len) = parse_proxy_v2_header(buf)?;
-    let payload = buf
-        .get(16..total_len)
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "truncated PROXY v2 address payload".to_owned(),
-        })?;
-
-    if command == 0 {
-        return Ok((None, total_len));
-    }
-    if command != 1 {
-        return Err(AppError::InvalidInput {
-            message: "invalid PROXY v2 command".to_owned(),
-        });
-    }
-
-    let addr = match fam_proto >> 4 {
-        1 => Some(parse_proxy_v2_ipv4(payload)?),
-        2 => Some(parse_proxy_v2_ipv6(payload)?),
-        _ => None,
-    };
-    Ok((addr, total_len))
-}
-
-fn extract_proxy_v1_line(buf: &[u8]) -> Result<(&str, usize), AppError> {
-    let search_len = buf.len().min(PROXY_V1_MAX_LEN);
-    let window = buf
-        .get(..search_len)
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "empty PROXY v1 buffer".to_owned(),
-        })?;
-
-    let crlf_pos = window
-        .windows(2)
-        .position(|pair| pair == b"\r\n")
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "incomplete or oversized PROXY v1 header".to_owned(),
-        })?;
-
-    let line_bytes = window
-        .get(..crlf_pos)
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "invalid PROXY v1 slice".to_owned(),
-        })?;
-    let line = std::str::from_utf8(line_bytes).map_err(|_| AppError::InvalidInput {
-        message: "non-UTF8 PROXY v1 header".to_owned(),
-    })?;
-    Ok((line, crlf_pos + 2))
-}
-
-fn split_proxy_v1_fields(line: &str) -> Result<(&str, &str, &str), AppError> {
-    let mut parts = line.split(' ');
-    let magic = parts.next();
-    let proto = parts.next();
-    let src_ip_str = parts.next();
-    let _dst_ip_str = parts.next();
-    let src_port_str = parts.next();
-    let _dst_port_str = parts.next();
-
-    if magic != Some("PROXY") || parts.next().is_some() {
-        return Err(AppError::InvalidInput {
-            message: "malformed PROXY v1 line".to_owned(),
-        });
-    }
-
-    let (Some(proto_val), Some(ip_str), Some(port_str)) = (proto, src_ip_str, src_port_str) else {
-        return Err(AppError::InvalidInput {
-            message: "missing PROXY v1 fields".to_owned(),
-        });
-    };
-    Ok((proto_val, ip_str, port_str))
-}
-
-fn parse_proxy_v2_header(buf: &[u8]) -> Result<(u8, u8, usize), AppError> {
-    let header = buf.get(..16).ok_or_else(|| AppError::InvalidInput {
-        message: "truncated PROXY v2 header".to_owned(),
-    })?;
-
-    if header.get(..12) != Some(&PROXY_V2_SIGNATURE) {
-        return Err(AppError::InvalidInput {
-            message: "invalid PROXY v2 signature".to_owned(),
-        });
-    }
-
-    let ver_cmd = *header.get(12).ok_or_else(|| AppError::InvalidInput {
-        message: "missing PROXY v2 version/command".to_owned(),
-    })?;
-    if (ver_cmd >> 4) != 2 {
-        return Err(AppError::InvalidInput {
-            message: "unsupported PROXY v2 version".to_owned(),
-        });
-    }
-
-    let fam_proto = *header.get(13).ok_or_else(|| AppError::InvalidInput {
-        message: "missing PROXY v2 family".to_owned(),
-    })?;
-    let len_hi = *header.get(14).ok_or_else(|| AppError::InvalidInput {
-        message: "missing PROXY v2 length".to_owned(),
-    })?;
-    let len_lo = *header.get(15).ok_or_else(|| AppError::InvalidInput {
-        message: "missing PROXY v2 length".to_owned(),
-    })?;
-    let addr_len = usize::from(u16::from_be_bytes([len_hi, len_lo]));
-    Ok((ver_cmd & 0x0F, fam_proto, 16_usize.saturating_add(addr_len)))
-}
-
-fn parse_proxy_v2_ipv4(payload: &[u8]) -> Result<SocketAddr, AppError> {
-    // AF_INET (4 src + 4 dst + 2 sport + 2 dport = 12 bytes)
-    let src_bytes: [u8; 4] = payload
-        .get(0..4)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "truncated PROXY v2 IPv4 source".to_owned(),
-        })?;
-    let port_bytes: [u8; 2] = payload
-        .get(8..10)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "truncated PROXY v2 IPv4 port".to_owned(),
-        })?;
-    Ok(SocketAddr::V4(SocketAddrV4::new(
-        Ipv4Addr::from(src_bytes),
-        u16::from_be_bytes(port_bytes),
-    )))
-}
-
-fn parse_proxy_v2_ipv6(payload: &[u8]) -> Result<SocketAddr, AppError> {
-    // AF_INET6 (16 src + 16 dst + 2 sport + 2 dport = 36 bytes)
-    let src_bytes: [u8; 16] = payload
-        .get(0..16)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "truncated PROXY v2 IPv6 source".to_owned(),
-        })?;
-    let port_bytes: [u8; 2] = payload
-        .get(32..34)
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "truncated PROXY v2 IPv6 port".to_owned(),
-        })?;
-    Ok(SocketAddr::V6(SocketAddrV6::new(
-        Ipv6Addr::from(src_bytes),
-        u16::from_be_bytes(port_bytes),
-        0,
-        0,
-    )))
 }
 
 #[cfg(test)]

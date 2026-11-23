@@ -219,6 +219,17 @@ async fn verify_answer_and_hangup(env: &Env, ios_dev: Uuid, ws: &mut [WsConn; 4]
     ws[2]
         .expect_call("elsewhere", "c_multi", &ios_dev.to_string())
         .await;
+    // BLK-G3-P2-01 negative assertion: winning device bob_d1 (ws[1]) MUST NOT receive CallAnsweredElsewhere.
+    ws[1].send(220, Body::Ping(proto::Ping { seq: 220 })).await;
+    ws[1]
+        .wait(|cid, b| {
+            assert!(
+                !matches!(b, Body::CallAnsweredElsewhere(_)),
+                "winning device must not receive CallAnsweredElsewhere echo"
+            );
+            cid == 220 && matches!(b, Body::Pong(p) if p.seq == 220)
+        })
+        .await;
     let cancels = wait_pushes(&env.pushes, 1).await;
     assert!(
         cancels.len() == 1
@@ -231,6 +242,38 @@ async fn verify_answer_and_hangup(env: &Env, ios_dev: Uuid, ws: &mut [WsConn; 4]
     };
     ws[0].send(23, Body::CallHangup(hup)).await;
     ws[1].expect_call("hangup", "c_multi", "").await;
+}
+
+async fn verify_reject_excludes_actor(alice_dm: Uuid, ws: &mut [WsConn; 4]) {
+    ws[0].send(24, invite("c_rej_excl", alice_dm)).await;
+    ws[1].expect_call("invite", "c_rej_excl", "").await;
+    ws[2].expect_call("invite", "c_rej_excl", "").await;
+    let rej = proto::CallReject {
+        call_id: "c_rej_excl".into(),
+        reason: "DECLINED".into(),
+    };
+    ws[1].send(25, Body::CallReject(rej)).await;
+    ws[0]
+        .wait(|_, b| matches!(b, Body::CallReject(r) if r.call_id == "c_rej_excl"))
+        .await;
+    ws[2].expect_call("cancel", "c_rej_excl", "DECLINED").await;
+    // BLK-G3-P2-01 negative assertion: rejecting device bob_d1 (ws[1]) must NOT receive CallReject/CallCancel echo.
+    ws[1].send(221, Body::Ping(proto::Ping { seq: 221 })).await;
+    ws[1]
+        .wait(|cid, b| {
+            assert!(
+                !matches!(
+                    b,
+                    Body::CallReject(r) if r.call_id == "c_rej_excl"
+                ) && !matches!(
+                    b,
+                    Body::CallCancel(c) if c.call_id == "c_rej_excl"
+                ),
+                "rejecting device must not receive CallReject or sibling CallCancel echo"
+            );
+            cid == 221 && matches!(b, Body::Pong(p) if p.seq == 221)
+        })
+        .await;
 }
 
 async fn verify_timeout_45s(env: &Env, alice_dm: Uuid, ws: &mut [WsConn; 4]) {
@@ -371,11 +414,104 @@ async fn signaling_glare_busy_multidevice_timeout_and_block_push_live_pg() {
     ];
     verify_ring_and_busy(&env, alice_dm, charlie_dm, &mut ws).await;
     verify_answer_and_hangup(&env, bob_ios.1, &mut ws).await;
+    verify_reject_excludes_actor(alice_dm, &mut ws).await;
     verify_timeout_45s(&env, alice_dm, &mut ws).await;
     verify_block_push(&env, &alice, &bob_ios, alice_dm, &mut ws).await;
     for conn in ws {
         conn.close().await;
     }
+    env.mock_task.abort();
+    let _ = env.running.shutdown("TEST_TEARDOWN").await;
+}
+
+async fn assert_no_replay_on_connect(env: &Env, user: &User, seq: u64, reason: &str) {
+    let mut ws = env.connect_ws(user, proto::Platform::Android).await;
+    ws.send(seq, Body::Ping(proto::Ping { seq })).await;
+    ws.wait(|cid, b| {
+        assert!(!matches!(b, Body::CallInvite(_)), "{reason}");
+        cid == seq && matches!(b, Body::Pong(_))
+    })
+    .await;
+    ws.close().await;
+}
+
+async fn verify_no_replay_after_reject(
+    env: &Env,
+    alice_dm: Uuid,
+    bob_and: &User,
+    ws_a: &mut WsConn,
+    ws_bi: &mut WsConn,
+) {
+    let hup = proto::CallHangup {
+        call_id: "c_wake_replay".into(),
+        reason: "NORMAL".into(),
+    };
+    ws_a.send(54, Body::CallHangup(hup)).await;
+    ws_bi.expect_call("hangup", "c_wake_replay", "").await;
+
+    ws_a.send(55, invite("c_wake_rej", alice_dm)).await;
+    ws_bi.expect_call("invite", "c_wake_rej", "").await;
+    let rej = proto::CallReject {
+        call_id: "c_wake_rej".into(),
+        reason: "DECLINED".into(),
+    };
+    ws_bi.send(56, Body::CallReject(rej)).await;
+    ws_a.wait(|_, b| matches!(b, Body::CallReject(r) if r.call_id == "c_wake_rej"))
+        .await;
+    assert_no_replay_on_connect(env, bob_and, 57, "must not replay after CallReject").await;
+}
+
+#[tokio::test]
+async fn offline_callee_receives_replayed_call_invite_on_ws_connect_live_pg() {
+    let Some(env) = spawn_env().await else { return };
+    let (alice, bob_ios, bob_and, _charlie, alice_dm, _charlie_dm) =
+        setup_users_and_dms(&env).await;
+    let mut ws_a = env.connect_ws(&alice, proto::Platform::Linux).await;
+
+    // 1. Bob has 0 WS connections when Alice sends CallInvite with a specific sdp_offer.
+    let offer_sdp = "v=0\r\no=- 9001 1 IN IP4 127.0.0.1\r\ns=offline-wake-offer";
+    ws_a.send(
+        50,
+        Body::CallInvite(proto::CallInvite {
+            call_id: "c_wake_replay".into(),
+            conversation_id: alice_dm.to_string(),
+            media_kind: proto::CallMediaKind::Video as i32,
+            sdp_offer: offer_sdp.into(),
+            ..proto::CallInvite::default()
+        }),
+    )
+    .await;
+    ws_a.send(51, Body::Ping(proto::Ping { seq: 51 })).await;
+    ws_a.wait(|cid, b| cid == 51 && matches!(b, Body::Pong(_)))
+        .await;
+
+    // 2. Bob wakes up and connects /v1/ws -> automatically receives replayed CallInvite with exact sdp_offer.
+    let mut ws_bi = env.connect_ws(&bob_ios, proto::Platform::Ios).await;
+    ws_bi
+        .wait(|_, b| {
+            matches!(
+                b,
+                Body::CallInvite(inv)
+                    if inv.call_id == "c_wake_replay"
+                        && inv.caller_user_id == alice.0.to_string()
+                        && inv.sdp_offer == offer_sdp
+            )
+        })
+        .await;
+
+    // 3. Bob answers successfully; subsequent sibling connect must NOT replay CallInvite.
+    let ans = proto::CallAnswer {
+        call_id: "c_wake_replay".into(),
+        callee_device_id: String::new(),
+        sdp_answer: "v=0\r\ns=wake-answer".into(),
+    };
+    ws_bi.send(52, Body::CallAnswer(ans)).await;
+    ws_a.expect_call("answer", "c_wake_replay", "").await;
+    assert_no_replay_on_connect(&env, &bob_and, 53, "must not replay after CallAnswer").await;
+
+    verify_no_replay_after_reject(&env, alice_dm, &bob_and, &mut ws_a, &mut ws_bi).await;
+    ws_a.close().await;
+    ws_bi.close().await;
     env.mock_task.abort();
     let _ = env.running.shutdown("TEST_TEARDOWN").await;
 }

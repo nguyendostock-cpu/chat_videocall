@@ -9,6 +9,7 @@
 mod domain;
 mod manager;
 mod outcomes;
+mod redacted;
 mod relay;
 mod repo;
 mod types;
@@ -16,6 +17,7 @@ mod types;
 pub use domain::{CallRegistry, resolve_glare_winner};
 pub use manager::{CallSignalingDeps, CallSignalingManager, DEFAULT_TIMEOUT_SWEEP_INTERVAL};
 pub use outcomes::{AnswerOutcome, InviteDecision, RelayTarget, TerminateOutcome, TimeoutOutcome};
+pub use redacted::RedactedSignalSummary;
 pub use repo::{
     CallEventRecorder, CallRateLimiter, DirectRoomChecker, FacadeDirectRoomChecker,
     PgDirectRoomChecker, PushPort, SQL_GET_DIRECT_CONVERSATION_TYPE, SQL_IS_BLOCKED_EITHER_WAY,
@@ -24,8 +26,8 @@ pub use repo::{
 pub use types::{
     CallEndOutcome, CallEventRecord, CallPhase, CallSession, DEFAULT_RING_TIMEOUT_MS,
     DirectRoomInfo, GLARE_WINDOW_MS, MAX_ACTIVE_CALLS, MAX_CALL_ID_CHARS, MAX_REASON_CHARS,
-    RecordedCallEvent, RedactedSignalSummary, ValidatedCallAnswer, ValidatedCallInvite,
-    ValidatedIceCandidate, ValidatedIceRestart, sanitize_reason,
+    RecordedCallEvent, ValidatedCallAnswer, ValidatedCallInvite, ValidatedIceCandidate,
+    ValidatedIceRestart, sanitize_reason,
 };
 
 #[cfg(test)]
