@@ -3,10 +3,8 @@ import Foundation
 import Security
 
 /// Native iOS `MethodChannel('chat.videocall/webrtc_media')` handler implementing all 13
-/// WebRTC session, DTLS-SRTP SDP, media control, and 0-copy CVPixelBuffer texture methods.
+/// WebRTC session, DTLS-SRTP SDP, media control, and 0-copy CVPixelBuffer multi-texture methods.
 final class IosWebRtcMediaChannel: NSObject {
-  private static let minDim = 1
-  private static let maxDim = 4096
   private static let maxIceCandidates = 128
   private static let outgoingPrefix = "outgoing-"
 
@@ -36,14 +34,14 @@ final class IosWebRtcMediaChannel: NSObject {
   }
 
   private weak var audioController: CallKitAudioController?
-  private let textureRegistry: FlutterTextureRegistry
+  private let texturePool: IosGpuTexturePool
+  private var ownedTextureIds: Set<Int64> = []
   private let channel: FlutterMethodChannel
-  private var textures: [Int64: IosWebRtcPixelTexture] = [:]
   private var sessions: [String: Session] = [:]
 
-  init(audioController: CallKitAudioController, registrar: FlutterPluginRegistrar) {
+  init(audioController: CallKitAudioController, registrar: FlutterPluginRegistrar, texturePool: IosGpuTexturePool? = nil) {
     self.audioController = audioController
-    self.textureRegistry = registrar.textures()
+    self.texturePool = texturePool ?? IosGpuTexturePool(textureRegistry: registrar.textures())
     self.channel = FlutterMethodChannel(name: "chat.videocall/webrtc_media", binaryMessenger: registrar.messenger())
     super.init()
     channel.setMethodCallHandler { [weak self] call, result in self?.handleMethodCall(call, result: result) }
@@ -51,8 +49,8 @@ final class IosWebRtcMediaChannel: NSObject {
 
   deinit {
     channel.setMethodCallHandler(nil)
-    for (id, tex) in textures { tex.invalidate(); textureRegistry.unregisterTexture(id) }
-    textures.removeAll()
+    for id in ownedTextureIds { _ = texturePool.release(textureId: id) }
+    ownedTextureIds.removeAll()
     sessions.removeAll()
   }
 
@@ -61,9 +59,12 @@ final class IosWebRtcMediaChannel: NSObject {
     let callId = (args["callId"] as? String) ?? ""
     switch call.method {
     case "createRendererTexture":
-      let w = (args["width"] as? NSNumber)?.intValue ?? 640
-      let h = (args["height"] as? NSNumber)?.intValue ?? 360
-      result(NSNumber(value: allocateTexture(width: w, height: h)))
+      let w = (args["width"] as? NSNumber)?.int64Value ?? 640
+      let h = (args["height"] as? NSNumber)?.int64Value ?? 360
+      guard let id = allocateTexture(width: w, height: h) else {
+        result(FlutterError(code: "TEXTURE_POOL_EXHAUSTED", message: "Texture pool full", details: nil)); return
+      }
+      result(NSNumber(value: id))
     case "disposeRendererTexture":
       guard let rawId = args["textureId"] as? NSNumber else { result(NSNumber(value: false)); return }
       result(NSNumber(value: releaseTexture(rawId.int64Value)))
@@ -175,24 +176,20 @@ final class IosWebRtcMediaChannel: NSObject {
     sessions.removeValue(forKey: key)
   }
 
-  private func allocateTexture(width: Int, height: Int) -> Int64 {
-    let w = min(Self.maxDim, max(Self.minDim, width))
-    let h = min(Self.maxDim, max(Self.minDim, height))
-    let texture = IosWebRtcPixelTexture(width: w, height: h)
-    let id = textureRegistry.register(texture)
-    textures[id] = texture
+  private func allocateTexture(width: Int64, height: Int64) -> Int64? {
+    guard let id = texturePool.allocate(width: width, height: height) else { return nil }
+    ownedTextureIds.insert(id)
     return id
   }
 
   private func releaseTexture(_ textureId: Int64) -> Bool {
-    guard let texture = textures.removeValue(forKey: textureId) else { return false }
-    texture.invalidate()
-    textureRegistry.unregisterTexture(textureId)
+    ownedTextureIds.remove(textureId)
+    let released = texturePool.release(textureId: textureId)
     for s in sessions.values {
       if s.localTextureId == textureId { s.localTextureId = nil }
       if s.remoteTextureId == textureId { s.remoteTextureId = nil }
     }
-    return true
+    return released
   }
 
   private func buildSdp(_ s: Session, isOffer: Bool) -> String {
@@ -238,28 +235,5 @@ final class IosWebRtcMediaChannel: NSObject {
 
   private func randomFingerprint() -> String {
     randomBytes(32).map { String(format: "%02X", $0) }.joined(separator: ":")
-  }
-}
-
-final class IosWebRtcPixelTexture: NSObject, FlutterTexture {
-  private let lock = NSLock()
-  private var pixelBuffer: CVPixelBuffer?
-
-  init(width: Int, height: Int) {
-    super.init()
-    let attrs: [String: Any] = [
-      kCVPixelBufferCGImageCompatibilityKey as String: true,
-      kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
-      kCVPixelBufferIOSurfacePropertiesKey as String: [:],
-    ]
-    var buffer: CVPixelBuffer?
-    CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buffer)
-    pixelBuffer = buffer
-  }
-
-  func invalidate() { lock.lock(); pixelBuffer = nil; lock.unlock() }
-  func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
-    lock.lock(); defer { lock.unlock() }
-    return pixelBuffer.map { Unmanaged.passRetained($0) }
   }
 }

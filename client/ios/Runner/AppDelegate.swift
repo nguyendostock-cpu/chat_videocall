@@ -5,6 +5,8 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate {
   private let audioController = CallKitAudioController()
   private lazy var pushKitBridge = PushKitCallBridge(audioController: audioController)
+  private var texturePool: IosGpuTexturePool?
+  private var screenShareChannel: IosScreenShareChannel?
 
   override func application(
     _ application: UIApplication,
@@ -13,8 +15,11 @@ import UIKit
     GeneratedPluginRegistrant.register(with: self)
 
     if let registrar = self.registrar(forPlugin: "ChatVideocallNativeBridge") {
-      audioController.attachMediaChannel(registrar: registrar)
+      let pool = IosGpuTexturePool(textureRegistry: registrar.textures())
+      texturePool = pool
+      audioController.attachMediaChannel(registrar: registrar, texturePool: pool)
       pushKitBridge.attachFlutterChannels(registrar: registrar)
+      screenShareChannel = IosScreenShareChannel(registrar: registrar, texturePool: pool)
     }
 
     // Register PushKit immediately at launch so VoIP pushes are always reported synchronously.

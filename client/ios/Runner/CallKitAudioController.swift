@@ -15,7 +15,7 @@ final class CallKitAudioController: NSObject {
   private var connectedCallIds: Set<String> = []
   private var mediaChannel: IosWebRtcMediaChannel?
 
-  func attachMediaChannel(registrar: FlutterPluginRegistrar) {
+  func attachMediaChannel(registrar: FlutterPluginRegistrar, texturePool: IosGpuTexturePool? = nil) {
     let storageChannel = FlutterMethodChannel(
       name: "chat.videocall/platform_storage",
       binaryMessenger: registrar.messenger()
@@ -24,7 +24,11 @@ final class CallKitAudioController: NSObject {
       self?.handleStorageMethod(call, result: result)
     }
 
-    mediaChannel = IosWebRtcMediaChannel(audioController: self, registrar: registrar)
+    mediaChannel = IosWebRtcMediaChannel(
+      audioController: self,
+      registrar: registrar,
+      texturePool: texturePool
+    )
   }
 
   /// Configures AVAudioSession for a VoIP audio or video call before CallKit activates audio.

@@ -16,7 +16,11 @@ set(CHAT_LINUX_RUNNER_SOURCES
   "main.cc"
   "my_application.cc"
   "desktop_call_bridge.cc"
+  "linux_gpu_texture_pool.cc"
   "platform_media_channels.cc"
+  "screen_share_channel.cc"
+  "wayland_portal_screencast.cc"
+  "x11_source_capture.cc"
   "flutter/generated_plugin_registrant.cc"
 )
 

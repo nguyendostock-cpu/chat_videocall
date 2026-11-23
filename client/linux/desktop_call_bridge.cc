@@ -6,7 +6,9 @@
 #include <string>
 #include <unordered_map>
 
+#include "linux_gpu_texture_pool.h"
 #include "platform_media_channels.h"
+#include "screen_share_channel.h"
 
 #if defined(GDK_WINDOWING_WAYLAND) && defined(__has_include)
 #if __has_include(<gdk/gdkwayland.h>)
@@ -31,25 +33,15 @@ struct NotificationRecord {
 };
 
 const char* lookup_string_arg(FlValue* args, const char* key, const char* fallback) {
-  if (args == nullptr || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
-    return fallback;
-  }
+  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return fallback;
   FlValue* val = fl_value_lookup_string(args, key);
-  if (val == nullptr || fl_value_get_type(val) != FL_VALUE_TYPE_STRING) {
-    return fallback;
-  }
-  return fl_value_get_string(val);
+  return (val && fl_value_get_type(val) == FL_VALUE_TYPE_STRING) ? fl_value_get_string(val) : fallback;
 }
 
 bool lookup_bool_arg(FlValue* args, const char* key, bool fallback) {
-  if (args == nullptr || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
-    return fallback;
-  }
+  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return fallback;
   FlValue* val = fl_value_lookup_string(args, key);
-  if (val == nullptr || fl_value_get_type(val) != FL_VALUE_TYPE_BOOL) {
-    return fallback;
-  }
-  return fl_value_get_bool(val);
+  return (val && fl_value_get_type(val) == FL_VALUE_TYPE_BOOL) ? fl_value_get_bool(val) : fallback;
 }
 
 }  // namespace
@@ -58,7 +50,9 @@ struct _DesktopCallBridge {
   GtkWindow* window = nullptr;
   FlMethodChannel* notify_channel = nullptr;
   FlEventChannel* notify_event_channel = nullptr;
+  LinuxGpuTexturePool* texture_pool = nullptr;
   LinuxPlatformMediaChannels* platform_media_channels = nullptr;
+  LinuxScreenShareChannel* screen_share_channel = nullptr;
   GDBusConnection* dbus = nullptr;
   guint action_sub_id = 0;
   guint token_sub_id = 0;
@@ -71,68 +65,50 @@ struct _DesktopCallBridge {
 namespace {
 
 void trigger_urgency_fallback(DesktopCallBridge* bridge) {
-  if (bridge == nullptr || bridge->window == nullptr) {
-    return;
-  }
+  if (!bridge || !bridge->window) return;
   gtk_window_set_urgency_hint(bridge->window, TRUE);
-  GdkDisplay* display = gdk_display_get_default();
-  if (display != nullptr) {
-    gdk_display_beep(display);
-  }
+  if (GdkDisplay* display = gdk_display_get_default()) gdk_display_beep(display);
 }
 
 void activate_window_with_token(DesktopCallBridge* bridge, const char* token) {
-  if (bridge == nullptr || bridge->window == nullptr) {
-    return;
-  }
+  if (!bridge || !bridge->window) return;
   const char* effective_token =
       (token != nullptr && token[0] != '\0') ? token : g_getenv("XDG_ACTIVATION_TOKEN");
-
 #if defined(CHAT_HAS_GDK_WAYLAND)
   GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(bridge->window));
-  if (display != nullptr && GDK_IS_WAYLAND_DISPLAY(display) &&
-      effective_token != nullptr && effective_token[0] != '\0') {
+  if (display && GDK_IS_WAYLAND_DISPLAY(display) && effective_token && effective_token[0] != '\0') {
     g_setenv("XDG_ACTIVATION_TOKEN", effective_token, TRUE);
   }
 #else
   (void)effective_token;
 #endif
-
   gtk_window_set_urgency_hint(bridge->window, FALSE);
   gtk_window_deiconify(bridge->window);
   gtk_window_present_with_time(bridge->window, GDK_CURRENT_TIME);
 }
 
 void emit_notify_event(DesktopCallBridge* bridge, FlValue* payload) {
-  if (bridge == nullptr || !bridge->events_listening ||
-      bridge->notify_event_channel == nullptr) {
-    return;
-  }
+  if (!bridge || !bridge->events_listening || !bridge->notify_event_channel) return;
   g_autoptr(GError) error = nullptr;
   fl_event_channel_send(bridge->notify_event_channel, payload, nullptr, &error);
 }
 
 void on_dbus_activation_token(GDBusConnection*, const gchar*, const gchar*,
-                              const gchar*, const gchar*, GVariant* parameters,
-                              gpointer user_data) {
+                              const gchar*, const gchar*, GVariant* parameters, gpointer user_data) {
   auto* bridge = static_cast<DesktopCallBridge*>(user_data);
   guint32 notif_id = 0;
   const gchar* token = nullptr;
   g_variant_get(parameters, "(u&s)", &notif_id, &token);
   auto it = bridge->active_notifications.find(notif_id);
-  if (it != bridge->active_notifications.end() && token != nullptr) {
-    it->second.activation_token = token;
-  }
+  if (it != bridge->active_notifications.end() && token != nullptr) it->second.activation_token = token;
 }
 
 void on_dbus_action_invoked(GDBusConnection*, const gchar*, const gchar*,
-                            const gchar*, const gchar*, GVariant* parameters,
-                            gpointer user_data) {
+                            const gchar*, const gchar*, GVariant* parameters, gpointer user_data) {
   auto* bridge = static_cast<DesktopCallBridge*>(user_data);
   guint32 notif_id = 0;
   const gchar* action_key = nullptr;
   g_variant_get(parameters, "(u&s)", &notif_id, &action_key);
-
   auto it = bridge->active_notifications.find(notif_id);
   if (it == bridge->active_notifications.end()) return;
   const NotificationRecord rec = it->second;
@@ -162,13 +138,10 @@ void on_dbus_action_invoked(GDBusConnection*, const gchar*, const gchar*,
 }
 
 void on_dbus_notification_closed(GDBusConnection*, const gchar*, const gchar*,
-                                 const gchar*, const gchar*, GVariant* parameters,
-                                 gpointer user_data) {
+                                 const gchar*, const gchar*, GVariant* parameters, gpointer user_data) {
   auto* bridge = static_cast<DesktopCallBridge*>(user_data);
-  guint32 notif_id = 0;
-  guint32 reason = 0;
+  guint32 notif_id = 0, reason = 0;
   g_variant_get(parameters, "(uu)", &notif_id, &reason);
-
   auto it = bridge->active_notifications.find(notif_id);
   if (it == bridge->active_notifications.end()) return;
   const std::string logical_id = it->second.id;
@@ -189,10 +162,8 @@ struct PendingNotifyContext {
 void on_dbus_notify_finished(GObject* source, GAsyncResult* res, gpointer user_data) {
   std::unique_ptr<PendingNotifyContext> ctx(static_cast<PendingNotifyContext*>(user_data));
   g_autoptr(GError) error = nullptr;
-  g_autoptr(GVariant) reply =
-      g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), res, &error);
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), res, &error);
   if (error != nullptr || reply == nullptr) {
-    // Missing org.freedesktop.Notifications daemon: safe visual + audible fallback.
     trigger_urgency_fallback(ctx->bridge);
     return;
   }
@@ -204,14 +175,9 @@ void on_dbus_notify_finished(GObject* source, GAsyncResult* res, gpointer user_d
   }
 }
 
-bool send_dbus_notification(DesktopCallBridge* bridge,
-                            const NotificationRecord& record,
-                            const char* title,
-                            const char* body) {
-  if (bridge->dbus == nullptr) {
-    trigger_urgency_fallback(bridge);
-    return false;
-  }
+bool send_dbus_notification(DesktopCallBridge* bridge, const NotificationRecord& record,
+                            const char* title, const char* body) {
+  if (!bridge->dbus) { trigger_urgency_fallback(bridge); return false; }
 
   GVariantBuilder actions_builder;
   g_variant_builder_init(&actions_builder, G_VARIANT_TYPE("as"));
@@ -227,16 +193,13 @@ bool send_dbus_notification(DesktopCallBridge* bridge,
 
   GVariantBuilder hints_builder;
   g_variant_builder_init(&hints_builder, G_VARIANT_TYPE("a{sv}"));
-  g_variant_builder_add(&hints_builder, "{sv}", "urgency",
-                        g_variant_new_byte(record.is_call ? 2 : 1));
-  g_variant_builder_add(&hints_builder, "{sv}", "desktop-entry",
-                        g_variant_new_string(kDesktopEntry));
+  g_variant_builder_add(&hints_builder, "{sv}", "urgency", g_variant_new_byte(record.is_call ? 2 : 1));
+  g_variant_builder_add(&hints_builder, "{sv}", "desktop-entry", g_variant_new_string(kDesktopEntry));
   g_variant_builder_add(&hints_builder, "{sv}", "category",
                         g_variant_new_string(record.is_call ? "call.incoming" : "im.received"));
 
   auto* ctx = new PendingNotifyContext{bridge, record};
   const int32_t expire_ms = record.is_call ? 45000 : 7000;
-
   g_dbus_connection_call(
       bridge->dbus, kNotifyBusName, kNotifyObjectPath, kNotifyInterface, "Notify",
       g_variant_new("(susssasa{sv}i)", "Chat & Video Call", static_cast<guint32>(0),
@@ -249,9 +212,7 @@ bool send_dbus_notification(DesktopCallBridge* bridge,
 
 void close_dbus_notification(DesktopCallBridge* bridge, const std::string& logical_id) {
   auto it = bridge->id_to_dbus_id.find(logical_id);
-  if (it == bridge->id_to_dbus_id.end()) {
-    return;
-  }
+  if (it == bridge->id_to_dbus_id.end()) return;
   const guint32 dbus_id = it->second;
   bridge->id_to_dbus_id.erase(it);
   bridge->active_notifications.erase(dbus_id);
@@ -259,14 +220,11 @@ void close_dbus_notification(DesktopCallBridge* bridge, const std::string& logic
     g_dbus_connection_call(
         bridge->dbus, kNotifyBusName, kNotifyObjectPath, kNotifyInterface,
         "CloseNotification", g_variant_new("(u)", dbus_id), nullptr,
-        G_DBUS_CALL_FLAGS_NONE, static_cast<gint>(kDbusTimeoutMs),
-        nullptr, nullptr, nullptr);
+        G_DBUS_CALL_FLAGS_NONE, static_cast<gint>(kDbusTimeoutMs), nullptr, nullptr, nullptr);
   }
 }
 
-void handle_notify_method(FlMethodChannel* /*channel*/,
-                          FlMethodCall* method_call,
-                          gpointer user_data) {
+void handle_notify_method(FlMethodChannel*, FlMethodCall* method_call, gpointer user_data) {
   auto* bridge = static_cast<DesktopCallBridge*>(user_data);
   const std::string method = fl_method_call_get_name(method_call);
   FlValue* args = fl_method_call_get_args(method_call);
@@ -280,10 +238,9 @@ void handle_notify_method(FlMethodChannel* /*channel*/,
     const char* caller = lookup_string_arg(args, "callerName", "Incoming Call");
     const char* title = lookup_string_arg(args, "title", caller);
     const bool has_video = lookup_bool_arg(args, "hasVideo", false);
-    const char* body = lookup_string_arg(
-        args, "body", has_video ? "Incoming video call" : "Incoming voice call");
-    const bool ok = send_dbus_notification(bridge, rec, title, body);
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(ok)));
+    const char* body = lookup_string_arg(args, "body", has_video ? "Incoming video call" : "Incoming voice call");
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(
+        fl_value_new_bool(send_dbus_notification(bridge, rec, title, body))));
   } else if (method == "showMessageNotification") {
     NotificationRecord rec;
     rec.id = lookup_string_arg(args, "notificationId", "message");
@@ -291,14 +248,11 @@ void handle_notify_method(FlMethodChannel* /*channel*/,
     rec.is_call = false;
     const char* title = lookup_string_arg(args, "title", "New Message");
     const char* body = lookup_string_arg(args, "body", "");
-    const bool ok = send_dbus_notification(bridge, rec, title, body);
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(ok)));
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(
+        fl_value_new_bool(send_dbus_notification(bridge, rec, title, body))));
   } else if (method == "dismissNotification") {
-    const char* id = lookup_string_arg(args, "callId",
-                                       lookup_string_arg(args, "notificationId", ""));
-    if (id[0] != '\0') {
-      close_dbus_notification(bridge, id);
-    }
+    const char* id = lookup_string_arg(args, "callId", lookup_string_arg(args, "notificationId", ""));
+    if (id[0] != '\0') close_dbus_notification(bridge, id);
     gtk_window_set_urgency_hint(bridge->window, FALSE);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(TRUE)));
   } else if (method == "requestAttention") {
@@ -315,20 +269,15 @@ void handle_notify_method(FlMethodChannel* /*channel*/,
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
-
   fl_method_call_respond(method_call, response, nullptr);
 }
 
-FlMethodErrorResponse* on_notify_events_listen(FlEventChannel* /*channel*/,
-                                               FlValue* /*args*/,
-                                               gpointer user_data) {
+FlMethodErrorResponse* on_notify_events_listen(FlEventChannel*, FlValue*, gpointer user_data) {
   static_cast<DesktopCallBridge*>(user_data)->events_listening = true;
   return nullptr;
 }
 
-FlMethodErrorResponse* on_notify_events_cancel(FlEventChannel* /*channel*/,
-                                               FlValue* /*args*/,
-                                               gpointer user_data) {
+FlMethodErrorResponse* on_notify_events_cancel(FlEventChannel*, FlValue*, gpointer user_data) {
   static_cast<DesktopCallBridge*>(user_data)->events_listening = false;
   return nullptr;
 }
@@ -340,58 +289,54 @@ DesktopCallBridge* desktop_call_bridge_new(FlBinaryMessenger* messenger,
                                            GtkWindow* window) {
   auto* bridge = new DesktopCallBridge();
   bridge->window = window;
+
+  g_autoptr(GError) error = nullptr;
+  bridge->dbus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
+
+  bridge->texture_pool = linux_gpu_texture_pool_new(texture_registrar);
   bridge->platform_media_channels =
-      linux_platform_media_channels_new(messenger, texture_registrar);
+      linux_platform_media_channels_new(messenger, texture_registrar, bridge->texture_pool);
+  bridge->screen_share_channel =
+      linux_screen_share_channel_new(messenger, bridge->texture_pool, bridge->dbus, window);
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   bridge->notify_channel = fl_method_channel_new(
       messenger, "chat.videocall/desktop_notify", FL_METHOD_CODEC(codec));
-  fl_method_channel_set_method_call_handler(
-      bridge->notify_channel, handle_notify_method, bridge, nullptr);
+  fl_method_channel_set_method_call_handler(bridge->notify_channel, handle_notify_method, bridge, nullptr);
 
   bridge->notify_event_channel = fl_event_channel_new(
       messenger, "chat.videocall/desktop_notify_events", FL_METHOD_CODEC(codec));
   fl_event_channel_set_stream_handlers(
-      bridge->notify_event_channel, on_notify_events_listen,
-      on_notify_events_cancel, bridge, nullptr);
+      bridge->notify_event_channel, on_notify_events_listen, on_notify_events_cancel, bridge, nullptr);
 
-  g_autoptr(GError) error = nullptr;
-  bridge->dbus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
   if (bridge->dbus != nullptr) {
     bridge->action_sub_id = g_dbus_connection_signal_subscribe(
         bridge->dbus, kNotifyBusName, kNotifyInterface, "ActionInvoked",
-        kNotifyObjectPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
-        on_dbus_action_invoked, bridge, nullptr);
+        kNotifyObjectPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_dbus_action_invoked, bridge, nullptr);
     bridge->token_sub_id = g_dbus_connection_signal_subscribe(
         bridge->dbus, kNotifyBusName, kNotifyInterface, "ActivationToken",
-        kNotifyObjectPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
-        on_dbus_activation_token, bridge, nullptr);
+        kNotifyObjectPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_dbus_activation_token, bridge, nullptr);
     bridge->closed_sub_id = g_dbus_connection_signal_subscribe(
         bridge->dbus, kNotifyBusName, kNotifyInterface, "NotificationClosed",
-        kNotifyObjectPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
-        on_dbus_notification_closed, bridge, nullptr);
+        kNotifyObjectPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_dbus_notification_closed, bridge, nullptr);
   }
   return bridge;
 }
 
 void desktop_call_bridge_dispose(DesktopCallBridge* bridge) {
-  if (bridge == nullptr) {
-    return;
-  }
+  if (!bridge) return;
   if (bridge->dbus != nullptr) {
-    if (bridge->action_sub_id != 0) {
-      g_dbus_connection_signal_unsubscribe(bridge->dbus, bridge->action_sub_id);
-    }
-    if (bridge->token_sub_id != 0) {
-      g_dbus_connection_signal_unsubscribe(bridge->dbus, bridge->token_sub_id);
-    }
-    if (bridge->closed_sub_id != 0) {
-      g_dbus_connection_signal_unsubscribe(bridge->dbus, bridge->closed_sub_id);
-    }
+    if (bridge->action_sub_id != 0) g_dbus_connection_signal_unsubscribe(bridge->dbus, bridge->action_sub_id);
+    if (bridge->token_sub_id != 0) g_dbus_connection_signal_unsubscribe(bridge->dbus, bridge->token_sub_id);
+    if (bridge->closed_sub_id != 0) g_dbus_connection_signal_unsubscribe(bridge->dbus, bridge->closed_sub_id);
     g_clear_object(&bridge->dbus);
   }
+  linux_screen_share_channel_dispose(bridge->screen_share_channel);
+  bridge->screen_share_channel = nullptr;
   linux_platform_media_channels_dispose(bridge->platform_media_channels);
   bridge->platform_media_channels = nullptr;
+  linux_gpu_texture_pool_dispose(bridge->texture_pool);
+  bridge->texture_pool = nullptr;
   g_clear_object(&bridge->notify_channel);
   g_clear_object(&bridge->notify_event_channel);
   delete bridge;

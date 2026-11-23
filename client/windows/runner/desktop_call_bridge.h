@@ -13,7 +13,9 @@
 #include <memory>
 #include <string>
 
+#include "gpu_texture_pool.h"
 #include "platform_media_channels.h"
+#include "screen_share_channel.h"
 
 class DesktopCallBridge {
  public:
@@ -49,7 +51,9 @@ class DesktopCallBridge {
   std::string last_conversation_id_;
   std::string last_notification_id_;
 
+  std::shared_ptr<GpuTexturePool> texture_pool_;
   std::unique_ptr<PlatformMediaChannels> media_channels_;
+  std::unique_ptr<WindowsScreenShareChannel> screen_share_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> notify_channel_;
   std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>> notify_event_channel_;
   std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> event_sink_;

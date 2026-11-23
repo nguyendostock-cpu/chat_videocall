@@ -5,26 +5,29 @@ import Foundation
 import UserNotifications
 
 /// macOS native bridge wiring UNUserNotificationCenter (Accept/Decline actions),
-/// private Application Support storage lookup, and delegating WebRTC media channels.
+/// private Application Support storage lookup, WebRTC media, and TCC-safe Screen Share channels.
 final class DesktopCallBridge: NSObject {
   private static let incomingCallCategoryId = "CHAT_VIDEOCALL_INCOMING_CALL"
   private static let acceptActionId = "ACCEPT_CALL"
   private static let declineActionId = "DECLINE_CALL"
 
   private weak var window: NSWindow?
+  private let texturePool: MacOsGpuTexturePool
   private let mediaChannel: MacOsWebRtcMediaChannel
+  private let screenShareChannel: MacOsScreenShareChannel
   private var eventSink: FlutterEventSink?
   private var attentionRequestId: Int?
 
   init(controller: FlutterViewController, window: NSWindow) {
     self.window = window
-    self.mediaChannel = MacOsWebRtcMediaChannel(
-      messenger: controller.engine.binaryMessenger,
-      textureRegistry: controller.engine.textureRegistry
-    )
+    let messenger = controller.engine.binaryMessenger
+    let pool = MacOsGpuTexturePool(textureRegistry: controller.engine.textureRegistry)
+    self.texturePool = pool
+    self.mediaChannel = MacOsWebRtcMediaChannel(messenger: messenger, texturePool: pool)
+    self.screenShareChannel = MacOsScreenShareChannel(messenger: messenger, texturePool: pool)
     super.init()
     configureNotificationCategories()
-    attachChannels(messenger: controller.engine.binaryMessenger)
+    attachChannels(messenger: messenger)
   }
 
   private func configureNotificationCategories() {

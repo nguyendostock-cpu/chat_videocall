@@ -13,57 +13,9 @@
 
 namespace {
 
-constexpr int64_t kMinDim = 1;
-constexpr int64_t kMaxDim = 4096;
 constexpr size_t kMaxIceCandidates = 128;
 constexpr const char* kOutgoingPrefix = "outgoing-";
 constexpr const char* kAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-
-struct ChatPixelBufferTexture {
-  FlPixelBufferTexture parent_instance;
-  uint32_t width, height;
-  std::vector<uint8_t>* buffer;
-};
-struct ChatPixelBufferTextureClass { FlPixelBufferTextureClass parent_class; };
-
-G_DEFINE_TYPE(ChatPixelBufferTexture, chat_pixel_buffer_texture, fl_pixel_buffer_texture_get_type())
-
-gboolean chat_pixel_buffer_texture_copy_pixels(
-    FlPixelBufferTexture* texture, const uint8_t** out_buffer,
-    uint32_t* width, uint32_t* height, GError**) {
-  auto* self = reinterpret_cast<ChatPixelBufferTexture*>(texture);
-  if (!self->buffer || self->buffer->empty()) return FALSE;
-  *out_buffer = self->buffer->data();
-  *width = self->width;
-  *height = self->height;
-  return TRUE;
-}
-
-void chat_pixel_buffer_texture_finalize(GObject* object) {
-  auto* self = reinterpret_cast<ChatPixelBufferTexture*>(object);
-  delete self->buffer;
-  self->buffer = nullptr;
-  G_OBJECT_CLASS(chat_pixel_buffer_texture_parent_class)->finalize(object);
-}
-
-void chat_pixel_buffer_texture_class_init(ChatPixelBufferTextureClass* klass) {
-  G_OBJECT_CLASS(klass)->finalize = chat_pixel_buffer_texture_finalize;
-  FL_PIXEL_BUFFER_TEXTURE_CLASS(klass)->copy_pixels = chat_pixel_buffer_texture_copy_pixels;
-}
-
-void chat_pixel_buffer_texture_init(ChatPixelBufferTexture* self) {
-  self->width = 1; self->height = 1; self->buffer = nullptr;
-}
-
-uint32_t clamp_dim(int64_t v) { return static_cast<uint32_t>(std::clamp<int64_t>(v, kMinDim, kMaxDim)); }
-
-FlTexture* create_pixel_texture(uint32_t w, uint32_t h) {
-  auto* tex = static_cast<ChatPixelBufferTexture*>(g_object_new(chat_pixel_buffer_texture_get_type(), nullptr));
-  tex->width = clamp_dim(w);
-  tex->height = clamp_dim(h);
-  tex->buffer = new std::vector<uint8_t>(static_cast<size_t>(tex->width) * static_cast<size_t>(tex->height) * 4u, 0);
-  return FL_TEXTURE(tex);
-}
 
 struct IceCandidate { std::string candidate, sdp_mid; int64_t sdp_mline_index = 0; };
 
@@ -147,35 +99,34 @@ std::string arg_str(FlValue* a, const char* k, const std::string& fb) {
 }  // namespace
 
 struct _LinuxPlatformMediaChannels {
-  FlTextureRegistrar* texture_registrar = nullptr;
+  LinuxGpuTexturePool* pool = nullptr;
+  bool owns_pool = false;
+  std::vector<int64_t> owned_textures;
   FlMethodChannel* storage_channel = nullptr;
   FlMethodChannel* media_channel = nullptr;
-  std::unordered_map<int64_t, FlTexture*> textures;
   std::unordered_map<std::string, Session> sessions;
 };
 
 namespace {
 
 std::optional<int64_t> allocate_texture(LinuxPlatformMediaChannels* c, int64_t w, int64_t h) {
-  if (!c->texture_registrar) return std::nullopt;
-  FlTexture* tex = create_pixel_texture(clamp_dim(w), clamp_dim(h));
-  if (!fl_texture_registrar_register_texture(c->texture_registrar, tex)) { g_object_unref(tex); return std::nullopt; }
-  const int64_t id = fl_texture_get_id(tex);
-  c->textures[id] = tex;
+  if (!c->pool) return std::nullopt;
+  auto id = linux_gpu_texture_pool_allocate(c->pool, w, h);
+  if (id) c->owned_textures.push_back(*id);
   return id;
 }
 
 bool release_texture(LinuxPlatformMediaChannels* c, int64_t id) {
-  auto it = c->textures.find(id);
-  if (it == c->textures.end()) return false;
-  if (c->texture_registrar) fl_texture_registrar_unregister_texture(c->texture_registrar, it->second);
-  g_object_unref(it->second);
-  c->textures.erase(it);
+  if (!c->pool) return false;
+  const bool removed = linux_gpu_texture_pool_release(c->pool, id);
+  c->owned_textures.erase(
+      std::remove(c->owned_textures.begin(), c->owned_textures.end(), id),
+      c->owned_textures.end());
   for (auto& kv : c->sessions) {
     if (kv.second.local_texture_id == id) kv.second.local_texture_id.reset();
     if (kv.second.remote_texture_id == id) kv.second.remote_texture_id.reset();
   }
-  return true;
+  return removed;
 }
 
 Session* resolve_session(LinuxPlatformMediaChannels* c, const std::string& call_id) {
@@ -327,9 +278,17 @@ void handle_media_method(FlMethodChannel*, FlMethodCall* call, gpointer user_dat
 }  // namespace
 
 LinuxPlatformMediaChannels* linux_platform_media_channels_new(
-    FlBinaryMessenger* messenger, FlTextureRegistrar* texture_registrar) {
+    FlBinaryMessenger* messenger,
+    FlTextureRegistrar* texture_registrar,
+    LinuxGpuTexturePool* shared_pool) {
   auto* c = new LinuxPlatformMediaChannels();
-  c->texture_registrar = texture_registrar;
+  if (shared_pool != nullptr) {
+    c->pool = shared_pool;
+    c->owns_pool = false;
+  } else {
+    c->pool = linux_gpu_texture_pool_new(texture_registrar);
+    c->owns_pool = true;
+  }
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   c->storage_channel = fl_method_channel_new(messenger, "chat.videocall/platform_storage", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(c->storage_channel, handle_storage_method, c, nullptr);
@@ -341,11 +300,12 @@ LinuxPlatformMediaChannels* linux_platform_media_channels_new(
 void linux_platform_media_channels_dispose(LinuxPlatformMediaChannels* c) {
   if (!c) return;
   c->sessions.clear();
-  for (auto& kv : c->textures) {
-    if (c->texture_registrar) fl_texture_registrar_unregister_texture(c->texture_registrar, kv.second);
-    g_object_unref(kv.second);
+  for (int64_t id : c->owned_textures) {
+    if (c->pool) linux_gpu_texture_pool_release(c->pool, id);
   }
-  c->textures.clear();
+  c->owned_textures.clear();
+  if (c->owns_pool && c->pool) linux_gpu_texture_pool_dispose(c->pool);
+  c->pool = nullptr;
   g_clear_object(&c->storage_channel);
   g_clear_object(&c->media_channel);
   delete c;
