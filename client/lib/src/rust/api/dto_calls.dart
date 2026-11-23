@@ -144,31 +144,50 @@ class IceServersConfigDto {
           iceServers == other.iceServers;
 }
 
-/// SFU join metadata returned during Make-Before-Break upgrade (`GĐ3`).
+/// SFU join metadata returned by group call start/join and Make-Before-Break upgrade (`GĐ3`).
 class SfuJoinInfoDto {
+  final String callId;
   final String roomId;
   final String sfuEndpoint;
   final String callJoinToken;
   final BigInt expiresInSecs;
+  final List<String> participantUserIds;
+  final bool canPublish;
+  final bool canScreenShare;
 
   const SfuJoinInfoDto({
+    required this.callId,
     required this.roomId,
     required this.sfuEndpoint,
     required this.callJoinToken,
     required this.expiresInSecs,
+    required this.participantUserIds,
+    required this.canPublish,
+    required this.canScreenShare,
   });
 
   @override
   int get hashCode =>
-      roomId.hashCode ^ sfuEndpoint.hashCode ^ callJoinToken.hashCode ^ expiresInSecs.hashCode;
+      callId.hashCode ^
+      roomId.hashCode ^
+      sfuEndpoint.hashCode ^
+      callJoinToken.hashCode ^
+      expiresInSecs.hashCode ^
+      participantUserIds.hashCode ^
+      canPublish.hashCode ^
+      canScreenShare.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SfuJoinInfoDto &&
           runtimeType == other.runtimeType &&
+          callId == other.callId &&
           roomId == other.roomId &&
           sfuEndpoint == other.sfuEndpoint &&
           callJoinToken == other.callJoinToken &&
-          expiresInSecs == other.expiresInSecs;
+          expiresInSecs == other.expiresInSecs &&
+          participantUserIds == other.participantUserIds &&
+          canPublish == other.canPublish &&
+          canScreenShare == other.canScreenShare;
 }

@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:chat_client/shared/sdk/sdk_bridge_mappers.dart';
+import 'package:chat_client/shared/sdk/sdk_bridge_sfu_mappers.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/src/rust/api/dto_events.dart' as frb_events;
 import 'package:chat_client/src/rust/frb_generated.dart' as frb_gen;
 
-/// Phase 2 Call Signaling (1-1 P2P) and Store Safety operations for [FrbChatCoreSdk] (`WP-19b`).
+/// Phase 2 Call Signaling (1-1 P2P), Phase 3 SFU Control Plane, and Store Safety operations
+/// for [FrbChatCoreSdk] (`WP-19b`, `WP-28b`).
 mixin FrbCallOperationsMixin {
   frb_gen.RustLibApi get frbApi;
 
@@ -14,6 +16,33 @@ mixin FrbCallOperationsMixin {
   Future<T> guardFrbCall<T>(Future<T> Function() action);
 
   Stream<CallSignalEventDto>? _callEventsBroadcast;
+  Stream<SfuSignalEventDto>? _sfuEventsBroadcast;
+
+  Stream<SfuSignalEventDto> watchSfuEvents() {
+    return _sfuEventsBroadcast ??= rawFrbEvents
+        .transform<SfuSignalEventDto>(
+          StreamTransformer<frb_events.CoreEventEnvelope, SfuSignalEventDto>.fromHandlers(
+            handleData: (envelope, sink) {
+              if (envelope.kind == frb_events.CoreEventKind.sfuEventReceived &&
+                  envelope.roomId != null &&
+                  envelope.sfuEventType != null) {
+                sink.add(
+                  SfuSignalEventDto(
+                    roomId: envelope.roomId!,
+                    eventType: envelope.sfuEventType!,
+                    peerUserId: envelope.sfuPeerUserId ?? '',
+                    jsonPayload: envelope.sfuJsonPayload ?? '{}',
+                  ),
+                );
+              }
+            },
+            handleError: (error, stackTrace, sink) {
+              sink.addError(mapFrbError(error), stackTrace);
+            },
+          ),
+        )
+        .asBroadcastStream();
+  }
 
   Stream<CallSignalEventDto> watchCallEvents() {
     return _callEventsBroadcast ??= rawFrbEvents
@@ -154,6 +183,64 @@ mixin FrbCallOperationsMixin {
   Future<String> reportAbuse(AbuseReportInputDto input) {
     return guardFrbCall(
       () => frbApi.crateApiContactsReportAbuse(req: toFrbAbuseReportInput(input)),
+    );
+  }
+
+  Future<SfuJoinInfoDto> callJoinGroupSfu({
+    required String conversationId,
+    required bool videoEnabled,
+  }) {
+    return guardFrbCall(() async {
+      final raw = await frbApi.crateApiCallsCallJoinGroupSfu(
+        conversationId: conversationId,
+        videoEnabled: videoEnabled,
+      );
+      return fromFrbSfuJoinInfo(raw);
+    });
+  }
+
+  Future<void> callLeaveGroupSfu({required String roomId}) {
+    return guardFrbCall(() => frbApi.crateApiCallsCallLeaveGroupSfu(roomId: roomId));
+  }
+
+  Future<SfuJoinInfoDto> callUpgradeToSfu({
+    required String callId,
+    required List<String> inviteUserIds,
+  }) {
+    return guardFrbCall(() async {
+      final raw = await frbApi.crateApiCallsCallUpgradeToSfu(
+        callId: callId,
+        inviteUserIds: inviteUserIds,
+      );
+      return fromFrbSfuJoinInfo(raw);
+    });
+  }
+
+  Future<String> sfuSendControl({
+    required String roomId,
+    required String action,
+    required String jsonParams,
+  }) {
+    return guardFrbCall(
+      () => frbApi.crateApiCallsSfuSendControl(
+        roomId: roomId,
+        action: action,
+        jsonParams: jsonParams,
+      ),
+    );
+  }
+
+  Future<void> sfuUpdateViewport({
+    required String roomId,
+    required List<String> visibleProducerIds,
+    required bool isAppMinimized,
+  }) {
+    return guardFrbCall(
+      () => frbApi.crateApiCallsSfuUpdateViewport(
+        roomId: roomId,
+        visibleProducerIds: visibleProducerIds,
+        isAppMinimized: isAppMinimized,
+      ),
     );
   }
 

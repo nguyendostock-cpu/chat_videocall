@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:chat_client/features/call/frb_sfu_call_gateway.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/mobile_secret_token_vault.dart';
 import 'package:chat_client/shared/sdk/platform_storage_paths.dart';
@@ -1049,6 +1050,109 @@ void main() {
       expect(reportId, 'rep-99');
       expect(callSignals.single.eventType, 'ANSWER');
       expect(callSignals.single.callId, 'call-42');
+    });
+
+    test('Phase 3 SFU FRB bridge and FrbSfuCallGateway map join, control, viewport, and events',
+        () async {
+      final mockApi = _MockRustLibApi();
+      final eventsCtrl = StreamController<frb_events.CoreEventEnvelope>();
+      addTearDown(eventsCtrl.close);
+      when(mockApi.crateApiSystemSubscribeEvents).thenAnswer((_) => eventsCtrl.stream);
+      when(
+        () => mockApi.crateApiCallsCallJoinGroupSfu(
+          conversationId: any(named: 'conversationId'),
+          videoEnabled: any(named: 'videoEnabled'),
+        ),
+      ).thenAnswer(
+        (_) async => frb_calls.SfuJoinInfoDto(
+          callId: 'sfu-conv-g1',
+          roomId: 'sfu-conv-g1',
+          sfuEndpoint: 'wss://sfu.example',
+          callJoinToken: 'jwt-group-1',
+          expiresInSecs: BigInt.from(300),
+          participantUserIds: const <String>['u-1', 'u-2', 'u-3'],
+          canPublish: true,
+          canScreenShare: true,
+        ),
+      );
+      when(
+        () => mockApi.crateApiCallsCallUpgradeToSfu(
+          callId: any(named: 'callId'),
+          inviteUserIds: any(named: 'inviteUserIds'),
+        ),
+      ).thenAnswer(
+        (_) async => frb_calls.SfuJoinInfoDto(
+          callId: 'call-1to1',
+          roomId: 'sfu-mbb-1',
+          sfuEndpoint: 'wss://sfu.mbb',
+          callJoinToken: 'jwt-mbb-1',
+          expiresInSecs: BigInt.from(300),
+          participantUserIds: const <String>['u-1', 'u-2', 'u-3'],
+          canPublish: true,
+          canScreenShare: true,
+        ),
+      );
+      when(
+        () => mockApi.crateApiCallsSfuSendControl(
+          roomId: any(named: 'roomId'),
+          action: any(named: 'action'),
+          jsonParams: any(named: 'jsonParams'),
+        ),
+      ).thenAnswer((_) async => '{"ok":true}');
+      when(
+        () => mockApi.crateApiCallsSfuUpdateViewport(
+          roomId: any(named: 'roomId'),
+          visibleProducerIds: any(named: 'visibleProducerIds'),
+          isAppMinimized: any(named: 'isAppMinimized'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsCallLeaveGroupSfu(roomId: any(named: 'roomId')),
+      ).thenAnswer((_) async {});
+
+      final container = ProviderContainer(
+        overrides: <Override>[buildFrbChatCoreSdkOverride(api: mockApi)],
+      );
+      addTearDown(container.dispose);
+
+      final callSdk = container.read(chatCallSdkProvider);
+      final gateway = FrbSfuCallGateway(callSdk);
+      final sfuEvents = <String>[];
+      final sub =
+          gateway.watchSfuEvents().listen((e) => sfuEvents.add('${e.eventType}:${e.peerUserId}'));
+      addTearDown(sub.cancel);
+
+      final joinInfo = await gateway.joinGroupCall(conversationId: 'conv-g1', videoEnabled: true);
+      final mbbInfo =
+          await gateway.callUpgradeToSfu(callId: 'call-1to1', inviteUserIds: const ['u-3']);
+      final ctrlRes = await gateway.sfuSendControl(
+        roomId: joinInfo.roomId,
+        action: 'JOIN',
+        params: const {'device_id': 'dev-1'},
+      );
+      await gateway.sfuUpdateViewport(
+        roomId: joinInfo.roomId,
+        visibleProducerIds: const ['v1', 'v2'],
+        isAppMinimized: false,
+      );
+      await gateway.leaveGroupCall(roomId: joinInfo.roomId);
+
+      eventsCtrl.add(
+        const frb_events.CoreEventEnvelope(
+          kind: frb_events.CoreEventKind.sfuEventReceived,
+          roomId: 'sfu-conv-g1',
+          sfuEventType: 'PEER_KICKED',
+          sfuPeerUserId: 'u-3',
+          sfuJsonPayload: '{}',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(joinInfo.roomId, 'sfu-conv-g1');
+      expect(joinInfo.participantUserIds, hasLength(3));
+      expect(mbbInfo.roomId, 'sfu-mbb-1');
+      expect(ctrlRes, '{"ok":true}');
+      expect(sfuEvents, const <String>['PEER_KICKED:u-3']);
     });
   });
 }

@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
+import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/widgets/call/call_banners.dart';
 import 'package:chat_client/widgets/call/call_controls_bar.dart';
 import 'package:chat_client/widgets/call/call_video_surface.dart';
+import 'package:chat_client/widgets/call/invite_third_party_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -38,6 +41,9 @@ class CallPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(callControllerProvider);
+    final upgradeNotice = session.phase == CallUiPhase.active
+        ? ref.watch(groupCallControllerProvider.select((s) => s.upgradeFallbackNotice))
+        : null;
     final isVideo = session.mediaKind == CallMediaKind.video;
     final titleKey = isVideo ? L10nKeys.callTitleVideo : L10nKeys.callTitleAudio;
 
@@ -53,11 +59,30 @@ class CallPage extends ConsumerWidget {
             ),
           ],
         ),
+        actions: <Widget>[
+          if (session.phase == CallUiPhase.active)
+            IconButton(
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+              tooltip: L10nKeys.resolve(L10nKeys.callGroupInviteSheetTitle, locale: locale),
+              onPressed: () => unawaited(_openInviteSheet(context, ref, session)),
+            ),
+        ],
       ),
       body: Column(
         children: <Widget>[
           if (session.phase == CallUiPhase.reconnecting) CallReconnectingBanner(locale: locale),
           if (session.controls.audioFirstFallbackActive) CallAudioFirstBanner(locale: locale),
+          if (upgradeNotice != null)
+            MaterialBanner(
+              content: Text(upgradeNotice),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () =>
+                      ref.read(groupCallControllerProvider.notifier).clearUpgradeNotice(),
+                  child: Text(L10nKeys.resolve(L10nKeys.callActionClose, locale: locale)),
+                ),
+              ],
+            ),
           if (session.errorMessage != null)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -121,6 +146,43 @@ class CallPage extends ConsumerWidget {
       onCycleAudioRoute: () => unawaited(notifier.cycleAudioRoute()),
       onHangup: () => unawaited(notifier.hangup()),
       locale: locale,
+    );
+  }
+
+  Future<void> _openInviteSheet(
+    BuildContext context,
+    WidgetRef ref,
+    CallSessionView session,
+  ) async {
+    final convs = ref.read(conversationListProvider).asData?.value ?? const [];
+    final candidates = <InviteCandidateItem>[
+      for (final item in convs)
+        if (!item.isGroup && item.id != session.conversationId)
+          InviteCandidateItem(
+            userId: item.id,
+            displayName: item.title,
+            username: item.id,
+          ),
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => InviteThirdPartySheet(
+        candidates: candidates,
+        locale: locale,
+        onConfirmInvite: (userIds) {
+          Navigator.of(sheetCtx).pop();
+          unawaited(
+            ref.read(groupCallControllerProvider.notifier).upgradeFromP2p(
+                  p2pCallId: session.callId,
+                  conversationId: session.conversationId,
+                  roomTitle: session.peerDisplayName,
+                  inviteUserIds: userIds,
+                  existingControls: session.controls,
+                ),
+          );
+        },
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/pages/chat/adaptive_shell_panes.dart';
@@ -86,6 +87,18 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
         _inspectorOpen = true;
       }
     });
+  }
+
+  Future<void> _startGroupSfuFromMenu(ConversationSummaryDto conv) async {
+    final joined = await ref.read(groupCallControllerProvider.notifier).joinOrStartGroupCall(
+          conversationId: conv.id,
+          roomTitle: conv.title,
+        );
+    if (!mounted) return;
+    final gs = ref.read(groupCallControllerProvider);
+    if (!joined && gs.errorMessage != null && gs.errorMessage!.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(gs.errorMessage!)));
+    }
   }
 
   void _handleQuickSearchShortcut(WindowSizeClass sizeClass) {
@@ -192,6 +205,8 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
       onStartCallFromMenu: (conv) {
         if (conv.isGroup && widget.onStartGroupSfuCall != null) {
           widget.onStartGroupSfuCall!();
+        } else if (conv.isGroup) {
+          unawaited(_startGroupSfuFromMenu(conv));
         } else {
           unawaited(
             ref.read(callControllerProvider.notifier).startOutgoingCall(
@@ -210,23 +225,26 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     );
   }
 
+  Widget _buildSearchPane({bool quickSearch = false}) => FtsSearchPage(
+        conversationId: quickSearch ? _selectedConversationId : null,
+        initialQuery: _searchInitialQuery,
+        embeddedMode: true,
+        onClose: quickSearch ? () => setState(() => _quickSearchOpen = false) : null,
+        onSelectHit: (hit) => setState(() {
+          _navIndex = 0;
+          _selectedConversationId = hit.conversationId;
+          _selectedAnchorRowId = hit.localRowId;
+          _quickSearchOpen = false;
+        }),
+      );
+
   Widget _buildCompactLayout(
     BuildContext context,
     AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
     ConnectionStateDto connectionState,
   ) {
     if (_quickSearchOpen) {
-      return FtsSearchPage(
-        conversationId: _selectedConversationId,
-        initialQuery: _searchInitialQuery,
-        embeddedMode: true,
-        onClose: () => setState(() => _quickSearchOpen = false),
-        onSelectHit: (hit) => setState(() {
-          _selectedConversationId = hit.conversationId;
-          _selectedAnchorRowId = hit.localRowId;
-          _quickSearchOpen = false;
-        }),
-      );
+      return _buildSearchPane(quickSearch: true);
     }
 
     if (_navIndex == 0 && _selectedConversationId != null) {
@@ -243,14 +261,7 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
 
     final body = switch (_navIndex) {
       1 => const ContactsPage(embeddedMode: true),
-      2 => FtsSearchPage(
-          embeddedMode: true,
-          onSelectHit: (hit) => setState(() {
-            _navIndex = 0;
-            _selectedConversationId = hit.conversationId;
-            _selectedAnchorRowId = hit.localRowId;
-          }),
-        ),
+      2 => _buildSearchPane(),
       3 => const SettingsPage(embeddedMode: true),
       _ => _buildMasterPane(context, conversationsAsync, connectionState),
     };
@@ -280,27 +291,9 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
 
     final detailPane = switch (_navIndex) {
       1 => const ContactsPage(embeddedMode: true),
-      2 => FtsSearchPage(
-          embeddedMode: true,
-          initialQuery: _searchInitialQuery,
-          onSelectHit: (hit) => setState(() {
-            _navIndex = 0;
-            _selectedConversationId = hit.conversationId;
-            _selectedAnchorRowId = hit.localRowId;
-          }),
-        ),
+      2 => _buildSearchPane(),
       3 => const SettingsPage(embeddedMode: true),
-      _ when _quickSearchOpen => FtsSearchPage(
-          conversationId: _selectedConversationId,
-          initialQuery: _searchInitialQuery,
-          embeddedMode: true,
-          onClose: () => setState(() => _quickSearchOpen = false),
-          onSelectHit: (hit) => setState(() {
-            _selectedConversationId = hit.conversationId;
-            _selectedAnchorRowId = hit.localRowId;
-            _quickSearchOpen = false;
-          }),
-        ),
+      _ when _quickSearchOpen => _buildSearchPane(quickSearch: true),
       _ when _selectedConversationId != null => ChatRoomPage(
           key: ValueKey<String>('${_selectedConversationId!}_${_selectedAnchorRowId ?? 0}'),
           conversationId: _selectedConversationId!,
@@ -318,16 +311,14 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     final showInlineInspector = sizeClass == WindowSizeClass.expanded && hasRoom;
     final showOverlayInspector = sizeClass == WindowSizeClass.medium && hasRoom;
 
-    final recentMedia = _selectedConversationId != null
-        ? ref.watch(
+    final selectedId = _selectedConversationId;
+    final recentMedia = selectedId == null
+        ? const <MessageDto>[]
+        : ref.watch(
             chatRoomProvider(
-              ChatRoomArgs(
-                conversationId: _selectedConversationId!,
-                anchorRowId: _selectedAnchorRowId,
-              ),
+              ChatRoomArgs(conversationId: selectedId, anchorRowId: _selectedAnchorRowId),
             ).select((s) => s.messages),
-          )
-        : const <MessageDto>[];
+          );
 
     return Scaffold(
       body: Stack(

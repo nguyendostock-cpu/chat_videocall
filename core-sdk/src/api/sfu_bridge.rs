@@ -1,0 +1,322 @@
+//! Outbound Phase 3 SFU async orchestration (`issue_sfu_token`, `CallInviteThirdParty`,
+//! `SfuControlRequest`, `250 ms` Viewport debounce, and app minimize lifecycle pause).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chat_proto::v1 as proto;
+use chat_proto::v1::wire_payload;
+use chrono::Utc;
+use tokio::time::timeout;
+use tracing::debug;
+
+use crate::call_fsm::{CallEndReason, CallState};
+use crate::secrets::SecretString;
+use crate::sfu::{
+    DEFAULT_VIEWPORT_DEBOUNCE_MS, DirectSfuJoinInput, MAX_SFU_PARTICIPANTS,
+    P2P_UPGRADE_INVITE_TIMEOUT_MS, SfuControlActionKind, SfuViewportProfile,
+};
+use crate::transport::WsTransport as _;
+use crate::transport::http_client::IssueSfuTokenRequest;
+
+use super::calls::require_active_ws;
+use super::dto::AppLifecyclePhase;
+use super::dto_calls::SfuJoinInfoDto;
+use super::error::{CoreError, CoreErrorCode};
+use super::runtime::{CoreRuntime, get_runtime};
+pub(super) use super::sfu_event_handlers::{
+    handle_call_upgrade_to_sfu, handle_reconnect_media, handle_sfu_event,
+    try_handle_third_party_invite_terminal,
+};
+use super::ws_connector::sync_ws_lifecycle;
+
+#[must_use]
+pub(super) fn viewport_profile(rt: &CoreRuntime) -> SfuViewportProfile {
+    if rt.config().platform.is_mobile() {
+        SfuViewportProfile::Mobile
+    } else {
+        SfuViewportProfile::Desktop
+    }
+}
+
+pub(super) async fn join_group_sfu(
+    conversation_id: String,
+    _video_enabled: bool,
+) -> Result<SfuJoinInfoDto, CoreError> {
+    if conversation_id.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    rt.call_state()
+        .sfu()
+        .ensure_can_join_conversation(&conversation_id)?;
+    let _ws = require_active_ws(&rt).await?;
+
+    let resp = rt
+        .http()
+        .issue_sfu_token(
+            &conversation_id,
+            &IssueSfuTokenRequest {
+                conversation_id: Some(conversation_id.clone()),
+                room_id: None,
+                invite_user_ids: Vec::new(),
+            },
+        )
+        .await?;
+
+    let participants = resolve_group_participants(&rt, &conversation_id).await?;
+    let can_publish = resp.can_publish.unwrap_or(true);
+    let can_screen_share = resp.can_screen_share.unwrap_or(true);
+    let now_ms = Utc::now().timestamp_millis();
+    rt.call_state().sfu().join_group_room(
+        &rt.current_user_id().unwrap_or_default(),
+        &rt.http().current_device_id().unwrap_or_default(),
+        DirectSfuJoinInput {
+            room_id: resp.room_id.clone(),
+            signaling_endpoint: resp.sfu_endpoint.clone(),
+            call_join_token: SecretString::new(resp.call_join_token.clone()),
+            expires_in_secs: resp.expires_in_secs,
+            can_publish,
+            can_screen_share,
+            participant_user_ids: participants.clone(),
+        },
+        viewport_profile(&rt),
+        now_ms,
+    )?;
+    sync_ws_lifecycle(&rt).await;
+    Ok(SfuJoinInfoDto {
+        call_id: resp.room_id.clone(),
+        room_id: resp.room_id,
+        sfu_endpoint: resp.sfu_endpoint,
+        call_join_token: resp.call_join_token,
+        expires_in_secs: resp.expires_in_secs,
+        participant_user_ids: participants,
+        can_publish,
+        can_screen_share,
+    })
+}
+
+pub(super) async fn upgrade_to_sfu(
+    call_id: String,
+    invite_user_ids: Vec<String>,
+) -> Result<SfuJoinInfoDto, CoreError> {
+    let cleaned = dedupe_ids(invite_user_ids);
+    if call_id.trim().is_empty() || cleaned.is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    let ws = require_active_ws(&rt).await?;
+    let (peer_user_id, fsm_state) = rt.call_state().active_p2p_peer(&call_id)?;
+    if fsm_state != CallState::Active {
+        return Err(CoreError::from_code(CoreErrorCode::Conflict));
+    }
+    let now_ms = Utc::now().timestamp_millis();
+    let (wire_payload, rx) = rt.call_state().sfu().prepare_p2p_upgrade_invite(
+        &call_id,
+        &rt.current_user_id().unwrap_or_default(),
+        &rt.http().current_device_id().unwrap_or_default(),
+        &peer_user_id,
+        cleaned,
+        now_ms,
+    )?;
+    if let Err(err) = ws.send_fire_and_forget(wire_payload).await {
+        let mapped = CoreError::from(err);
+        rt.call_state()
+            .sfu()
+            .fail_pending_upgrade(&call_id, "ws_send_failed", mapped.clone());
+        return Err(mapped);
+    }
+
+    let wait_budget = Duration::from_millis(P2P_UPGRADE_INVITE_TIMEOUT_MS.saturating_add(1_000));
+    if let Ok(Ok(res)) = timeout(wait_budget, rx).await {
+        res
+    } else {
+        let err = CoreError::from_code(CoreErrorCode::Conflict);
+        rt.call_state()
+            .sfu()
+            .fail_pending_upgrade(&call_id, "upgrade_timeout", err.clone());
+        Err(err)
+    }
+}
+
+pub(super) async fn send_control(
+    room_id: String,
+    action: String,
+    json_params: String,
+) -> Result<String, CoreError> {
+    if room_id.trim().is_empty() || action.trim().is_empty() || json_params.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let kind = SfuControlActionKind::from_wire_str(&action)
+        .ok_or_else(|| CoreError::invalid_input("error.common.invalid_input"))?;
+    let rt = get_runtime()?;
+    if rt.call_state().sfu().is_kicked_room(&room_id) {
+        return Err(CoreError::from_code(CoreErrorCode::Forbidden));
+    }
+    let ws = require_active_ws(&rt).await?;
+    let now_ms = Utc::now().timestamp_millis();
+    let req = rt.call_state().sfu().build_control_request(
+        &room_id,
+        kind,
+        json_params.as_bytes(),
+        now_ms,
+    )?;
+    let frame = proto::WirePayload {
+        body: Some(wire_payload::Body::SfuControlRequest(req)),
+    };
+    let resp = match ws.send_request(frame).await {
+        Ok(resp) => resp,
+        Err(err) => {
+            if rt
+                .call_state()
+                .sfu()
+                .on_control_error(&room_id, err.code(), err.detail())
+            {
+                rt.call_state()
+                    .fail_fsm_sfu_upgrade(&room_id, err.detail(), now_ms);
+            }
+            return Err(CoreError::from(err));
+        }
+    };
+    if kind == SfuControlActionKind::Leave {
+        let _ = rt.call_state().sfu().leave_room(&room_id);
+        rt.call_state()
+            .end_fsm_sfu_if_active(&room_id, CallEndReason::Normal, now_ms);
+        sync_ws_lifecycle(&rt).await;
+    }
+    Ok(match resp.body {
+        Some(wire_payload::Body::SfuControlResponse(ctrl)) => {
+            let text = String::from_utf8_lossy(&ctrl.json_result).into_owned();
+            if text.is_empty() {
+                "{}".to_owned()
+            } else {
+                text
+            }
+        }
+        _ => "{}".to_owned(),
+    })
+}
+
+pub(super) async fn leave_group_sfu(room_id: String) -> Result<(), CoreError> {
+    if room_id.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    let ws = require_active_ws(&rt).await?;
+    let now_ms = Utc::now().timestamp_millis();
+    let maybe_req = rt.call_state().sfu().leave_room(&room_id)?;
+    rt.call_state()
+        .end_fsm_sfu_if_active(&room_id, CallEndReason::Normal, now_ms);
+    if let Some(req) = maybe_req {
+        let _ = ws
+            .send_request(proto::WirePayload {
+                body: Some(wire_payload::Body::SfuControlRequest(req)),
+            })
+            .await;
+    }
+    sync_ws_lifecycle(&rt).await;
+    Ok(())
+}
+
+pub(super) async fn update_viewport(
+    room_id: String,
+    visible_producer_ids: Vec<String>,
+    is_app_minimized: bool,
+) -> Result<(), CoreError> {
+    if room_id.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    if rt.call_state().sfu().is_kicked_room(&room_id) {
+        return Err(CoreError::from_code(CoreErrorCode::Forbidden));
+    }
+    let _ws = require_active_ws(&rt).await?;
+    let now_ms = Utc::now().timestamp_millis();
+    let viewport_gen = rt.call_state().sfu().queue_viewport_update(
+        &room_id,
+        visible_producer_ids,
+        is_app_minimized,
+        viewport_profile(&rt),
+        now_ms,
+    )?;
+    let rt_bg = Arc::clone(&rt);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(DEFAULT_VIEWPORT_DEBOUNCE_MS)).await;
+        let reqs = rt_bg
+            .call_state()
+            .sfu()
+            .flush_viewport_if_generation(&room_id, viewport_gen);
+        send_viewport_controls(&rt_bg, reqs).await;
+    });
+    Ok(())
+}
+
+pub(super) async fn sync_sfu_lifecycle(rt: &Arc<CoreRuntime>, state: AppLifecyclePhase) {
+    let minimized = !matches!(state, AppLifecyclePhase::Foreground);
+    let now_ms = Utc::now().timestamp_millis();
+    if let Some(reqs) = rt
+        .call_state()
+        .sfu()
+        .set_app_minimized_immediate(minimized, now_ms)
+    {
+        send_viewport_controls(rt, reqs).await;
+    }
+}
+
+async fn resolve_group_participants(
+    rt: &CoreRuntime,
+    conversation_id: &str,
+) -> Result<Vec<String>, CoreError> {
+    let rows = rt
+        .storage()
+        .reader()
+        .get_conversation_members(conversation_id)
+        .await
+        .unwrap_or_default();
+    let mut ids: Vec<String> = rows.into_iter().map(|r| r.user_id).collect();
+    if let Some(local_uid) = rt.current_user_id()
+        && !local_uid.trim().is_empty()
+    {
+        ids.push(local_uid);
+    }
+    let cleaned = dedupe_ids(ids);
+    if cleaned.len() > MAX_SFU_PARTICIPANTS {
+        return Err(CoreError::from_code(CoreErrorCode::RoomCapacityReached));
+    }
+    Ok(cleaned)
+}
+
+fn dedupe_ids(items: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(items.len());
+    for raw in items {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out
+}
+
+async fn send_viewport_controls(rt: &CoreRuntime, reqs: Vec<proto::SfuControlRequest>) {
+    if reqs.is_empty() {
+        return;
+    }
+    let Some(ws) = rt.current_ws().await else {
+        return;
+    };
+    if ws.is_closed() {
+        return;
+    }
+    for req in reqs {
+        let frame = proto::WirePayload {
+            body: Some(wire_payload::Body::SfuControlRequest(req)),
+        };
+        if let Err(err) = ws.send_request(frame).await {
+            debug!(
+                target: "core_sdk::api::sfu_bridge",
+                error_code = err.code().as_str(),
+                "viewport SFU control frame aborted"
+            );
+        }
+    }
+}

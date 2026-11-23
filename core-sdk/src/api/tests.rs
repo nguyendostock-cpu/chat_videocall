@@ -222,10 +222,14 @@ fn zero_pii_debug_redacts_messages_fts_and_call_signaling() {
         sdp_mline_index: 0,
     };
     let sfu = SfuJoinInfoDto {
+        call_id: "c1".to_owned(),
         room_id: "r1".to_owned(),
         sfu_endpoint: "wss://sfu.example".to_owned(),
         call_join_token: "eyJ.secret.jwt".to_owned(),
         expires_in_secs: 300,
+        participant_user_ids: vec!["u1".to_owned(), "u2".to_owned(), "u3".to_owned()],
+        can_publish: true,
+        can_screen_share: true,
     };
 
     // Act
@@ -444,15 +448,18 @@ async fn phase3_sfu_and_safety_stubs_return_typed_errors() {
         .await
         .expect("init android");
 
-    // Act: 3 Phase 3 SFU stubs remain unimplemented; Phase 2 safety APIs return ServiceUnavailable offline
+    // Act: SFU + Phase 2 safety APIs return ServiceUnavailable offline without active WS/session
     let codes = [
         call_upgrade_to_sfu("call1".to_owned(), vec!["u3".to_owned()])
+            .await
             .expect_err("upgrade")
             .code,
         sfu_send_control("r1".to_owned(), "JOIN".to_owned(), "{}".to_owned())
+            .await
             .expect_err("ctrl")
             .code,
         sfu_update_viewport("r1".to_owned(), vec![], false)
+            .await
             .expect_err("viewport")
             .code,
         delete_account("pw".to_owned())

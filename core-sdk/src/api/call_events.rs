@@ -278,6 +278,15 @@ async fn finish_remote_call(
     event_type: &str,
     payload: &Value,
 ) {
+    let reason = payload
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or(event_type);
+    if super::sfu_bridge::try_handle_third_party_invite_terminal(
+        runtime, &call_id, event_type, reason,
+    ) {
+        return;
+    }
     apply_fsm_best_effort(runtime, cmd);
     sync_ws_lifecycle(runtime).await;
     publish_call_signal(call_id, event_type, payload);

@@ -223,6 +223,25 @@ class GroupCallRoomLifecycle {
     onRoomActivated();
   }
 
+  /// Joins an SFU room pushed via `CALL_UPGRADE_TO_SFU` on Peer B or C (`Make-Before-Break`).
+  Future<void> activateInboundSfuUpgrade({
+    required SfuJoinInfo joinInfo,
+    required String conversationId,
+    required String roomTitle,
+  }) async {
+    final current = readState();
+    await activateSfuRoom(
+      joinInfo: joinInfo,
+      conversationId: conversationId,
+      roomTitle: roomTitle.isNotEmpty ? roomTitle : current.roomTitle,
+      videoEnabled: current.localControls.cameraEnabled,
+      profile: current.viewportProfile,
+    );
+    if (joinInfo.callId.isNotEmpty && joinInfo.callId != joinInfo.roomId) {
+      await webRtc.rebindSession(fromCallId: joinInfo.callId, toCallId: joinInfo.roomId);
+    }
+  }
+
   Future<void> toggleMic() async {
     final current = readState();
     if (!current.isLiveSession) return;

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
                     default_rust_auto_opaque = RustAutoOpaqueMoi,
                 );
                 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-                pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1044647682;
+                pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1725927215;
             
 
 // Section: executor
@@ -152,6 +152,25 @@ let api_reason = <String>::sse_decode(&mut deserializer);deserializer.end(); mov
                          let output_ok = crate::api::calls::call_hangup(api_call_id, api_reason).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
+            }fn wire__crate__api__calls__call_join_group_sfu_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "call_join_group_sfu", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_conversation_id = <String>::sse_decode(&mut deserializer);
+let api_video_enabled = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
+                         let output_ok = crate::api::calls::call_join_group_sfu(api_conversation_id, api_video_enabled).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
+                } })
+            }fn wire__crate__api__calls__call_leave_group_sfu_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "call_leave_group_sfu", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_room_id = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
+                         let output_ok = crate::api::calls::call_leave_group_sfu(api_room_id).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
+                } })
             }fn wire__crate__api__calls__call_reject_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
                 FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "call_reject", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
@@ -205,14 +224,14 @@ let api_state = <crate::api::dto_calls::CallMediaStateDto>::sse_decode(&mut dese
                     })().await)
                 } })
             }fn wire__crate__api__calls__call_upgrade_to_sfu_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
-                FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "call_upgrade_to_sfu", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "call_upgrade_to_sfu", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_call_id = <String>::sse_decode(&mut deserializer);
-let api_invite_user_ids = <Vec<String>>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
-                    transform_result_sse::<_, crate::api::error::CoreError>((move ||  {
-                         let output_ok = crate::api::calls::call_upgrade_to_sfu(api_call_id, api_invite_user_ids)?;   std::result::Result::Ok(output_ok)
-                    })())
+let api_invite_user_ids = <Vec<String>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
+                         let output_ok = crate::api::calls::call_upgrade_to_sfu(api_call_id, api_invite_user_ids).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
                 } })
             }fn wire__crate__api__conversations__create_conversation_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
                 FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "create_conversation", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
@@ -526,26 +545,26 @@ let api_reply_to_msg_id = <Option<String>>::sse_decode(&mut deserializer);deseri
                     })())
                 } })
             }fn wire__crate__api__calls__sfu_send_control_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
-                FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "sfu_send_control", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "sfu_send_control", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_room_id = <String>::sse_decode(&mut deserializer);
 let api_action = <String>::sse_decode(&mut deserializer);
-let api_json_params = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
-                    transform_result_sse::<_, crate::api::error::CoreError>((move ||  {
-                         let output_ok = crate::api::calls::sfu_send_control(api_room_id, api_action, api_json_params)?;   std::result::Result::Ok(output_ok)
-                    })())
+let api_json_params = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
+                         let output_ok = crate::api::calls::sfu_send_control(api_room_id, api_action, api_json_params).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
                 } })
             }fn wire__crate__api__calls__sfu_update_viewport_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
-                FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "sfu_update_viewport", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "sfu_update_viewport", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
             let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_room_id = <String>::sse_decode(&mut deserializer);
 let api_visible_producer_ids = <Vec<String>>::sse_decode(&mut deserializer);
-let api_is_app_minimized = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
-                    transform_result_sse::<_, crate::api::error::CoreError>((move ||  {
-                         let output_ok = crate::api::calls::sfu_update_viewport(api_room_id, api_visible_producer_ids, api_is_app_minimized)?;   std::result::Result::Ok(output_ok)
-                    })())
+let api_is_app_minimized = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
+                         let output_ok = crate::api::calls::sfu_update_viewport(api_room_id, api_visible_producer_ids, api_is_app_minimized).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
                 } })
             }fn wire__crate__api__system__shutdown_core_sdk_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
                 FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "shutdown_core_sdk", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
@@ -841,9 +860,10 @@ let mut var_localPath = <Option<String>>::sse_decode(deserializer);
 let mut var_callEvent = <Option<crate::api::dto_calls::CallSignalEventDto>>::sse_decode(deserializer);
 let mut var_roomId = <Option<String>>::sse_decode(deserializer);
 let mut var_sfuEventType = <Option<String>>::sse_decode(deserializer);
+let mut var_sfuPeerUserId = <Option<String>>::sse_decode(deserializer);
 let mut var_sfuJsonPayload = <Option<String>>::sse_decode(deserializer);
 let mut var_refreshToken = <Option<String>>::sse_decode(deserializer);
-return crate::api::dto_events::CoreEventEnvelope{kind: var_kind, state: var_state, error_code: var_errorCode, user_hint_key: var_userHintKey, conversation: var_conversation, conversation_id: var_conversationId, message: var_message, server_msg_id: var_serverMsgId, marker_kind: var_markerKind, user_id: var_userId, last_read_seq_id: var_lastReadSeqId, media_id: var_mediaId, transferred_bytes: var_transferredBytes, total_bytes: var_totalBytes, transfer_state: var_transferState, local_path: var_localPath, call_event: var_callEvent, room_id: var_roomId, sfu_event_type: var_sfuEventType, sfu_json_payload: var_sfuJsonPayload, refresh_token: var_refreshToken};}
+return crate::api::dto_events::CoreEventEnvelope{kind: var_kind, state: var_state, error_code: var_errorCode, user_hint_key: var_userHintKey, conversation: var_conversation, conversation_id: var_conversationId, message: var_message, server_msg_id: var_serverMsgId, marker_kind: var_markerKind, user_id: var_userId, last_read_seq_id: var_lastReadSeqId, media_id: var_mediaId, transferred_bytes: var_transferredBytes, total_bytes: var_totalBytes, transfer_state: var_transferState, local_path: var_localPath, call_event: var_callEvent, room_id: var_roomId, sfu_event_type: var_sfuEventType, sfu_peer_user_id: var_sfuPeerUserId, sfu_json_payload: var_sfuJsonPayload, refresh_token: var_refreshToken};}
                 }
                 
                 impl SseDecode for crate::api::dto_events::CoreEventKind {
@@ -1302,11 +1322,15 @@ return crate::api::dto_auth::RegisterInput{username: var_username, email: var_em
                 
                 impl SseDecode for crate::api::dto_calls::SfuJoinInfoDto {
                     // Codec=Sse (Serialization based), see doc to use other codecs
-                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_roomId = <String>::sse_decode(deserializer);
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_callId = <String>::sse_decode(deserializer);
+let mut var_roomId = <String>::sse_decode(deserializer);
 let mut var_sfuEndpoint = <String>::sse_decode(deserializer);
 let mut var_callJoinToken = <String>::sse_decode(deserializer);
 let mut var_expiresInSecs = <u64>::sse_decode(deserializer);
-return crate::api::dto_calls::SfuJoinInfoDto{room_id: var_roomId, sfu_endpoint: var_sfuEndpoint, call_join_token: var_callJoinToken, expires_in_secs: var_expiresInSecs};}
+let mut var_participantUserIds = <Vec<String>>::sse_decode(deserializer);
+let mut var_canPublish = <bool>::sse_decode(deserializer);
+let mut var_canScreenShare = <bool>::sse_decode(deserializer);
+return crate::api::dto_calls::SfuJoinInfoDto{call_id: var_callId, room_id: var_roomId, sfu_endpoint: var_sfuEndpoint, call_join_token: var_callJoinToken, expires_in_secs: var_expiresInSecs, participant_user_ids: var_participantUserIds, can_publish: var_canPublish, can_screen_share: var_canScreenShare};}
                 }
                 
                 impl SseDecode for crate::api::dto::TimelineMarkerKindDto {
@@ -1368,53 +1392,55 @@ return crate::api::dto_auth::UserProfileDto{id: var_id, username: var_username, 
 9 => wire__crate__api__contacts__block_user_impl(port, ptr, rust_vec_len, data_len),
 10 => wire__crate__api__calls__call_answer_impl(port, ptr, rust_vec_len, data_len),
 11 => wire__crate__api__calls__call_hangup_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__crate__api__calls__call_reject_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__calls__call_send_ice_candidate_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__crate__api__calls__call_send_ice_restart_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__calls__call_start_1to1_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__crate__api__calls__call_update_media_state_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__calls__call_upgrade_to_sfu_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__crate__api__conversations__create_conversation_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__crate__api__contacts__create_invite_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__auth__delete_account_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__media__download_media_file_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__messages__edit_message_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__media__evict_media_cache_lru_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__system__export_diagnostic_logs_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__auth__get_auth_config_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__conversations__get_conversation_details_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__calls__get_ice_servers_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__messages__get_messages_page_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__contacts__get_my_profile_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__calls__handle_incoming_call_push_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__system__init_core_sdk_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__contacts__list_blocked_users_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__conversations__list_conversations_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__auth__list_devices_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__messages__mark_conversation_read_impl(port, ptr, rust_vec_len, data_len),
-36 => wire__crate__api__system__on_app_lifecycle_changed_impl(port, ptr, rust_vec_len, data_len),
-37 => wire__crate__api__system__on_network_changed_impl(port, ptr, rust_vec_len, data_len),
-38 => wire__crate__api__contacts__redeem_invite_impl(port, ptr, rust_vec_len, data_len),
-39 => wire__crate__api__conversations__remove_member_impl(port, ptr, rust_vec_len, data_len),
-40 => wire__crate__api__contacts__report_abuse_impl(port, ptr, rust_vec_len, data_len),
-41 => wire__crate__api__messages__retry_outbox_message_impl(port, ptr, rust_vec_len, data_len),
-42 => wire__crate__api__auth__revoke_device_impl(port, ptr, rust_vec_len, data_len),
-43 => wire__crate__api__messages__revoke_message_impl(port, ptr, rust_vec_len, data_len),
-44 => wire__crate__api__system__run_idle_maintenance_impl(port, ptr, rust_vec_len, data_len),
-45 => wire__crate__api__messages__search_messages_fts_impl(port, ptr, rust_vec_len, data_len),
-46 => wire__crate__api__contacts__search_users_impl(port, ptr, rust_vec_len, data_len),
-47 => wire__crate__api__media__send_media_file_impl(port, ptr, rust_vec_len, data_len),
-48 => wire__crate__api__messages__send_text_message_impl(port, ptr, rust_vec_len, data_len),
-49 => wire__crate__api__system__set_mobile_secret_tokens_impl(port, ptr, rust_vec_len, data_len),
-50 => wire__crate__api__calls__sfu_send_control_impl(port, ptr, rust_vec_len, data_len),
-51 => wire__crate__api__calls__sfu_update_viewport_impl(port, ptr, rust_vec_len, data_len),
-52 => wire__crate__api__system__shutdown_core_sdk_impl(port, ptr, rust_vec_len, data_len),
-53 => wire__crate__api__system__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
-54 => wire__crate__api__contacts__unblock_user_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__conversations__update_conversation_impl(port, ptr, rust_vec_len, data_len),
-56 => wire__crate__api__conversations__update_member_role_impl(port, ptr, rust_vec_len, data_len),
-57 => wire__crate__api__contacts__update_my_profile_impl(port, ptr, rust_vec_len, data_len),
-58 => wire__crate__api__auth__update_push_tokens_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__calls__call_join_group_sfu_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__crate__api__calls__call_leave_group_sfu_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__calls__call_reject_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__crate__api__calls__call_send_ice_candidate_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__calls__call_send_ice_restart_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__crate__api__calls__call_start_1to1_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__calls__call_update_media_state_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__crate__api__calls__call_upgrade_to_sfu_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__crate__api__conversations__create_conversation_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__contacts__create_invite_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__auth__delete_account_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__media__download_media_file_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__messages__edit_message_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__media__evict_media_cache_lru_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__system__export_diagnostic_logs_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__auth__get_auth_config_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__conversations__get_conversation_details_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__calls__get_ice_servers_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__messages__get_messages_page_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__contacts__get_my_profile_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__calls__handle_incoming_call_push_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__system__init_core_sdk_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__contacts__list_blocked_users_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__conversations__list_conversations_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__auth__list_devices_impl(port, ptr, rust_vec_len, data_len),
+37 => wire__crate__api__messages__mark_conversation_read_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__system__on_app_lifecycle_changed_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__system__on_network_changed_impl(port, ptr, rust_vec_len, data_len),
+40 => wire__crate__api__contacts__redeem_invite_impl(port, ptr, rust_vec_len, data_len),
+41 => wire__crate__api__conversations__remove_member_impl(port, ptr, rust_vec_len, data_len),
+42 => wire__crate__api__contacts__report_abuse_impl(port, ptr, rust_vec_len, data_len),
+43 => wire__crate__api__messages__retry_outbox_message_impl(port, ptr, rust_vec_len, data_len),
+44 => wire__crate__api__auth__revoke_device_impl(port, ptr, rust_vec_len, data_len),
+45 => wire__crate__api__messages__revoke_message_impl(port, ptr, rust_vec_len, data_len),
+46 => wire__crate__api__system__run_idle_maintenance_impl(port, ptr, rust_vec_len, data_len),
+47 => wire__crate__api__messages__search_messages_fts_impl(port, ptr, rust_vec_len, data_len),
+48 => wire__crate__api__contacts__search_users_impl(port, ptr, rust_vec_len, data_len),
+49 => wire__crate__api__media__send_media_file_impl(port, ptr, rust_vec_len, data_len),
+50 => wire__crate__api__messages__send_text_message_impl(port, ptr, rust_vec_len, data_len),
+51 => wire__crate__api__system__set_mobile_secret_tokens_impl(port, ptr, rust_vec_len, data_len),
+52 => wire__crate__api__calls__sfu_send_control_impl(port, ptr, rust_vec_len, data_len),
+53 => wire__crate__api__calls__sfu_update_viewport_impl(port, ptr, rust_vec_len, data_len),
+54 => wire__crate__api__system__shutdown_core_sdk_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__system__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__contacts__unblock_user_impl(port, ptr, rust_vec_len, data_len),
+57 => wire__crate__api__conversations__update_conversation_impl(port, ptr, rust_vec_len, data_len),
+58 => wire__crate__api__conversations__update_member_role_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__contacts__update_my_profile_impl(port, ptr, rust_vec_len, data_len),
+60 => wire__crate__api__auth__update_push_tokens_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
                 }
@@ -1752,6 +1778,7 @@ self.local_path.into_into_dart().into_dart(),
 self.call_event.into_into_dart().into_dart(),
 self.room_id.into_into_dart().into_dart(),
 self.sfu_event_type.into_into_dart().into_dart(),
+self.sfu_peer_user_id.into_into_dart().into_dart(),
 self.sfu_json_payload.into_into_dart().into_dart(),
 self.refresh_token.into_into_dart().into_dart()
                 ].into_dart()
@@ -2150,10 +2177,14 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::dto_auth::RegisterInput> for 
             impl flutter_rust_bridge::IntoDart for crate::api::dto_calls::SfuJoinInfoDto {
                 fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
                     [
-                    self.room_id.into_into_dart().into_dart(),
+                    self.call_id.into_into_dart().into_dart(),
+self.room_id.into_into_dart().into_dart(),
 self.sfu_endpoint.into_into_dart().into_dart(),
 self.call_join_token.into_into_dart().into_dart(),
-self.expires_in_secs.into_into_dart().into_dart()
+self.expires_in_secs.into_into_dart().into_dart(),
+self.participant_user_ids.into_into_dart().into_dart(),
+self.can_publish.into_into_dart().into_dart(),
+self.can_screen_share.into_into_dart().into_dart()
                 ].into_dart()
                 }
             }
@@ -2389,6 +2420,7 @@ crate::api::error::CoreErrorCode::Internal => { 16 }
 <Option<crate::api::dto_calls::CallSignalEventDto>>::sse_encode(self.call_event, serializer);
 <Option<String>>::sse_encode(self.room_id, serializer);
 <Option<String>>::sse_encode(self.sfu_event_type, serializer);
+<Option<String>>::sse_encode(self.sfu_peer_user_id, serializer);
 <Option<String>>::sse_encode(self.sfu_json_payload, serializer);
 <Option<String>>::sse_encode(self.refresh_token, serializer);}
                 }
@@ -2779,10 +2811,14 @@ crate::api::dto_chat::PageDirectionDto::After => { 1 }
                 
                 impl SseEncode for crate::api::dto_calls::SfuJoinInfoDto {
                     // Codec=Sse (Serialization based), see doc to use other codecs
-                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<String>::sse_encode(self.room_id, serializer);
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<String>::sse_encode(self.call_id, serializer);
+<String>::sse_encode(self.room_id, serializer);
 <String>::sse_encode(self.sfu_endpoint, serializer);
 <String>::sse_encode(self.call_join_token, serializer);
-<u64>::sse_encode(self.expires_in_secs, serializer);}
+<u64>::sse_encode(self.expires_in_secs, serializer);
+<Vec<String>>::sse_encode(self.participant_user_ids, serializer);
+<bool>::sse_encode(self.can_publish, serializer);
+<bool>::sse_encode(self.can_screen_share, serializer);}
                 }
                 
                 impl SseEncode for crate::api::dto::TimelineMarkerKindDto {

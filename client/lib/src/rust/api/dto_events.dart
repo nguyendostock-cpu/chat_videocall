@@ -35,6 +35,7 @@ class CoreEventEnvelope {
   final CallSignalEventDto? callEvent;
   final String? roomId;
   final String? sfuEventType;
+  final String? sfuPeerUserId;
   final String? sfuJsonPayload;
   final String? refreshToken;
 
@@ -58,6 +59,7 @@ class CoreEventEnvelope {
     this.callEvent,
     this.roomId,
     this.sfuEventType,
+    this.sfuPeerUserId,
     this.sfuJsonPayload,
     this.refreshToken,
   });
@@ -83,6 +85,7 @@ class CoreEventEnvelope {
       callEvent.hashCode ^
       roomId.hashCode ^
       sfuEventType.hashCode ^
+      sfuPeerUserId.hashCode ^
       sfuJsonPayload.hashCode ^
       refreshToken.hashCode;
 
@@ -110,6 +113,7 @@ class CoreEventEnvelope {
           callEvent == other.callEvent &&
           roomId == other.roomId &&
           sfuEventType == other.sfuEventType &&
+          sfuPeerUserId == other.sfuPeerUserId &&
           sfuJsonPayload == other.sfuJsonPayload &&
           refreshToken == other.refreshToken;
 }

@@ -65,22 +65,30 @@ pub struct CallMediaStateDto {
     pub audio_first_fallback_active: bool,
 }
 
-/// SFU join metadata returned during Make-Before-Break upgrade (`GĐ3`).
+/// SFU join metadata returned by group call start/join and Make-Before-Break upgrade (`GĐ3`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct SfuJoinInfoDto {
+    pub call_id: String,
     pub room_id: String,
     pub sfu_endpoint: String,
     pub call_join_token: String,
     pub expires_in_secs: u64,
+    pub participant_user_ids: Vec<String>,
+    pub can_publish: bool,
+    pub can_screen_share: bool,
 }
 
 impl fmt::Debug for SfuJoinInfoDto {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SfuJoinInfoDto")
+            .field("call_id", &self.call_id)
             .field("room_id", &self.room_id)
             .field("sfu_endpoint", &self.sfu_endpoint)
             .field("call_join_token", &"[REDACTED]")
             .field("expires_in_secs", &self.expires_in_secs)
+            .field("participant_count", &self.participant_user_ids.len())
+            .field("can_publish", &self.can_publish)
+            .field("can_screen_share", &self.can_screen_share)
             .finish()
     }
 }

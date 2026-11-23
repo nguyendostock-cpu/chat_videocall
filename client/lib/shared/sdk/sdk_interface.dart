@@ -7,6 +7,7 @@ export 'package:chat_client/shared/sdk/sdk_call_interface.dart';
 export 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 export 'package:chat_client/shared/sdk/sdk_errors.dart';
 export 'package:chat_client/shared/sdk/sdk_events.dart';
+export 'package:chat_client/shared/sdk/sdk_sfu_types.dart';
 export 'package:chat_client/shared/sdk/sdk_types.dart';
 
 /// Pure Dart Control Plane boundary backed by `core-sdk` FRB v2 (`api-design.md` §4.2).

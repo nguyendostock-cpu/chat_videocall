@@ -65,19 +65,29 @@ Future<void> handleIncomingCallPush(
         createdAtMs: createdAtMs,
         sdpOffer: sdpOffer);
 
-/// Upgrades a 1-1 P2P call Make-Before-Break into a group SFU room (Phase 3 stub, `US-026`).
+/// Joins or starts an SFU group call (`3..=16` participants, `POST /calls/{conv_id}/sfu-token`, `US-025`).
+Future<SfuJoinInfoDto> callJoinGroupSfu(
+        {required String conversationId, required bool videoEnabled}) =>
+    RustLib.instance.api
+        .crateApiCallsCallJoinGroupSfu(conversationId: conversationId, videoEnabled: videoEnabled);
+
+/// Leaves the active SFU group call room and releases its local transport/viewport state (`US-025`).
+Future<void> callLeaveGroupSfu({required String roomId}) =>
+    RustLib.instance.api.crateApiCallsCallLeaveGroupSfu(roomId: roomId);
+
+/// Upgrades a 1-1 P2P call Make-Before-Break into a group SFU room (`US-026`).
 Future<SfuJoinInfoDto> callUpgradeToSfu(
         {required String callId, required List<String> inviteUserIds}) =>
     RustLib.instance.api
         .crateApiCallsCallUpgradeToSfu(callId: callId, inviteUserIds: inviteUserIds);
 
-/// Sends a mediasoup-rs SFU control plane action (Phase 3 stub, `US-025`).
+/// Sends a mediasoup-rs SFU control plane action (`JOIN`, `PRODUCE`, `CONSUME`, `LEAVE`, `US-025`).
 Future<String> sfuSendControl(
         {required String roomId, required String action, required String jsonParams}) =>
     RustLib.instance.api
         .crateApiCallsSfuSendControl(roomId: roomId, action: action, jsonParams: jsonParams);
 
-/// Updates visible producer IDs for Viewport-aware SFU subscription (Phase 3 stub, `US-027`).
+/// Updates visible producer IDs with `250 ms` debounce for Viewport-aware SFU subscription (`US-027`).
 Future<void> sfuUpdateViewport(
         {required String roomId,
         required List<String> visibleProducerIds,

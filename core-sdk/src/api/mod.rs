@@ -29,6 +29,14 @@ mod runtime;
 /// flutter_rust_bridge:ignore
 mod runtime_bootstrap;
 /// flutter_rust_bridge:ignore
+mod sfu_bridge;
+/// flutter_rust_bridge:ignore
+mod sfu_event_handlers;
+/// flutter_rust_bridge:ignore
+mod sfu_state;
+/// flutter_rust_bridge:ignore
+mod sfu_viewport_state;
+/// flutter_rust_bridge:ignore
 mod ws_connector;
 
 pub use dto::{
@@ -57,6 +65,9 @@ mod call_events_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod phase2_tests;
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod phase3_sfu_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod resilience_tests;

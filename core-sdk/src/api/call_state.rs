@@ -3,33 +3,41 @@
 use std::sync::Mutex;
 
 use crate::call_fsm::{
-    CallCommand, CallEffect, CallFsm, CallFsmError, CallMediaKind, CallState, IceServerCache,
-    IceServerEntry,
+    CallCommand, CallEffect, CallEndReason, CallFsm, CallFsmError, CallMediaKind, CallState,
+    IceServerCache, IceServerEntry,
 };
 use crate::transport::{IceServerResponse, IceServersResponse};
 
 use super::dto_calls::{CallMediaKindDto, CallMediaStateDto, IceServerDto, IceServersConfigDto};
 use super::error::{CoreError, CoreErrorCode};
+use super::sfu_state::SfuRuntimeState;
 
-/// Holds the active 1-1 P2P [`CallFsm`] and [`IceServerCache`] inside `CoreRuntime`.
+/// Holds the active 1-1 P2P [`CallFsm`], [`IceServerCache`], and Phase 3 [`SfuRuntimeState`].
 #[derive(Debug, Default)]
 pub(super) struct CallRuntimeState {
     fsm: Mutex<CallFsm>,
     ice_cache: Mutex<IceServerCache>,
+    sfu: SfuRuntimeState,
 }
 
 impl CallRuntimeState {
     #[must_use]
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             fsm: Mutex::new(CallFsm::new()),
             ice_cache: Mutex::new(IceServerCache::new()),
+            sfu: SfuRuntimeState::new(),
         }
     }
 
     #[must_use]
+    pub(super) const fn sfu(&self) -> &SfuRuntimeState {
+        &self.sfu
+    }
+
+    #[must_use]
     pub(super) fn has_active_call(&self) -> bool {
-        self.fsm.lock().is_ok_and(|g| g.has_active_call())
+        self.fsm.lock().is_ok_and(|g| g.has_active_call()) || self.sfu.has_open_room()
     }
 
     #[must_use]
@@ -163,6 +171,61 @@ impl CallRuntimeState {
         Ok(dto)
     }
 
+    pub(super) fn active_p2p_peer(&self, call_id: &str) -> Result<(String, CallState), CoreError> {
+        let guard = self
+            .fsm
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        let Some(session) = guard.session() else {
+            return Err(CoreError::from_code(CoreErrorCode::Conflict));
+        };
+        if session.call_id != call_id {
+            return Err(CoreError::from_code(CoreErrorCode::Conflict));
+        }
+        Ok((session.remote_user_id.clone(), guard.state()))
+    }
+
+    #[must_use]
+    pub(super) fn active_fsm_call_id(&self) -> Option<String> {
+        self.fsm.lock().ok().and_then(|g| {
+            g.has_active_call()
+                .then(|| g.session().map(|s| s.call_id.clone()))
+                .flatten()
+        })
+    }
+
+    pub(super) fn fail_fsm_sfu_upgrade(&self, room_id: &str, reason: &str, now_ms: i64) {
+        if let Ok(mut guard) = self.fsm.lock()
+            && guard.state() == CallState::UpgradingToSfu
+            && guard.sfu_room_id() == Some(room_id)
+            && let Some(call_id) = guard.session().map(|s| s.call_id.clone())
+        {
+            let _ = guard.handle(CallCommand::FailSfuUpgrade {
+                call_id,
+                room_id: room_id.to_owned(),
+                reason: reason.to_owned(),
+                now_ms,
+            });
+        }
+    }
+
+    pub(super) fn end_fsm_sfu_if_active(&self, room_id: &str, reason: CallEndReason, now_ms: i64) {
+        if let Ok(mut guard) = self.fsm.lock()
+            && matches!(
+                guard.state(),
+                CallState::UpgradingToSfu | CallState::ActiveSfu
+            )
+            && guard.sfu_room_id() == Some(room_id)
+            && let Some(call_id) = guard.session().map(|s| s.call_id.clone())
+        {
+            let _ = guard.handle(CallCommand::Hangup {
+                call_id,
+                reason,
+                now_ms,
+            });
+        }
+    }
+
     pub(super) fn reset_all(&self) {
         if let Ok(mut guard) = self.fsm.lock() {
             guard.reset();
@@ -170,6 +233,7 @@ impl CallRuntimeState {
         if let Ok(mut guard) = self.ice_cache.lock() {
             guard.clear();
         }
+        self.sfu.reset_all();
     }
 }
 

@@ -55,6 +55,7 @@ pub(crate) enum CoreEvent {
     SfuEventReceived {
         room_id: String,
         event_type: String,
+        peer_user_id: String,
         json_payload: String,
     },
     SecretStoreSaveRequested {
@@ -88,8 +89,12 @@ impl CoreEvent {
             Self::SfuEventReceived {
                 room_id,
                 event_type,
+                peer_user_id,
                 ..
-            } => write!(f, "SfuEventReceived({room_id}, {event_type})"),
+            } => write!(
+                f,
+                "SfuEventReceived({room_id}, {event_type}, peer={peer_user_id})"
+            ),
             Self::SecretStoreSaveRequested { refresh_token } => write!(
                 f,
                 "SecretStoreSaveRequested(has_token={})",
@@ -177,6 +182,7 @@ pub struct CoreEventEnvelope {
     pub call_event: Option<CallSignalEventDto>,
     pub room_id: Option<String>,
     pub sfu_event_type: Option<String>,
+    pub sfu_peer_user_id: Option<String>,
     pub sfu_json_payload: Option<String>,
     pub refresh_token: Option<String>,
 }
@@ -220,6 +226,7 @@ impl CoreEventEnvelope {
             call_event: None,
             room_id: None,
             sfu_event_type: None,
+            sfu_peer_user_id: None,
             sfu_json_payload: None,
             refresh_token: None,
         }
@@ -332,11 +339,13 @@ impl CoreEventEnvelope {
             CoreEvent::SfuEventReceived {
                 room_id,
                 event_type,
+                peer_user_id,
                 json_payload,
             } => {
                 let mut out = Self::empty(CoreEventKind::SfuEventReceived);
                 out.room_id = Some(room_id);
                 out.sfu_event_type = Some(event_type);
+                out.sfu_peer_user_id = Some(peer_user_id);
                 out.sfu_json_payload = Some(json_payload);
                 out
             }
