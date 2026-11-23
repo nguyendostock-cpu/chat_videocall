@@ -81,7 +81,7 @@ pub trait WsDeliverer: Send + Sync + fmt::Debug {
         priority: FramePriority,
     ) -> usize;
 
-    /// Delivers `payload` to sibling devices of `user_id` (excluding `exclude_device_id` where supported).
+    /// Delivers `payload` to sibling devices of `user_id`, excluding `exclude_device_id`.
     fn send_to_user_excluding_device(
         &self,
         user_id: Uuid,
@@ -158,12 +158,12 @@ impl WsDeliverer for WsHubDeliverer {
     fn send_to_user_excluding_device(
         &self,
         user_id: Uuid,
-        _exclude_device_id: Uuid,
+        exclude_device_id: Uuid,
         payload: &proto::WirePayload,
         priority: FramePriority,
     ) -> usize {
-        // `CallAnsweredElsewhere` embeds `winning_device_id`, allowing the winning device to ignore it.
-        self.hub.send_to_user(user_id, payload, priority)
+        self.hub
+            .send_to_user_excluding_device(user_id, exclude_device_id, payload, priority)
     }
 }
 

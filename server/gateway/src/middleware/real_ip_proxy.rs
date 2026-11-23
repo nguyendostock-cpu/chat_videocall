@@ -1,0 +1,192 @@
+//! `HAProxy` PROXY protocol v1 (text) and v2 (binary) header parsers (`WP-02`).
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+
+use chat_common::error::AppError;
+
+/// Maximum PROXY protocol v1 header length per `HAProxy` specification (107 bytes).
+const PROXY_V1_MAX_LEN: usize = 107;
+/// Binary signature for `HAProxy` PROXY protocol v2 (12 bytes).
+pub(super) const PROXY_V2_SIGNATURE: [u8; 12] = [
+    0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A,
+];
+
+/// Parses an `HAProxy` PROXY protocol v1 text header (`PROXY TCP4 <src> <dst> <sport> <dport>\r\n`).
+///
+/// Returns `(client_socket_addr, consumed_bytes)` on success.
+pub fn parse_proxy_protocol_v1(buf: &[u8]) -> Result<(SocketAddr, usize), AppError> {
+    let (line, consumed) = extract_proxy_v1_line(buf)?;
+    let (proto_val, ip_str, port_str) = split_proxy_v1_fields(line)?;
+
+    let src_ip: IpAddr = ip_str.parse().map_err(|_| AppError::InvalidInput {
+        message: "invalid PROXY v1 source IP".to_owned(),
+    })?;
+    let src_port: u16 = port_str.parse().map_err(|_| AppError::InvalidInput {
+        message: "invalid PROXY v1 source port".to_owned(),
+    })?;
+
+    let valid_family = matches!(
+        (proto_val, src_ip),
+        ("TCP4", IpAddr::V4(_)) | ("TCP6", IpAddr::V6(_))
+    );
+    if !valid_family {
+        return Err(AppError::InvalidInput {
+            message: "PROXY v1 address family mismatch".to_owned(),
+        });
+    }
+
+    Ok((SocketAddr::new(src_ip, src_port), consumed))
+}
+
+/// Parses an `HAProxy` PROXY protocol v2 binary header.
+///
+/// Returns `(Some(client_addr), total_header_bytes)` for `PROXY` command over IPv4/IPv6,
+/// `(None, total_header_bytes)` for `LOCAL` health-check frames, or an error on invalid input.
+pub fn parse_proxy_protocol_v2(buf: &[u8]) -> Result<(Option<SocketAddr>, usize), AppError> {
+    let (command, fam_proto, total_len) = parse_proxy_v2_header(buf)?;
+    let payload = buf
+        .get(16..total_len)
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "truncated PROXY v2 address payload".to_owned(),
+        })?;
+
+    if command == 0 {
+        return Ok((None, total_len));
+    }
+    if command != 1 {
+        return Err(AppError::InvalidInput {
+            message: "invalid PROXY v2 command".to_owned(),
+        });
+    }
+
+    let addr = match fam_proto >> 4 {
+        1 => Some(parse_proxy_v2_ipv4(payload)?),
+        2 => Some(parse_proxy_v2_ipv6(payload)?),
+        _ => None,
+    };
+    Ok((addr, total_len))
+}
+
+fn extract_proxy_v1_line(buf: &[u8]) -> Result<(&str, usize), AppError> {
+    let search_len = buf.len().min(PROXY_V1_MAX_LEN);
+    let window = buf
+        .get(..search_len)
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "empty PROXY v1 buffer".to_owned(),
+        })?;
+
+    let crlf_pos = window
+        .windows(2)
+        .position(|pair| pair == b"\r\n")
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "incomplete or oversized PROXY v1 header".to_owned(),
+        })?;
+
+    let line_bytes = window
+        .get(..crlf_pos)
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "invalid PROXY v1 slice".to_owned(),
+        })?;
+    let line = std::str::from_utf8(line_bytes).map_err(|_| AppError::InvalidInput {
+        message: "non-UTF8 PROXY v1 header".to_owned(),
+    })?;
+    Ok((line, crlf_pos + 2))
+}
+
+fn split_proxy_v1_fields(line: &str) -> Result<(&str, &str, &str), AppError> {
+    let mut parts = line.split(' ');
+    let magic = parts.next();
+    let proto = parts.next();
+    let src_ip_str = parts.next();
+    let _dst_ip_str = parts.next();
+    let src_port_str = parts.next();
+    let _dst_port_str = parts.next();
+
+    if magic != Some("PROXY") || parts.next().is_some() {
+        return Err(AppError::InvalidInput {
+            message: "malformed PROXY v1 line".to_owned(),
+        });
+    }
+
+    let (Some(proto_val), Some(ip_str), Some(port_str)) = (proto, src_ip_str, src_port_str) else {
+        return Err(AppError::InvalidInput {
+            message: "missing PROXY v1 fields".to_owned(),
+        });
+    };
+    Ok((proto_val, ip_str, port_str))
+}
+
+fn parse_proxy_v2_header(buf: &[u8]) -> Result<(u8, u8, usize), AppError> {
+    let header = buf.get(..16).ok_or_else(|| AppError::InvalidInput {
+        message: "truncated PROXY v2 header".to_owned(),
+    })?;
+
+    if header.get(..12) != Some(&PROXY_V2_SIGNATURE) {
+        return Err(AppError::InvalidInput {
+            message: "invalid PROXY v2 signature".to_owned(),
+        });
+    }
+
+    let ver_cmd = *header.get(12).ok_or_else(|| AppError::InvalidInput {
+        message: "missing PROXY v2 version/command".to_owned(),
+    })?;
+    if (ver_cmd >> 4) != 2 {
+        return Err(AppError::InvalidInput {
+            message: "unsupported PROXY v2 version".to_owned(),
+        });
+    }
+
+    let fam_proto = *header.get(13).ok_or_else(|| AppError::InvalidInput {
+        message: "missing PROXY v2 family".to_owned(),
+    })?;
+    let len_hi = *header.get(14).ok_or_else(|| AppError::InvalidInput {
+        message: "missing PROXY v2 length".to_owned(),
+    })?;
+    let len_lo = *header.get(15).ok_or_else(|| AppError::InvalidInput {
+        message: "missing PROXY v2 length".to_owned(),
+    })?;
+    let addr_len = usize::from(u16::from_be_bytes([len_hi, len_lo]));
+    Ok((ver_cmd & 0x0F, fam_proto, 16_usize.saturating_add(addr_len)))
+}
+
+fn parse_proxy_v2_ipv4(payload: &[u8]) -> Result<SocketAddr, AppError> {
+    // AF_INET (4 src + 4 dst + 2 sport + 2 dport = 12 bytes)
+    let src_bytes: [u8; 4] = payload
+        .get(0..4)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "truncated PROXY v2 IPv4 source".to_owned(),
+        })?;
+    let port_bytes: [u8; 2] = payload
+        .get(8..10)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "truncated PROXY v2 IPv4 port".to_owned(),
+        })?;
+    Ok(SocketAddr::V4(SocketAddrV4::new(
+        Ipv4Addr::from(src_bytes),
+        u16::from_be_bytes(port_bytes),
+    )))
+}
+
+fn parse_proxy_v2_ipv6(payload: &[u8]) -> Result<SocketAddr, AppError> {
+    // AF_INET6 (16 src + 16 dst + 2 sport + 2 dport = 36 bytes)
+    let src_bytes: [u8; 16] = payload
+        .get(0..16)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "truncated PROXY v2 IPv6 source".to_owned(),
+        })?;
+    let port_bytes: [u8; 2] = payload
+        .get(32..34)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| AppError::InvalidInput {
+            message: "truncated PROXY v2 IPv6 port".to_owned(),
+        })?;
+    Ok(SocketAddr::V6(SocketAddrV6::new(
+        Ipv6Addr::from(src_bytes),
+        u16::from_be_bytes(port_bytes),
+        0,
+        0,
+    )))
+}

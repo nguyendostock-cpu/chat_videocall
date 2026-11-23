@@ -168,6 +168,23 @@ impl WsHub {
         self.deliver_to_entries(&targets, 0, payload, priority, false)
     }
 
+    /// Encodes and enqueues `payload` onto all active sessions belonging to `user_id`
+    /// whose `device_id` differs from `exclude_device_id`.
+    pub fn send_to_user_excluding_device(
+        &self,
+        user_id: Uuid,
+        exclude_device_id: Uuid,
+        payload: &proto::WirePayload,
+        priority: FramePriority,
+    ) -> usize {
+        let targets: Vec<ConnectionEntry> = self
+            .entries_for_user(user_id)
+            .into_iter()
+            .filter(|entry| entry.info.device_id != exclude_device_id)
+            .collect();
+        self.deliver_to_entries(&targets, 0, payload, priority, false)
+    }
+
     /// Fanouts `payload` to all active sessions across `user_ids`.
     pub fn broadcast_to_users(
         &self,

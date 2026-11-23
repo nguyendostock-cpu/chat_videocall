@@ -217,3 +217,63 @@ fn slow_consumer_eviction_via_hub_broadcast_unregisters_and_frees_global_bytes()
     assert_eq!(hub.active_connections(), 0);
     assert_eq!(global.current_bytes(), 0);
 }
+
+#[test]
+fn send_to_user_excluding_device_skips_excluded_and_delivers_to_siblings() {
+    // Arrange
+    let hub = WsHub::new(None, test_clock());
+    let user_id = Uuid::now_v7();
+    let other_user = Uuid::now_v7();
+    let winning_dev = Uuid::now_v7();
+    let sibling_dev_1 = Uuid::now_v7();
+    let sibling_dev_2 = Uuid::now_v7();
+    let single_dev_user = Uuid::now_v7();
+    let single_dev = Uuid::now_v7();
+
+    let mut reg_win_a = hub.register_connection(make_session_info(user_id, winning_dev, 1, false));
+    let mut reg_win_b = hub.register_connection(make_session_info(user_id, winning_dev, 1, false));
+    let mut reg_sib_1 =
+        hub.register_connection(make_session_info(user_id, sibling_dev_1, 1, false));
+    let mut reg_sib_2 = hub.register_connection(make_session_info(user_id, sibling_dev_2, 1, true));
+    let mut reg_other =
+        hub.register_connection(make_session_info(other_user, Uuid::now_v7(), 1, false));
+    let mut reg_single =
+        hub.register_connection(make_session_info(single_dev_user, single_dev, 1, false));
+
+    let payload = proto::WirePayload {
+        body: Some(wire_payload::Body::CallAnsweredElsewhere(
+            proto::CallAnsweredElsewhere {
+                call_id: "call-excl-1".to_owned(),
+                winning_device_id: winning_dev.to_string(),
+            },
+        )),
+    };
+
+    // Act
+    let delivered_multi =
+        hub.send_to_user_excluding_device(user_id, winning_dev, &payload, FramePriority::Control);
+    let delivered_single = hub.send_to_user_excluding_device(
+        single_dev_user,
+        single_dev,
+        &payload,
+        FramePriority::Control,
+    );
+
+    // Assert
+    assert_eq!(delivered_multi, 2);
+    assert_eq!(delivered_single, 0);
+    assert!(reg_win_a.receiver.try_recv().is_none());
+    assert!(reg_win_b.receiver.try_recv().is_none());
+    assert!(reg_other.receiver.try_recv().is_none());
+    assert!(reg_single.receiver.try_recv().is_none());
+
+    for rx in [&mut reg_sib_1.receiver, &mut reg_sib_2.receiver] {
+        let frame = rx.try_recv().expect("sibling device must receive frame");
+        let decoded = codec::decode_envelope(&frame.bytes).expect("decode sibling frame");
+        assert!(matches!(
+            decoded.payload.body,
+            Some(wire_payload::Body::CallAnsweredElsewhere(ref ae))
+                if ae.call_id == "call-excl-1" && ae.winning_device_id == winning_dev.to_string()
+        ));
+    }
+}

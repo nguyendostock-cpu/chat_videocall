@@ -99,6 +99,26 @@ impl CallSignalingManager {
         self.lock_registry().is_user_in_call(user_id)
     }
 
+    /// Replays an active `Ringing` `CallInvite` (with `sdp_offer`) to a newly connected callee
+    /// WebSocket device (`HRK-G3-P2-03`), without holding the registry lock during WS delivery.
+    #[must_use]
+    pub fn replay_ringing_invite_for_session(&self, session: &AuthenticatedSession) -> usize {
+        let now_ms = self.deps.clock.now_unix_millis();
+        let maybe_wire = {
+            let reg = self.lock_registry();
+            reg.ringing_invite_for_callee(session.user_id, now_ms, self.deps.ring_timeout_ms)
+        };
+        let Some(wire) = maybe_wire else {
+            return 0;
+        };
+        self.deps.ws.send_to_device(
+            session.user_id,
+            session.device_id,
+            &wire,
+            FramePriority::Control,
+        )
+    }
+
     /// Routes one authenticated 1-1 call signaling frame with Zero-PII logging.
     pub async fn handle_signal(
         &self,

@@ -162,6 +162,11 @@ where
             }
         };
 
+        let _ = self
+            .deps
+            .call_signaling
+            .replay_ringing_invite_for_session(session);
+
         let Some(stop_rx) = spawn_stop_rx else {
             return;
         };

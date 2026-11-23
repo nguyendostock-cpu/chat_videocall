@@ -8,6 +8,10 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+use chat_proto::v1 as proto;
+use chat_proto::v1::wire_payload;
+
+use crate::push::CallPushMediaKind;
 
 use super::outcomes::{
     AnswerOutcome, InviteDecision, RelayTarget, TerminateOutcome, TimeoutOutcome,
@@ -130,6 +134,7 @@ impl CallRegistry {
         session.phase = CallPhase::Active;
         session.answered_at_ms = Some(now_ms);
         session.callee_winning_device_id = Some(actor_device_id);
+        session.pending_sdp_offer = None;
         Ok(AnswerOutcome {
             call_id: session.call_id.clone(),
             conversation_id: session.conversation_id,
@@ -206,6 +211,42 @@ impl CallRegistry {
             });
         }
         Err(AppError::Forbidden)
+    }
+
+    /// Reconstructs a `CallInvite` wire frame when `callee_user_id` currently has an unexpired
+    /// `Ringing` call awaiting answer (used when a background-woken device reconnects `/v1/ws`).
+    #[must_use]
+    pub fn ringing_invite_for_callee(
+        &self,
+        callee_user_id: Uuid,
+        now_ms: i64,
+        ring_timeout_ms: i64,
+    ) -> Option<proto::WirePayload> {
+        let call_id = self.by_user.get(&callee_user_id)?;
+        let session = self.by_call_id.get(call_id)?;
+        if session.callee_user_id != callee_user_id || session.phase != CallPhase::Ringing {
+            return None;
+        }
+        let cutoff = ring_timeout_ms.max(1);
+        if now_ms.saturating_sub(session.created_at_ms) >= cutoff {
+            return None;
+        }
+        let sdp_offer = session.pending_sdp_offer.as_ref()?;
+        let proto_kind = match session.media_kind {
+            CallPushMediaKind::Audio => proto::CallMediaKind::Audio,
+            CallPushMediaKind::Video => proto::CallMediaKind::Video,
+        };
+        Some(proto::WirePayload {
+            body: Some(wire_payload::Body::CallInvite(proto::CallInvite {
+                call_id: session.call_id.clone(),
+                conversation_id: session.conversation_id.to_string(),
+                caller_user_id: session.caller_user_id.to_string(),
+                caller_device_id: session.caller_device_id.to_string(),
+                media_kind: proto_kind as i32,
+                sdp_offer: sdp_offer.expose().clone(),
+                created_at_ms: session.created_at_ms,
+            })),
+        })
     }
 
     /// Sweeps all `Ringing` calls whose age reached `timeout_ms` (default `45_000 ms`).
@@ -347,5 +388,6 @@ fn build_ringing_session(
         phase: CallPhase::Ringing,
         created_at_ms: now_ms,
         answered_at_ms: None,
+        pending_sdp_offer: Some(invite.sdp_offer.clone()),
     }
 }
