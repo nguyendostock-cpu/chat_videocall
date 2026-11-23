@@ -240,7 +240,7 @@ async def ws_reader_loop(reader: asyncio.StreamReader, sess: WsSession, stats: S
                 t0 = sess.pending_acks.pop(cid, None); stats.acks_received += 1
                 if t0 is not None: stats.rtt_ms_samples.append((time.perf_counter() - t0) * 1000.0)
             elif bf == 5: stats.error_frames += 1; stats.record_error(f"WS[{sess.idx}] ErrorFrame {decode_error_frame(bb)}")
-            elif bf in (50, 51, 52, 55, 59, 61) and sess.is_call_actor: sess.call_inbox.put_nowait((bf, decode_first_str(bb, 1)))
+            elif bf in (50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 61) and sess.is_call_actor: sess.call_inbox.put_nowait((bf, decode_first_str(bb, 1)))
             elif bf == 26 and sess.is_call_actor: stats.call_events_delivered += 1
     if not closing[0]: stats.early_closes += 1
     sess.closed_event.set()
@@ -288,8 +288,17 @@ async def _wait_signal(sess: WsSession, exp_bf: int, call_id: str, timeout: floa
     deadline = time.monotonic() + timeout
     while (rem := deadline - time.monotonic()) > 0:
         bf, got_id = await asyncio.wait_for(sess.call_inbox.get(), timeout=rem)
+        if got_id == call_id and bf in (53, 54, 56, 57, 58) and bf != exp_bf:
+            raise RuntimeError(f"unexpected terminal/glare call frame bf={bf} call={call_id}")
         if bf == exp_bf and got_id == call_id: return
     raise TimeoutError(f"WS[{sess.idx}] timeout waiting bf={exp_bf} call={call_id}")
+def _check_unexpected_inbox(sess: WsSession, call_id: str) -> None:
+    kept: list[tuple[int, str]] = []
+    while not sess.call_inbox.empty():
+        bf, got_id = sess.call_inbox.get_nowait()
+        if got_id == call_id and bf in (53, 54, 56, 57, 58): raise RuntimeError(f"unexpected terminal/glare call frame bf={bf} call={call_id}")
+        kept.append((bf, got_id))
+    for item in kept: sess.call_inbox.put_nowait(item)
 
 async def run_call_pair(pair_idx: int, caller: WsSession, callee: WsSession, dm_id: str, http_url: str, insecure: bool, barrier: LoadBarrier, stats: Stats) -> None:
     await barrier.ready_event.wait()
@@ -305,7 +314,7 @@ async def run_call_pair(pair_idx: int, caller: WsSession, callee: WsSession, dm_
         await callee.send_proto(51, b"".join([_f_str(1, call_id), _f_str(2, callee.target.device_id)]))
         await _wait_signal(caller, 51, call_id); stats.calls_ringing += 1
         await callee.send_proto(52, b"".join([_f_str(1, call_id), _f_str(2, callee.target.device_id), _f_str(3, SDP_ANSWER_SENTINEL)]))
-        await _wait_signal(caller, 52, call_id); stats.calls_answered += 1
+        await _wait_signal(caller, 52, call_id); await asyncio.sleep(0); _check_unexpected_inbox(callee, call_id); stats.calls_answered += 1
         stats.call_setup_ms_samples.append((time.perf_counter() - t0) * 1000.0)
         ice_pkt = b"".join([_f_str(1, call_id), _f_str(2, ICE_CAND_SENTINEL), _f_str(3, "0"), _f_var(4, 0)])
         await caller.send_proto(59, ice_pkt); await callee.send_proto(59, ice_pkt)
