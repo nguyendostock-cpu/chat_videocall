@@ -1108,6 +1108,44 @@ flowchart LR
 
 ---
 
+#### Wave 3.5 — Rà Soát & Tái Cấu Trúc Clean Code Toàn Dự Án (`WP-28c`..`WP-28f` — Chạy song song 4 nhánh `share` 0% xung đột)
+
+> **Mục tiêu toàn cục Wave 3.5**: Đưa **100%** tệp mã nguồn production VÀ tệp test/script toàn dự án (`.rs`, `.dart`, `.swift`, `.kt`, `.cc`, `.cpp`, `.h`, `.py`, trừ `proto/src/generated/` và `frb_generated*`) xuống **`<= 400` dòng/tệp**, ưu tiên co gọn các tệp production sát trần `370..399` dòng về `150–320` dòng, tách **30 tệp test `> 400` dòng** theo mô-đun nghiệp vụ (`// Arrange / Act / Assert`, `<= 360` dòng/tệp), chuẩn hóa Clean Code (`Stepdown`, Guard Clauses `nesting <= 3`, `<= 60` LOC/hàm, `cognitive_complexity <= 15`, thứ tự `use` 3 nhóm / Dart `directives_ordering`, `const SQL_*`, `AppSemanticColors` + `L10nKeys`, `Zeroize`/Zero-PII, xử lý tường minh `let _ =`), **cấm đặt tên file/thư mục chứa `utils`/`util`/`helpers`/`helper`**, giữ **`0` FRB drift**, **`passed_after >= passed_before`**, **`CR = 0`**, và `0` thay đổi trên `proto/v1/**`, `server/migrations/**`, `Cargo.*`, `client/pubspec.*`.
+
+##### `WP-28c`: Clean Code & Tách Test `> 400` Dòng — Server Workspace (`server/**`)
+- **Worker, Vai trò & Model**: `clean-server` (`agile-developer` Lõi) — **`gemini-4-neon-high`** *(dự phòng: `gemini-4-hydrogen-xhigh`)* | **Workspace**: `share`
+- **Phạm vi sở hữu độc quyền**: `server/{common,sync-engine,sfu-node,admin-cli,gateway}/**` *(cấm sửa `Cargo.toml`, `Cargo.lock`, `server/*/Cargo.toml`, `proto/**`, `server/migrations/**`, `.sqlx/**`)*.
+- **Hạng mục bắt buộc**:
+  - Tách gọn **13 file test `> 400` dòng** (`ws_dispatch/tests.rs` `1275`, `signaling/tests.rs` `904`, `sfu_router_integration_test.rs` `770`, `modules/users/tests.rs` `641`, `modules/media/tests/mod.rs` `622`, `watermark/tests.rs` `588`, `push_and_signaling_test.rs` `517`, `modules/auth/tests/mod.rs` `516`, `modules/calls/tests.rs` `496`, `ws/session/tests.rs` `491`, `conversations/tests/mod.rs` `476`, `ttl_gc/tests.rs` `450`, `signaling/sfu_upgrade_tests.rs` `408`) và gọt gọn `phase3_sfu_and_upgrade_test.rs` (`399`), `push/tests.rs` (`395`) về `<= 360` dòng/tệp với tên miền tường minh (`support/`, `fixtures.rs`, ...).
+  - Tách gọn các file production sát trần `380..395` dòng (`signaling/domain.rs`, `common/config.rs`, `ws/session/dispatch.rs`, `push/dispatcher.rs`, `signaling/sfu_relay.rs`, `ttl_gc/runner.rs`, `ws_dispatch/handlers.rs`, `ws/session/handshake.rs`, `ttl_gc/repo.rs`, `modules/auth/types.rs`) về vùng `150–320` dòng; rà soát `let _ =`, thứ tự `use`, Stepdown, `const SQL_*`, Zero-PII & `Zeroize`.
+- **DoD**: `cargo fmt --check`, `SQLX_OFFLINE=true cargo clippy -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings`, toàn bộ unit + SFU + Live PG18 tests (`>=` baseline Wave 3), `check-dependency-policy.ps1` (`0` violations), `0` file `> 400` dòng trong `server/**`, `CR = 0`.
+
+##### `WP-28d`: Clean Code & Tách Test `> 400` Dòng — `core-sdk` (`0` FRB Drift)
+- **Worker, Vai trò & Model**: `clean-coresdk` (`agile-developer` Lõi) — **`gemini-4-neon-high`** *(dự phòng: `gemini-4-hydrogen-xhigh`)* | **Workspace**: `share`
+- **Phạm vi sở hữu độc quyền**: `core-sdk/{src,tests}/**` *(ngoại trừ `core-sdk/src/frb_generated.rs` và `core-sdk/src/storage/fts_vi.rs`; cấm chạm `client/**`, `Cargo.*`)*.
+- **Hạng mục bắt buộc**:
+  - **Bảo toàn tuyệt đối AST công khai FRB** trong `core-sdk/src/api/*.rs` (không đổi chữ ký `pub`, `#[frb]`, `pub struct`/`pub enum` hay di chuyển biểu tượng `pub` giữa các file; chỉ tách test hoặc tách helper private nội bộ).
+  - Tách gọn **11 file test `> 400` dòng** (`watermark_sync/tests.rs` `765`, `api/phase3_sfu_tests.rs` `761`, `api/resilience_tests.rs` `751`, `api/tests.rs` `669`, `call_fsm/tests.rs` `589`, `http_client/tests.rs` `539`, `api/phase2_tests.rs` `531`, `ws_client/tests.rs` `525`, `mobile_battery_proxy_test.rs` `500`, `storage/reader/tests.rs` `461`, `sfu/session_tests.rs` `438`) về `<= 360` dòng/tệp; tinh giản các file prod sát trần (`ws_client/io_loop.rs`, `storage/reader/queries.rs`, private helpers trong `api/`).
+- **DoD**: `flutter_rust_bridge_codegen generate` trong Docker **`0` git diff** trên `frb_generated.rs` & `client/lib/src/rust/**`, `cargo fmt`, `clippy -D warnings`, `core-sdk` tests (`>= 115` lib + integration), `ci-cross-compile-5os.ps1`, `0` file `> 400` dòng (trừ `frb_generated.rs`), `CR = 0`.
+
+##### `WP-28e`: Clean Code & Tách Test `> 400` Dòng — Flutter Client (`client/{lib,test}/**`)
+- **Worker, Vai trò & Model**: `clean-flutter` (`agile-developer` Lõi) — **`gemini-4-neon-high`** *(dự phòng: `gemini-4-hydrogen-xhigh`)* | **Workspace**: `share`
+- **Phạm vi sở hữu độc quyền**: `client/{lib,test}/**` *(ngoại trừ `client/lib/src/rust/**`; cấm chạm `client/pubspec.*`, `client/analysis_options.yaml`, `client/{windows,macos,linux,android,ios}/**`)*.
+- **Hạng mục bắt buộc**:
+  - Tách gọn **6 file test `> 400` dòng** (`sdk_bridge_test.dart` `1158`, `phase2_call_and_lifecycle_e2e_test.dart` `944`, `call_controller_test.dart` `829`, `platform_bridges_test.dart` `498`, `chat_test.dart` `428`, `bootstrap_test.dart` `406`) và gọt gọn `phase3_sfu_adaptive_and_screenshare_e2e_test.dart` (`397`), `group_call_and_screen_share_controller_test.dart` (`385`) về `<= 350` dòng/tệp.
+  - Tách gọn 8 file prod `370..390` dòng (`group_inspector_panel.dart`, `sdk_bridge_mappers.dart`, `group_call_event_handler.dart`, `chat_room_page.dart`, `call_controller.dart`, `sdk_bridge_provider.dart`, `adaptive_workspace_shell.dart`, `android_call_bridge.dart`) về `150–320` dòng; siết `directives_ordering`, `AppSemanticColors`, `L10nKeys`, dọn `dispose()`, `0` `dynamic`/`print()`, bảo toàn FSD 6 tầng & 17 `CoreErrorCode`.
+- **DoD**: Docker `chat-flutter-sdk:local` (`dart format --set-exit-if-changed`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test` `>= 103` passed), `check-dependency-policy.ps1` (`0` violations), `0` file `> 400` dòng (trừ `src/rust/**`), `CR = 0`.
+
+##### `WP-28f`: Clean Code 5-OS Native & Khử Trùng Lặp Load Harness (`client/{windows..ios}/**`, `scripts/load-test/**`)
+- **Worker, Vai trò & Model**: `clean-native-scripts` (`agile-developer` Chuẩn) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **Phạm vi sở hữu độc quyền**: `client/{windows,macos,linux,android,ios}/**` và `scripts/load-test/**` *(cấm sửa `client/{lib,test}/**`, `client/pubspec.*`, `scripts/check-dependency-policy.*`, `scripts/ci-cross-compile-5os.*`)*.
+- **Hạng mục bắt buộc**:
+  - Khử trùng lặp 3 script tải (`phase2_call_load_harness.py` `400`, `ws_load_harness.py` `399`, `phase3_sfu_load_harness.py` `398`) qua mô-đun chung `scripts/load-test/harness_common.py` (`<= 300` dòng, giữ 100% CLI flags & JSON schema cho QA Wave 4).
+  - Tách gọn native `340..385` dòng (`AndroidScreenShareChannel.kt`, `linux/screen_share_channel.cc`, `wayland_portal_screencast.cc`, `wgc_capture_session.cpp`, `linux/desktop_call_bridge.cc`) xuống `<= 320` dòng kèm cập nhật `CMakeLists.txt`; làm gọn `ios/Runner/PushKitCallBridge.swift` (`382` → `<= 340` dòng) ngay trong file hiện có để không lệch Xcode `project.pbxproj`; rà RAII/`g_autoptr`/`[weak self]`/`@Synchronized`/`1..=4096`/Zero-PII.
+- **DoD**: `python -B` (`ast.parse` + `--help` 4/4 tệp Python, `0` `__pycache__`), kiểm tra build C++ Windows nếu có MSVC `cl.exe`, `check-dependency-policy.ps1` (`0` violations), `0` file `> 400` dòng, `CR = 0`.
+
+---
+
 #### Wave 4 — Kiểm Toán AppSec, Kiểm Định QA VPS 4 GB & Phản Biện Gate 3 GĐ3 *(Chạy tuần tự: `WP-29` → `WP-30` → `WP-31`)*
 
 ##### `WP-29`: Kiểm Toán Bảo Mật Ứng Dụng Độc Lập Giai Đoạn 3 (AppSec & STRIDE Audit)
@@ -1149,5 +1187,6 @@ flowchart LR
 | **Wave 1** | `WP-23`, `WP-24`, `WP-25` | Không WP nào sửa `Cargo.toml`, `lib.rs`, `modules/mod.rs`, `state/**`, `ws_dispatch/**`, `api/**`, `client/**`. Tách cứng 3 vùng: `server/sfu-node/{src,tests}/**` (`WP-23`) vs `server/gateway/src/{modules/{calls,reports}/**,signaling/**,app/router.rs}` (`WP-24`) vs `core-sdk/src/{sfu,call_fsm,transport/http_client}/**` (`WP-25`). | **0% Xung đột** |
 | **Wave 2** | `WP-26`, `WP-27a`, `WP-27b` | Không WP nào sửa `client/pubspec.yaml`, `client/lib/src/rust/**`, `client/lib/shared/sdk/**`, `client/lib/app/{router,app_call_coordinator}.dart`. Tách cứng 3 vùng: Native 5 OS `client/{windows,macos,linux,android,ios}/**` (`WP-26`) vs `UI-D1` `client/lib/{shared/ui,widgets/chat,pages/{chat,contacts,settings}}/**` + `client/test/ui/**` (`WP-27a`) vs Group Call & ScreenShare `client/lib/{shared/{platform,l10n},entities/call,features/call,widgets/call,pages/call}/**` + `client/test/{features/call,platform}/**` (`WP-27b`). | **0% Xung đột** |
 | **Wave 3** | `WP-28a`, `WP-28b` | Tách cứng Server vs Client: `WP-28a` độc quyền `server/gateway/src/{state/**,modules/mod.rs,modules/conversations/**,modules/probes/**,admin_socket/**,ws_dispatch/**}`, `server/gateway/tests/{phase3_sfu_and_upgrade_test,phase3_security_body_and_reports_test}.rs`, `scripts/load-test/phase3_sfu_load_harness.py`, `.sqlx/**`; `WP-28b` độc quyền `core-sdk/src/api/**`, `client/lib/src/rust/**`, `client/lib/shared/sdk/**`, `client/lib/app/{router,app_call_coordinator}.dart`, `client/test/integration/phase3_sfu_adaptive_and_screenshare_e2e_test.dart`. | **0% Xung đột** |
+| **Wave 3.5** | `WP-28c`, `WP-28d`, `WP-28e`, `WP-28f` | Tách cứng 4 miền độc lập: `server/{common,sync-engine,sfu-node,admin-cli,gateway}/**` (`WP-28c`, trừ `Cargo.*`/`proto`/`migrations`) vs `core-sdk/{src,tests}/**` (`WP-28d`, trừ `frb_generated.rs` & `fts_vi.rs`) vs `client/{lib,test}/**` (`WP-28e`, trừ `src/rust/**`/`pubspec.*`) vs `client/{windows,macos,linux,android,ios}/**` + `scripts/load-test/**` (`WP-28f`). | **0% Xung đột** |
 | **Wave 4** | `WP-29` → `WP-30` → `WP-31` *(tuần tự)* | `WP-29` ghi `security-design.md`, `security-audit-report.md`, `phase3_appsec_abuse_test.rs`; `WP-30` ghi `test-reports/phase-3-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-31` ghi `critique-reviews/gate-3-phase-3-critique.md`. | **0% (Tuần tự)** |
 
