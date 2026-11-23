@@ -7,8 +7,9 @@ mod repo;
 mod types;
 
 pub use handlers::{
-    ConversationsState, add_members, create_conversation, get_conversation, list_conversations,
-    remove_member, router, update_conversation, update_member_role,
+    ConversationSfuKickHook, ConversationsState, add_members, create_conversation,
+    get_conversation, list_conversations, remove_member, router, update_conversation,
+    update_member_role,
 };
 pub use repo::{
     ConversationsRepository, InMemoryConversationsRepository, PgConversationsRepository,

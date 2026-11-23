@@ -50,6 +50,14 @@ pub struct AdminStatsResponse {
     pub argon2_max_concurrency: usize,
     pub rate_limit_tracked_keys: usize,
     pub uptime_secs: u64,
+    #[serde(default)]
+    pub sfu_enabled: bool,
+    #[serde(default)]
+    pub sfu_active_rooms: usize,
+    #[serde(default)]
+    pub sfu_active_participants: usize,
+    #[serde(default)]
+    pub sfu_active_workers: usize,
 }
 
 /// Response returned by `POST /admin/v1/users/{user_id}/kick`.

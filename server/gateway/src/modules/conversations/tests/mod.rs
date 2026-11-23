@@ -70,6 +70,7 @@ fn build_harness() -> Result<Harness, String> {
         rate_limiter: Arc::new(RateLimitState::new()),
         broker: Arc::clone(&broker) as Arc<_>,
         clock: Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
+        sfu_kick_hook: None,
     };
     let app = router().with_state(TestState {
         conversations,
@@ -383,5 +384,93 @@ async fn send_permission_and_member_ids_enforce_membership_and_direct_blocks() -
         harness.repo.check_send_permission(alice, conv_id).await,
         Err(chat_common::error::AppError::Forbidden)
     ));
+    Ok(())
+}
+
+#[derive(Debug, Default)]
+struct RecordingSfuKickHook {
+    calls: tokio::sync::Mutex<Vec<(Uuid, Uuid)>>,
+}
+
+#[async_trait::async_trait]
+impl super::ConversationSfuKickHook for RecordingSfuKickHook {
+    async fn kick_participant_from_conversation(
+        &self,
+        conversation_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<usize, chat_common::error::AppError> {
+        self.calls.lock().await.push((conversation_id, user_id));
+        Ok(1)
+    }
+}
+
+async fn send_delete_member(
+    app: &axum::Router,
+    conv_id: Uuid,
+    member: Uuid,
+    token: &str,
+) -> axum::response::Response {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/conversations/{conv_id}/members/{member}"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn remove_member_triggers_sfu_kick_hook_only_on_authorized_removal() -> TestResult {
+    use super::ConversationsRepository as _;
+    // Arrange
+    let repo = Arc::new(InMemoryConversationsRepository::new());
+    let broker = Arc::new(InProcessBroker::new(16));
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).unwrap(),
+    ));
+    let clock_dyn = Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>;
+    let jwt = AuthJwtState::new(
+        Arc::new(Ed25519JwtCodec::from_seed([8_u8; 32], "iss", "aud")),
+        Arc::new(MokaSessionRevocationCache::default()),
+        Arc::clone(&clock_dyn),
+    );
+    let hook = Arc::new(RecordingSfuKickHook::default());
+    let conversations = ConversationsState {
+        repo: Arc::clone(&repo) as Arc<_>,
+        rate_limiter: Arc::new(RateLimitState::new()),
+        broker: Arc::clone(&broker) as Arc<_>,
+        clock: Arc::clone(&clock_dyn),
+        sfu_kick_hook: Some(Arc::clone(&hook) as Arc<dyn super::ConversationSfuKickHook>),
+    };
+    let app = router().with_state(TestState {
+        conversations,
+        jwt: jwt.clone(),
+    });
+    let (owner, member, outsider) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let conv_id = repo
+        .create_group(owner, "SFU Group", &[member], clock.now_utc())
+        .await?
+        .conversation
+        .id;
+
+    let outsider_tok = issue_token(&jwt, &clock, outsider)?;
+    assert_eq!(
+        send_delete_member(&app, conv_id, member, &outsider_tok)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(hook.calls.lock().await.is_empty());
+
+    let owner_tok = issue_token(&jwt, &clock, owner)?;
+    let started = std::time::Instant::now();
+    let ok = send_delete_member(&app, conv_id, member, &owner_tok).await;
+    assert_eq!(ok.status(), StatusCode::NO_CONTENT);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(*hook.calls.lock().await, vec![(conv_id, member)]);
     Ok(())
 }

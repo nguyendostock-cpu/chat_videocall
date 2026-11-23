@@ -15,6 +15,7 @@ use zeroize::Zeroize;
 use chat_common::clock::Clock;
 use chat_common::config::RuntimeConfigStore;
 use chat_common::security::Redacted;
+use chat_sfu_node::SfuMediaBackend;
 use chat_sync_engine::broker::{BrokerEvent, BrokerTopic, MessageBroker, SessionRevokedSignal};
 
 use crate::audit::{AuditAction, AuditEventInput, AuditLogger};
@@ -43,6 +44,8 @@ pub struct AdminSocketState {
     pub reload_provider: Arc<dyn ConfigReloadProvider>,
     pub clock: Arc<dyn Clock>,
     pub started_at_secs: i64,
+    pub sfu_enabled: bool,
+    pub sfu_backend: Option<Arc<dyn SfuMediaBackend>>,
 }
 
 impl AdminSocketState {
@@ -71,7 +74,21 @@ impl AdminSocketState {
             reload_provider: Arc::new(EnvConfigReloadProvider::new()),
             clock,
             started_at_secs,
+            sfu_enabled: false,
+            sfu_backend: None,
         }
+    }
+
+    /// Attaches SFU runtime stats reporting for `GET /admin/v1/stats` (`WP-28a`).
+    #[must_use]
+    pub fn with_sfu(
+        mut self,
+        sfu_enabled: bool,
+        sfu_backend: Option<Arc<dyn SfuMediaBackend>>,
+    ) -> Self {
+        self.sfu_enabled = sfu_enabled;
+        self.sfu_backend = sfu_backend;
+        self
     }
 }
 
@@ -86,7 +103,7 @@ pub async fn dispatch_admin_command(
         Err((status, reason, code, msg)) => return json_error(status, reason, code, msg),
     };
     match command {
-        AdminCommand::Stats => handle_stats(state),
+        AdminCommand::Stats => handle_stats(state).await,
         AdminCommand::ConfigReload => handle_config_reload(state).await,
         AdminCommand::KickUser(user_id) => handle_kick_user(user_id, state).await,
         AdminCommand::ResetPasswordToken(user_id) => {
@@ -96,9 +113,11 @@ pub async fn dispatch_admin_command(
     }
 }
 
-fn handle_stats(state: &AdminSocketState) -> (u16, &'static str, String) {
+async fn handle_stats(state: &AdminSocketState) -> (u16, &'static str, String) {
     let cfg = state.config_store.load();
     let uptime_secs = compute_uptime_secs(state.clock.now_unix_secs(), state.started_at_secs);
+    let (sfu_active_rooms, sfu_active_participants, sfu_active_workers) =
+        collect_sfu_stats(state.sfu_enabled, state.sfu_backend.as_deref()).await;
     let payload = AdminStatsResponse {
         active_ws_connections: state.ws_hub.active_connections(),
         global_ws_send_buffer_bytes: state.ws_hub.global_buffer().current_bytes(),
@@ -110,8 +129,32 @@ fn handle_stats(state: &AdminSocketState) -> (u16, &'static str, String) {
         argon2_max_concurrency: cfg.argon2_max_concurrency,
         rate_limit_tracked_keys: state.rate_limiter.total_tracked_keys(),
         uptime_secs,
+        sfu_enabled: state.sfu_enabled,
+        sfu_active_rooms,
+        sfu_active_participants,
+        sfu_active_workers,
     };
     serialize_ok(&payload)
+}
+
+async fn collect_sfu_stats(
+    sfu_enabled: bool,
+    backend: Option<&dyn SfuMediaBackend>,
+) -> (usize, usize, usize) {
+    if !sfu_enabled {
+        return (0, 0, 0);
+    }
+    let Some(sfu) = backend else {
+        return (0, 0, 0);
+    };
+    match sfu.health_check().await {
+        Ok(status) => (
+            status.active_rooms,
+            status.active_participants,
+            status.active_workers,
+        ),
+        Err(_) => (0, 0, 0),
+    }
 }
 
 async fn handle_kick_user(user_id: Uuid, state: &AdminSocketState) -> (u16, &'static str, String) {

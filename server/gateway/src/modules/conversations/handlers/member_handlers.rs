@@ -83,6 +83,40 @@ pub async fn update_member_role(
     Ok((StatusCode::OK, Json(outcome.detail)))
 }
 
+const SFU_KICK_TEARDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2_500);
+
+fn log_sfu_kick_outcome(
+    outcome: Result<Result<usize, chat_common::error::AppError>, tokio::time::error::Elapsed>,
+) {
+    let err_detail = match outcome {
+        Ok(Ok(_)) => return,
+        Ok(Err(err)) => err.to_string(),
+        Err(_) => "timed out waiting for SFU transport teardown".to_owned(),
+    };
+    tracing::warn!(
+        service = "gateway",
+        module = "conversations",
+        error = %err_detail,
+        "failed to evict removed member from active SFU call"
+    );
+}
+
+async fn kick_removed_member_from_sfu(
+    state: &ConversationsState,
+    conversation_id: Uuid,
+    target_user_id: Uuid,
+) {
+    let Some(ref hook) = state.sfu_kick_hook else {
+        return;
+    };
+    let outcome = tokio::time::timeout(
+        SFU_KICK_TEARDOWN_TIMEOUT,
+        hook.kick_participant_from_conversation(conversation_id, target_user_id),
+    )
+    .await;
+    log_sfu_kick_outcome(outcome);
+}
+
 /// `DELETE /api/v1/conversations/{conversation_id}/members/{user_id}?successor_user_id=<uuid>`
 pub async fn remove_member(
     State(state): State<ConversationsState>,
@@ -109,5 +143,6 @@ pub async fn remove_member(
         .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
 
     publish_system_events(state.broker.as_ref(), conversation_id, &events).await;
+    kick_removed_member_from_sfu(&state, conversation_id, target_user_id).await;
     Ok(StatusCode::NO_CONTENT)
 }

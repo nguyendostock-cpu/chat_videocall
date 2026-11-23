@@ -16,6 +16,9 @@ use chat_common::security::{Ed25519JwtCodec, Redacted};
 use chat_common::storage::S3StorageConfig;
 
 use crate::middleware::TrustedProxies;
+use crate::modules::calls::{
+    CallJoinTokenSigner, DEFAULT_SFU_TOKEN_AUDIENCE, DEFAULT_SFU_TOKEN_ISSUER,
+};
 
 use super::config_env::{default_admin_addr, load_gateway_config};
 
@@ -164,6 +167,54 @@ impl GatewayConfig {
             ephemeral_seed,
             self.jwt_issuer.clone(),
             self.jwt_audience.clone(),
+        ))
+    }
+
+    /// Constructs the [`CallJoinTokenSigner`] used to sign SFU `CallJoinToken`s (`EdDSA`).
+    ///
+    /// Uses `SFU_SIGNING_SECRET` when explicitly set; otherwise derives from the
+    /// gateway's configured Ed25519 keypair (`JWT_*_PEM` or `JWT_ED25519_SEED_HEX`)
+    /// or generates an ephemeral 32-byte seed when no static secret/key is provided.
+    pub fn build_sfu_token_signer(&self) -> Result<CallJoinTokenSigner, AppError> {
+        if let Some(secret) = self
+            .sfu
+            .signing_secret
+            .as_ref()
+            .filter(|s| !s.expose().trim().is_empty())
+        {
+            return Ok(CallJoinTokenSigner::from_sfu_secret(
+                secret,
+                DEFAULT_SFU_TOKEN_ISSUER,
+                DEFAULT_SFU_TOKEN_AUDIENCE,
+            ));
+        }
+        if let (Some(priv_pem), Some(pub_pem)) =
+            (self.jwt_private_pem.as_ref(), self.jwt_public_pem.as_ref())
+        {
+            return CallJoinTokenSigner::from_pem_pair(
+                priv_pem.expose().as_bytes(),
+                pub_pem.as_bytes(),
+                DEFAULT_SFU_TOKEN_ISSUER,
+                DEFAULT_SFU_TOKEN_AUDIENCE,
+            );
+        }
+        if let Some(seed) = self.jwt_seed.as_ref() {
+            return Ok(CallJoinTokenSigner::from_seed(
+                *seed.expose(),
+                DEFAULT_SFU_TOKEN_ISSUER,
+                DEFAULT_SFU_TOKEN_AUDIENCE,
+            ));
+        }
+        let mut ephemeral_seed = [0_u8; 32];
+        rand::rng().fill_bytes(&mut ephemeral_seed);
+        warn!(
+            service = "gateway",
+            "SFU_SIGNING_SECRET and JWT Ed25519 keys unset; generated ephemeral SFU token seed"
+        );
+        Ok(CallJoinTokenSigner::from_seed(
+            ephemeral_seed,
+            DEFAULT_SFU_TOKEN_ISSUER,
+            DEFAULT_SFU_TOKEN_AUDIENCE,
         ))
     }
 }

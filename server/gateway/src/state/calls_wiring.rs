@@ -8,6 +8,8 @@ use chat_common::clock::Clock;
 use chat_common::error::AppError;
 use chat_sync_engine::seq_allocator::{PgSeqStore, SeqAllocator};
 
+use chat_sfu_node::SfuMediaBackend;
+
 use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::RateLimitState;
 use crate::modules::blocks::UserBlockChecker;
@@ -15,11 +17,13 @@ use crate::modules::conversations::ConversationsRepository;
 use crate::push::{BlockCheckPort, PgPushRepository, PushDispatcher, PushTargetLookup};
 use crate::signaling::{
     CallEventRecorder, CallRateLimiter, CallSignalingDeps, CallSignalingManager, DirectRoomChecker,
-    FacadeDirectRoomChecker, PushPort, SyncEngineCallEventRecorder, WsDeliverer, WsHubDeliverer,
+    FacadeDirectRoomChecker, PgSfuInviteChecker, PushPort, SfuInviteChecker, SfuUpgradeDeps,
+    SyncEngineCallEventRecorder, WsDeliverer, WsHubDeliverer,
 };
 use crate::ws::WsHub;
 
 use super::GatewayConfig;
+use super::sfu_wiring::SfuWiringBundle;
 
 /// Borrowed infrastructure inputs required to assemble [`PushDispatcher`] and [`CallSignalingManager`].
 pub(super) struct SignalingWiringInputs<'a> {
@@ -32,10 +36,12 @@ pub(super) struct SignalingWiringInputs<'a> {
     pub(super) conversations: &'a Arc<dyn ConversationsRepository>,
     pub(super) block_checker: Arc<dyn UserBlockChecker>,
     pub(super) clock: &'a Arc<dyn Clock>,
+    pub(super) sfu: &'a SfuWiringBundle,
 }
 
-/// Builds the production [`PushDispatcher`] and 1-1 [`CallSignalingManager`] sharing
-/// `ExternalCircuitBreakers`, `PgPushRepository`, `RateLimitState`, `WsHub`, and `SeqAllocator`.
+/// Builds the production [`PushDispatcher`] and P2P + SFU [`CallSignalingManager`] sharing
+/// `ExternalCircuitBreakers`, `PgPushRepository`, `RateLimitState`, `WsHub`, `SeqAllocator`,
+/// and `SfuRouterBackend`.
 pub(super) fn build_push_and_signaling(
     inputs: SignalingWiringInputs<'_>,
 ) -> Result<(Arc<PushDispatcher>, Arc<CallSignalingManager>), AppError> {
@@ -59,17 +65,27 @@ pub(super) fn build_push_and_signaling(
     let recorder: Arc<dyn CallEventRecorder> = Arc::new(SyncEngineCallEventRecorder::new(
         Arc::clone(inputs.seq_allocator),
     ));
+    let sfu_invite_checker: Arc<dyn SfuInviteChecker> =
+        Arc::new(PgSfuInviteChecker::new(inputs.pool.clone()));
+    let sfu_deps = SfuUpgradeDeps::new(
+        Arc::clone(&inputs.sfu.config),
+        Arc::clone(&inputs.sfu.tracked_backend) as Arc<dyn SfuMediaBackend>,
+        Arc::clone(&inputs.sfu.join_token_signer),
+        Arc::new(inputs.sfu.token_verifier.clone()),
+        sfu_invite_checker,
+    );
 
-    let call_signaling = Arc::new(CallSignalingManager::new(
-        CallSignalingDeps::with_default_timeout(
+    let call_signaling = Arc::new(
+        CallSignalingManager::new(CallSignalingDeps::with_default_timeout(
             room_checker,
             rate_limiter,
             ws,
             push_port,
             recorder,
             Arc::clone(inputs.clock),
-        ),
-    ));
+        ))
+        .with_sfu(sfu_deps),
+    );
 
     Ok((push, call_signaling))
 }

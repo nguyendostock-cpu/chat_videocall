@@ -81,3 +81,42 @@ impl MetricsRenderer for PrometheusMetricsRenderer {
         self.handle.render()
     }
 }
+
+/// Readiness health and `OpenMetrics` gauge exporter for the SFU media backend.
+#[async_trait]
+pub trait SfuProbe: Send + Sync + fmt::Debug {
+    /// Returns `Ok(true)` when SFU media workers and capacity checks are healthy.
+    async fn check_sfu_health(&self) -> Result<bool, AppError>;
+
+    /// Updates Prometheus SFU gauges from the latest `SfuMetricsSnapshot`.
+    fn refresh_sfu_metrics(&self);
+}
+
+/// Production [`SfuProbe`] backed directly by `chat_sfu_node::SfuRouterBackend`.
+#[derive(Debug, Clone)]
+pub struct RouterSfuProbe {
+    backend: std::sync::Arc<chat_sfu_node::SfuRouterBackend>,
+}
+
+impl RouterSfuProbe {
+    /// Creates a probe wrapper around the active SFU router backend.
+    #[must_use]
+    pub const fn new(backend: std::sync::Arc<chat_sfu_node::SfuRouterBackend>) -> Self {
+        Self { backend }
+    }
+}
+
+#[async_trait]
+impl SfuProbe for RouterSfuProbe {
+    async fn check_sfu_health(&self) -> Result<bool, AppError> {
+        use chat_sfu_node::SfuMediaBackend as _;
+        let status = self.backend.health_check().await.map_err(AppError::from)?;
+        Ok(status.healthy)
+    }
+
+    fn refresh_sfu_metrics(&self) {
+        if let Ok(snapshot) = self.backend.metrics_snapshot() {
+            snapshot.record_gauges();
+        }
+    }
+}

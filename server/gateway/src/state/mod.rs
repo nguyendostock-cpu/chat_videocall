@@ -4,6 +4,7 @@
 mod calls_wiring;
 mod config;
 mod config_env;
+mod sfu_wiring;
 mod wiring;
 
 use std::sync::{Arc, OnceLock};
@@ -14,9 +15,10 @@ use sqlx::PgPool;
 use tracing::info;
 
 use chat_common::clock::{Clock, SystemClock};
-use chat_common::config::RuntimeConfigStore;
+use chat_common::config::{RuntimeConfigStore, SfuConfig};
 use chat_common::error::AppError;
 use chat_common::storage::ObjectStorage;
+use chat_sfu_node::SfuRouterBackend;
 use chat_sync_engine::broker::MessageBroker;
 use chat_sync_engine::group_fanout::{GroupFanoutService, PgGroupFanoutStore};
 use chat_sync_engine::seq_allocator::{PgSeqStore, SeqAllocator};
@@ -30,7 +32,7 @@ use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::{AuthJwtState, RateLimitState, TrustedProxies};
 use crate::modules::auth::AuthState;
 use crate::modules::blocks::BlocksState;
-use crate::modules::calls::CallsState;
+use crate::modules::calls::{CallJoinTokenSigner, CallsState};
 use crate::modules::conversations::ConversationsState;
 use crate::modules::devices::DevicesState;
 use crate::modules::invites::InvitesState;
@@ -42,6 +44,7 @@ use crate::push::PushDispatcher;
 use crate::signaling::CallSignalingManager;
 use crate::ws::{WsHub, WsSessionDeps};
 
+pub use sfu_wiring::TrackedSfuBackend;
 use wiring::{assemble_app_state, build_core_infra};
 
 pub use config::{
@@ -67,6 +70,10 @@ pub struct AppState {
     pub storage: Arc<dyn ObjectStorage>,
     pub push: Arc<PushDispatcher>,
     pub call_signaling: Arc<CallSignalingManager>,
+    pub sfu_config: Arc<SfuConfig>,
+    pub sfu_backend: Arc<SfuRouterBackend>,
+    pub sfu_tracked_backend: Arc<TrackedSfuBackend>,
+    pub sfu_token_signer: Arc<CallJoinTokenSigner>,
     pub ws_hub: Arc<WsHub>,
     pub ws_deps: Arc<WsSessionDeps>,
     pub admin_socket: Arc<AdminSocketState>,
@@ -111,6 +118,27 @@ impl AppState {
             );
         }
         assemble_app_state(pool, cfg, clock, core)
+    }
+
+    /// Restarts an SFU media worker shard and pushes `ReconnectMedia` (67) notices
+    /// to every connected peer in impacted rooms (`US-025`, `WP-28a`).
+    pub async fn restart_sfu_worker(&self, worker_id: usize) -> Result<usize, AppError> {
+        let notices = self
+            .sfu_backend
+            .restart_worker(worker_id)
+            .await
+            .map_err(AppError::from)?;
+        let delivered = notices
+            .into_iter()
+            .map(|notice| {
+                self.call_signaling.broadcast_reconnect_media(
+                    &notice.room_id,
+                    &notice.reason,
+                    crate::signaling::DEFAULT_RECONNECT_MAX_JITTER_MS,
+                )
+            })
+            .sum();
+        Ok(delivered)
     }
 }
 

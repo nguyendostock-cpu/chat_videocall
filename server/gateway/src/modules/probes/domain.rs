@@ -15,9 +15,21 @@ pub(crate) const fn build_healthz_response() -> HealthzResponse {
     HealthzResponse { status: "ok" }
 }
 
-/// Evaluates readiness from draining state and database health (pure, deterministic).
+/// SFU readiness state evaluated by [`evaluate_readiness`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SfuReadiness {
+    Disabled,
+    Healthy,
+    Unhealthy,
+}
+
+/// Evaluates readiness from draining state, database health, and optional SFU node health.
 #[must_use]
-pub(crate) const fn evaluate_readiness(is_draining: bool, db_ok: bool) -> ReadinessEvaluation {
+pub(crate) const fn evaluate_readiness(
+    is_draining: bool,
+    db_ok: bool,
+    sfu: SfuReadiness,
+) -> ReadinessEvaluation {
     if is_draining {
         return ReadinessEvaluation {
             is_ready: false,
@@ -33,6 +45,15 @@ pub(crate) const fn evaluate_readiness(is_draining: bool, db_ok: bool) -> Readin
             payload: ReadyzResponse {
                 status: "not_ready",
                 reason: Some("database_unavailable"),
+            },
+        };
+    }
+    if matches!(sfu, SfuReadiness::Unhealthy) {
+        return ReadinessEvaluation {
+            is_ready: false,
+            payload: ReadyzResponse {
+                status: "not_ready",
+                reason: Some("sfu_unavailable"),
             },
         };
     }
