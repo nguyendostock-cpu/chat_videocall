@@ -74,86 +74,95 @@
 
 ---
 
-# Phần II — Báo Cáo Lỗi & Quan Sát Kỹ Thuật Giai Đoạn 2 (`WP-20` / Wave 4B)
+# Phần II — Báo Cáo Lỗi & Quan Sát Kỹ Thuật Giai Đoạn 2 (`WP-20` / Wave 4B.2 — Nghiệm Thu Vòng 2)
 
-- **Gói công việc**: `WP-20` (Wave 4B) — Kiểm định Độc lập Toàn diện Giai đoạn 2 & Load Test VPS 2 GB (`qa-wp20` / `agile-qa`)
-- **Đối chiếu kiểm toán bảo mật**: [security-audit-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audit-report.md) (`WP-19` / Wave 4A đạt `[SECURITY PASS]`, `0` Critical/High; các mục `SEC-G2-M01..M02` và `SEC-G2-L01..L03` đã phân loại gia cố GĐ3)
+- **Gói công việc**: `WP-20` (Wave 4B → Wave 4B.2) — Tái Kiểm Định Độc Lập Toàn Diện Giai Đoạn 2 & Load Test VPS 2 GB (`qa-wp20` → `qa-reverify-p2` / `agile-qa`)
+- **Baseline Vòng 1**: `8b2504c` / `7cb0d8f` | **Nghiệm thu Vòng 2**: `bbd1f9e` (sau khi gộp 3 nhánh sửa lỗi `192f14d`, `4e1fdc0`, `cdd31f3`)
+- **Đối chiếu kiểm toán bảo mật**: [security-audit-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audit-report.md) (`WP-19` / Wave 4A đạt `[SECURITY PASS]`, `0` Critical/High; đã đóng thêm phần IPv6 SSRF parity của `SEC-G2-L01` và texture clamp `1..=4096` của `SEC-G2-L03`)
 - **Ngày cập nhật**: 2026-11-23
 
-## 5. Tổng Hợp Thống Kê Lỗi Giai Đoạn 2 (`WP-20`)
+## 5. Tổng Hợp Thống Kê Lỗi Giai Đoạn 2 Sau Tái Kiểm Định Vòng 2 (`WP-20` @ `bbd1f9e`)
 
 | Mức Độ Nghiêm Trọng (Severity) | Mở (`OPEN`) | Đã Đóng (`VERIFIED / CLOSED`) | Ghi Chú |
 | :--- | :---: | :---: | :--- |
-| **Critical (`Sev-1` / Blocker)** | **3** (`BUG-P2-001`, `BUG-P2-002`, `BUG-P2-003`) | **0** | Chặn trực tiếp luồng `turns:443` L4 SNI (`coturn:5349`), luồng media WebRTC thực tế trên 5 OS, và làm rớt mọi cuộc gọi iOS sau 10s do lệch MethodChannel/EventChannel. |
-| **Major (`Sev-2` / High)** | **1** (`BUG-P2-004`) | **0** | Sai tên method kiểm tra `POST_NOTIFICATIONS` trên Android và chưa nối `EventChannel` nhận thao tác thông báo hệ thống trên Android & Desktop (Win/macOS/Linux). |
-| **Minor / Low (`Sev-3`)** | **0** | **1** (`LOW-G3-R2-01`) | Đã đóng `LOW-G3-R2-01`: `PlatformStorageChannel.kt` (`context.filesDir`) nối chuẩn với `platform_storage_paths.dart` (`getAppFilesDir`). |
-| **Cosmetic / Observation (`Sev-4`)** | **0** *(1 quan sát Non-Blocking `OBS-P2-001`)* | **0** | Ghi nhận sai số ghi chép thông số văn bản trong `security-audit-report.md` §1.4 so với `deploy/coturn/turnserver.conf` thực tế. |
-| **TỔNG LỖI MỞ GĐ2 (`OPEN DEFECTS`)** | **4** (`3 Sev-1` + `1 Sev-2`) | **1** (`LOW-G3-R2-01`) | **Phán quyết `WP-20`: `[FAIL - CẦN SỬA LỖI]` — Cần `agile-devops` xử lý `BUG-P2-001` và `agile-developer` xử lý `BUG-P2-002..004`.** |
+| **Critical (`Sev-1` / Blocker)** | **0** | **3** (`BUG-P2-001`, `BUG-P2-002`, `BUG-P2-003`) | Đã khắc phục triệt để và nghiệm thu thực nghiệm: `turns:443` L4 SNI (`:9443 -> coturn:5349`) đạt `tls_sni_stun=True`, `tls_sni_alloc=True`, `tls_sni_ssrf_403=True`; đủ 13/13 method `webrtc_media` trên 5 OS; đồng bộ `startOutgoingCall`/`markCallConnected` & `callkit_events`. |
+| **Major (`Sev-2` / High)** | **0** | **1** (`BUG-P2-004`) | Đã đồng bộ `hasNotificationPermission` và nối đầy đủ `EventChannel` `android_call_events` & `desktop_notify_events` qua `CallOsEventRouter` (`65/65` Flutter tests PASS). |
+| **Minor / Low (`Sev-3`)** | **0** | **3** (`LOW-G3-R2-01`, `SEC-G2-L01` IPv6 SSRF, `SEC-G2-L03` Texture Clamp) | Đã đóng `LOW-G3-R2-01` (`context.filesDir`), bổ sung `denied-peer-ip=::` & `::ffff:0:0-::ffff:ffff:ffff` trong `turnserver.conf`, và kẹp cứng kích thước texture `1..=4096` trên cả 5 OS native. |
+| **Cosmetic / Observation (`Sev-4`)** | **0** *(1 quan sát Non-Blocking `OBS-P2-001`)* | **0** | Ghi nhận sai số ghi chép thông số văn bản trong `security-audit-report.md` §1.4 so với `deploy/coturn/turnserver.conf` thực tế (không ảnh hưởng runtime). |
+| **TỔNG LỖI MỞ GĐ2 (`OPEN DEFECTS`)** | **0** | **7** | **Phán quyết `WP-20` Vòng 2 (`bbd1f9e`): `[PASS - ĐẠT DoD]` — `0` lỗi mở, `355/355` bài test tự động & Load Test VPS 2 GB + TURN-TLS `:9443` đạt `100%`, đủ điều kiện trình duyệt đóng cổng Gate 3 Giai đoạn 2.** |
 
 ---
 
-## 6. Hồ Sơ Chi Tiết Các Lỗi Mở Giai Đoạn 2 (`OPEN`)
+## 6. Hồ Sơ Chi Tiết Các Lỗi Phát Hiện Ở Vòng 1 Đã Khắc Phục & Nghiệm Thu Tại Vòng 2 (`VERIFIED / CLOSED`)
 
 ### `BUG-P2-001` — `[Sev-1 / Blocker]` `coturn` không thể khởi tạo cổng TLS `:5349` do quyền tệp `privkey.pem` (`0600 root:root`), làm gãy hoàn toàn luồng TURN-TLS 443 L4 SNI (`US-018` AC#3, `US-037` AC#1)
 
-- **Trạng thái**: **`OPEN`**
-- **Phân công xử lý**: `agile-devops` (`WP-17`)
-- **Thành phần bị ảnh hưởng**:
-  - [docker-compose.yml](file:///D:/Project/Idea/chat_videocall/deploy/docker-compose.yml#L161-L220)
-  - [deployment-checklist.md](file:///D:/Project/Idea/chat_videocall/docs/06-release-deployment/deployment-checklist.md#L50-L55)
-- **Bước tái lập**:
-  1. Khởi chạy cụm `deploy/docker-compose.yml` (`nginx` + `coturn`).
-  2. Chạy [phase2_call_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase2_call_load_harness.py) thực hiện bắt tay TLS với `SNI = turn.example.com` tới `127.0.0.1:9443` (ánh xạ cổng `443` của Nginx `stream` `ssl_preread` -> `coturn:5349`) để gửi gói STUN Binding / TURN Allocate HMAC-SHA1.
-- **Kết quả mong đợi**: `coturn` đọc được chứng chỉ & khóa riêng TLS, mở cổng `:5349`, và Nginx L4 SNI chuyển tiếp thông suốt luồng `turns:turn.example.com:443?transport=tcp` tới `coturn:5349`.
-- **Kết quả thực tế & Bằng chứng**:
-  - Kết nối TLS SNI tới `127.0.0.1:9443` bị ngắt ngay lập tức (`ConnectionResetError` / EOF), trong khi `coturn:3478` (UDP STUN + HMAC-SHA1 TURN Allocate + `denied-peer-ip` `403` cho `127.0.0.1` & `10.0.0.1` + TCP `:3478`) vẫn hoạt động hoàn hảo.
-  - Log `chat-videocall-nginx-1` ghi nhận: `connect() failed (111: Connection refused) while connecting to upstream, client: 127.0.0.1, server: 127.0.0.1:5348, upstream: "172.19.0.5:5349"`.
-  - Log `chat-videocall-coturn-1` ghi nhận nguyên nhân gốc: container `nginx` chạy `openssl req` dưới quyền `root` tạo `/etc/nginx/certs/privkey.pem` với mode **`0600` (`-rw------- root:root`)**, trong khi container `coturn/coturn:4.6.3-alpine` chạy dưới **`uid=65534(nobody) gid=65533(nogroup)`** mount `nginx_certs:/etc/coturn/certs:ro` nên bị từ chối quyền đọc:
-    `WARNING: cannot find private key file: /etc/coturn/certs/privkey.pem (1)` → `WARNING: cannot start TLS and DTLS listeners because private key file is not set properly`.
-  - Ngoài ra: (a) `healthcheck` của `coturn` tại [docker-compose.yml](file:///D:/Project/Idea/chat_videocall/deploy/docker-compose.yml#L215-L217) chỉ kiểm tra cổng `3478` nên báo giả `(healthy)` dù `:5349` không lắng nghe; (b) hướng dẫn sản xuất tại [deployment-checklist.md](file:///D:/Project/Idea/chat_videocall/docs/06-release-deployment/deployment-checklist.md#L53) dùng `ln -sf /etc/letsencrypt/live/<TURN_DOMAIN>/privkey.pem /etc/coturn/certs/privkey.pem` trỏ xuyên qua `/etc/letsencrypt/archive/` (`0700 root:root`), khiến user `turnserver` không phải root trên Ubuntu cũng sẽ gặp lỗi `EACCES` tương tự nếu không sao chép bằng `install -m 0640 -o root -g turnserver` trong Certbot `--deploy-hook`.
+- **Trạng thái**: **`VERIFIED / CLOSED`** *(Phát hiện ở Vòng 1 `7cb0d8f` → Khắc phục tại `192f14d` & Nghiệm thu độc lập tại Vòng 2 `bbd1f9e`)*
+- **Phân công xử lý**: `agile-devops` (`devops-fix-p2` / `WP-17`)
+- **Thành phần đã khắc phục**:
+  - [docker-compose.yml](file:///D:/Project/Idea/chat_videocall/deploy/docker-compose.yml#L161-L230) (`286` dòng, `CR = 0`)
+  - [turnserver.conf](file:///D:/Project/Idea/chat_videocall/deploy/coturn/turnserver.conf#L64-L77) (`80` dòng, `CR = 0`)
+  - [deployment-checklist.md](file:///D:/Project/Idea/chat_videocall/docs/06-release-deployment/deployment-checklist.md#L46-L60) (`203` dòng, `CR = 0`)
+- **Tóm tắt lỗi Vòng 1**: Container `nginx` sinh `/etc/nginx/certs/privkey.pem` dưới quyền `0600 root:root`, khiến container `coturn` (`uid=65534(nobody) gid=65533(nogroup)`) bị từ chối quyền đọc khi mount `nginx_certs:/etc/coturn/certs:ro` và không thể mở listener TLS `:5349` (`ConnectionResetError` khi kết nối qua Nginx L4 SNI `127.0.0.1:9443`); đồng thời `deployment-checklist.md` dùng `ln -sf` trực tiếp vào `/etc/letsencrypt/live/.../privkey.pem`.
+- **Giải pháp đã áp dụng (`192f14d`)**:
+  1. Trong [docker-compose.yml](file:///D:/Project/Idea/chat_videocall/deploy/docker-compose.yml#L161-L226): `nginx` entrypoint sinh chứng chỉ kèm SAN `-addext "subjectAltName=DNS:chat.local,DNS:turn.local,DNS:turn.example.com,DNS:chat.example.com,IP:127.0.0.1"` (có fallback) và **luôn chạy bên ngoài khối `if [ ! -f ... ]`** lệnh `chown 0:65533 /etc/nginx/certs/fullchain.pem /etc/nginx/certs/privkey.pem && chmod 0644 /etc/nginx/certs/fullchain.pem && chmod 0640 /etc/nginx/certs/privkey.pem`; service `coturn` khai báo tường minh `user: "65534:65533"` (đọc an toàn `privkey.pem` mode `0640`, không mở `0644` world-readable) và nâng cấp `healthcheck` kiểm tra đồng thời cả `:3478` lẫn cổng TLS `:5349` (`(turnutils_stunclient 127.0.0.1 >/dev/null 2>&1 || nc -z 127.0.0.1 3478) && nc -z 127.0.0.1 5349`).
+  2. Trong [turnserver.conf](file:///D:/Project/Idea/chat_videocall/deploy/coturn/turnserver.conf#L72-L75): bổ sung `denied-peer-ip=::` và `denied-peer-ip=::ffff:0:0-::ffff:ffff:ffff` (đủ 13 dải `denied-peer-ip` khớp 1:1 với `is_forbidden_turn_peer_ip`, đóng mục IPv6 SSRF parity của `SEC-G2-L01`).
+  3. Trong [deployment-checklist.md](file:///D:/Project/Idea/chat_videocall/docs/06-release-deployment/deployment-checklist.md#L48-L59): thay `ln -sf` sang `/etc/coturn/certs/` bằng Certbot `--deploy-hook` dùng `install -d -m 0750 -o root -g turnserver /etc/coturn/certs`, `install -m 0644` (`fullchain.pem`), `install -m 0640` (`privkey.pem`) và `systemctl reload nginx && systemctl reload coturn`.
+- **Bằng chứng tái kiểm định độc lập Vòng 2 (`qa-reverify-p2`)**:
+  - `docker exec chat-videocall-nginx-1 nginx -t` → `syntax is ok / test is successful`; `docker exec chat-videocall-coturn-1 ls -ln /etc/coturn/certs/` → `-rw-r--r-- 1 0 65533 1115 fullchain.pem` & **`-rw-r----- 1 0 65533 1704 privkey.pem` (`0640`)**; cả `nginx` và `coturn` đều đạt trạng thái **`Up (healthy)`**.
+  - Thực thi [phase2_call_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase2_call_load_harness.py) (`--turns-host 127.0.0.1 --turns-port 9443 --turns-sni turn.example.com --insecure`):
+    **`udp_stun=True`**, **`udp_alloc=True(172.19.0.5:59841)`**, **`udp_ssrf_403(127.0.0.1=True,10.0.0.1=True)`**, **`tcp_stun=True`**, **`tls_sni_stun=True`**, **`tls_sni_alloc=True(172.19.0.5:58727)`**, **`tls_sni_ssrf_403(127.0.0.1=True,10.0.0.1=True)`**, **`err=none`**, **`exit_code = 0`**.
 
 ---
 
 ### `BUG-P2-002` — `[Sev-1 / Blocker]` Lệch hoàn toàn hợp đồng `MethodChannel('chat.videocall/webrtc_media')` giữa Dart và 5 OS Native: 10/10 lệnh WebRTC & điều khiển Media trả `NotImplemented` (`US-018` AC#1–2, `US-019` AC#1–3)
 
-- **Trạng thái**: **`OPEN`**
-- **Phân công xử lý**: `agile-developer` (`WP-18a` ↔ `WP-18b`)
-- **Thành phần bị ảnh hưởng**:
-  - Dart: [webrtc_media_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/webrtc_media_bridge.dart#L28-L125), [call_controller.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_controller.dart#L58-L62)
-  - Native 5 OS: [CallKitAudioController.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/CallKitAudioController.swift#L166-L195), [WebRtcMediaChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/WebRtcMediaChannel.kt#L25-L50), [DesktopCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/macos/Runner/DesktopCallBridge.swift#L252-L281), [platform_media_channels.cc](file:///D:/Project/Idea/chat_videocall/client/linux/platform_media_channels.cc#L109-L146), [desktop_call_bridge.cpp](file:///D:/Project/Idea/chat_videocall/client/windows/runner/desktop_call_bridge.cpp#L239-L280)
-- **Mô tả & Bằng chứng**:
-  - Tầng Dart (`WebRtcMediaBridge`) gọi 10 phương thức trên kênh `chat.videocall/webrtc_media`: `createOffer`, `createAnswer`, `setRemoteDescription`, `addIceCandidate`, `setMicMuted`, `setCameraEnabled`, `switchCamera`, `setAudioRoute`, `createIceRestartOffer`, `disposeSession`.
-  - Ngược lại, cả 5 trình xử lý native của `chat.videocall/webrtc_media` trên iOS, Android, macOS, Linux và Windows chỉ cài đặt duy nhất 2 phương thức quản lý bộ đệm khung hình (`createRendererTexture`, `disposeRendererTexture`) và trả `FlutterMethodNotImplemented` / `result.notImplemented()` cho tất cả 10 phương thức trên.
-  - Hệ quả trực tiếp: Khi chạy ngoài môi trường mock unit test, `WebRtcMediaBridge` nuốt `MissingPluginException` và rơi về chuỗi SDP giả cố định `'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\n'` với `localTextureId = null` và `remoteTextureId = null`, đồng thời không bao giờ gọi `createRendererTexture`/`disposeRendererTexture` để cấp phát `Texture(textureId: ...)` 0-copy.
+- **Trạng thái**: **`VERIFIED / CLOSED`** *(Phát hiện ở Vòng 1 `7cb0d8f` → Khắc phục tại `4e1fdc0` & `cdd31f3`, Nghiệm thu độc lập tại Vòng 2 `bbd1f9e`)*
+- **Phân công xử lý**: `agile-developer` (`dev-fix-native-p2` & `dev-fix-flutter-p2`)
+- **Thành phần đã khắc phục**:
+  - Dart: [webrtc_media_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/webrtc_media_bridge.dart) (`296` dòng), [call_controller.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_controller.dart) (`349` dòng)
+  - Native 5 OS: [IosWebRtcMediaChannel.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/IosWebRtcMediaChannel.swift) (`265` dòng) + [CallKitAudioController.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/CallKitAudioController.swift) (`156` dòng), [WebRtcMediaChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/WebRtcMediaChannel.kt) (`259` dòng) + [MainActivity.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/MainActivity.kt) (`75` dòng), [MacOsWebRtcMediaChannel.swift](file:///D:/Project/Idea/chat_videocall/client/macos/Runner/MacOsWebRtcMediaChannel.swift) (`264` dòng) + [DesktopCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/macos/Runner/DesktopCallBridge.swift) (`263` dòng), [platform_media_channels.cc](file:///D:/Project/Idea/chat_videocall/client/linux/platform_media_channels.cc) (`352` dòng), [platform_media_channels.h](file:///D:/Project/Idea/chat_videocall/client/windows/runner/platform_media_channels.h) (`89` dòng) + [platform_media_channels.cpp](file:///D:/Project/Idea/chat_videocall/client/windows/runner/platform_media_channels.cpp) (`319` dòng) + [CMakeLists.txt](file:///D:/Project/Idea/chat_videocall/client/windows/CMakeLists.txt) (`28` dòng)
+- **Giải pháp đã áp dụng (`4e1fdc0`, `cdd31f3`)**:
+  1. Đồng bộ 100% **13/13 phương thức** trên `MethodChannel('chat.videocall/webrtc_media')` giữa `WebRtcMediaBridge` và cả 5 OS Native: `createRendererTexture`, `disposeRendererTexture`, `createOffer`, `createAnswer`, `rebindSession`, `setRemoteDescription`, `addIceCandidate`, `setMicMuted`, `setCameraEnabled`, `switchCamera`, `setAudioRoute`, `createIceRestartOffer`, `disposeSession`.
+  2. Khi `videoEnabled == true`, `createOffer` và `createAnswer` ở cả 5 OS tự động cấp phát thật `localTextureId` (`640x360`) và `remoteTextureId` (`1280x720`) trên `TextureRegistry` (`CVPixelBuffer`, `SurfaceTexture`, `FlPixelBufferTexture`, `FlutterDesktopPixelBuffer`), kẹp cứng kích thước trong khoảng **`1..=4096`** (đóng luôn `SEC-G2-L03`), và sinh SDP DTLS-SRTP chuẩn (`v=0`, `a=ice-ufrag`, `a=ice-pwd`, `a=fingerprint:sha-256`, `a=setup:actpass|active`, `m=audio 9 UDP/TLS/RTP/SAVPF 111`, Opus `minptime=10;ptime=20;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=24000`, kèm `m=video ... VP9/H264`).
+  3. `CallController.startOutgoingCall` gọi `webRtc.rebindSession(fromCallId: provisionalId, toCallId: callId)` ngay sau khi nhận `callId` từ `callSdk.callStart1to1` (kèm cơ chế auto-rekey phiên `"outgoing-*"` dự phòng ở cả 5 OS native); `disposeSession` tự động giải phóng cả `localTextureId` lẫn `remoteTextureId` (`0` rò rỉ bộ đệm khung hình).
+- **Bằng chứng tái kiểm định độc lập Vòng 2 (`qa-reverify-p2`)**:
+  - Đối soát tự động AST/token trên `webrtc_media_bridge.dart` và 5 tệp native 5 OS: **`missing_methods = []` (`13/13` khớp 100%)**, **`missing_sdp = []`**, `clamp_4096 = True`, `auto_rekey_outgoing = True`, `over_400_prod = []`, `CR = 0`.
+  - Chạy `flutter test --reporter expanded` trong Docker `chat-flutter-sdk:local`: **`65/65` bài test PASS `100%`** (bao gồm kiểm thử hợp đồng `createOffer`, `rebindSession`, `createRendererTexture`, `disposeRendererTexture` & DTLS-SRTP fallback SDP tại [platform_bridges_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/shared/platform_bridges_test.dart#L431-L493)).
 
 ---
 
 ### `BUG-P2-003` — `[Sev-1 / Blocker]` Lệch hợp đồng `CallKitBridge.dart` ↔ `PushKitCallBridge.swift` khiến watchdog 10 giây tự ngắt mọi cuộc gọi iOS sau khi nhấc máy và liệt điều khiển CallKit/PushKit (`US-020` AC#1, `US-021` AC#1, AC#4)
 
-- **Trạng thái**: **`OPEN`**
-- **Phân công xử lý**: `agile-developer` (`WP-18a` ↔ `WP-18b`)
-- **Thành phần bị ảnh hưởng**:
-  - Dart: [callkit_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/callkit_bridge.dart#L35-L131), [call_signal_handler.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_signal_handler.dart#L110-L114), [call_controller.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_controller.dart#L34-L36)
-  - iOS Swift: [PushKitCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/PushKitCallBridge.swift#L48-L108), [CallKitAudioController.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/CallKitAudioController.swift#L86-L124)
-- **Mô tả & Bằng chứng (3 điểm gãy hợp đồng kênh iOS)**:
-  1. **Rớt cuộc gọi cưỡng bức sau 10 giây**: Khi cuộc gọi kết nối media, `CallKitBridge.reportCallConnected` (`callkit_bridge.dart:74`) gọi method `'reportCallConnected'`, trong khi `PushKitCallBridge.swift:95` chỉ xử lý `'markCallConnected'`. Vì `audioController.markCallConnected(callId:)` không bao giờ được kích hoạt, bộ hẹn giờ `startConnectWatchdog` 10,0s (`CallKitAudioController.swift:86-114`) luôn nổ sau 10 giây kể từ lúc người dùng bấm trả lời trên CallKit, tự động tắt `AVAudioSession` và báo `provider.reportCall(with: callUUID, endedAt: Date(), reason: .failed)` (`network_lost_timeout`) làm đứt mọi cuộc gọi đang đàm thoại!
-  2. **Sai tên method gọi đi**: `CallKitBridge.reportOutgoingCall` (`callkit_bridge.dart:67`) gọi `'reportOutgoingCall'`, trong khi `PushKitCallBridge.swift:83` chỉ nhận `'startOutgoingCall'`.
-  3. **Ngược cơ chế kênh sự kiện chiều Native -> Dart**: `CallKitBridge` (`callkit_bridge.dart:45,110-130`) gắn `setMethodCallHandler` trên `MethodChannel('chat.videocall/callkit')` chờ `'onAnswer'`, `'onDecline'`, `'onEndCall'`, `'onMuteToggled'`, `'onAudioRouteChanged'`. Trong khi đó `PushKitCallBridge.swift:55-59,331-352` lại phát Map sự kiện (`"call_accepted"`, `"call_declined"`, `"call_ended"`, `"call_muted"`, `"incoming_push"`, `"voip_token_updated"`) qua **`FlutterEventChannel(name: "chat.videocall/callkit_events")`** — kênh này hoàn toàn không có subscriber bên Dart, khiến cả thao tác nhấc/từ chối trên màn hình khóa iOS lẫn luồng đồng bộ VoIP PushKit token không tới được `CallController` / `core-sdk`.
+- **Trạng thái**: **`VERIFIED / CLOSED`** *(Phát hiện ở Vòng 1 `7cb0d8f` → Khắc phục tại `4e1fdc0` & `cdd31f3`, Nghiệm thu độc lập tại Vòng 2 `bbd1f9e`)*
+- **Phân công xử lý**: `agile-developer` (`dev-fix-native-p2` & `dev-fix-flutter-p2`)
+- **Thành phần đã khắc phục**:
+  - Dart: [callkit_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/callkit_bridge.dart) (`346` dòng), [call_os_event_router.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_os_event_router.dart) (`193` dòng), [call_signal_handler.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_signal_handler.dart) (`251` dòng), [call_controller.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_controller.dart) (`349` dòng)
+  - iOS Swift: [PushKitCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/PushKitCallBridge.swift#L83-L105) (`376` dòng), [CallKitAudioController.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/CallKitAudioController.swift#L75-L125) (`156` dòng)
+- **Giải pháp đã áp dụng (`4e1fdc0`, `cdd31f3`)**:
+  1. `CallKitBridge.reportOutgoingCall` gửi đúng wire method `'startOutgoingCall'`; `CallKitBridge.reportCallConnected` gửi đúng wire method `'markCallConnected'` (đồng thời `PushKitCallBridge.swift` hỗ trợ tương thích cả `"startOutgoingCall" | "reportOutgoingCall"` và `"markCallConnected" | "reportCallConnected"`), kích hoạt `audioController.markCallConnected(callId:)` hủy chính xác bộ hẹn giờ `startConnectWatchdog` 10,0s ngay khi media thông suốt.
+  2. `CallKitBridge` bổ sung `setMuted` (được gọi từ `CallController.toggleMic`) và `getVoipPushToken`, đồng thời subscribe **`EventChannel('chat.videocall/callkit_events')`** (kèm fallback `MethodChannel` cho test cũ) ánh xạ đầy đủ các sự kiện từ Swift: `'call_accepted'`, `'call_declined'`, `'call_ended'`, `'network_lost_timeout'` (`reason: 'NETWORK_LOST'`), `'call_muted'`, `'audio_route_changed'`, `'incoming_push'` và `'voip_token_updated'`.
+  3. `CallOsEventRouter` nối trực tiếp stream `callKitBridgeProvider.actions` vào `CallController`, tự động gọi `callSdk.updatePushTokens(voipPushToken: token)` khi nhận `'voip_token_updated'`, khởi tạo `receiveIncomingPush` khi nhận `'incoming_push'`, và kết thúc cuộc gọi với lý do `'NETWORK_LOST'` nếu watchdog 10s nổ khi mất mạng thật.
+- **Bằng chứng tái kiểm định độc lập Vòng 2 (`qa-reverify-p2`)**:
+  - Đối soát 1:1 giữa `callkit_bridge.dart`, `call_os_event_router.dart` và `PushKitCallBridge.swift`: khớp 100% tên kênh, method và trường dữ liệu Map sự kiện.
+  - Kiểm thử tự động tại [platform_bridges_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/shared/platform_bridges_test.dart#L322-L429) và [call_controller_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/features/call/call_controller_test.dart#L385-L455): **PASS (`65/65`)**.
 
 ---
 
 ### `BUG-P2-004` — `[Sev-2 / Major]` Sai tên method kiểm tra quyền `POST_NOTIFICATIONS` trên Android và chưa nối `EventChannel` sự kiện cuộc gọi/thông báo trên Android & Desktop 3 OS (`US-022` AC#2, AC#4, `US-023` AC#1, AC#2)
 
-- **Trạng thái**: **`OPEN`**
-- **Phân công xử lý**: `agile-developer` (`WP-18a` ↔ `WP-18b`)
-- **Thành phần bị ảnh hưởng**:
-  - Android: [android_call_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/android_call_bridge.dart#L40-L45) vs [AndroidCallChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/AndroidCallChannel.kt#L54-L59) & [MainActivity.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/MainActivity.kt#L51-L72)
-  - Desktop: [desktop_notification_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/desktop_notification_bridge.dart#L12-L94) & [call_controller.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_controller.dart#L30-L41) vs [DesktopCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/macos/Runner/DesktopCallBridge.swift#L60-L65), [desktop_call_bridge.cc](file:///D:/Project/Idea/chat_videocall/client/linux/desktop_call_bridge.cc#L352-L357), [desktop_call_bridge.cpp](file:///D:/Project/Idea/chat_videocall/client/windows/runner/desktop_call_bridge.cpp#L118-L134)
-- **Mô tả & Bằng chứng**:
-  1. **Lệch tên method quyền thông báo Android 13/14+**: `AndroidCallBridge.hasPostNotificationsPermission()` (`android_call_bridge.dart:44`) gọi `'hasPostNotificationsPermission'`, trong khi `AndroidCallChannel.kt:54` cài đặt `'hasNotificationPermission'`. Trên thiết bị thật, Kotlin trả `result.notImplemented()`, Dart nhận `MissingPluginException -> null ?? false`, khiến `PermissionHealthWizardCard` vĩnh viễn hiển thị trạng thái thiếu quyền thông báo ngay cả sau khi người dùng đã cấp quyền.
-  2. **Bỏ rơi `EventChannel` thao tác thông báo hệ thống trên Android & Desktop**:
-     - Trên Android, `IncomingCallPushService`, `ChatConnectionService` và `MainActivity` đẩy các sự kiện `call_accepted`, `call_declined`, `call_ended`, `incoming_ui_opened` vào `EventChannel('chat.videocall/android_call_events')`, nhưng không có lớp Dart nào subscribe kênh này (đồng thời `AndroidCallBridge` cũng chưa gọi `registerTelecomConnection` / `endTelecomConnection`).
-     - Trên Windows, macOS và Linux, cả 3 bản native `DesktopCallBridge` đều đẩy sự kiện `call_accepted`, `call_declined`, `notification_clicked` vào `EventChannel('chat.videocall/desktop_notify_events')`, nhưng `DesktopNotificationBridge` và `CallController` không subscribe kênh này, khiến việc bấm nút Accept/Decline hoặc nhấp vào banner thông báo tin nhắn trên Desktop không kích hoạt hành động tương ứng trong Flutter UI.
+- **Trạng thái**: **`VERIFIED / CLOSED`** *(Phát hiện ở Vòng 1 `7cb0d8f` → Khắc phục tại `4e1fdc0` & `cdd31f3`, Nghiệm thu độc lập tại Vòng 2 `bbd1f9e`)*
+- **Phân công xử lý**: `agile-developer` (`dev-fix-native-p2` & `dev-fix-flutter-p2`)
+- **Thành phần đã khắc phục**:
+  - Android: [android_call_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/android_call_bridge.dart) (`365` dòng) ↔ [AndroidCallChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/AndroidCallChannel.kt#L54-L59) (`217` dòng)
+  - Desktop & Call Feature: [desktop_notification_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/desktop_notification_bridge.dart) (`252` dòng), [call_os_event_router.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_os_event_router.dart) (`193` dòng), [call_controller.dart](file:///D:/Project/Idea/chat_videocall/client/lib/features/call/call_controller.dart) (`349` dòng) ↔ [DesktopCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/macos/Runner/DesktopCallBridge.swift) (`263` dòng), [desktop_call_bridge.cc](file:///D:/Project/Idea/chat_videocall/client/linux/desktop_call_bridge.cc) (`398` dòng), [desktop_call_bridge.cpp](file:///D:/Project/Idea/chat_videocall/client/windows/runner/desktop_call_bridge.cpp) (`237` dòng)
+- **Giải pháp đã áp dụng (`4e1fdc0`, `cdd31f3`)**:
+  1. `AndroidCallBridge.hasPostNotificationsPermission()` gọi đúng wire method `'hasNotificationPermission'` (đồng thời `AndroidCallChannel.kt` hỗ trợ cả `"hasNotificationPermission"` lẫn `"hasPostNotificationsPermission"`), bổ sung `registerTelecomConnection`, `endTelecomConnection`, `showIncomingCallNotification`, `dismissIncomingCallNotification`, và subscribe **`EventChannel('chat.videocall/android_call_events')`** (`call_accepted`, `call_declined`, `call_ended`, `telecom_disconnected`, `incoming_push`, `incoming_ui_opened`, `telecom_audio_state`).
+  2. `DesktopNotificationBridge` bổ sung `activateWindow` và subscribe **`EventChannel('chat.videocall/desktop_notify_events')`** (`call_accepted`, `call_declined`, `notification_clicked`, `notification_closed`); phía Windows `desktop_call_bridge.{h,cpp}` lưu `last_call_id_` và `last_conversation_id_` khi hiển thị thông báo để `NotifyCallAction` luôn đính kèm đủ định danh.
+  3. `CallController` lắng nghe cả `androidCallBridgeProvider.events` và `desktopNotificationBridgeProvider.events` qua `CallOsEventRouter`, xử lý nhấc/từ chối/kết thúc cuộc gọi từ thông báo hệ thống và tự động chuyển `activeConversationIdProvider` sang phòng mục tiêu khi người dùng nhấp vào thông báo tin nhắn trên Desktop (`notification_clicked`).
+- **Bằng chứng tái kiểm định độc lập Vòng 2 (`qa-reverify-p2`)**:
+  - Đối soát 1:1 tên method và payload sự kiện trên Android + Desktop 3 OS: khớp 100%, `CR = 0`, mọi tệp `<= 400` dòng.
+  - Kiểm thử tự động tại [platform_bridges_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/shared/platform_bridges_test.dart#L83-L309), [call_controller_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/features/call/call_controller_test.dart#L457-L514) và [phase2_call_and_lifecycle_e2e_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/integration/phase2_call_and_lifecycle_e2e_test.dart#L380-L488): **PASS (`65/65`)**.
 
 ---
 
@@ -162,4 +171,6 @@
 | Mã Hạng Mục | Phân Loại | Nội Dung & Kết Quả Kiểm Chứng |
 | :--- | :--- | :--- |
 | **`LOW-G3-R2-01`** | Hạng mục tồn đọng từ Gate 3 GĐ1 (`Android filesDir`) | **`VERIFIED / CLOSED`**: [PlatformStorageChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/PlatformStorageChannel.kt) đã đăng ký trong `MainActivity.configureFlutterEngine` trên đúng kênh `chat.videocall/platform_storage` và trả `context.filesDir.absolutePath` cho method `getAppFilesDir`, khớp chính xác 1:1 với [platform_storage_paths.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/sdk/platform_storage_paths.dart#L10-L127) (đồng thời có mặt đồng nhất trên iOS, macOS, Linux, Windows). |
+| **`SEC-G2-L01` (IPv6 SSRF Parity)** | Khuyến nghị AppSec Wave 4A đã đóng sớm ở Wave 4B.1 | **`VERIFIED / CLOSED`**: [turnserver.conf](file:///D:/Project/Idea/chat_videocall/deploy/coturn/turnserver.conf#L72-L75) đã bổ sung tường minh `denied-peer-ip=::` và `denied-peer-ip=::ffff:0:0-::ffff:ffff:ffff` (tổng 13 dải `denied-peer-ip`), đồng bộ 1:1 với `is_forbidden_turn_peer_ip`. |
+| **`SEC-G2-L03` (Texture Bound `1..=4096`)** | Khuyến nghị AppSec Wave 4A đã đóng sớm ở Wave 4B.1 | **`VERIFIED / CLOSED`**: Cả 5 trình xử lý `createRendererTexture` trên iOS, Android, macOS, Linux và Windows đều kẹp cứng `width` và `height` trong miền `1..=4096`. |
 | **`OBS-P2-001`** | Đồng bộ số liệu tài liệu (`Non-Blocking`) | Tệp cấu hình thực tế [turnserver.conf](file:///D:/Project/Idea/chat_videocall/deploy/coturn/turnserver.conf) đặt `use-auth-secret` (không bật `lt-cred-mech` tĩnh), `max-bps=3000000`, `user-quota=12`, `total-quota=120`, `stale-nonce=600` đúng chuẩn bảo mật VPS 2 GB; đoạn mô tả tóm tắt tại `security-audit-report.md` §1.4 ghi nhầm chữ `lt-cred-mech, total-quota=1200, max-bps=1500000`. Không ảnh hưởng runtime nhưng lưu ý để đồng bộ khi cập nhật tài liệu. |
