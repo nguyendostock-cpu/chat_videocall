@@ -12,7 +12,7 @@
 | **Gate 1** | Discovery, Phased Roadmap & Product Backlog | `APPROVED (2026-11-21)` | Người dùng đã duyệt Gate 1 & chốt 4 quyết định `G1-D1`..`G1-D4` (giải quyết `OQ-01`..`OQ-06`) |
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
 | **Gate 3 (GĐ1)** | Phase 1: MVP Core Chat & Ops Day-1 (`23 US / 103 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ1 & 5 Đánh đổi Chiến lược (`G3-P1-D1`, `main @ 805c590`); QA **`[PASS - ĐẠT DoD]`** & Critic **`[APPROVED FOR GATE]`**, `256/256` tests xanh |
-| **Gate 3 (GĐ2)** | Phase 2: 1-1 P2P Call, TURN L4 SNI, Store Safety & 5-OS Lifecycle (`10 US / 62 SP`) | `IN_PROGRESS (Phase 2: Wave 0)` | Khởi động theo quyết định `G3-P1-D2`; chuẩn bị Wave 0 (`WP-13`) → Wave 4 (`WP-21`) |
+| **Gate 3 (GĐ2)** | Phase 2: 1-1 P2P Call, TURN L4 SNI, Store Safety & 5-OS Lifecycle (`10 US / 62 SP`) | `IN_PROGRESS (Phase 2: Wave 1 WP-14..WP-17)` | Khởi động theo quyết định `G3-P1-D2`; đã xong Wave 0 (`WP-13` @ `d5e44f9`), đang chạy song song Wave 1 (`WP-14`..`WP-17`) |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -81,7 +81,12 @@
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `scrum-master` | `agile-scrum-master` | `gemini-4-neon-medium` | `inherit` | `DONE (Mở đầu, killed)` | Bổ sung Mục 7 GĐ2 (`WP-13`..`WP-21`, `10 US / 62 SP`) vào `docs/04-sprint-management/sprint-backlog.md` (`824` dòng, `CR = 0`) |
-| `dev-wp13` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `IN_PROGRESS (Wave 0)` | Config Phase 2 (`TURN_*`, `APNS_*`, `FCM_*`), 3 GCRA buckets (`AbuseReportUser`, `IceServersUser`, `CallInitiateUser`) & Pre-wired Stubs (`WP-13`) |
+| `monitor-g2` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `ACTIVE (Wave 0..4)` | Giám sát liên tục tiến độ & trạng thái các agent/task xuyên suốt GĐ2 (Wave 0 → Wave 4) |
+| `dev-wp13` | `agile-developer` (Lõi) | `gemini-4-neon-high -> gemini-4-hydrogen-xhigh` | `share` | `DONE (Wave 0, d5e44f9, killed)` | Config Phase 2 (`TURN_*`, `APNS_*`, `FCM_*`), 3 GCRA buckets (`AbuseReportUser`, `IceServersUser`, `CallInitiateUser`) & Pre-wired Stubs (`WP-13`) |
+| `dev-wp14` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `IN_PROGRESS (Wave 1)` | `server/gateway/src/modules/{reports,users,calls}/**`: `POST /reports`, `DELETE /users/me`, `GET /calls/ice-servers` + pure-Rust RFC 2104/3174 TURN HMAC-SHA1 (`WP-14`) |
+| `dev-wp15` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `IN_PROGRESS (Wave 1)` | `server/gateway/src/{signaling,push}/**`: Zero-PII PushKit/FCM (`user_blocks` guard, circuit breakers) & 1-1 Call Signaling (`Glare`, `45s` timeout, `Busy`, `AnsweredElsewhere`) (`WP-15`) |
+| `dev-wp16` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `IN_PROGRESS (Wave 1)` | `core-sdk/src/{call_fsm,transport}/**`: `CallFsm`, Opus DTX/FEC/RED, BWE Audio-First fallback, ICE cache/restart & HTTP/WS piggyback heartbeat (`WP-16`) |
+| `devops-wp17` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `IN_PROGRESS (Wave 1)` | `deploy/coturn/**`, `docker-compose.yml`, `nginx/**`, `.env.example`, `docs/06-release-deployment/**`: TURN 3478/5349 L4 SNI, `denied-peer-ip` SSRF & Certbot hook (`WP-17`) |
 
 ## 4. Nhật ký Dự Án
 
@@ -115,3 +120,6 @@
     - Toàn bộ Swarm workers (`0` active) và git worktrees phụ đã dọn sạch -> sẵn sàng trình người dùng duyệt **Gate 3 (Phase 1)**.
 - **2026-11-23 (Gate 3 GĐ1 APPROVED → Khởi động Giai đoạn 2 `GĐ2`: `10 US / 62 SP`)**:
   - Người dùng phê duyệt **Gate 3 — GĐ1** (`G3-P1-D1` tại `805c590`) và kích hoạt ngay **Giai đoạn 2 (`G3-P1-D2`)**: `US-006`, `US-017`..`US-024`, `US-037` (`WP-13`..`WP-21`). Khởi tạo `scrum-master` phân rã Mục 7 vào `sprint-backlog.md`.
+- **2026-11-23 (Wave 0 — `WP-13` DONE @ `d5e44f9`)**:
+  - Merge `dev-wp13` (`d5e44f9`, hot-swapped sang `gemini-4-hydrogen-xhigh`) vào `main`; thêm `TurnServerConfig`, `PushDispatchConfig`, `RuntimeConfig::max_calls_per_min`, 3 GCRA buckets (`AbuseReportUser`, `IceServersUser`, `CallInitiateUser`) và pre-wired stubs (`server/gateway/src/{push,signaling,modules/calls,modules/reports}/mod.rs`, `core-sdk/src/call_fsm/mod.rs`).
+  - Kiểm chứng độc lập của Coordinator trên `main` (`task-1226` + kiểm tra lại sau cùng): `cargo fmt --all -- --check` PASS; `cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings` (`0` warnings); `cargo check --workspace --all-targets` PASS; `cargo test --workspace --lib --bins` (**`208` passed, `0` failed**: `chat-admin-cli` 3, `chat-common` 21, `chat-gateway` 85, `chat-proto` 2, `chat-sync-engine` 31, `core-sdk` 66); `scripts/check-dependency-policy.ps1` (`0` violations). Mở khóa **Wave 1 (`WP-14`..`WP-17`)**.
