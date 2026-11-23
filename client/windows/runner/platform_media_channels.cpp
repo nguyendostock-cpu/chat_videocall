@@ -11,8 +11,6 @@
 
 namespace {
 
-constexpr int64_t kMinDim = 1;
-constexpr int64_t kMaxDim = 4096;
 constexpr size_t kMaxIceCandidates = 128;
 constexpr const char* kOutgoingPrefix = "outgoing-";
 constexpr const char* kAlphabet =
@@ -104,8 +102,10 @@ std::string BuildSdp(uint64_t sid, int ver, bool video, const std::string& ufrag
 }  // namespace
 
 PlatformMediaChannels::PlatformMediaChannels(flutter::BinaryMessenger* messenger,
-                                             flutter::TextureRegistrar* texture_registrar)
-    : texture_registrar_(texture_registrar) {
+                                             flutter::TextureRegistrar* texture_registrar,
+                                             std::shared_ptr<GpuTexturePool> texture_pool)
+    : texture_pool_(texture_pool ? std::move(texture_pool)
+                                 : std::make_shared<GpuTexturePool>(texture_registrar)) {
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
   storage_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "chat.videocall/platform_storage", &codec);
@@ -122,10 +122,10 @@ PlatformMediaChannels::~PlatformMediaChannels() {
   if (storage_channel_) storage_channel_->SetMethodCallHandler(nullptr);
   if (media_channel_) media_channel_->SetMethodCallHandler(nullptr);
   sessions_.clear();
-  for (const auto& kv : textures_) {
-    if (texture_registrar_) texture_registrar_->UnregisterTexture(kv.first);
+  for (int64_t id : owned_textures_) {
+    if (texture_pool_) texture_pool_->Release(id);
   }
-  textures_.clear();
+  owned_textures_.clear();
 }
 
 void PlatformMediaChannels::HandleStorageMethod(
@@ -148,7 +148,7 @@ void PlatformMediaChannels::HandleMediaMethod(
     if (auto id = AllocateTexture(ArgInt(args, "width", 640), ArgInt(args, "height", 360))) {
       result->Success(flutter::EncodableValue(*id));
     } else {
-      result->Error("TEXTURE_UNAVAILABLE", "Texture registrar unavailable");
+      result->Error("TEXTURE_UNAVAILABLE", "Texture registrar unavailable or pool full");
     }
   } else if (method == "disposeRendererTexture") {
     result->Success(flutter::EncodableValue(ReleaseTexture(ArgInt(args, "textureId", -1))));
@@ -244,32 +244,23 @@ void PlatformMediaChannels::HandleCreateSession(
 }
 
 std::optional<int64_t> PlatformMediaChannels::AllocateTexture(int64_t width, int64_t height) {
-  if (!texture_registrar_) return std::nullopt;
-  const uint32_t w = static_cast<uint32_t>(width < kMinDim ? kMinDim : (width > kMaxDim ? kMaxDim : width));
-  const uint32_t h = static_cast<uint32_t>(height < kMinDim ? kMinDim : (height > kMaxDim ? kMaxDim : height));
-  auto holder = std::make_unique<PixelTextureHolder>();
-  holder->width = w; holder->height = h;
-  holder->pixels.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0);
-  holder->descriptor.buffer = holder->pixels.data();
-  holder->descriptor.width = w; holder->descriptor.height = h;
-  PixelTextureHolder* raw = holder.get();
-  holder->variant = std::make_unique<flutter::TextureVariant>(flutter::PixelBufferTexture(
-      [raw](size_t, size_t) -> const FlutterDesktopPixelBuffer* { return &raw->descriptor; }));
-  const int64_t id = texture_registrar_->RegisterTexture(holder->variant.get());
-  textures_[id] = std::move(holder);
+  if (!texture_pool_) return std::nullopt;
+  auto id = texture_pool_->Allocate(width, height);
+  if (id) owned_textures_.push_back(*id);
   return id;
 }
 
 bool PlatformMediaChannels::ReleaseTexture(int64_t texture_id) {
-  auto it = textures_.find(texture_id);
-  if (it == textures_.end()) return false;
-  if (texture_registrar_) texture_registrar_->UnregisterTexture(texture_id);
-  textures_.erase(it);
+  if (!texture_pool_) return false;
+  const bool removed = texture_pool_->Release(texture_id);
+  owned_textures_.erase(
+      std::remove(owned_textures_.begin(), owned_textures_.end(), texture_id),
+      owned_textures_.end());
   for (auto& kv : sessions_) {
     if (kv.second.local_texture_id == texture_id) kv.second.local_texture_id.reset();
     if (kv.second.remote_texture_id == texture_id) kv.second.remote_texture_id.reset();
   }
-  return true;
+  return removed;
 }
 
 PlatformMediaChannels::NativeWebRtcSession* PlatformMediaChannels::ResolveSession(const std::string& call_id) {

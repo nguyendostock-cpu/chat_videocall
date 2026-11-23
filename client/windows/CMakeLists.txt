@@ -9,7 +9,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CHAT_WINDOWS_RUNNER_SOURCES
   "runner/flutter_window.cpp"
   "runner/desktop_call_bridge.cpp"
+  "runner/gpu_texture_pool.cpp"
   "runner/platform_media_channels.cpp"
+  "runner/screen_share_channel.cpp"
+  "runner/wgc_capture_session.cpp"
+  "runner/win32_source_enumerator.cpp"
   "runner/runner.exe.manifest"
   "flutter/generated_plugin_registrant.cc"
 )
@@ -17,11 +21,16 @@ set(CHAT_WINDOWS_RUNNER_SOURCES
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/flutter/CMakeLists.txt")
   add_subdirectory("flutter")
   add_executable(${BINARY_NAME} WIN32 ${CHAT_WINDOWS_RUNNER_SOURCES})
+  target_compile_definitions(${BINARY_NAME} PRIVATE UNICODE _UNICODE NOMINMAX)
   target_link_libraries(${BINARY_NAME} PRIVATE
     flutter
     flutter_wrapper_app
-    shell32
+    d3d11
+    dwmapi
     ole32
+    runtimeobject
+    shcore
+    shell32
     user32
   )
   include(flutter/generated_plugins.cmake)

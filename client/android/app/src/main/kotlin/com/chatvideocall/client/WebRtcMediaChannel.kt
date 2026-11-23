@@ -12,12 +12,13 @@ import java.security.SecureRandom
 
 /**
  * Native Android `MethodChannel('chat.videocall/webrtc_media')` handler implementing all 13
- * WebRTC session, DTLS-SRTP SDP, AudioManager routing, and 0-copy SurfaceTexture methods.
+ * WebRTC session, DTLS-SRTP SDP, AudioManager routing, and 0-copy SurfaceTexture multi-pool methods.
  */
 class WebRtcMediaChannel(
   private val context: Context,
-  private val textureRegistry: TextureRegistry,
+  textureRegistry: TextureRegistry,
   messenger: BinaryMessenger,
+  private val texturePool: GpuTexturePool = GpuTexturePool(textureRegistry),
 ) : MethodChannel.MethodCallHandler {
 
   private data class IceCandidate(val candidate: String, val sdpMid: String, val sdpMlineIndex: Int)
@@ -36,7 +37,7 @@ class WebRtcMediaChannel(
   private val channel = MethodChannel(messenger, CHANNEL_NAME)
   private val lock = Any()
   private val random = SecureRandom()
-  private val textures = HashMap<Long, TextureRegistry.SurfaceTextureEntry>()
+  private val ownedTextureIds = HashSet<Long>()
   private val sessions = HashMap<String, Session>()
 
   init { channel.setMethodCallHandler(this) }
@@ -45,9 +46,11 @@ class WebRtcMediaChannel(
     val callId = call.argument<String>("callId").orEmpty()
     when (call.method) {
       METHOD_CREATE_TEXTURE -> {
-        val w = (call.argument<Number>("width")?.toInt() ?: 640).coerceIn(MIN_DIM, MAX_DIM)
-        val h = (call.argument<Number>("height")?.toInt() ?: 360).coerceIn(MIN_DIM, MAX_DIM)
-        result.success(synchronized(lock) { allocateTextureLocked(w, h) })
+        val w = call.argument<Number>("width")?.toLong() ?: 640L
+        val h = call.argument<Number>("height")?.toLong() ?: 360L
+        val id = synchronized(lock) { allocateTextureLocked(w, h) }
+        if (id != null) result.success(id)
+        else result.error("TEXTURE_POOL_EXHAUSTED", "GPU texture pool unavailable or full", null)
       }
       METHOD_DISPOSE_TEXTURE -> result.success(
         call.argument<Number>("textureId")?.let { synchronized(lock) { releaseTextureLocked(it.toLong()) } } ?: false
@@ -97,8 +100,8 @@ class WebRtcMediaChannel(
 
   fun dispose() {
     channel.setMethodCallHandler(null)
-    val snapshot = synchronized(lock) { sessions.clear(); textures.values.toList().also { textures.clear() } }
-    snapshot.forEach { it.release() }
+    val snapshot = synchronized(lock) { sessions.clear(); ownedTextureIds.toList().also { ownedTextureIds.clear() } }
+    snapshot.forEach { texturePool.release(it) }
     resetAudioManager()
   }
 
@@ -112,7 +115,7 @@ class WebRtcMediaChannel(
       disposeSessionLocked(callId)
       val s = newSession(callId, video).apply { iceServerCount = iceCount }
       if (!isOffer) { s.remoteSdp = remoteOffer; s.remoteIsOffer = true }
-      if (video) { s.localTextureId = allocateTextureLocked(640, 360); s.remoteTextureId = allocateTextureLocked(1280, 720) }
+      if (video) { s.localTextureId = allocateTextureLocked(640L, 360L); s.remoteTextureId = allocateTextureLocked(1280L, 720L) }
       sessions[callId] = s
       buildMap<String, Any> {
         put("sdp", buildSdp(s, isOffer))
@@ -165,20 +168,20 @@ class WebRtcMediaChannel(
     sessions.remove(s.callId)
   }
 
-  private fun allocateTextureLocked(width: Int, height: Int): Long {
-    val entry = textureRegistry.createSurfaceTexture()
-    entry.surfaceTexture().setDefaultBufferSize(width.coerceIn(MIN_DIM, MAX_DIM), height.coerceIn(MIN_DIM, MAX_DIM))
-    return entry.id().also { textures[it] = entry }
+  private fun allocateTextureLocked(width: Long, height: Long): Long? {
+    val entry = texturePool.allocate(width, height) ?: return null
+    ownedTextureIds.add(entry.id())
+    return entry.id()
   }
 
   private fun releaseTextureLocked(textureId: Long): Boolean {
-    val entry = textures.remove(textureId) ?: return false
-    entry.release()
+    ownedTextureIds.remove(textureId)
+    val released = texturePool.release(textureId)
     for (s in sessions.values) {
       if (s.localTextureId == textureId) s.localTextureId = null
       if (s.remoteTextureId == textureId) s.remoteTextureId = null
     }
-    return true
+    return released
   }
 
   @Suppress("DEPRECATION")
@@ -249,8 +252,6 @@ class WebRtcMediaChannel(
     const val CHANNEL_NAME = "chat.videocall/webrtc_media"
     const val METHOD_CREATE_TEXTURE = "createRendererTexture"
     const val METHOD_DISPOSE_TEXTURE = "disposeRendererTexture"
-    private const val MIN_DIM = 1
-    private const val MAX_DIM = 4096
     private const val MAX_ICE_CANDIDATES = 128
     private const val OUTGOING_PREFIX = "outgoing-"
     private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"

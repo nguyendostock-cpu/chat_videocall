@@ -71,7 +71,11 @@ DesktopCallBridge::DesktopCallBridge(flutter::BinaryMessenger* messenger,
                                      flutter::TextureRegistrar* texture_registrar,
                                      HWND window_handle)
     : hwnd_(window_handle) {
-  media_channels_ = std::make_unique<PlatformMediaChannels>(messenger, texture_registrar);
+  texture_pool_ = std::make_shared<GpuTexturePool>(texture_registrar);
+  media_channels_ = std::make_unique<PlatformMediaChannels>(
+      messenger, texture_registrar, texture_pool_);
+  screen_share_channel_ = std::make_unique<WindowsScreenShareChannel>(
+      messenger, texture_pool_, window_handle);
 
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
   notify_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -106,7 +110,9 @@ DesktopCallBridge::~DesktopCallBridge() {
   if (notify_event_channel_) {
     notify_event_channel_->SetStreamHandler(nullptr);
   }
+  screen_share_channel_.reset();
   media_channels_.reset();
+  texture_pool_.reset();
   FlashTaskbar(false);
   RemoveTrayIcon();
 }
@@ -132,6 +138,12 @@ void DesktopCallBridge::NotifyCallAction(const std::string& call_id, bool accept
 bool DesktopCallBridge::HandleWindowMessage(UINT message,
                                             WPARAM /*wparam*/,
                                             LPARAM lparam) {
+  if (message == WindowsScreenShareChannel::kEventMessage) {
+    if (screen_share_channel_) {
+      screen_share_channel_->FlushPendingEvents();
+    }
+    return true;
+  }
   if (message != kTrayCallbackMessage) {
     return false;
   }

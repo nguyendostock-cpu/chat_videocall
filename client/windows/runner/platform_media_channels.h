@@ -16,24 +16,19 @@
 #include <unordered_map>
 #include <vector>
 
+#include "gpu_texture_pool.h"
+
 class PlatformMediaChannels {
  public:
   PlatformMediaChannels(flutter::BinaryMessenger* messenger,
-                        flutter::TextureRegistrar* texture_registrar);
+                        flutter::TextureRegistrar* texture_registrar,
+                        std::shared_ptr<GpuTexturePool> texture_pool = nullptr);
   ~PlatformMediaChannels();
 
   PlatformMediaChannels(const PlatformMediaChannels&) = delete;
   PlatformMediaChannels& operator=(const PlatformMediaChannels&) = delete;
 
  private:
-  struct PixelTextureHolder {
-    uint32_t width = 1;
-    uint32_t height = 1;
-    std::vector<uint8_t> pixels;
-    FlutterDesktopPixelBuffer descriptor{};
-    std::unique_ptr<flutter::TextureVariant> variant;
-  };
-
   struct IceCandidateRecord {
     std::string candidate;
     std::string sdp_mid;
@@ -79,10 +74,10 @@ class PlatformMediaChannels {
   void DisposeSession(const std::string& call_id);
   std::string ResolveAppFilesDir();
 
-  flutter::TextureRegistrar* texture_registrar_ = nullptr;
+  std::shared_ptr<GpuTexturePool> texture_pool_;
+  std::vector<int64_t> owned_textures_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> storage_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> media_channel_;
-  std::unordered_map<int64_t, std::unique_ptr<PixelTextureHolder>> textures_;
   std::unordered_map<std::string, NativeWebRtcSession> sessions_;
 };
 

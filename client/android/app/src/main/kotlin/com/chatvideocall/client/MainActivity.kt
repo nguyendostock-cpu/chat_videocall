@@ -6,20 +6,25 @@ import io.flutter.embedding.engine.FlutterEngine
 
 /**
  * Main FlutterActivity wiring Android private storage (`filesDir`), Android 14+ call lifecycle
- * channels, and 0-copy WebRTC SurfaceTexture registration.
+ * channels, 0-copy WebRTC multi-texture pool, and MediaProjection screen share channels.
  */
 class MainActivity : FlutterActivity() {
   private var storageChannel: PlatformStorageChannel? = null
   private var androidCallChannel: AndroidCallChannel? = null
+  private var texturePool: GpuTexturePool? = null
   private var webRtcMediaChannel: WebRtcMediaChannel? = null
+  private var screenShareChannel: AndroidScreenShareChannel? = null
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
     val messenger = flutterEngine.dartExecutor.binaryMessenger
+    val pool = GpuTexturePool(flutterEngine.renderer)
+    texturePool = pool
 
     storageChannel = PlatformStorageChannel(applicationContext, messenger)
     androidCallChannel = AndroidCallChannel(applicationContext, messenger)
-    webRtcMediaChannel = WebRtcMediaChannel(applicationContext, flutterEngine.renderer, messenger)
+    webRtcMediaChannel = WebRtcMediaChannel(applicationContext, flutterEngine.renderer, messenger, pool)
+    screenShareChannel = AndroidScreenShareChannel(this, applicationContext, pool, messenger)
 
     ChatConnectionService.ensurePhoneAccountRegistered(applicationContext)
     dispatchCallIntent(intent)
@@ -31,13 +36,25 @@ class MainActivity : FlutterActivity() {
     dispatchCallIntent(intent)
   }
 
+  @Suppress("DEPRECATION")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    if (screenShareChannel?.onActivityResult(requestCode, resultCode, data) == true) {
+      return
+    }
+    super.onActivityResult(requestCode, resultCode, data)
+  }
+
   override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
     storageChannel?.dispose()
     storageChannel = null
     androidCallChannel?.dispose()
     androidCallChannel = null
+    screenShareChannel?.dispose()
+    screenShareChannel = null
     webRtcMediaChannel?.dispose()
     webRtcMediaChannel = null
+    texturePool?.releaseAll()
+    texturePool = null
     super.cleanUpFlutterEngine(flutterEngine)
   }
 
