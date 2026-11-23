@@ -16,6 +16,7 @@ class ParsedCallSignalPayload {
     this.sdpMid,
     this.sdpMlineIndex,
     this.reason,
+    this.winningDeviceId,
     this.audioFirstFallbackActive,
     this.micMuted,
     this.cameraEnabled,
@@ -32,6 +33,7 @@ class ParsedCallSignalPayload {
   final String? sdpMid;
   final int? sdpMlineIndex;
   final String? reason;
+  final String? winningDeviceId;
   final bool? audioFirstFallbackActive;
   final bool? micMuted;
   final bool? cameraEnabled;
@@ -69,6 +71,8 @@ class ParsedCallSignalPayload {
         sdpMid: _readString(decoded, 'sdp_mid') ?? _readString(decoded, 'sdpMid'),
         sdpMlineIndex: _readInt(decoded, 'sdp_mline_index') ?? _readInt(decoded, 'sdpMlineIndex'),
         reason: _readString(decoded, 'reason'),
+        winningDeviceId:
+            _readString(decoded, 'winning_device_id') ?? _readString(decoded, 'winningDeviceId'),
         audioFirstFallbackActive: _readBool(decoded, 'audio_first_fallback_active') ??
             _readBool(decoded, 'audioFirstFallbackActive'),
         micMuted: _readBool(decoded, 'mic_muted') ?? _readBool(decoded, 'micMuted'),

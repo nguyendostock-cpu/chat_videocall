@@ -166,6 +166,7 @@ void main() {
         'type': 'incoming_push',
         'callId': 'c-a1',
         'conversationId': 'conv-a1',
+        'caller_user_id': 'u-alice-and',
         'callerName': 'Alice',
         'hasVideo': true,
         'createdAtMs': 1700001000,
@@ -192,6 +193,7 @@ void main() {
       // Assert
       expect(received, hasLength(4));
       expect(received[0].kind, AndroidCallEventKind.incomingPush);
+      expect(received[0].callerUserId, 'u-alice-and');
       expect(received[0].callerName, 'Alice');
       expect(received[0].hasVideo, isTrue);
       expect(received[1].kind, AndroidCallEventKind.callAccepted);
@@ -384,6 +386,7 @@ void main() {
         'type': 'incoming_push',
         'callId': 'c-1',
         'conversationId': 'conv-1',
+        'callerUserId': 'u-alice-ios',
         'callerName': 'Alice',
         'hasVideo': true,
         'createdAtMs': 1700002000,
@@ -416,6 +419,7 @@ void main() {
       expect(events[0].voipToken, 'voip-hex-99');
       expect(events[1].kind, CallKitActionKind.incomingPush);
       expect(events[1].conversationId, 'conv-1');
+      expect(events[1].callerUserId, 'u-alice-ios');
       expect(events[1].callerName, 'Alice');
       expect(events[1].hasVideo, isTrue);
       expect(events[1].createdAtMs, 1700002000);

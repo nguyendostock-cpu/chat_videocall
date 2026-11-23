@@ -23,6 +23,7 @@ class AndroidCallEvent {
     required this.kind,
     required this.callId,
     this.conversationId,
+    this.callerUserId,
     this.callerName,
     this.hasVideo,
     this.createdAtMs,
@@ -35,6 +36,7 @@ class AndroidCallEvent {
   final AndroidCallEventKind kind;
   final String callId;
   final String? conversationId;
+  final String? callerUserId;
   final String? callerName;
   final bool? hasVideo;
   final int? createdAtMs;
@@ -285,6 +287,8 @@ class AndroidCallBridge {
           kind: AndroidCallEventKind.incomingPush,
           callId: callId,
           conversationId: _readString(rawEvent, 'conversationId'),
+          callerUserId:
+              _readString(rawEvent, 'callerUserId') ?? _readString(rawEvent, 'caller_user_id'),
           callerName: _readString(rawEvent, 'callerName'),
           hasVideo: _readBool(rawEvent, 'hasVideo'),
           createdAtMs: _readInt(rawEvent, 'createdAtMs'),
@@ -294,6 +298,8 @@ class AndroidCallBridge {
           kind: AndroidCallEventKind.incomingUiOpened,
           callId: callId,
           conversationId: _readString(rawEvent, 'conversationId'),
+          callerUserId:
+              _readString(rawEvent, 'callerUserId') ?? _readString(rawEvent, 'caller_user_id'),
           callerName: _readString(rawEvent, 'callerName'),
           hasVideo: _readBool(rawEvent, 'hasVideo'),
         ),

@@ -56,7 +56,7 @@ class CallOsEventRouter {
       await onIncomingPush(
         callId: action.callId,
         conversationId: action.conversationId ?? '',
-        callerUserId: 'peer',
+        callerUserId: _resolveCallerUserId(action.callerUserId),
         callerDisplayName: _resolveCallerName(action.callerName),
         mediaKind: (action.hasVideo ?? false) ? CallMediaKind.video : CallMediaKind.audio,
         createdAtMs: action.createdAtMs ?? DateTime.now().millisecondsSinceEpoch,
@@ -99,7 +99,7 @@ class CallOsEventRouter {
       await onIncomingPush(
         callId: event.callId,
         conversationId: event.conversationId ?? '',
-        callerUserId: 'peer',
+        callerUserId: _resolveCallerUserId(event.callerUserId),
         callerDisplayName: _resolveCallerName(event.callerName),
         mediaKind: (event.hasVideo ?? false) ? CallMediaKind.video : CallMediaKind.audio,
         createdAtMs: event.createdAtMs ?? DateTime.now().millisecondsSinceEpoch,
@@ -172,6 +172,10 @@ class CallOsEventRouter {
         stackTrace: stackTrace,
       );
     }
+  }
+
+  String _resolveCallerUserId(String? rawUserId) {
+    return rawUserId != null && rawUserId.isNotEmpty ? rawUserId : 'peer';
   }
 
   String _resolveCallerName(String? rawName) {
