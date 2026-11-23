@@ -48,6 +48,32 @@ class WebRtcMediaBridge {
     return raw ?? false;
   }
 
+  /// Allocates a bounded batch of zero-copy renderer textures for group calls (`<= 16` tiles, `1..=4096`).
+  Future<List<int>> createMultiRendererTextures({
+    required int count,
+    int width = 320,
+    int height = 180,
+  }) async {
+    final safeCount = count.clamp(0, 16);
+    final safeWidth = width.clamp(1, 4096);
+    final safeHeight = height.clamp(1, 4096);
+    final allocated = <int>[];
+    for (var i = 0; i < safeCount; i++) {
+      final textureId = await createRendererTexture(width: safeWidth, height: safeHeight);
+      if (textureId != null) {
+        allocated.add(textureId);
+      }
+    }
+    return allocated;
+  }
+
+  /// Releases all provided native renderer texture IDs cleanly when leaving or shrinking a call.
+  Future<void> disposeRendererTextures(Iterable<int> textureIds) async {
+    for (final textureId in textureIds) {
+      await disposeRendererTexture(textureId: textureId);
+    }
+  }
+
   Future<bool> rebindSession({
     required String fromCallId,
     required String toCallId,

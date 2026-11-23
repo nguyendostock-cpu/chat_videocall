@@ -1,0 +1,336 @@
+import 'package:chat_client/entities/call/call_entities.dart';
+import 'package:chat_client/entities/call/screen_share_entities.dart';
+import 'package:chat_client/entities/call/sfu_call_entities.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
+import 'package:chat_client/features/call/screen_share_controller.dart';
+import 'package:chat_client/pages/call/group_call_page.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/widgets/call/invite_third_party_sheet.dart';
+import 'package:chat_client/widgets/call/linux_portal_error_dialog.dart';
+import 'package:chat_client/widgets/call/macos_tcc_preflight_dialog.dart';
+import 'package:chat_client/widgets/call/screen_share_source_dialog.dart';
+import 'package:chat_client/widgets/call/screen_share_stage.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _FakeGroupCallController extends GroupCallController {
+  _FakeGroupCallController(this.initialState);
+
+  final GroupCallSessionState initialState;
+  bool micToggled = false;
+  bool camToggled = false;
+  int? lastPage;
+
+  @override
+  GroupCallSessionState build() => initialState;
+
+  @override
+  Future<void> toggleMic() async => micToggled = true;
+
+  @override
+  Future<void> toggleCamera() async => camToggled = true;
+
+  @override
+  void setPage(int page) {
+    lastPage = page;
+    state = state.copyWith(currentPage: page);
+  }
+
+  @override
+  void setViewportProfile(SfuViewportProfile profile) {
+    state = state.copyWith(viewportProfile: profile);
+  }
+}
+
+class _FakeScreenShareController extends ScreenShareController {
+  _FakeScreenShareController(this.initialState);
+
+  final ScreenShareUiState initialState;
+  bool stopped = false;
+
+  @override
+  ScreenShareUiState build() => initialState;
+
+  @override
+  Future<void> stopSharing() async {
+    stopped = true;
+    state = ScreenShareUiState.idle();
+  }
+}
+
+List<SfuParticipantView> _participants(int count) {
+  return <SfuParticipantView>[
+    for (var i = 0; i < count; i++)
+      SfuParticipantView(
+        userId: 'u-$i',
+        displayName: 'Thành viên $i',
+        producerId: 'prod-$i',
+        cameraEnabled: true,
+        textureId: 100 + i,
+        isActiveSpeaker: i == 0,
+        trackHealth: i == 1 ? SfuTrackHealth.audioFirst : SfuTrackHealth.normal,
+      ),
+  ];
+}
+
+void main() {
+  group('GroupCallPage responsive 4 vs 9 tiles, Active Speaker, Audio-First & Reconnect', () {
+    testWidgets('renders 4 tiles/page on Mobile (<720px) and 9 tiles/page on Desktop (>=720px)',
+        (tester) async {
+      // Arrange Mobile 390x844
+      final mobileCtrl = _FakeGroupCallController(
+        GroupCallSessionState(
+          callId: 'c-1',
+          roomId: 'r-1',
+          conversationId: 'conv-1',
+          roomTitle: 'Họp Backend GĐ3',
+          phase: GroupCallPhase.active,
+          participants: _participants(12),
+          localControls: const CallMediaControlsState(cameraEnabled: true),
+        ),
+      );
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey<String>('mobile-scope'),
+          overrides: [groupCallControllerProvider.overrideWith(() => mobileCtrl)],
+          child: const MaterialApp(home: GroupCallPage(conversationId: 'conv-1')),
+        ),
+      );
+      await tester.pump();
+
+      // Assert Mobile: 4 Texture tiles, page 1 / 3, Active Speaker icon, Audio-First chip on u-1 only
+      expect(
+        find.byType(Texture),
+        findsNWidgets(3),
+      ); // 4 tiles total, u-1 is Audio-First (no Texture)
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.byIcon(Icons.graphic_eq), findsOneWidget);
+      expect(find.text(L10nKeys.resolve(L10nKeys.callGroupStreamAudioFirst)), findsOneWidget);
+
+      // Act: Resize to Desktop 1280x800
+      final desktopCtrl = _FakeGroupCallController(
+        GroupCallSessionState(
+          callId: 'c-1',
+          roomId: 'r-1',
+          conversationId: 'conv-1',
+          roomTitle: 'Họp Backend GĐ3',
+          phase: GroupCallPhase.active,
+          participants: _participants(12),
+          viewportProfile: SfuViewportProfile.desktop,
+          localControls: const CallMediaControlsState(cameraEnabled: true),
+        ),
+      );
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey<String>('desktop-scope'),
+          overrides: [groupCallControllerProvider.overrideWith(() => desktopCtrl)],
+          child: const MaterialApp(home: GroupCallPage(conversationId: 'conv-1')),
+        ),
+      );
+      await tester.pump();
+
+      // Assert Desktop: 9 tiles/page (8 Textures + 1 Audio-First), page 1 / 2, Sidebar visible
+      expect(find.byType(Texture), findsNWidgets(8));
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.text('Thành viên (12)'), findsOneWidget);
+
+      // Act: Keyboard shortcuts M, V, PageDown
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      expect(desktopCtrl.micToggled, isTrue);
+      expect(desktopCtrl.camToggled, isTrue);
+      expect(desktopCtrl.lastPage, 1);
+    });
+
+    testWidgets(
+        'renders RECONNECT_MEDIA banner without closing and ROOM_CAPACITY_REACHED error card',
+        (tester) async {
+      // Arrange RECONNECT_MEDIA
+      final reconnectCtrl = _FakeGroupCallController(
+        GroupCallSessionState(
+          callId: 'c-rec',
+          roomId: 'r-rec',
+          conversationId: 'conv-rec',
+          roomTitle: 'Họp SFU',
+          phase: GroupCallPhase.reconnectingMedia,
+          participants: _participants(3),
+          localControls: const CallMediaControlsState(),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey<String>('reconnect-scope'),
+          overrides: [groupCallControllerProvider.overrideWith(() => reconnectCtrl)],
+          child: const MaterialApp(home: GroupCallPage(conversationId: 'conv-rec')),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text(L10nKeys.resolve(L10nKeys.callGroupSfuReconnecting)), findsOneWidget);
+      expect(find.byType(GroupCallPage), findsOneWidget);
+
+      // Arrange ROOM_CAPACITY_REACHED
+      final fullCtrl = _FakeGroupCallController(
+        GroupCallSessionState(
+          callId: 'c-full',
+          roomId: 'r-full',
+          conversationId: 'conv-full',
+          roomTitle: 'Phòng đầy',
+          phase: GroupCallPhase.ended,
+          errorMessage: L10nKeys.resolve(L10nKeys.errorRoomCapacityReached),
+          localControls: const CallMediaControlsState(),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey<String>('capacity-scope'),
+          overrides: [groupCallControllerProvider.overrideWith(() => fullCtrl)],
+          child: const MaterialApp(home: GroupCallPage(conversationId: 'conv-full')),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text(L10nKeys.resolve(L10nKeys.callGroupCapacityTitle)), findsOneWidget);
+      expect(find.text(L10nKeys.resolve(L10nKeys.errorRoomCapacityReached)), findsOneWidget);
+    });
+  });
+
+  group('ScreenShare dialogs, Stage, InviteSheet & safe stage closure', () {
+    testWidgets('MacosTccPreflightDialog shows Open System Settings & Restart buttons',
+        (tester) async {
+      // Arrange
+      var opened = false;
+      var restarted = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MacosTccPreflightDialog(
+              onOpenSystemSettings: () => opened = true,
+              onRestartApp: () => restarted = true,
+            ),
+          ),
+        ),
+      );
+
+      // Act & Assert
+      await tester.tap(find.text(L10nKeys.resolve(L10nKeys.screenShareMacosTccOpenSettings)));
+      await tester.tap(find.text(L10nKeys.resolve(L10nKeys.screenShareMacosTccRestartApp)));
+      expect(opened, isTrue);
+      expect(restarted, isTrue);
+    });
+
+    testWidgets(
+        'LinuxPortalErrorDialog renders install command and ScreenShareSourceDialog shows DPI %',
+        (tester) async {
+      // Arrange
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: LinuxPortalErrorDialog(
+              missingPackages: <String>['pipewire', 'xdg-desktop-portal'],
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.text(L10nKeys.resolve(L10nKeys.screenShareLinuxPortalMissingTitle)),
+        findsOneWidget,
+      );
+      expect(find.textContaining('sudo apt install pipewire xdg-desktop-portal'), findsOneWidget);
+
+      ScreenShareSourceInfo? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ScreenShareSourceDialog(
+              sources: const <ScreenShareSourceInfo>[
+                ScreenShareSourceInfo(
+                  sourceId: 'disp-1',
+                  title: 'Màn hình 1',
+                  isWindow: false,
+                  width: 2560,
+                  height: 1440,
+                  dpiScalePercent: 150,
+                ),
+              ],
+              onRefresh: () {},
+              onStartShare: (src) => picked = src,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('150% DPI'), findsOneWidget);
+      await tester.tap(find.text(L10nKeys.resolve(L10nKeys.screenShareActionStart)));
+      await tester.pumpAndSettle();
+      expect(picked?.sourceId, 'disp-1');
+    });
+
+    testWidgets(
+        'ScreenShareStage renders InteractiveViewer + Texture & InviteThirdPartySheet caps at 16',
+        (tester) async {
+      // Arrange
+      final shareCtrl = _FakeScreenShareController(ScreenShareUiState.idle());
+      final callCtrl = _FakeGroupCallController(
+        GroupCallSessionState(
+          callId: 'c-share',
+          roomId: 'r-share',
+          conversationId: 'conv-share',
+          roomTitle: 'Screen Share Test',
+          phase: GroupCallPhase.active,
+          participants: _participants(3),
+          localControls: const CallMediaControlsState(screenShareActive: true),
+          activeScreenShare: const ActiveScreenShareView(
+            sharerUserId: 'u-0',
+            sharerDisplayName: 'Minh',
+            sourceId: 'win-code',
+            sourceTitle: 'VS Code',
+            dpiScalePercent: 150,
+            textureId: 505,
+            isLocal: true,
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            groupCallControllerProvider.overrideWith(() => callCtrl),
+            screenShareControllerProvider.overrideWith(() => shareCtrl),
+          ],
+          child: const MaterialApp(home: GroupCallPage(conversationId: 'conv-share')),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(ScreenShareStage), findsOneWidget);
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.textContaining('150% DPI'), findsOneWidget);
+
+      // Invite sheet test
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: InviteThirdPartySheet(
+              currentParticipantCount: 15,
+              candidates: const <InviteCandidateItem>[
+                InviteCandidateItem(userId: 'u-a', displayName: 'An', username: 'an'),
+                InviteCandidateItem(userId: 'u-b', displayName: 'Bình', username: 'binh'),
+              ],
+              onConfirmInvite: (_) {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text(L10nKeys.resolve(L10nKeys.callGroupInviteKeepP2pNote)), findsOneWidget);
+      expect(find.text('0 / 1  •  15/16'), findsOneWidget);
+    });
+  });
+}

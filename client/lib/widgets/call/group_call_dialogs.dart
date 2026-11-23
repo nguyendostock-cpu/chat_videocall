@@ -1,0 +1,145 @@
+import 'dart:async';
+
+import 'package:chat_client/entities/call/screen_share_entities.dart';
+import 'package:chat_client/entities/call/sfu_call_entities.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
+import 'package:chat_client/features/call/screen_share_controller.dart';
+import 'package:chat_client/features/safety/safety_controller.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/widgets/call/invite_third_party_sheet.dart';
+import 'package:chat_client/widgets/call/linux_portal_error_dialog.dart';
+import 'package:chat_client/widgets/call/macos_tcc_preflight_dialog.dart';
+import 'package:chat_client/widgets/call/screen_share_source_dialog.dart';
+import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Opens the platform screen-share source selector dialog (`Windows`, `macOS`, `Linux X11`).
+Future<void> showScreenShareSourcePickerDialog({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String locale,
+  required VoidCallback onStarted,
+}) async {
+  final shareNotifier = ref.read(screenShareControllerProvider.notifier);
+  await showDialog<void>(
+    context: context,
+    builder: (_) => Consumer(
+      builder: (_, dialogRef, __) {
+        final st = dialogRef.watch(screenShareControllerProvider);
+        return ScreenShareSourceDialog(
+          sources: st.sources,
+          isLoading: st.isLoadingSources,
+          locale: locale,
+          onRefresh: () => unawaited(shareNotifier.refreshSources()),
+          onStartShare: (source) {
+            onStarted();
+            unawaited(
+              shareNotifier.startCapture(
+                sourceId: source.sourceId,
+                sourceTitle: source.title,
+                dpiScalePercent: source.dpiScalePercent,
+              ),
+            );
+          },
+        );
+      },
+    ),
+  );
+}
+
+/// Opens macOS TCC Screen Recording preflight guidance dialog (`Open Settings` + `Restart App`).
+Future<void> showMacosTccGuidanceDialog({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String locale,
+}) async {
+  final shareNotifier = ref.read(screenShareControllerProvider.notifier);
+  await showAdaptiveDialog<void>(
+    context: context,
+    builder: (_) => MacosTccPreflightDialog(
+      locale: locale,
+      onOpenSystemSettings: () => unawaited(shareNotifier.openSystemSettings()),
+      onRestartApp: () => unawaited(shareNotifier.restartApp()),
+    ),
+  );
+  shareNotifier.resetDialogStatus();
+}
+
+/// Opens Linux Wayland missing `xdg-desktop-portal` / PipeWire diagnostic dialog.
+Future<void> showLinuxPortalMissingDialog({
+  required BuildContext context,
+  required WidgetRef ref,
+  required ScreenShareUiState shareState,
+  required String locale,
+}) async {
+  final shareNotifier = ref.read(screenShareControllerProvider.notifier);
+  await showAdaptiveDialog<void>(
+    context: context,
+    builder: (_) => LinuxPortalErrorDialog(
+      missingPackages: shareState.missingPortalPackages,
+      installCommand: shareState.missingPortalCommand,
+      locale: locale,
+    ),
+  );
+  shareNotifier.resetDialogStatus();
+}
+
+/// Opens [InviteThirdPartySheet] to invite additional participants (`<= 16` total).
+Future<void> showGroupCallInviteSheet({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String conversationId,
+  required List<InviteCandidateItem> candidates,
+  required String locale,
+}) async {
+  final callState = ref.read(groupCallControllerProvider);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetCtx) => InviteThirdPartySheet(
+      candidates: candidates,
+      currentParticipantCount: callState.participants.length,
+      locale: locale,
+      onConfirmInvite: (selectedIds) async {
+        Navigator.of(sheetCtx).pop();
+        await ref.read(groupCallControllerProvider.notifier).upgradeFromP2p(
+              p2pCallId: callState.callId,
+              conversationId: conversationId,
+              roomTitle: callState.roomTitle,
+              inviteUserIds: selectedIds,
+            );
+      },
+    ),
+  );
+}
+
+/// Opens [ReportAbuseDialog] scoped to a remote participant inside `GroupCallPage`.
+Future<void> showGroupParticipantReportDialog({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String conversationId,
+  required SfuParticipantView participant,
+  required String locale,
+}) async {
+  await showAdaptiveDialog<void>(
+    context: context,
+    builder: (_) => ReportAbuseDialog(
+      targetDisplayName: participant.displayName,
+      locale: locale,
+      onSubmitReport: (reason, details) async {
+        final id = await ref.read(safetyControllerProvider.notifier).submitReport(
+              reason: reason,
+              targetUserId: participant.userId,
+              conversationId: conversationId,
+              details: details,
+            );
+        if (id != null) return null;
+        return ref.read(safetyControllerProvider).errorMessage ??
+            L10nKeys.resolve(L10nKeys.errorInternal, locale: locale);
+      },
+      onBlockUser: () =>
+          ref.read(safetyControllerProvider.notifier).blockReportedUser(participant.userId),
+    ),
+  );
+}

@@ -1,4 +1,5 @@
 import 'package:chat_client/shared/l10n/l10n_phase2_messages.dart';
+import 'package:chat_client/shared/l10n/l10n_phase3_messages.dart';
 
 /// Localization keys aligned 1:1 with `api-design.md` §5 (`user_hint_key`) and Phase 2 UI.
 abstract final class L10nKeys {
@@ -88,6 +89,62 @@ abstract final class L10nKeys {
   static const String settingsDndTitle = 'settings.dnd.title';
   static const String settingsDndSubtitle = 'settings.dnd.subtitle';
 
+  // Phase 3 Group Call SFU & Screen Share keys (`screen-specs.md` §4)
+  static const String callGroupStartSfu = 'call.group.start_sfu';
+  static const String callGroupJoinActive = 'call.group.join_active';
+  static const String callGroupInviteMore = 'call.group.invite_more';
+  static const String callGroupUpgradingToSfu = 'call.group.upgrading_to_sfu';
+  static const String callGroupUpgradeFallbackP2p = 'call.group.upgrade_fallback_p2p';
+  static const String callGroupEmptyWaiting = 'call.group.empty_waiting';
+  static const String callGroupSfuReconnecting = 'call.group.sfu_reconnecting';
+  static const String callGroupViewportPaused = 'call.group.viewport_paused';
+  static const String callGroupStreamAudioFirst = 'call.group.stream_audio_first';
+  static const String callGroupPeerKickedNotice = 'call.group.peer_kicked_notice';
+  static const String callGroupTitle = 'call.group.title';
+  static const String callGroupJoining = 'call.group.joining';
+  static const String callGroupParticipantsLabel = 'call.group.participants_label';
+  static const String callGroupPinTile = 'call.group.pin_tile';
+  static const String callGroupUnpinTile = 'call.group.unpin_tile';
+  static const String callGroupReportParticipant = 'call.group.report_participant';
+  static const String callGroupPauseVideo = 'call.group.pause_video';
+  static const String callGroupResumeVideo = 'call.group.resume_video';
+  static const String callGroupPreviousPage = 'call.group.previous_page';
+  static const String callGroupNextPage = 'call.group.next_page';
+  static const String callGroupCapacityTitle = 'call.group.capacity_title';
+  static const String callGroupCapacityBody = 'call.group.capacity_body';
+  static const String callGroupCapacityRetry = 'call.group.capacity_retry';
+  static const String callGroupCapacityBackToChat = 'call.group.capacity_back_to_chat';
+  static const String callGroupInviteSheetTitle = 'call.group.invite_sheet_title';
+  static const String callGroupInviteSearchHint = 'call.group.invite_search_hint';
+  static const String callGroupInviteSendAndUpgrade = 'call.group.invite_send_upgrade';
+  static const String callGroupInviteKeepP2pNote = 'call.group.invite_keep_p2p_note';
+  static const String callGroupActiveSpeakerLabel = 'call.group.active_speaker_label';
+  static const String callActionCancel = 'call.action.cancel';
+  static const String callActionRefresh = 'call.action.refresh';
+  static const String screenShareActionStart = 'screen_share.action.start';
+  static const String screenShareActionStop = 'screen_share.action.stop';
+  static const String screenShareSourceTitle = 'screen_share.source.title';
+  static const String screenShareWindowClosedNotice = 'screen_share.notice.window_closed';
+  static const String screenShareMacosTccTitle = 'screen_share.macos_tcc.title';
+  static const String screenShareMacosTccBody = 'screen_share.macos_tcc.body';
+  static const String screenShareMacosTccOpenSettings = 'screen_share.macos_tcc.open_settings';
+  static const String screenShareMacosTccRestartApp = 'screen_share.macos_tcc.restart_app';
+  static const String screenShareLinuxPortalMissingTitle =
+      'screen_share.linux_portal.missing_title';
+  static const String screenShareLinuxPortalMissingBody = 'screen_share.linux_portal.missing_body';
+  static const String screenShareLinuxCopyCommand = 'screen_share.linux_portal.copy_command';
+  static const String screenShareDisplaysTab = 'screen_share.displays_tab';
+  static const String screenShareWindowsTab = 'screen_share.windows_tab';
+  static const String screenShareCrispTextHint = 'screen_share.crisp_text_hint';
+  static const String screenShareWaylandWaiting = 'screen_share.wayland_waiting';
+  static const String screenShareAndroidDenied = 'screen_share.android_denied';
+  static const String screenShareZoomReset = 'screen_share.zoom_reset';
+  static const String screenShareBackToGrid = 'screen_share.back_to_grid';
+  static const String screenShareLocalSharingBanner = 'screen_share.local_sharing_banner';
+  static const String screenShareDegradedLowFps = 'screen_share.degraded_low_fps';
+  static const String screenShareNoWindowsOpen = 'screen_share.no_windows_open';
+  static const String workspaceEmptySelectPrompt = 'workspace.empty.select_prompt';
+
   static const Map<String, String> _defaultMessages = <String, String>{
     appTitle: 'Chat & Video Call',
     bootstrapReady: 'Client workspace ready',
@@ -139,11 +196,29 @@ abstract final class L10nKeys {
   static String resolve(String key, {String locale = localeVi}) {
     if (locale == localeEn) {
       return L10nPhase2Messages.en[key] ??
+          L10nPhase3Messages.en[key] ??
           _englishMessages[key] ??
           L10nPhase2Messages.vi[key] ??
+          L10nPhase3Messages.vi[key] ??
           _defaultMessages[key] ??
           _englishMessages[errorInternal]!;
     }
-    return L10nPhase2Messages.vi[key] ?? _defaultMessages[key] ?? _defaultMessages[errorInternal]!;
+    return L10nPhase2Messages.vi[key] ??
+        L10nPhase3Messages.vi[key] ??
+        _defaultMessages[key] ??
+        _defaultMessages[errorInternal]!;
+  }
+
+  /// Resolves a template key replacing `{name}` placeholders cleanly.
+  static String resolveParams(
+    String key,
+    Map<String, String> params, {
+    String locale = localeVi,
+  }) {
+    var resolved = resolve(key, locale: locale);
+    for (final entry in params.entries) {
+      resolved = resolved.replaceAll('{${entry.key}}', entry.value);
+    }
+    return resolved;
   }
 }
