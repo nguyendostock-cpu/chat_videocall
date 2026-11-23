@@ -131,24 +131,32 @@ where
         HeartbeatAction::WaitUntil { .. } => None,
         HeartbeatAction::SendPing { seq } => send_keepalive_ping(sink, seq).await,
         HeartbeatAction::EarlyNatCutTimeout { .. } => {
-            let stepped = ctx.heartbeat_tracker.record_early_nat_cut();
-            warn!(
-                target: "core_sdk::transport::ws_client",
-                next_interval_ms = duration_to_u64_ms(stepped),
-                "closing websocket after early NAT cut heartbeat pong timeout"
-            );
-            let _ = sink.send(WsMessage::Close(None)).await;
-            Some("heartbeat timeout".to_owned())
+            log_early_nat_cut(ctx);
+            close_ws_reason(sink, "heartbeat timeout").await
         }
         HeartbeatAction::ShutdownBackground => {
-            info!(
-                target: "core_sdk::transport::ws_client",
-                "closing websocket cleanly after background grace period (0 background timers)"
-            );
-            let _ = sink.send(WsMessage::Close(None)).await;
-            Some("background idle shutdown".to_owned())
+            log_background_idle_shutdown();
+            close_ws_reason(sink, "background idle shutdown").await
         }
     }
+}
+
+fn log_early_nat_cut(ctx: &WsIoLoopCtx) {
+    let stepped = ctx.heartbeat_tracker.record_early_nat_cut();
+    let ms = duration_to_u64_ms(stepped);
+    warn!(target: "core_sdk::transport::ws_client", next_interval_ms = ms, "early NAT cut timeout");
+}
+
+fn log_background_idle_shutdown() {
+    info!(target: "core_sdk::transport::ws_client", "closing ws after background idle grace");
+}
+
+async fn close_ws_reason<K>(sink: &mut K, reason: &str) -> Option<String>
+where
+    K: futures_util::Sink<WsMessage, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    let _ = sink.send(WsMessage::Close(None)).await;
+    Some(reason.to_owned())
 }
 
 async fn send_keepalive_ping<K>(sink: &mut K, ping_seq: u64) -> Option<String>
