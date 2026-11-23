@@ -31,6 +31,8 @@ pub mod media;
 /// flutter_rust_bridge:ignore
 pub mod secrets;
 /// flutter_rust_bridge:ignore
+pub mod sfu;
+/// flutter_rust_bridge:ignore
 pub mod storage;
 /// flutter_rust_bridge:ignore
 pub mod sync;

@@ -1,8 +1,8 @@
 # Danh Sách Kiểm Tra Triển Khai Production (`deployment-checklist.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`) & `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`)
-- **Hạ tầng đích**: 1 VPS 2 GB RAM / 2 vCPU (Ubuntu 24.04 LTS) + PostgreSQL `18.7` + S3/R2 (hoặc MinIO local) + Nginx `1.30.7+` + `coturn` (`≤ 150 MB`)
+- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`), `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`) & `0.3.0` (`GĐ3` `chat-sfu-node` SFU 3–16 trên VPS 4 GB, `SEC-G2-M01..M02`)
+- **Hạ tầng đích**: 1 VPS 2 GB RAM / 2 vCPU (GĐ1–GĐ2, Peak RSS `≤ 1,400 MB`) → **1 VPS 4 GB RAM / 2–4 vCPU** (GĐ3 SFU, Peak RSS **`≤ 3,000 MB / 73.2%`** gồm `chat-sfu-node ≤ 650 MB` + `coturn ≤ 250 MB`) + PostgreSQL `18.7` + S3/R2 (hoặc MinIO local) + Nginx `1.30.7+`
 - **Cập nhật lần cuối**: 2026-11-23
 
 ---
@@ -23,7 +23,7 @@
 - [ ] Cài đặt cấu hình kernel `deploy/systemd/sysctl-vps-2gb.conf` vào `/etc/sysctl.d/99-chat-vps-2gb.conf` và chạy `sudo sysctl --system` (xác nhận `net.ipv4.tcp_congestion_control = bbr`, `net.core.somaxconn = 4096`).
 - [ ] Giới hạn `journald` ≤ 500 MB tại `/etc/systemd/journald.conf.d/99-chat-vps-2gb.conf` (`SystemMaxUse=500M`, `MaxFileSec=7day`, `MaxRetentionSec=14day`, `Compress=yes`) và `sudo systemctl restart systemd-journald`.
 - [ ] Tạo user hệ thống không đặc quyền `chat:chat` và thư mục `/var/lib/chat-server`, `/etc/chat-server`, `/var/backups/chat-server` (`chmod 700`).
-- [ ] Kiểm tra tường lửa (`ufw`/Cloud Firewall): chỉ mở **`TCP 443`** (HTTPS/WSS + SNI `turn.<domain>`) và **`UDP/TCP 3478`** (STUN/TURN `coturn` từ GĐ2); **đóng hoàn toàn** cổng `5349` (`coturn` TLS chỉ nhận qua Nginx L4 nội bộ), `5432` (PostgreSQL), `8080` (Gateway nội bộ), `9091` (`/metrics` chỉ loopback hoặc WireGuard/mTLS) ra Internet công cộng.
+- [ ] Kiểm tra tường lửa (`ufw`/Cloud Firewall): chỉ mở **`TCP 443`** (HTTPS/WSS + SNI `turn.<domain>`), **`UDP/TCP 3478`** (STUN/TURN `coturn` từ GĐ2) và **`UDP 40000:49999`** (chỉ mở khi bật `SFU_ENABLED=true` cho `chat-sfu-node` ở GĐ3 VPS 4 GB); **đóng hoàn toàn** cổng `5349` (`coturn` TLS chỉ nhận qua Nginx L4 nội bộ), `5432` (PostgreSQL), `8080` (Gateway nội bộ), `9091` (`/metrics` chỉ loopback hoặc WireGuard/mTLS) ra Internet công cộng.
 
 ### 1.3. Cơ Sở Dữ Liệu PostgreSQL `18.7` & Object Storage (S3 / Cloudflare R2)
 - [ ] PostgreSQL `18.7` chạy ổn định với `PGDATA=/var/lib/postgresql/18/docker` (nếu dùng Docker Compose: volume mount `/var/lib/postgresql`, **KHÔNG** mount `/var/lib/postgresql/data`).
@@ -42,6 +42,8 @@
   - [ ] `ALLOW_PUBLIC_SIGNUP` (`false` nếu chỉ dùng mã mời, hoặc `true` kèm `user_blocks`).
   - [ ] `SERVER_TTL_DAYS=14`, `MAX_CALLS_PER_MIN=5`, `WS_CONN_SEND_CAP_BYTES=131072`, `WS_GLOBAL_SEND_CAP_BYTES=134217728`.
   - [ ] Nhóm biến GĐ2 `coturn` & Push (nếu bật GĐ2): `TURN_SHARED_SECRET` (khớp 100% với `static-auth-secret` của `coturn`), `TURN_DOMAIN=turn.<domain>`, `TURN_REALM=turn.<domain>`, `TURN_TTL_SECS=43200`, `TURN_MAX_BPS=3000000`, `APNS_*`, `FCM_*`, `PUSH_AUTH_BEARER`.
+  - [ ] Nhóm biến GĐ3 `chat-sfu-node` & nâng cấp **VPS 4 GB RAM** (khi bật SFU): `DB_MAX_CONNECTIONS=25`, `ARGON2_MAX_CONCURRENCY=4`, `WS_GLOBAL_SEND_CAP_BYTES=268435456`, `SFU_ENABLED=true`, `SFU_SIGNALING_ENDPOINT=wss://chat.<domain>/v1/ws`, `SFU_ANNOUNCED_IP=<PUBLIC_IPV4>`, `SFU_WORKER_COUNT=2`, `SFU_MAX_ROOMS=10`, `SFU_MAX_PARTICIPANTS_PER_ROOM=16`, `SFU_JOIN_TOKEN_TTL_SECS=300`, `SFU_EMPTY_ROOM_TIMEOUT_SECS=60`, `SFU_UDP_PORT_MIN=40000`, `SFU_UDP_PORT_MAX=49999`, `SFU_SIGNING_SECRET`.
+  - [ ] Nếu triển khai systemd trên VPS 4 GB có SFU nhúng: nới `MemoryHigh=1350M` / `MemoryMax=1600M` trên override systemd của `chat-gateway` (gồm `gateway ≤ 700 MB` + `sfu-node ≤ 650 MB`).
   - [ ] `BACKUP_ENCRYPTION_PASSPHRASE` đủ mạnh lưu riêng trong Password Manager / Vault ngoài VPS.
 - [ ] Cấu hình chứng chỉ TLS SAN (`chat.<domain>` + `turn.<domain>`) và Certbot `--deploy-hook` **sao chép khóa an toàn cho `turnserver` + reload kép** `nginx` & `coturn`:
   ```bash
@@ -200,4 +202,8 @@ bash scripts/synthetic-probe.sh
   - `chat-gateway` RSS `≤ 420 MB` (nhàn rỗi thấp hơn nhiều).
   - `coturn` RSS **`≤ 150 MB`** (`mem_limit: 150m`).
   - Tổng Peak RSS toàn cụm trên VPS 2 GB **`≤ 1,400 MB (68.4%)`**.
+- [ ] **Kiểm tra GĐ3 VPS 4 GB (`v0.3.0`, khi `SFU_ENABLED=true`) & `SEC-G2-M01`**:
+  - Xác nhận Nginx từ chối `413` với body JSON `> 64 KiB` trên `/api/v1/auth/login` trong khi vẫn cho phép upload stream tới `26m` trên `/api/v1/media/{id}/upload-stream`.
+  - Xác nhận `/readyz` trả `200 OK` (bao gồm sức khỏe worker SFU) và `/metrics` nội bộ xuất đủ `sfu_active_rooms`, `sfu_active_participants`.
+  - Xác nhận RSS thực tế trên VPS 4 GB: `chat-gateway` `≤ 700 MB`, `chat-sfu-node` `≤ 650 MB`, `coturn` `≤ 250 MB`, PostgreSQL `≤ 850 MB`, tổng Peak RSS toàn hệ thống **`≤ 3,000 MB (73.2%)`**.
 - [ ] Lưu lại thẻ phiên bản/commit hiện hành và xác nhận bản backup mới nhất đã sẵn sàng tại `/var/backups/chat-server/`.

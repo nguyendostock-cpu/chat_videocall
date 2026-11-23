@@ -232,6 +232,12 @@ services:
   # Rust Modular Monolith Gateway (Optional `app` profile for Wave 3/4 E2E)
   # Kept behind `profiles: ["app"]` so `docker compose up -d postgres minio minio-init`
   # runs cleanly before containerizing the Rust gateway binary.
+  #
+  # VPS 4 GB (GĐ3 SFU, Peak RSS <= 3,000 MB):
+  #   - Override: DB_MAX_CONNECTIONS=25, ARGON2_MAX_CONCURRENCY=4,
+  #     WS_GLOBAL_SEND_CAP_BYTES=268435456, SFU_ENABLED=true
+  #   - Open UDP 40000-49999 on VPS host firewall / host networking when SFU is active
+  #     (avoid mapping 10k discrete UDP ports in Docker Desktop bridge on dev hosts).
   # ---------------------------------------------------------------------------
   chat-gateway:
     image: ${CHAT_GATEWAY_IMAGE:-chat-gateway:dev}
@@ -256,8 +262,20 @@ services:
       S3_PATH_STYLE: "true"
       ALLOW_PUBLIC_SIGNUP: ${ALLOW_PUBLIC_SIGNUP:-false}
       ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-2}
+      WS_GLOBAL_SEND_CAP_BYTES: ${WS_GLOBAL_SEND_CAP_BYTES:-134217728}
       SERVER_TTL_DAYS: ${SERVER_TTL_DAYS:-14}
       MAX_CALLS_PER_MIN: ${MAX_CALLS_PER_MIN:-5}
+      SFU_ENABLED: ${SFU_ENABLED:-false}
+      SFU_SIGNALING_ENDPOINT: ${SFU_SIGNALING_ENDPOINT:-wss://chat.localhost/v1/ws}
+      SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
+      SFU_WORKER_COUNT: ${SFU_WORKER_COUNT:-2}
+      SFU_MAX_ROOMS: ${SFU_MAX_ROOMS:-10}
+      SFU_MAX_PARTICIPANTS_PER_ROOM: ${SFU_MAX_PARTICIPANTS_PER_ROOM:-16}
+      SFU_JOIN_TOKEN_TTL_SECS: ${SFU_JOIN_TOKEN_TTL_SECS:-300}
+      SFU_EMPTY_ROOM_TIMEOUT_SECS: ${SFU_EMPTY_ROOM_TIMEOUT_SECS:-60}
+      SFU_UDP_PORT_MIN: ${SFU_UDP_PORT_MIN:-40000}
+      SFU_UDP_PORT_MAX: ${SFU_UDP_PORT_MAX:-49999}
+      SFU_SIGNING_SECRET: ${SFU_SIGNING_SECRET:-}
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:-CHANGE_ME_TURN_HMAC_SECRET}
       TURN_DOMAIN: ${TURN_DOMAIN:-turn.example.com}
       TURN_REALM: ${TURN_REALM:-turn.example.com}

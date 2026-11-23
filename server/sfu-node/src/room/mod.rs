@@ -1,0 +1,75 @@
+//! SFU room capacity, lifecycle states, and empty-room reaper policy skeleton (`ADR-009`).
+
+use uuid::Uuid;
+
+use crate::backend::SfuError;
+
+/// Default maximum concurrent rooms per 4 GB VPS SFU node (`ADR-009`).
+pub const DEFAULT_MAX_ROOMS: usize = 10;
+/// Minimum supported SFU room participant limit (`US-025`).
+pub const MIN_PARTICIPANTS_PER_ROOM: u16 = 3;
+/// Default maximum participants per SFU room (`US-025`).
+pub const DEFAULT_MAX_PARTICIPANTS_PER_ROOM: u16 = 16;
+/// Default idle timeout before closing a room with `<= 1` peer (`US-026`).
+pub const DEFAULT_EMPTY_ROOM_TIMEOUT_SECS: u64 = 60;
+/// Maximum jitter window for `ReconnectMedia` notifications (`US-025`).
+pub const DEFAULT_RECONNECT_MAX_JITTER_MS: u32 = 2_500;
+
+/// Lifecycle phase of an allocated SFU room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomStateKind {
+    Active,
+    EmptySince(i64),
+    Closing,
+    Restarting,
+}
+
+/// Participant membership slot tracked by an SFU room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomParticipantSlot {
+    pub user_id: Uuid,
+    pub device_id: Uuid,
+    pub can_publish: bool,
+    pub can_screen_share: bool,
+    pub joined_at_unix_secs: i64,
+    pub kicked: bool,
+}
+
+/// Capacity and timeout invariants enforced by `room/` management.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomCapacityPolicy {
+    pub max_rooms: usize,
+    pub max_participants_per_room: u16,
+    pub empty_room_timeout_secs: u64,
+}
+
+impl Default for RoomCapacityPolicy {
+    fn default() -> Self {
+        Self {
+            max_rooms: DEFAULT_MAX_ROOMS,
+            max_participants_per_room: DEFAULT_MAX_PARTICIPANTS_PER_ROOM,
+            empty_room_timeout_secs: DEFAULT_EMPTY_ROOM_TIMEOUT_SECS,
+        }
+    }
+}
+
+impl RoomCapacityPolicy {
+    /// Validates room capacity bounds (`max_rooms >= 1`, `3..=16` participants).
+    pub fn validate(self) -> Result<(), SfuError> {
+        if self.max_rooms == 0 {
+            return Err(SfuError::InvalidInput {
+                message: "max_rooms must be >= 1".to_owned(),
+            });
+        }
+        if !(MIN_PARTICIPANTS_PER_ROOM..=DEFAULT_MAX_PARTICIPANTS_PER_ROOM)
+            .contains(&self.max_participants_per_room)
+        {
+            return Err(SfuError::InvalidInput {
+                message: format!(
+                    "max_participants_per_room must be within {MIN_PARTICIPANTS_PER_ROOM}..={DEFAULT_MAX_PARTICIPANTS_PER_ROOM}"
+                ),
+            });
+        }
+        Ok(())
+    }
+}

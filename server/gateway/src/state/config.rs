@@ -8,7 +8,9 @@ use std::time::Duration;
 use rand::Rng as _;
 use tracing::warn;
 
-use chat_common::config::{PushDispatchConfig, RuntimeConfig, TurnServerConfig, optional_env};
+use chat_common::config::{
+    PushDispatchConfig, RuntimeConfig, SfuConfig, TurnServerConfig, optional_env,
+};
 use chat_common::error::AppError;
 use chat_common::security::{Ed25519JwtCodec, Redacted};
 use chat_common::storage::S3StorageConfig;
@@ -53,6 +55,7 @@ pub struct GatewayConfig {
     pub runtime: RuntimeConfig,
     pub turn: TurnServerConfig,
     pub push: PushDispatchConfig,
+    pub sfu: SfuConfig,
     pub ttl_gc_interval: Duration,
     pub graceful_shutdown_timeout: Duration,
     pub run_migrations: bool,
@@ -80,6 +83,7 @@ impl fmt::Debug for GatewayConfig {
             .field("runtime", &self.runtime)
             .field("turn", &self.turn)
             .field("push", &self.push)
+            .field("sfu", &self.sfu)
             .field("run_migrations", &self.run_migrations)
             .finish_non_exhaustive()
     }
@@ -124,6 +128,7 @@ impl GatewayConfig {
             },
             turn: TurnServerConfig::default(),
             push: PushDispatchConfig::default(),
+            sfu: SfuConfig::default(),
             ttl_gc_interval: DEFAULT_TTL_GC_INTERVAL,
             graceful_shutdown_timeout: Duration::from_secs(5),
             run_migrations: true,

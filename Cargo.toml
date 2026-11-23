@@ -4,6 +4,7 @@ members = [
     "proto",
     "server/common",
     "server/sync-engine",
+    "server/sfu-node",
     "server/gateway",
     "server/admin-cli",
     "core-sdk",
@@ -46,6 +47,7 @@ missing_panics_doc = "allow"
 chat-proto = { path = "proto" }
 chat-common = { path = "server/common" }
 chat-sync-engine = { path = "server/sync-engine" }
+chat-sfu-node = { path = "server/sfu-node" }
 
 # Async & Web/WS
 tokio = { version = "1.54.1", default-features = false }
@@ -125,4 +127,7 @@ panic = "abort"
 opt-level = 3
 
 [profile.release.package.chat-sync-engine]
+opt-level = 3
+
+[profile.release.package.chat-sfu-node]
 opt-level = 3

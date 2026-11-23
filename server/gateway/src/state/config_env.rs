@@ -6,8 +6,8 @@ use std::time::Duration;
 use rand::Rng as _;
 
 use chat_common::config::{
-    PushDispatchConfig, RuntimeConfig, TurnServerConfig, parse_bool_lookup, parse_first_lookup,
-    parse_lookup, required_lookup,
+    PushDispatchConfig, RuntimeConfig, SfuConfig, TurnServerConfig, parse_bool_lookup,
+    parse_first_lookup, parse_lookup, required_lookup,
 };
 use chat_common::error::AppError;
 use chat_common::security::Redacted;
@@ -73,11 +73,13 @@ where
         runtime,
         turn: TurnServerConfig::from_lookup(lookup)?,
         push: PushDispatchConfig::from_lookup(lookup),
+        sfu: SfuConfig::from_lookup(lookup)?,
         ttl_gc_interval,
         graceful_shutdown_timeout,
         run_migrations: parse_bool_lookup(lookup, "RUN_MIGRATIONS", true),
     };
     cfg.runtime.validate()?;
+    cfg.sfu.validate()?;
     Ok(cfg)
 }
 

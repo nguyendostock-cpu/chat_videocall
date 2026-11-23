@@ -1,10 +1,10 @@
 # Kế Hoạch Phát Hành Giai Đoạn 1 (`release-plan.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản phát hành**: `0.1.0` (GĐ1) → `0.2.0` (**GĐ2 `coturn` L4 SNI & Runbook Sẵn sàng**)
-- **Quy mô tính năng**: **23 US / 103 SP (GĐ1)** + **10 US / 62 SP (GĐ2)**
-- **Hạ tầng đích**: **1 VPS 2 GB RAM / 2 vCPU** (Ubuntu 24.04 LTS, 1 Public IPv4, Peak RSS mục tiêu `≤ 1,400 MB / 68.4%` bao gồm `coturn ≤ 150 MB`)
-- **Chặng / Gói việc**: Chặng 3 (`WP-05` + `WP-17` Release Readiness)
+- **Phiên bản phát hành**: `0.1.0` (GĐ1) → `0.2.0` (GĐ2 `coturn` L4 SNI) → `0.3.0` (**GĐ3 `chat-sfu-node` VPS 4 GB, Screen Share 5 OS, `UI-D1`, `SEC-G2-M01..M02`**)
+- **Quy mô tính năng**: **23 US / 103 SP (GĐ1)** + **10 US / 62 SP (GĐ2)** + **5 US / 40 SP (GĐ3)**
+- **Hạ tầng đích**: **1 VPS 2 GB RAM** (GĐ1–GĐ2, Peak RSS `≤ 1,400 MB / 68.4%`) → **1 VPS 4 GB RAM / 2–4 vCPU** (GĐ3 SFU, Peak RSS `≤ 3,000 MB / 73.2%`, gồm `chat-sfu-node ≤ 650 MB`, `coturn ≤ 250 MB`)
+- **Chặng / Gói việc**: Chặng 3 (`WP-05` + `WP-17` + `WP-22` Release Readiness)
 - **Cập nhật lần cuối**: 2026-11-23
 
 ---
@@ -34,6 +34,22 @@ Toàn bộ cấu phần Server chạy trên **1 VPS 2 GB RAM (2,048 MB) / 2 vCPU
 | **`coturn` (Bật từ GĐ2)** | `coturn/coturn:4.6.3-alpine` (`deploy/coturn/turnserver.conf`) | **≤ 150 MB** | `mem_limit: 150m`; UDP/TCP `3478` + TLS nội bộ `5349` (SNI `turn.<domain>` từ Nginx `:443`); `use-auth-secret`, `max-bps=3000000`, `user-quota=12`, `total-quota=120`, chặn SSRF `denied-peer-ip`. |
 | **Observability** | Loopback `/metrics` OpenMetrics | **≤ 80 MB** | Scrape từ ngoài qua WireGuard/mTLS tới `127.0.0.1:9091/metrics` (không chạy Prometheus/Grafana nặng trên VPS 2 GB). |
 | **Tổng Peak RSS / Khoảng đệm** | — | **≤ 1,400 MB (68.4%)** | Tổng `300 + 420 + 450 + 150 + 80 = 1,400 MB`; còn **≥ 648 MB (31.6%)** cho OS Page Cache và tải đột biến. |
+
+---
+
+## 2.1. Nâng Cấp Ngân Sách Tài Nguyên VPS 4 GB cho Giai Đoạn 3 (`v0.3.0` — `chat-sfu-node` SFU)
+
+Khi bật SFU gọi nhóm 3–16 người (`SFU_ENABLED=true`, `ADR-009`), hạ tầng nâng lên **1 VPS 4 GB RAM (4,096 MB) / 2–4 vCPU** phục vụ `≤ 5,000 WS`, `150–300 msg/s`, `30–50 P2P` và `5–10 phòng SFU`:
+
+| Thành phần | Phiên bản / Cấu hình GĐ3 | Ngân sách Peak RSS | Ràng buộc & Biến môi trường (`VPS 4 GB`) |
+| :--- | :--- | :---: | :--- |
+| **OS Linux + Kernel + Nginx** | Ubuntu 24.04 LTS, Nginx `1.30.7+` | **≤ 400 MB** | Tách body limit `64k` (`/api/`) vs `26m` (`upload-stream`) theo `SEC-G2-M01`. |
+| **`chat-gateway` + `chat-sync-engine`** | Modular Monolith Rust (`v0.3.0`) | **≤ 700 MB** | `DB_MAX_CONNECTIONS=25`, `ARGON2_MAX_CONCURRENCY=4` (`128 MB`), `WS_GLOBAL_SEND_CAP_BYTES=268435456` (`256 MiB`). |
+| **`chat-sfu-node` (Pure-Rust SFU)** | Embedded crate (`#![forbid(unsafe_code)]`, `ADR-009`) | **≤ 650 MB** | `SFU_ENABLED=true`, `SFU_WORKER_COUNT=2`, `SFU_MAX_ROOMS=10`, `SFU_MAX_PARTICIPANTS_PER_ROOM=16`, `SFU_JOIN_TOKEN_TTL_SECS=300`, `SFU_EMPTY_ROOM_TIMEOUT_SECS=60`, mở `UDP 40000–49999`. |
+| **`coturn`** | `coturn/coturn:4.6.3-alpine` | **≤ 250 MB** | UDP/TCP `3478` + TLS loopback `5349` sau Nginx L4 SNI; `denied-peer-ip` chống SSRF. |
+| **PostgreSQL** | `18.7` | **≤ 850 MB** | Pool ứng dụng `DB_MAX_CONNECTIONS=25`; giữ `PGDATA=/var/lib/postgresql/18/docker`. |
+| **Observability** | Loopback `/metrics` OpenMetrics | **≤ 150 MB** | Scrape qua WireGuard/mTLS tới `127.0.0.1:9091/metrics` (gồm metrics `sfu_*`). |
+| **Tổng Peak RSS / Khoảng đệm (VPS 4 GB)** | — | **≤ 3,000 MB (73.2%)** | Tổng `400 + 700 + 650 + 250 + 850 + 150 = 3,000 MB`; còn **≥ 1,096 MB (26.8%)** headroom an toàn. |
 
 ---
 
@@ -107,7 +123,8 @@ Tham chiếu chính xác `deploy/nginx/nginx.conf`:
    - **Giới hạn & Routing**:
      - `/healthz`, `/readyz`: proxy tới `127.0.0.1:8080` (`proxy_connect_timeout 2s`, `proxy_read_timeout 5s`).
      - `/v1/ws`: `limit_conn ws_per_ip 20` (HTTP `429` khi vượt 20 WS/IP), `proxy_buffering off`, `proxy_read_timeout 120s`.
-     - `/api/`: `client_max_body_size 26m`, `proxy_request_buffering off`.
+     - `^/api/v1/media/[^/]+/upload-stream$`: `client_max_body_size 26m`, `proxy_request_buffering off` *(chỉ mở riêng tuyến streaming fallback ≤ 25 MiB theo `SEC-G2-M01`)*.
+     - `/api/`: `client_max_body_size 64k`, `proxy_request_buffering off` *(siết cứng trần JSON REST API ≤ 64 KiB theo `SEC-G2-M01`)*.
      - Log Zero-PII: `log_format zero_pii` chỉ ghi `$request_method $uri` (không ghi `$request_uri` chứa query string hay header nhạy cảm).
 4. **Certbot TLS Deploy Hook Reload Kép (`nginx` + `coturn`)**:
    - Cấp chứng chỉ SAN cho cả 2 tên miền trên cùng 1 IPv4:
@@ -134,6 +151,14 @@ Tham chiếu `deploy/coturn/turnserver.conf` và `deploy/docker-compose.yml` (`p
 - **Giới hạn tài nguyên VPS 2 GB (`≤ 150 MB` RAM)**: `mem_limit: 150m`, `max-bps=3000000`, `user-quota=12`, `total-quota=120`, `no-cli`, `no-multicast-peers`, `no-tlsv1`, `no-tlsv1_1`, `fingerprint`.
 - **Chống SSRF (`denied-peer-ip`)**: Chặn toàn bộ dải nội bộ/đặc biệt (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `224.0.0.0/4+`, `::1`, `fc00::/7`, `fe80::/10`).
 - **Docker Compose Local/Staging**: Khởi động cùng stack qua `docker compose -f deploy/docker-compose.yml --profile turn up -d` (hoặc `--profile app up -d`); mặc định stack DB/MinIO/Nginx khởi động không lỗi ngay cả khi chưa pull image `coturn/coturn:4.6.3-alpine`.
+
+---
+
+## 5.2. Triển Khai `chat-sfu-node` Pure-Rust SFU (GĐ3 VPS 4 GB — `ADR-009`, `WP-22`)
+
+Tham chiếu `server/sfu-node/`, `.env.example`, và `deploy/docker-compose.yml`:
+- **Kiến trúc Zero-Decryption**: `chat-sfu-node` (`#![forbid(unsafe_code)]`, `0` OpenSSL, `0` Node.js) chạy nhúng trong `chat-gateway` sau trait `SfuMediaBackend`; mở `tokio::net::UdpSocket` trong dải **`UDP 40000–49999`** (bắt buộc mở tường lửa VPS 4 GB cho dải cổng này khi `SFU_ENABLED=true`, và cấu hình `SFU_ANNOUNCED_IP` là IPv4 công cộng của VPS).
+- **Bảo mật & Chống cạn kiệt tài nguyên**: `CallJoinToken` ký Ed25519 (`Algorithm::EdDSA`, `SFU_JOIN_TOKEN_TTL_SECS` kẹp cứng `60..=300s`), giới hạn rate-limit `SfuTokenUser <= 20/phút/user`, khóa trần `SFU_MAX_ROOMS=10` & `SFU_MAX_PARTICIPANTS_PER_ROOM=16` (`3..=16`), tự thu hồi phòng trống `<= 1` người sau `SFU_EMPTY_ROOM_TIMEOUT_SECS=60`, và phát `ReconnectMedia` khi worker restart.
 
 ---
 
