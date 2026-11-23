@@ -2,6 +2,7 @@ import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/src/rust/api/dto.dart' as frb_dto;
 import 'package:chat_client/src/rust/api/dto_auth.dart' as frb_auth;
+import 'package:chat_client/src/rust/api/dto_calls.dart' as frb_calls;
 import 'package:chat_client/src/rust/api/dto_chat.dart' as frb_chat;
 import 'package:chat_client/src/rust/api/error.dart' as frb_err;
 
@@ -321,5 +322,62 @@ FtsSearchHitDto fromFrbFtsSearchHit(frb_chat.FtsSearchHitDto raw) {
     createdAtMs: raw.createdAtMs.toInt(),
     serverMsgId: raw.serverMsgId,
     senderId: raw.senderId,
+  );
+}
+
+frb_calls.CallMediaKindDto toFrbCallMediaKind(CallMediaKindDto kind) {
+  return switch (kind) {
+    CallMediaKindDto.audio => frb_calls.CallMediaKindDto.audio,
+    CallMediaKindDto.video => frb_calls.CallMediaKindDto.video,
+  };
+}
+
+frb_calls.CallMediaStateDto toFrbCallMediaState(CallMediaStateDto state) {
+  return frb_calls.CallMediaStateDto(
+    micMuted: state.micMuted,
+    cameraEnabled: state.cameraEnabled,
+    screenShareActive: state.screenShareActive,
+    audioFirstFallbackActive: state.audioFirstFallbackActive,
+  );
+}
+
+frb_calls.IceCandidateDto toFrbIceCandidate(IceCandidateDto candidate) {
+  return frb_calls.IceCandidateDto(
+    candidate: candidate.candidate,
+    sdpMid: candidate.sdpMid,
+    sdpMlineIndex: candidate.sdpMlineIndex,
+  );
+}
+
+IceServerDto fromFrbIceServer(frb_calls.IceServerDto raw) {
+  return IceServerDto(
+    urls: List<String>.unmodifiable(raw.urls),
+    username: raw.username,
+    credential: raw.credential,
+  );
+}
+
+IceServersConfigDto fromFrbIceServersConfig(frb_calls.IceServersConfigDto raw) {
+  return IceServersConfigDto(
+    ttlSecs: raw.ttlSecs.toInt(),
+    iceServers: raw.iceServers.map(fromFrbIceServer).toList(),
+  );
+}
+
+CallSignalEventDto fromFrbCallSignalEvent(frb_calls.CallSignalEventDto raw) {
+  return CallSignalEventDto(
+    callId: raw.callId,
+    eventType: raw.eventType,
+    payloadJson: raw.payloadJson,
+  );
+}
+
+frb_auth.AbuseReportInput toFrbAbuseReportInput(AbuseReportInputDto input) {
+  return frb_auth.AbuseReportInput(
+    targetUserId: input.targetUserId,
+    conversationId: input.conversationId,
+    messageId: input.messageId,
+    reasonCode: input.reasonCode,
+    details: input.details,
   );
 }

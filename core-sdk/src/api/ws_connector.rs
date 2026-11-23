@@ -10,8 +10,8 @@ use tracing::{debug, warn};
 
 use crate::secrets::SecretString;
 use crate::transport::{
-    BackoffConfig, CoreErrorCode as TransportCode, ExponentialBackoff, WsClientConfig,
-    WsClientHandle, WsPushEvent,
+    AdaptiveHeartbeatConfig, BackoffConfig, CoreErrorCode as TransportCode, ExponentialBackoff,
+    WsClientConfig, WsClientHandle, WsLifecycleState, WsPushEvent,
 };
 
 use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, NetworkStatus};
@@ -27,6 +27,7 @@ pub(super) struct WsSupervisorState {
     reset_backoff: AtomicBool,
     pending_drain_delay_ms: AtomicU64,
     backoff_config: RwLock<BackoffConfig>,
+    heartbeat_override: RwLock<Option<AdaptiveHeartbeatConfig>>,
 }
 
 impl WsSupervisorState {
@@ -38,6 +39,7 @@ impl WsSupervisorState {
             reset_backoff: AtomicBool::new(false),
             pending_drain_delay_ms: AtomicU64::new(0),
             backoff_config: RwLock::new(BackoffConfig::default()),
+            heartbeat_override: RwLock::new(None),
         }
     }
 
@@ -74,10 +76,21 @@ impl WsSupervisorState {
             .map_or_else(|_| BackoffConfig::default(), |guard| *guard)
     }
 
+    fn heartbeat_override(&self) -> Option<AdaptiveHeartbeatConfig> {
+        self.heartbeat_override.read().ok().and_then(|g| *g)
+    }
+
     #[cfg(test)]
     pub(super) fn set_backoff_override(&self, cfg: BackoffConfig) {
         if let Ok(mut guard) = self.backoff_config.write() {
             *guard = cfg;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_heartbeat_override(&self, cfg: AdaptiveHeartbeatConfig) {
+        if let Ok(mut guard) = self.heartbeat_override.write() {
+            *guard = Some(cfg);
         }
     }
 }
@@ -119,11 +132,25 @@ pub(super) fn record_server_draining_delay(runtime: &CoreRuntime, delay_ms: u64)
     runtime.ws_supervisor().set_drain_delay_ms(delay_ms);
 }
 
-/// Resets exponential backoff and triggers immediate WS reconnection on network recovery.
+/// Resets exponential backoff & adaptive heartbeat step-down, triggering immediate WS reconnect.
 pub(super) fn notify_network_online(runtime: &Arc<CoreRuntime>) {
+    let _ = runtime.heartbeat_tracker().on_network_changed();
     runtime.ws_supervisor().set_drain_delay_ms(0);
     runtime.ws_supervisor().request_backoff_reset();
     spawn_connect_ws_if_ready(runtime);
+}
+
+/// Forwards the current OS lifecycle and active-call guard to the live WebSocket session (`US-024`).
+pub(super) async fn sync_ws_lifecycle(runtime: &CoreRuntime) {
+    let Some(ws) = runtime.current_ws().await else {
+        return;
+    };
+    let ws_state = match runtime.lifecycle_phase() {
+        AppLifecyclePhase::Foreground => WsLifecycleState::Foreground,
+        AppLifecyclePhase::Background | AppLifecyclePhase::Detached => WsLifecycleState::Background,
+    };
+    ws.set_lifecycle_state(ws_state, runtime.call_state().has_active_call())
+        .await;
 }
 
 /// Resets exponential backoff and triggers immediate WS reconnection on foreground resume.
@@ -163,7 +190,10 @@ fn can_attempt_ws_connect(runtime: &CoreRuntime) -> bool {
     if lifecycle == AppLifecyclePhase::Detached {
         return false;
     }
-    if runtime.config().platform.is_mobile() && lifecycle == AppLifecyclePhase::Background {
+    if runtime.config().platform.is_mobile()
+        && lifecycle == AppLifecyclePhase::Background
+        && !runtime.call_state().has_active_call()
+    {
         return false;
     }
     if runtime.current_user_id().is_none() || runtime.http().current_device_id().is_none() {
@@ -245,13 +275,15 @@ async fn connect_with_token(
     access_token: SecretString,
     device_id: String,
 ) -> AttemptOutcome {
-    let ws_cfg = WsClientConfig::new(
+    let mut ws_cfg = WsClientConfig::new(
         runtime.config().ws_url.clone(),
         access_token,
         device_id,
         to_proto_platform(runtime.config().platform),
         runtime.config().app_version.clone(),
     );
+    ws_cfg.heartbeat_tracker = Some(runtime.heartbeat_tracker());
+    ws_cfg.adaptive_heartbeat = runtime.ws_supervisor().heartbeat_override();
     match WsClientHandle::connect(ws_cfg).await {
         Ok((handle, push_rx)) => AttemptOutcome::Connected(handle, push_rx),
         Err(err) => classify_ws_connect_error(runtime, err.code()).await,
@@ -337,6 +369,16 @@ async fn finish_ws_connected(
         push_rx,
         shutdown_rx,
     ));
+    if runtime.config().platform.is_mobile()
+        && runtime.lifecycle_phase() == AppLifecyclePhase::Background
+    {
+        handle
+            .set_lifecycle_state(
+                WsLifecycleState::Background,
+                runtime.call_state().has_active_call(),
+            )
+            .await;
+    }
     let now_ms = Utc::now().timestamp_millis();
     if let Err(err) = runtime.sync().sync_all(&handle, now_ms).await {
         warn!(

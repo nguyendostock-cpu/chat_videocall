@@ -12,8 +12,9 @@ use crate::secrets::{
 };
 use crate::storage::LocalStorage;
 use crate::sync::{OutboxDispatcher, WatermarkSyncEngine};
-use crate::transport::{AsyncReadAckBatcher, HttpClient, WsClientHandle};
+use crate::transport::{AdaptiveHeartbeatTracker, AsyncReadAckBatcher, HttpClient, WsClientHandle};
 
+use super::call_state::CallRuntimeState;
 use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfig, NetworkStatus};
 use super::error::{CoreError, CoreErrorCode};
 pub(super) use super::event_bridge::{publish_event, subscribe_event_bus};
@@ -40,6 +41,8 @@ pub(super) struct CoreRuntimeParts {
     pub(super) sync: WatermarkSyncEngine,
     pub(super) media: MediaTransferService,
     pub(super) ack_batcher: AsyncReadAckBatcher,
+    pub(super) call_state: CallRuntimeState,
+    pub(super) heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
     pub(super) ws: AsyncRwLock<Option<WsClientHandle>>,
     pub(super) ws_supervisor: WsSupervisorState,
     pub(super) lifecycle: RwLock<AppLifecyclePhase>,
@@ -59,6 +62,8 @@ pub(super) struct CoreRuntime {
     sync: WatermarkSyncEngine,
     media: MediaTransferService,
     ack_batcher: AsyncReadAckBatcher,
+    call_state: CallRuntimeState,
+    heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
     ws: AsyncRwLock<Option<WsClientHandle>>,
     ws_supervisor: WsSupervisorState,
     lifecycle: RwLock<AppLifecyclePhase>,
@@ -89,6 +94,8 @@ impl CoreRuntime {
             sync: parts.sync,
             media: parts.media,
             ack_batcher: parts.ack_batcher,
+            call_state: parts.call_state,
+            heartbeat_tracker: parts.heartbeat_tracker,
             ws: parts.ws,
             ws_supervisor: parts.ws_supervisor,
             lifecycle: parts.lifecycle,
@@ -131,6 +138,16 @@ impl CoreRuntime {
     #[must_use]
     pub(super) const fn ack_batcher(&self) -> &AsyncReadAckBatcher {
         &self.ack_batcher
+    }
+
+    #[must_use]
+    pub(super) const fn call_state(&self) -> &CallRuntimeState {
+        &self.call_state
+    }
+
+    #[must_use]
+    pub(super) fn heartbeat_tracker(&self) -> Arc<AdaptiveHeartbeatTracker> {
+        Arc::clone(&self.heartbeat_tracker)
     }
 
     #[must_use]
@@ -223,6 +240,7 @@ impl CoreRuntime {
     /// Clears local authenticated session state across RAM, `SecretStore`, and `local_meta`.
     pub(super) async fn clear_session_identity(&self) {
         self.set_current_user_id(None);
+        self.call_state.reset_all();
         self.http.clear_local_session();
         if let Err(err) = self
             .storage

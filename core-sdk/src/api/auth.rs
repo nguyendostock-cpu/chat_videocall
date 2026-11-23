@@ -4,8 +4,8 @@ use chrono::Utc;
 
 use crate::storage::UserCacheRecord;
 use crate::transport::{
-    ChangePasswordRequest, ForgotPasswordRequest, LoginRequest, RegisterRequest,
-    ResetPasswordRequest, UpdatePushTokensRequest,
+    ChangePasswordRequest, DeleteAccountRequest, ForgotPasswordRequest, LoginRequest,
+    RegisterRequest, ResetPasswordRequest, UpdatePushTokensRequest,
 };
 
 use super::dto::{ConnectionStateDto, CoreEvent};
@@ -233,12 +233,27 @@ pub async fn update_push_tokens(
     Ok(())
 }
 
-/// Permanently deletes the authenticated user's account (Phase 2 Store Safety stub, `US-006`).
-#[allow(clippy::needless_pass_by_value)]
-pub fn delete_account(current_password: String) -> Result<(), CoreError> {
+/// Permanently deletes the authenticated user's account (`DELETE /api/v1/users/me`, `US-006`).
+///
+/// Only clears local `SQLite` metadata, `SecretStore` keychain, and WebSocket session once the
+/// server confirms `204 No Content`.
+pub async fn delete_account(current_password: String) -> Result<(), CoreError> {
     if current_password.is_empty() {
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
-    let _rt = get_runtime()?;
-    Err(CoreError::phase_unimplemented())
+    let rt = get_runtime()?;
+    let req = DeleteAccountRequest { current_password };
+    rt.http().delete_account(&req).await?;
+    rt.clear_session_identity().await;
+    let _ = rt
+        .storage()
+        .writer()
+        .delete_local_meta(META_DEVICE_ID)
+        .await;
+    rt.clear_ws().await;
+    rt.wake_ws_supervisor();
+    publish_event(CoreEvent::ConnectionStateChanged {
+        state: ConnectionStateDto::Offline,
+    });
+    Ok(())
 }

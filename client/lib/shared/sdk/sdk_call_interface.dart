@@ -1,3 +1,4 @@
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Media kind for a 1-1 P2P call (`AUDIO` vs. `VIDEO`).
@@ -271,5 +272,16 @@ class UnimplementedChatCallSdk implements ChatCallSdk {
   Stream<CallSignalEventDto> watchCallEvents() => const Stream<CallSignalEventDto>.empty();
 }
 
-/// Riverpod provider exposing [ChatCallSdk], overridable in tests and Wave 3 bootstrap.
-final chatCallSdkProvider = Provider<ChatCallSdk>((ref) => const UnimplementedChatCallSdk());
+/// Riverpod provider exposing [ChatCallSdk], wired by default to [chatCoreSdkProvider] when it
+/// implements [ChatCallSdk] (e.g. `FrbChatCoreSdk`), and overridable in tests.
+final chatCallSdkProvider = Provider<ChatCallSdk>((ref) {
+  try {
+    final coreSdk = ref.watch(chatCoreSdkProvider);
+    if (coreSdk is ChatCallSdk) {
+      return coreSdk;
+    }
+  } on UnimplementedError {
+    // Fall back when neither chatCoreSdkProvider nor chatCallSdkProvider is overridden.
+  }
+  return const UnimplementedChatCallSdk();
+});

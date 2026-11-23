@@ -15,10 +15,12 @@ use crate::secrets::{
 use crate::storage::{DbConfig, DbConnectionFactory, LocalStorage};
 use crate::sync::{OutboxDispatcher, WatermarkSyncEngine};
 use crate::transport::{
+    ADAPTIVE_FOREGROUND_DEFAULT_SECS, ADAPTIVE_MIN_STEP_DOWN_SECS, AdaptiveHeartbeatTracker,
     AsyncReadAckBatcher, BackoffConfig, DEFAULT_BATCH_WINDOW_MS, HttpClient, HttpClientConfig,
     SdkEvent,
 };
 
+use super::call_state::CallRuntimeState;
 use super::dto::{AppLifecyclePhase, CoreEvent, CoreInitConfig, NetworkStatus};
 use super::error::{CoreError, CoreErrorCode};
 use super::event_bridge::{publish_event, run_read_ack_sender, run_sdk_event_bridge};
@@ -92,6 +94,11 @@ pub(super) async fn build_and_start_runtime(
     let ack_batcher =
         AsyncReadAckBatcher::spawn(Duration::from_millis(DEFAULT_BATCH_WINDOW_MS), ack_tx);
 
+    let heartbeat_tracker = Arc::new(AdaptiveHeartbeatTracker::new(
+        Duration::from_secs(ADAPTIVE_FOREGROUND_DEFAULT_SECS),
+        Duration::from_secs(ADAPTIVE_MIN_STEP_DOWN_SECS),
+    ));
+
     let runtime = Arc::new(CoreRuntime::from_parts(super::runtime::CoreRuntimeParts {
         config,
         storage: storage.clone(),
@@ -102,6 +109,8 @@ pub(super) async fn build_and_start_runtime(
         sync,
         media,
         ack_batcher,
+        call_state: CallRuntimeState::new(),
+        heartbeat_tracker,
         ws: AsyncRwLock::new(None),
         ws_supervisor: WsSupervisorState::new(),
         lifecycle: RwLock::new(AppLifecyclePhase::Foreground),

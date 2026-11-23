@@ -19,6 +19,7 @@ use super::error::{CoreError, CoreErrorCode};
 use super::runtime::{
     get_runtime, init_runtime, publish_event, shutdown_runtime, subscribe_event_bus,
 };
+use super::ws_connector::sync_ws_lifecycle;
 
 const SQLITE_PAGE_SIZE_BYTES: u64 = 4_096;
 
@@ -63,16 +64,16 @@ pub async fn on_app_lifecycle_changed(state: AppLifecyclePhase) -> Result<(), Co
     rt.set_lifecycle_phase(state);
     match state {
         AppLifecyclePhase::Foreground => {
+            sync_ws_lifecycle(&rt).await;
             rt.notify_lifecycle_foreground();
         }
         AppLifecyclePhase::Background => {
             let _ = rt.ack_batcher().flush_now().await;
             if rt.config().platform.is_mobile() {
-                rt.clear_ws().await;
-                rt.wake_ws_supervisor();
-                publish_event(CoreEvent::ConnectionStateChanged {
-                    state: ConnectionStateDto::Offline,
-                });
+                sync_ws_lifecycle(&rt).await;
+                if !rt.call_state().has_active_call() {
+                    rt.wake_ws_supervisor();
+                }
             }
         }
         AppLifecyclePhase::Detached => {
