@@ -69,8 +69,7 @@ void main() {
         hasVideo: any(named: 'hasVideo'),
       ),
     ).thenAnswer((_) async {});
-    when(() => callKit.reportCallConnected(callId: any(named: 'callId')))
-        .thenAnswer((_) async {});
+    when(() => callKit.reportCallConnected(callId: any(named: 'callId'))).thenAnswer((_) async {});
     when(
       () => callKit.endCall(
         callId: any(named: 'callId'),
@@ -169,8 +168,7 @@ void main() {
           state: any(named: 'state'),
         ),
       ).thenAnswer((_) async {});
-      when(() => callSdk.callHangup(callId: 'call-100', reason: 'NORMAL'))
-          .thenAnswer((_) async {});
+      when(() => callSdk.callHangup(callId: 'call-100', reason: 'NORMAL')).thenAnswer((_) async {});
 
       final container = createContainer();
       final sub = container.listen(callControllerProvider, (_, __) {});

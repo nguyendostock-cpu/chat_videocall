@@ -115,9 +115,8 @@ class CallController extends Notifier<CallSessionView> {
             conversationId: conversationId,
             callerUserId: callerUserId,
             callerDisplayName: callerDisplayName,
-            mediaKind: mediaKind == CallMediaKind.video
-                ? CallMediaKindDto.video
-                : CallMediaKindDto.audio,
+            mediaKind:
+                mediaKind == CallMediaKind.video ? CallMediaKindDto.video : CallMediaKindDto.audio,
             createdAtMs: createdAtMs,
             sdpOffer: sdpOffer,
           );

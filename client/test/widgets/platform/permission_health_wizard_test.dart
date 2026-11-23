@@ -56,9 +56,8 @@ void main() {
       },
     );
 
-    testWidgets(
-      'should show granted status and hide settings buttons when healthy',
-      (tester) async {
+    testWidgets('should show granted status and hide settings buttons when healthy',
+        (tester) async {
       // Arrange
       await tester.pumpWidget(
         MaterialApp(

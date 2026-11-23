@@ -144,8 +144,6 @@ abstract final class L10nKeys {
           _defaultMessages[key] ??
           _englishMessages[errorInternal]!;
     }
-    return L10nPhase2Messages.vi[key] ??
-        _defaultMessages[key] ??
-        _defaultMessages[errorInternal]!;
+    return L10nPhase2Messages.vi[key] ?? _defaultMessages[key] ?? _defaultMessages[errorInternal]!;
   }
 }

@@ -43,7 +43,7 @@ abstract final class L10nPhase2Messages {
     'safety.delete.title': 'Xóa tài khoản vĩnh viễn',
     'safety.delete.warning':
         'Thao tác này sẽ xóa vĩnh viễn tài khoản, toàn bộ lịch sử dữ liệu cục bộ, '
-        'đăng xuất mọi thiết bị và chuyển giao quyền sở hữu nhóm (OWNER). Không thể hoàn tác.',
+            'đăng xuất mọi thiết bị và chuyển giao quyền sở hữu nhóm (OWNER). Không thể hoàn tác.',
     'safety.delete.password_label': 'Nhập lại mật khẩu hiện tại',
     'safety.delete.password_required': 'Vui lòng nhập mật khẩu hiện tại.',
     'safety.delete.confirm': 'Xóa tài khoản',
@@ -102,7 +102,7 @@ abstract final class L10nPhase2Messages {
     'safety.delete.title': 'Delete Account Permanently',
     'safety.delete.warning':
         'This permanently deletes your account, erases local data, revokes all devices, '
-        'and transfers group ownership (OWNER). This action cannot be undone.',
+            'and transfers group ownership (OWNER). This action cannot be undone.',
     'safety.delete.password_label': 'Re-enter current password',
     'safety.delete.password_required': 'Please enter your current password.',
     'safety.delete.confirm': 'Delete Account',

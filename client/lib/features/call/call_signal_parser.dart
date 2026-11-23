@@ -67,8 +67,7 @@ class ParsedCallSignalPayload {
         isAnswer: sdpAnswer != null || isAnswer,
         candidate: _readString(decoded, 'candidate'),
         sdpMid: _readString(decoded, 'sdp_mid') ?? _readString(decoded, 'sdpMid'),
-        sdpMlineIndex:
-            _readInt(decoded, 'sdp_mline_index') ?? _readInt(decoded, 'sdpMlineIndex'),
+        sdpMlineIndex: _readInt(decoded, 'sdp_mline_index') ?? _readInt(decoded, 'sdpMlineIndex'),
         reason: _readString(decoded, 'reason'),
         audioFirstFallbackActive: _readBool(decoded, 'audio_first_fallback_active') ??
             _readBool(decoded, 'audioFirstFallbackActive'),
