@@ -1,11 +1,11 @@
 # Kế Hoạch Phát Hành Giai Đoạn 1 (`release-plan.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản phát hành**: `0.1.0` (**Giai đoạn 1: `GĐ1a` + `GĐ1b`**)
-- **Quy mô tính năng**: **23 User Stories / 103 Story Points** *(kèm nền tảng `user_blocks` từ `G1-D3`)*
-- **Hạ tầng đích**: **1 VPS 2 GB RAM / 2 vCPU** (Ubuntu 24.04 LTS, 1 Public IPv4, Peak RSS mục tiêu `≤ 1,400 MB / 68.4%`)
-- **Chặng / Gói việc**: Chặng 3 (`WP-05` + Release Readiness)
-- **Cập nhật lần cuối**: 2026-11-22
+- **Phiên bản phát hành**: `0.1.0` (GĐ1) → `0.2.0` (**GĐ2 `coturn` L4 SNI & Runbook Sẵn sàng**)
+- **Quy mô tính năng**: **23 US / 103 SP (GĐ1)** + **10 US / 62 SP (GĐ2)**
+- **Hạ tầng đích**: **1 VPS 2 GB RAM / 2 vCPU** (Ubuntu 24.04 LTS, 1 Public IPv4, Peak RSS mục tiêu `≤ 1,400 MB / 68.4%` bao gồm `coturn ≤ 150 MB`)
+- **Chặng / Gói việc**: Chặng 3 (`WP-05` + `WP-17` Release Readiness)
+- **Cập nhật lần cuối**: 2026-11-23
 
 ---
 
@@ -31,9 +31,9 @@ Toàn bộ cấu phần Server chạy trên **1 VPS 2 GB RAM (2,048 MB) / 2 vCPU
 | **OS Linux + Kernel + Nginx** | Ubuntu 24.04 LTS, Nginx `1.30.7+` | **≤ 300 MB** | `deploy/systemd/sysctl-vps-2gb.conf` (`TCP BBR`, `fq`, `somaxconn=4096`, `tcp_rmem/wmem` giới hạn `4 MiB`); `journald` giới hạn `SystemMaxUse=500M`. |
 | **`chat-gateway` (Rust Monolith)** | Binary `v0.1.0` (`chat-gateway` + `chat-sync-engine`) | **≤ 420 MB** | `deploy/systemd/chat-gateway.service` (`LimitNOFILE=65535`, `MemoryHigh=420M`, `MemoryMax=512M`); Argon2id `ARGON2_MAX_CONCURRENCY=2` (`64 MB`); Global WS Send Cap `128 MiB` (`64–128 KiB/conn`). |
 | **PostgreSQL** | `18.7` (`postgres:18.7-alpine` hoặc host PG 18.7) | **≤ 450 MB** | `PGDATA=/var/lib/postgresql/18/docker` (mount `/var/lib/postgresql`), `shared_buffers=256MB`, `effective_cache_size=512MB`, `max_connections=25` (`DB_MAX_CONNECTIONS=20`), `work_mem=4MB`, `maintenance_work_mem=64MB`, `wal_compression=zstd`. |
-| **`coturn` (Dự phòng GĐ2)** | Chưa bật ở GĐ1 *(dự trữ ngân sách)* | *(≤ 150 MB ở GĐ2)* | Cấu hình L4 SNI `turn.<domain>` đã sẵn sàng trong `nginx.conf` cho GĐ2. |
+| **`coturn` (Bật từ GĐ2)** | `coturn/coturn:4.6.3-alpine` (`deploy/coturn/turnserver.conf`) | **≤ 150 MB** | `mem_limit: 150m`; UDP/TCP `3478` + TLS nội bộ `5349` (SNI `turn.<domain>` từ Nginx `:443`); `use-auth-secret`, `max-bps=3000000`, `user-quota=12`, `total-quota=120`, chặn SSRF `denied-peer-ip`. |
 | **Observability** | Loopback `/metrics` OpenMetrics | **≤ 80 MB** | Scrape từ ngoài qua WireGuard/mTLS tới `127.0.0.1:9091/metrics` (không chạy Prometheus/Grafana nặng trên VPS 2 GB). |
-| **Tổng Peak RSS / Khoảng đệm** | — | **≤ 1,400 MB (68.4%)** | Còn **≥ 648 MB (31.6%)** cho OS Page Cache và tải đột biến. |
+| **Tổng Peak RSS / Khoảng đệm** | — | **≤ 1,400 MB (68.4%)** | Tổng `300 + 420 + 450 + 150 + 80 = 1,400 MB`; còn **≥ 648 MB (31.6%)** cho OS Page Cache và tải đột biến. |
 
 ---
 
@@ -99,7 +99,7 @@ Tham chiếu chính xác `deploy/nginx/nginx.conf`:
 1. **Phiên bản tối thiểu**: **Nginx `1.30.7+`** *(vá CVE-2026-123640 và CVE-2026-120967)*.
 2. **Tầng L4 (`stream` với `ngx_stream_ssl_preread_module` trên TCP `443`)**:
    - `chat.<domain>` (và `default`) → `127.0.0.1:8443` bật **`proxy_protocol on`** để bảo toàn IP thật của Client.
-   - `turn.<domain>` → `127.0.0.1:5348` (server nội bộ `proxy_protocol` bóc header PROXY protocol) → `127.0.0.1:5349` (`coturn` TLS từ GĐ2).
+   - `turn.<domain>` → `127.0.0.1:5348` (server nội bộ `proxy_protocol` bóc header PROXY protocol) → `127.0.0.1:5349` trên host VPS hoặc `coturn:5349` trong Docker (`resolver 127.0.0.11 valid=10s ipv6=off;` + biến `$coturn_tls_upstream` để `nginx -t` luôn xanh khi `coturn` chưa chạy). Luồng TLS được chuyển thẳng **raw passthrough** không giải mã 2 lần.
 3. **Tầng L7 (`127.0.0.1:8443 ssl proxy_protocol`, `http2 on`)**:
    - Khôi phục IP thật: `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`.
    - Bảo mật TLS & Headers: `TLSv1.3 TLSv1.2`, `ssl_session_tickets off`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `server_tokens off`.
@@ -109,7 +109,30 @@ Tham chiếu chính xác `deploy/nginx/nginx.conf`:
      - `/v1/ws`: `limit_conn ws_per_ip 20` (HTTP `429` khi vượt 20 WS/IP), `proxy_buffering off`, `proxy_read_timeout 120s`.
      - `/api/`: `client_max_body_size 26m`, `proxy_request_buffering off`.
      - Log Zero-PII: `log_format zero_pii` chỉ ghi `$request_method $uri` (không ghi `$request_uri` chứa query string hay header nhạy cảm).
-4. **Certbot TLS Deploy Hook**: Mỗi lần gia hạn chứng chỉ phải cập nhật symlink `/etc/nginx/certs/{fullchain,privkey}.pem` và reload cả `nginx` lẫn `coturn`.
+4. **Certbot TLS Deploy Hook Reload Kép (`nginx` + `coturn`)**:
+   - Cấp chứng chỉ SAN cho cả 2 tên miền trên cùng 1 IPv4:
+     ```bash
+     sudo certbot certonly --standalone -d chat.<domain> -d turn.<domain>
+     ```
+   - Mỗi lần gia hạn (`certbot renew --deploy-hook`), **bắt buộc** cập nhật symlink cho cả Nginx (`/etc/nginx/certs/{fullchain,privkey}.pem`) lẫn `coturn` (`/etc/coturn/certs/{fullchain,privkey}.pem`) và **reload kép cả 2 dịch vụ**:
+     ```bash
+     ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem && \
+     ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem && \
+     ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem && \
+     ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem && \
+     systemctl reload nginx && systemctl reload coturn
+     ```
+
+---
+
+## 5.1. Triển Khai `coturn` STUN / TURN-TLS (GĐ2 — `WP-17`)
+
+Tham chiếu `deploy/coturn/turnserver.conf` và `deploy/docker-compose.yml` (`profiles: ["turn", "app"]`):
+- **Cổng & Giao thức**: Mở công khai UDP/TCP `3478` (STUN/TURN) và chỉ lắng nghe nội bộ `5349` cho TURN-TLS sau Nginx L4 SNI `turn.<domain>:443` (không mở `5349` trực tiếp ra Internet).
+- **Xác thực Ephemeral HMAC-SHA1 (`use-auth-secret`)**: Dùng chung `TURN_SHARED_SECRET` (TTL `43200s` mặc định, dải `3600..=86400`) với `chat-gateway` (`GET /api/v1/calls/ice-servers`); **tuyệt đối không** bật đồng thời `lt-cred-mech` vì xung đột với `use-auth-secret`.
+- **Giới hạn tài nguyên VPS 2 GB (`≤ 150 MB` RAM)**: `mem_limit: 150m`, `max-bps=3000000`, `user-quota=12`, `total-quota=120`, `no-cli`, `no-multicast-peers`, `no-tlsv1`, `no-tlsv1_1`, `fingerprint`.
+- **Chống SSRF (`denied-peer-ip`)**: Chặn toàn bộ dải nội bộ/đặc biệt (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `224.0.0.0/4+`, `::1`, `fc00::/7`, `fe80::/10`).
+- **Docker Compose Local/Staging**: Khởi động cùng stack qua `docker compose -f deploy/docker-compose.yml --profile turn up -d` (hoặc `--profile app up -d`); mặc định stack DB/MinIO/Nginx khởi động không lỗi ngay cả khi chưa pull image `coturn/coturn:4.6.3-alpine`.
 
 ---
 

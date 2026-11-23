@@ -1,9 +1,9 @@
 # Kế Hoạch Rollback & Cứu Hộ Dữ Liệu (`rollback-plan.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`)
+- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`) & `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`)
 - **Mục tiêu khôi phục (MVP VPS 2 GB)**: `RPO ≤ 24 giờ` (backup hàng ngày Tầng 1 & Tầng 2) | `RTO ≤ 30 phút`
-- **Cập nhật lần cuối**: 2026-11-22
+- **Cập nhật lần cuối**: 2026-11-23
 
 ---
 
@@ -16,20 +16,21 @@ Kích hoạt rollback ngay nếu xuất hiện **bất kỳ** dấu hiệu nào 
 | :--- | :--- | :--- |
 | **Readiness chết kéo dài** | `GET /readyz` không trả `200` **> 1 phút** | `scripts/synthetic-probe.sh` (mỗi 5p) / `systemd` / Nginx upstream error |
 | **Crash loop tiến trình** | `chat-gateway` khởi động lại liên tục hoặc `SIGTERM` thoát khác `0` | `systemctl status chat-gateway` / `journalctl -u chat-gateway` |
-| **Nguy cơ OOM trên VPS 2 GB** | RAM toàn VPS **> 85%** (`> 1,740 MB`) kéo dài **5 phút**, hoặc `chat-gateway` chạm `MemoryMax=512M` / bị Linux OOM Killer chấm dứt | `/metrics`, `free -m`, `dmesg -T \| grep -i oom` |
+| **Nguy cơ OOM trên VPS 2 GB** | RAM toàn VPS **> 85%** (`> 1,740 MB`) kéo dài **5 phút**, `chat-gateway` chạm `MemoryMax=512M`, hoặc `coturn` vượt **`150 MB`** / bị Linux OOM Killer chấm dứt | `/metrics`, `free -m`, `docker stats`, `dmesg -T \| grep -i oom` |
 | **Cạn đĩa SSD** | Dung lượng đĩa **> 80%**, hoặc `LocalFsStorage` kích hoạt Early Eviction liên tục | `df -h`, metric `media_disk_usage_pct` |
 | **Mất tin nhắn hoặc hỏng đồng bộ** | Tỷ lệ mất tin nhắn sau khi đã gửi `SendMessageAck` **> 0%**, hoặc vòng lặp đồng bộ sai `seq_id` | Báo cáo lỗi / `SYNC_GAP_EXPIRED` bất thường / lỗi DB constraint |
-| **Hở bảo mật nghiêm trọng** | `/metrics` truy cập được từ Internet (`200` thay vì `403`/`404`), lỗi kiểm tra `revoked_sessions`, hoặc `403 SignatureDoesNotMatch` hàng loạt trên Presigned URL | `scripts/synthetic-probe.sh` / kiểm tra Smoke Test |
+| **Hở bảo mật nghiêm trọng** | `/metrics` truy cập được từ Internet (`200` thay vì `403`/`404`), lỗi kiểm tra `revoked_sessions`, `403 SignatureDoesNotMatch` hàng loạt trên Presigned URL, hoặc **`coturn` cho phép relay tới `127.0.0.1`/RFC1918 (thiếu `denied-peer-ip`)** | `scripts/synthetic-probe.sh` / kiểm tra Smoke Test / `turnutils_uclient -e 127.0.0.1` |
 
 ### 1.2. Ngưỡng Sev-2 — Cân Nhắc Giảm Tải Bằng `SIGHUP` Trước Khi Rollback
 Với các cảnh báo Sev-2, ưu tiên xử lý nhanh bằng `SIGHUP` / `chat-admin-cli` nếu không tự hồi phục sau 15 phút thì tiến hành rollback:
 - **Độ trễ tin nhắn 1-1 `P99 > 500 ms`** kéo dài `> 10 phút` (thử kiểm tra pool DB / tải CPU).
 - **TTL GC job thất bại 2 lần liên tiếp** (kiểm tra phân vùng ngày `messages_YYYY_MM_DD` và quyền DB).
 - **Lỗi đẩy Push APNs/FCM > 5%** (kiểm tra Circuit Breaker / chứng chỉ Push).
+- **Lỗi TURN-TLS `:443` / chứng chỉ `turn.<domain>` hết hạn hoặc lỗi `coturn` reload** (kiểm tra `turnutils_uclient -S -T -p 443` và chạy reload kép `sudo systemctl reload nginx && sudo systemctl reload coturn`).
 
 ---
 
-## 2. Quy Trình Hạ Phiên Bản Ứng Dụng (`chat-gateway` & `chat-admin-cli`)
+## 2. Quy Trình Hạ Phiên Bản Ứng Dụng (`chat-gateway`, `chat-admin-cli` & `coturn`)
 
 Áp dụng khi lỗi nằm ở mã ứng dụng / cấu hình mới nhưng cơ sở dữ liệu chưa bị hỏng (hoặc schema mới tuân thủ *Expand-and-Contract* vẫn tương thích ngược với bản cũ):
 
@@ -70,6 +71,31 @@ chat-admin-cli --socket /run/chat-server/admin.sock stats
 BASE_URL="https://chat.<domain>" bash scripts/synthetic-probe.sh
 ```
 - Kiểm tra `journalctl -u chat-gateway -n 100 --no-pager` xác nhận `moka` cache đã nạp lại danh sách thu hồi từ `revoked_device_events WHERE expires_at > NOW()` và không có lỗi khởi động.
+
+### Bước 4 — Khôi Phục / Cô Lập `coturn` & Nginx L4 SNI (Nếu Sự Cố Thuộc Tầng TURN GĐ2)
+- **Trường hợp lỗi cấu hình `turnserver.conf` / `nginx.conf` hoặc rò SSRF**:
+  ```bash
+  sudo cp /etc/turnserver.conf.bak /etc/turnserver.conf
+  sudo cp /etc/nginx/nginx.conf.bak /etc/nginx/nginx.conf
+  sudo nginx -t && sudo systemctl reload nginx && sudo systemctl restart coturn
+  ```
+- **Trường hợp `coturn` hết hạn TLS sau Certbot renew**:
+  ```bash
+  sudo ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem
+  sudo ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem
+  sudo ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
+  sudo ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
+  sudo systemctl reload nginx && sudo systemctl reload coturn
+  ```
+- **Trường hợp `coturn` gây OOM trên VPS 2 GB (ngưng khẩn cấp relay mà vẫn giữ Chat/WSS & P2P STUN)**:
+  ```bash
+  # Host systemd:
+  sudo systemctl stop coturn
+  # Hoặc Docker Compose:
+  COTURN_IMAGE="coturn/coturn:4.6.3-alpine" \
+    docker compose -f deploy/docker-compose.yml --profile turn stop coturn
+  ```
+  *(Khi `coturn` dừng, Nginx L4 vẫn định tuyến `chat.<domain>` bình thường và kiểm tra `nginx -t` không bị lỗi nhờ dynamic resolver)*.
 
 ---
 

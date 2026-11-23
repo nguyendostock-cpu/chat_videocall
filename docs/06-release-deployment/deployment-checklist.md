@@ -1,9 +1,9 @@
 # Danh Sách Kiểm Tra Triển Khai Production (`deployment-checklist.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`)
-- **Hạ tầng đích**: 1 VPS 2 GB RAM / 2 vCPU (Ubuntu 24.04 LTS) + PostgreSQL `18.7` + S3/R2 (hoặc MinIO local) + Nginx `1.30.7+`
-- **Cập nhật lần cuối**: 2026-11-22
+- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`) & `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`)
+- **Hạ tầng đích**: 1 VPS 2 GB RAM / 2 vCPU (Ubuntu 24.04 LTS) + PostgreSQL `18.7` + S3/R2 (hoặc MinIO local) + Nginx `1.30.7+` + `coturn` (`≤ 150 MB`)
+- **Cập nhật lần cuối**: 2026-11-23
 
 ---
 
@@ -23,7 +23,7 @@
 - [ ] Cài đặt cấu hình kernel `deploy/systemd/sysctl-vps-2gb.conf` vào `/etc/sysctl.d/99-chat-vps-2gb.conf` và chạy `sudo sysctl --system` (xác nhận `net.ipv4.tcp_congestion_control = bbr`, `net.core.somaxconn = 4096`).
 - [ ] Giới hạn `journald` ≤ 500 MB tại `/etc/systemd/journald.conf.d/99-chat-vps-2gb.conf` (`SystemMaxUse=500M`, `MaxFileSec=7day`, `MaxRetentionSec=14day`, `Compress=yes`) và `sudo systemctl restart systemd-journald`.
 - [ ] Tạo user hệ thống không đặc quyền `chat:chat` và thư mục `/var/lib/chat-server`, `/etc/chat-server`, `/var/backups/chat-server` (`chmod 700`).
-- [ ] Kiểm tra tường lửa (`ufw`/Cloud Firewall): chỉ mở `TCP 443` (HTTPS/WSS + SNI tương lai cho `turn.`), *(và `TCP/UDP 3478` khi bật `coturn` ở GĐ2)*; **đóng hoàn toàn** cổng `5432` (PostgreSQL), `8080` (Gateway nội bộ), `9091` (`/metrics` chỉ loopback hoặc WireGuard/mTLS) ra Internet công cộng.
+- [ ] Kiểm tra tường lửa (`ufw`/Cloud Firewall): chỉ mở **`TCP 443`** (HTTPS/WSS + SNI `turn.<domain>`) và **`UDP/TCP 3478`** (STUN/TURN `coturn` từ GĐ2); **đóng hoàn toàn** cổng `5349` (`coturn` TLS chỉ nhận qua Nginx L4 nội bộ), `5432` (PostgreSQL), `8080` (Gateway nội bộ), `9091` (`/metrics` chỉ loopback hoặc WireGuard/mTLS) ra Internet công cộng.
 
 ### 1.3. Cơ Sở Dữ Liệu PostgreSQL `18.7` & Object Storage (S3 / Cloudflare R2)
 - [ ] PostgreSQL `18.7` chạy ổn định với `PGDATA=/var/lib/postgresql/18/docker` (nếu dùng Docker Compose: volume mount `/var/lib/postgresql`, **KHÔNG** mount `/var/lib/postgresql/data`).
@@ -40,9 +40,19 @@
   - [ ] `DATABASE_URL` với `DB_MAX_CONNECTIONS=20`.
   - [ ] `ARGON2_MAX_CONCURRENCY=2` (khóa trần 64 MB RAM cho Argon2id).
   - [ ] `ALLOW_PUBLIC_SIGNUP` (`false` nếu chỉ dùng mã mời, hoặc `true` kèm `user_blocks`).
-  - [ ] `SERVER_TTL_DAYS=14`, `WS_CONN_SEND_CAP_BYTES=131072`, `WS_GLOBAL_SEND_CAP_BYTES=134217728`.
+  - [ ] `SERVER_TTL_DAYS=14`, `MAX_CALLS_PER_MIN=5`, `WS_CONN_SEND_CAP_BYTES=131072`, `WS_GLOBAL_SEND_CAP_BYTES=134217728`.
+  - [ ] Nhóm biến GĐ2 `coturn` & Push (nếu bật GĐ2): `TURN_SHARED_SECRET` (khớp 100% với `static-auth-secret` của `coturn`), `TURN_DOMAIN=turn.<domain>`, `TURN_REALM=turn.<domain>`, `TURN_TTL_SECS=43200`, `TURN_MAX_BPS=3000000`, `APNS_*`, `FCM_*`, `PUSH_AUTH_BEARER`.
   - [ ] `BACKUP_ENCRYPTION_PASSPHRASE` đủ mạnh lưu riêng trong Password Manager / Vault ngoài VPS.
-- [ ] Cấu hình chứng chỉ TLS (`chat.<domain>`) và Certbot deploy hook reload `nginx` (và `coturn`).
+- [ ] Cấu hình chứng chỉ TLS SAN (`chat.<domain>` + `turn.<domain>`) và Certbot deploy-hook **reload kép** `nginx` & `coturn`:
+  ```bash
+  sudo certbot certonly --standalone -d chat.<domain> -d turn.<domain>
+  # Đặt vào /etc/letsencrypt/renewal-hooks/deploy/reload-chat-edge.sh (chmod +x):
+  # ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem
+  # ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem
+  # ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
+  # ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
+  # systemctl reload nginx && systemctl reload coturn
+  ```
 - [ ] Kiểm tra `nginx -v` đạt **`>= 1.30.7`** và cấu hình hợp lệ với `sudo nginx -t`.
 - [ ] **BẮT BUỘC (nếu nâng cấp hệ thống đang có dữ liệu)**: Chạy sao lưu Tầng 1 + Tầng 2 trước khi rollout:
   ```bash
@@ -81,11 +91,19 @@
   ```
   *(Khi `restart`, systemd gửi `SIGTERM` để `chat-gateway` chuyển `/readyz` → `503`, phát `SERVER_DRAINING` với jitter 1–15s, hoàn tất `in-flight` commit trước `TimeoutStopSec=35` rồi mới khởi động tiến trình mới).*
 
-### Bước 4 — Nạp Lại Nginx `1.30.7+`
+### Bước 4 — Nạp Lại Nginx `1.30.7+` & Triển Khai `coturn` (GĐ2)
 ```bash
 sudo cp deploy/nginx/nginx.conf /etc/nginx/nginx.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
+- **Triển khai `coturn` trên Host VPS**:
+  1. Render `/etc/turnserver.conf` từ `deploy/coturn/turnserver.conf` (thay `CHANGE_ME_TURN_HMAC_SECRET` = `TURN_SHARED_SECRET`, `turn.example.com` = `TURN_REALM`, khóa `chmod 640 root:turnserver`) và kiểm tra đủ 11 dải `denied-peer-ip`.
+  2. Chạy `sudo systemctl enable coturn && sudo systemctl restart coturn && sudo systemctl status coturn`.
+- **Hoặc qua Docker Compose (Local/Staging)**:
+  ```bash
+  docker compose -f deploy/docker-compose.yml --profile turn up -d coturn nginx
+  docker compose -f deploy/docker-compose.yml ps
+  ```
 
 ---
 
@@ -141,10 +159,41 @@ bash scripts/synthetic-probe.sh
 - Kỳ vọng: Xuất `[PASS] All synthetic probes succeeded ...` và exit code `0` (xác nhận `/healthz` `200`, `/readyz` `200`, `/metrics` bị chặn `403`/`404`, và `/api/v1/auth/login` trả `200` không lộ PII).
 - Cài cron / systemd timer chạy `scripts/synthetic-probe.sh` định kỳ **mỗi 5 phút** kèm `ALERT_WEBHOOK_URL`.
 
-### 3.4. Kiểm Tra Media Header, Zero-PII Logs & Ngân Sách RAM VPS 2 GB
+### 3.4. Kiểm Tra `coturn` STUN/TURN 3478, TURN-TLS 443 (`turnutils_uclient`) & Chống SSRF (`denied-peer-ip`)
+1. **Lấy ephemeral HMAC credential từ Gateway** (hoặc tính HMAC-SHA1 với `TURN_SHARED_SECRET`):
+   ```bash
+   curl -fsS -H "Authorization: Bearer <ACCESS_JWT>" https://chat.<domain>/api/v1/calls/ice-servers
+   ```
+2. **Kiểm tra STUN/TURN trên cổng `3478` (UDP & TCP)**:
+   ```bash
+   turnutils_stunclient -p 3478 turn.<domain>
+   turnutils_uclient -v -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
+   turnutils_uclient -t -v -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
+   ```
+   - Kỳ vọng: Cấp phát thành công `XOR-RELAYED-ADDRESS` (`total_loss=0`).
+3. **Kiểm tra TURN-TLS qua L4 SNI cổng `443` (`turn.<domain>:443 -> :5348 -> coturn:5349`)**:
+   ```bash
+   turnutils_uclient -S -T -v -u "<unix_exp>:<user_id>" -w "<credential>" -p 443 turn.<domain>
+   ```
+   - Kỳ vọng: Bắt tay TLS trực tiếp với `coturn:5349` qua Nginx L4 SNI `turn.<domain>` (không giải mã TLS 2 lần) và relay thành công.
+4. **Kiểm tra chặn SSRF (`denied-peer-ip`)**:
+   ```bash
+   # Thử trỏ peer về loopback / RFC1918 / metadata (127.0.0.1, 10.0.0.1, 169.254.169.254, ::1)
+   turnutils_uclient -e 127.0.0.1 -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
+   turnutils_uclient -e 169.254.169.254 -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
+   ```
+   - Kỳ vọng: `coturn` từ chối tạo permission/channel với mã lỗi **`403 Forbidden IP`** (0 gói tin lọt vào loopback/nội bộ).
+5. **Kiểm tra Certbot Reload Kép (`nginx` + `coturn`)**:
+   ```bash
+   sudo certbot renew --dry-run
+   # Xác nhận deploy-hook thực thi: systemctl reload nginx && systemctl reload coturn
+   ```
+
+### 3.5. Kiểm Tra Media Header, Zero-PII Logs & Ngân Sách RAM VPS 2 GB
 - [ ] Kiểm tra phản hồi tải tệp từ R2/S3/MinIO có header `X-Content-Type-Options: nosniff` (và `Content-Disposition: attachment` cho tệp không phải ảnh whitelist).
 - [ ] Kiểm tra `journalctl -u chat-gateway -n 50 --no-pager`: Log định dạng JSON hợp lệ, **0% PII** (không có password, JWT, refresh token, email thô hay nội dung tin nhắn).
-- [ ] Kiểm tra RSS thực tế trên VPS 2 GB (`scripts/load-test/measure-vps-rss.sh` hoặc `ps` / `systemctl status chat-gateway`):
+- [ ] Kiểm tra RSS thực tế trên VPS 2 GB (`scripts/load-test/measure-vps-rss.sh` hoặc `ps` / `systemctl status chat-gateway coturn`):
   - `chat-gateway` RSS `≤ 420 MB` (nhàn rỗi thấp hơn nhiều).
-  - Tổng Peak RSS toàn VPS `≤ 1,400 MB (68.4%)`.
+  - `coturn` RSS **`≤ 150 MB`** (`mem_limit: 150m`).
+  - Tổng Peak RSS toàn cụm trên VPS 2 GB **`≤ 1,400 MB (68.4%)`**.
 - [ ] Lưu lại thẻ phiên bản/commit hiện hành và xác nhận bản backup mới nhất đã sẵn sàng tại `/var/backups/chat-server/`.
