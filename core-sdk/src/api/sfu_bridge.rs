@@ -28,6 +28,10 @@ pub(super) use super::sfu_event_handlers::{
     handle_call_upgrade_to_sfu, handle_reconnect_media, handle_sfu_event,
     try_handle_third_party_invite_terminal,
 };
+use super::sfu_media_sync::{
+    consume_active_producers, has_valid_uuid_consumer_id, observe_produce_response,
+    send_control_wire, send_transport_or_consume_control,
+};
 use super::ws_connector::sync_ws_lifecycle;
 
 #[must_use]
@@ -153,48 +157,44 @@ pub(super) async fn send_control(
     if rt.call_state().sfu().is_kicked_room(&room_id) {
         return Err(CoreError::from_code(CoreErrorCode::Forbidden));
     }
-    let ws = require_active_ws(&rt).await?;
-    let now_ms = Utc::now().timestamp_millis();
-    let req = rt.call_state().sfu().build_control_request(
-        &room_id,
+    if matches!(
         kind,
-        json_params.as_bytes(),
-        now_ms,
-    )?;
-    let frame = proto::WirePayload {
-        body: Some(wire_payload::Body::SfuControlRequest(req)),
-    };
-    let resp = match ws.send_request(frame).await {
-        Ok(resp) => resp,
-        Err(err) => {
-            if rt
-                .call_state()
-                .sfu()
-                .on_control_error(&room_id, err.code(), err.detail())
-            {
-                rt.call_state()
-                    .fail_fsm_sfu_upgrade(&room_id, err.detail(), now_ms);
-            }
-            return Err(CoreError::from(err));
+        SfuControlActionKind::PauseConsumer
+            | SfuControlActionKind::ResumeConsumer
+            | SfuControlActionKind::SetLayers
+    ) && !has_valid_uuid_consumer_id(&json_params)
+    {
+        if !rt.call_state().sfu().has_matching_room(&room_id) {
+            return Err(CoreError::from_code(CoreErrorCode::Conflict));
         }
-    };
-    if kind == SfuControlActionKind::Leave {
-        let _ = rt.call_state().sfu().leave_room(&room_id);
-        rt.call_state()
-            .end_fsm_sfu_if_active(&room_id, CallEndReason::Normal, now_ms);
-        sync_ws_lifecycle(&rt).await;
+        return Ok(r#"{"skipped":true}"#.to_owned());
     }
-    Ok(match resp.body {
-        Some(wire_payload::Body::SfuControlResponse(ctrl)) => {
-            let text = String::from_utf8_lossy(&ctrl.json_result).into_owned();
-            if text.is_empty() {
-                "{}".to_owned()
-            } else {
-                text
-            }
+    if matches!(
+        kind,
+        SfuControlActionKind::CreateTransport | SfuControlActionKind::Consume
+    ) && let Some(result) =
+        send_transport_or_consume_control(&rt, &room_id, kind, &json_params).await?
+    {
+        return Ok(result);
+    }
+    let text = send_control_wire(&rt, &room_id, kind, &json_params).await?;
+    let now_ms = Utc::now().timestamp_millis();
+    match kind {
+        SfuControlActionKind::Join => {
+            consume_active_producers(&rt, &room_id, text.as_bytes()).await;
         }
-        _ => "{}".to_owned(),
-    })
+        SfuControlActionKind::Produce => {
+            observe_produce_response(&rt, &json_params, &text);
+        }
+        SfuControlActionKind::Leave => {
+            let _ = rt.call_state().sfu().leave_room(&room_id);
+            rt.call_state()
+                .end_fsm_sfu_if_active(&room_id, CallEndReason::Normal, now_ms);
+            sync_ws_lifecycle(&rt).await;
+        }
+        _ => {}
+    }
+    Ok(text)
 }
 
 pub(super) async fn leave_group_sfu(room_id: String) -> Result<(), CoreError> {

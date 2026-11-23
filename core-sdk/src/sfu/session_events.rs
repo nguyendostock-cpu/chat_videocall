@@ -23,6 +23,8 @@ struct ProducerPayload {
     producer_id: Option<String>,
     #[serde(default)]
     kind: Option<String>,
+    #[serde(default)]
+    source_kind: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -171,16 +173,8 @@ impl SfuSessionManager {
             .producer_id
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("{}-media", event.peer_user_id));
-        let kind = match parsed
-            .kind
-            .as_deref()
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("audio") => SfuMediaTrackKind::Audio,
-            Some("screen_share" | "screenshare" | "screen") => SfuMediaTrackKind::ScreenShare,
-            _ => SfuMediaTrackKind::Video,
-        };
+        let kind =
+            resolve_producer_track_kind(parsed.source_kind.as_deref(), parsed.kind.as_deref());
         let producer = SfuRemoteProducer {
             producer_id: producer_id.clone(),
             peer_user_id: event.peer_user_id.clone(),
@@ -321,10 +315,31 @@ impl SfuSessionManager {
             signaling_endpoint: desc.signaling_endpoint.clone(),
             for_make_before_break: false,
         });
-        if let Ok(req) =
-            self.build_control_request(SfuControlActionKind::Join, b"{}".to_vec(), now_ms)
+        let join_params = serde_json::json!({
+            "device_id": self.local_device_id,
+            "reconnect": true,
+        })
+        .to_string()
+        .into_bytes();
+        if let Ok(req) = self.build_control_request(SfuControlActionKind::Join, join_params, now_ms)
         {
             effects.push(wrap_wire(wire_payload::Body::SfuControlRequest(req)));
         }
+    }
+}
+
+fn resolve_producer_track_kind(source_kind: Option<&str>, kind: Option<&str>) -> SfuMediaTrackKind {
+    if let Some(src) = source_kind.map(|s| s.trim().to_ascii_lowercase()) {
+        match src.as_str() {
+            "screen_share" | "screenshare" | "screen" => return SfuMediaTrackKind::ScreenShare,
+            "microphone" | "audio" => return SfuMediaTrackKind::Audio,
+            "camera" => return SfuMediaTrackKind::Video,
+            _ => {}
+        }
+    }
+    match kind.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("audio") => SfuMediaTrackKind::Audio,
+        Some("screen_share" | "screenshare" | "screen") => SfuMediaTrackKind::ScreenShare,
+        _ => SfuMediaTrackKind::Video,
     }
 }

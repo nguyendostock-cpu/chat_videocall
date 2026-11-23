@@ -14,6 +14,7 @@ use crate::sfu::{
 use crate::transport::CoreErrorCode as TransportErrorCode;
 
 use super::error::{CoreError, CoreErrorCode};
+use super::sfu_media_sync::SfuMediaTransportState;
 use super::sfu_upgrade_state::PendingUpgradeWaiter;
 pub(super) use super::sfu_upgrade_state::UpgradeToSfuCtx;
 
@@ -30,6 +31,8 @@ pub(super) struct SfuRuntimeState {
     pub(super) viewport: Mutex<Option<ViewportController>>,
     pub(super) screen_share: Mutex<Option<ScreenShareStateMachine>>,
     pub(super) known_producers: Mutex<HashSet<String>>,
+    pub(super) media_state: Mutex<SfuMediaTransportState>,
+    pub(super) media_sync_lock: tokio::sync::Mutex<()>,
     pub(super) kicked_rooms: Mutex<HashSet<String>>,
     pub(super) pending_upgrade: Mutex<Option<PendingUpgradeWaiter>>,
     pub(super) active_p2p_call_id: Mutex<Option<String>>,
@@ -59,6 +62,8 @@ impl SfuRuntimeState {
             viewport: Mutex::new(None),
             screen_share: Mutex::new(None),
             known_producers: Mutex::new(HashSet::new()),
+            media_state: Mutex::new(SfuMediaTransportState::default()),
+            media_sync_lock: tokio::sync::Mutex::new(()),
             kicked_rooms: Mutex::new(HashSet::new()),
             pending_upgrade: Mutex::new(None),
             active_p2p_call_id: Mutex::new(None),
@@ -82,6 +87,39 @@ impl SfuRuntimeState {
     #[must_use]
     pub(super) fn has_matching_room(&self, room_id: &str) -> bool {
         self.active_room_id().as_deref() == Some(room_id)
+    }
+
+    #[must_use]
+    pub(super) fn is_reconnecting_room(&self, room_id: &str) -> bool {
+        self.manager.lock().is_ok_and(|g| {
+            g.phase() == SfuSessionPhase::ReconnectingMedia
+                && g.descriptor().is_some_and(|d| d.room_id == room_id)
+        })
+    }
+
+    #[must_use]
+    pub(super) fn cached_recv_transport_id(&self) -> Option<String> {
+        self.media_state
+            .lock()
+            .ok()
+            .and_then(|g| g.recv_transport.as_ref().map(|t| t.transport_id.clone()))
+    }
+
+    #[must_use]
+    pub(super) fn cached_recv_transport_json(&self) -> Option<String> {
+        self.media_state
+            .lock()
+            .ok()
+            .and_then(|g| g.recv_transport.as_ref().map(|t| t.json_result.clone()))
+    }
+
+    #[must_use]
+    pub(super) fn cached_consumer_json(&self, producer_id: &str) -> Option<String> {
+        self.media_state.lock().ok().and_then(|g| {
+            g.consumers_by_producer
+                .get(producer_id)
+                .map(|c| c.json_result.clone())
+        })
     }
 
     #[must_use]

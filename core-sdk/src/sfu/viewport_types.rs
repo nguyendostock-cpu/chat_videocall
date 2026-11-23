@@ -54,6 +54,16 @@ pub enum ViewportControlAction {
 }
 
 impl ViewportControlAction {
+    /// Returns the target consumer identifier for this control action.
+    #[must_use]
+    pub fn consumer_id(&self) -> &str {
+        match self {
+            Self::PauseConsumer { consumer_id, .. }
+            | Self::ResumeConsumer { consumer_id, .. }
+            | Self::SetLayers { consumer_id, .. } => consumer_id,
+        }
+    }
+
     /// Converts this viewport decision into a wire `SfuControlRequest`.
     #[must_use]
     pub fn to_sfu_control_request(&self, room_id: &str) -> proto::SfuControlRequest {

@@ -105,6 +105,17 @@ impl ViewportController {
         self.schedule_flush(now_ms);
     }
 
+    /// Clears tracked remote streams and applied deltas (e.g. on `RECONNECT_MEDIA`) while
+    /// preserving profile, minimization flag, and explicit visibility preferences.
+    pub fn clear_streams(&mut self) {
+        self.streams.clear();
+        self.applied_paused.clear();
+        self.applied_layers.clear();
+        self.pinned_producer_id = None;
+        self.dirty = false;
+        self.flush_at_ms = None;
+    }
+
     /// Removes a closed producer from viewport tracking.
     pub fn remove_producer(&mut self, producer_id: &str, now_ms: i64) {
         self.streams.retain(|s| s.producer_id != producer_id);
