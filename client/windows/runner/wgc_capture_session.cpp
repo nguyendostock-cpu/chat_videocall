@@ -1,13 +1,7 @@
 #include "wgc_capture_session.h"
 
-#include <d3d11.h>
-#include <dxgi1_2.h>
 #include <roapi.h>
 #include <windows.graphics.capture.h>
-#include <windows.graphics.capture.interop.h>
-#include <windows.graphics.directx.direct3d11.interop.h>
-#include <windows.graphics.directx.h>
-#include <winstring.h>
 #include <wrl/client.h>
 #include <wrl/event.h>
 #include <wrl/implements.h>
@@ -16,39 +10,30 @@
 #include <chrono>
 
 #include "gpu_texture_pool.h"
+#include "wgc_frame_converter.h"
 
 namespace {
 
 using Microsoft::WRL::ComPtr;
+using ABI::Windows::Graphics::SizeInt32;
 using ABI::Windows::Graphics::Capture::IDirect3D11CaptureFrame;
 using ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool;
-using ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics;
-using ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics2;
 using ABI::Windows::Graphics::Capture::IGraphicsCaptureItem;
 using ABI::Windows::Graphics::Capture::IGraphicsCaptureSession;
 using ABI::Windows::Graphics::Capture::IGraphicsCaptureSession2;
 using ABI::Windows::Graphics::Capture::IGraphicsCaptureSessionStatics;
 using ABI::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
-using ABI::Windows::Graphics::DirectX::Direct3D11::IDirect3DSurface;
-using ABI::Windows::Graphics::DirectX::DirectXPixelFormat_B8G8R8A8UIntNormalized;
-using ABI::Windows::Graphics::SizeInt32;
-using Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
 
 using ItemClosedHandler = __FITypedEventHandler_2_Windows__CGraphics__CCapture__CGraphicsCaptureItem_IInspectable;
 using FrameArrivedHandler = __FITypedEventHandler_2_Windows__CGraphics__CCapture__CDirect3D11CaptureFramePool_IInspectable;
 
-class HStringRef {
- public:
-  explicit HStringRef(const wchar_t* text) {
-    const UINT32 len = static_cast<UINT32>(wcslen(text));
-    WindowsCreateStringReference(text, len, &header_, &str_);
+void CloseWinRtObject(const ComPtr<IUnknown>& obj) {
+  if (!obj) return;
+  ComPtr<ABI::Windows::Foundation::IClosable> closable;
+  if (SUCCEEDED(obj.As(&closable)) && closable) {
+    closable->Close();
   }
-  HSTRING get() const { return str_; }
-
- private:
-  HSTRING_HEADER header_{};
-  HSTRING str_ = nullptr;
-};
+}
 
 }  // namespace
 
@@ -59,10 +44,7 @@ struct WgcCaptureSession::Impl {
   ComPtr<IGraphicsCaptureItem> capture_item;
   ComPtr<IDirect3D11CaptureFramePool> frame_pool;
   ComPtr<IGraphicsCaptureSession> capture_session;
-  ComPtr<ID3D11Texture2D> staging_tex;
-  uint32_t staging_w = 0;
-  uint32_t staging_h = 0;
-  std::vector<uint8_t> rgba_scratch;
+  WgcFrameStaging staging;
   EventRegistrationToken closed_token{};
   EventRegistrationToken frame_token{};
   bool has_closed_token = false;
@@ -80,27 +62,15 @@ struct WgcCaptureSession::Impl {
       frame_pool->remove_FrameArrived(frame_token);
       has_frame_token = false;
     }
-    if (capture_session) {
-      ComPtr<ABI::Windows::Foundation::IClosable> closable;
-      if (SUCCEEDED(capture_session.As(&closable))) {
-        closable->Close();
-      }
-      capture_session.Reset();
-    }
-    if (frame_pool) {
-      ComPtr<ABI::Windows::Foundation::IClosable> closable;
-      if (SUCCEEDED(frame_pool.As(&closable))) {
-        closable->Close();
-      }
-      frame_pool.Reset();
-    }
+    CloseWinRtObject(capture_session);
+    capture_session.Reset();
+    CloseWinRtObject(frame_pool);
+    frame_pool.Reset();
     capture_item.Reset();
-    staging_tex.Reset();
+    staging.Reset();
     winrt_device.Reset();
     d3d_context.Reset();
     d3d_device.Reset();
-    staging_w = 0;
-    staging_h = 0;
   }
 
   void ProcessFrame(int target_fps, const WgcFrameCallback& on_frame) {
@@ -121,88 +91,19 @@ struct WgcCaptureSession::Impl {
     }
     last_frame_time = now;
 
-    ComPtr<IDirect3DSurface> surface;
-    ComPtr<IDirect3DDxgiInterfaceAccess> dxgi_access;
-    ComPtr<ID3D11Texture2D> src_tex;
-    if (FAILED(frame->get_Surface(&surface)) || !surface ||
-        FAILED(surface.As(&dxgi_access)) || !dxgi_access ||
-        FAILED(dxgi_access->GetInterface(IID_PPV_ARGS(&src_tex))) || !src_tex) {
-      return;
+    uint32_t out_w = 0;
+    uint32_t out_h = 0;
+    if (staging.CopyFrameToRgba(d3d_device.Get(), d3d_context.Get(), frame.Get(), out_w, out_h)) {
+      on_frame(staging.rgba_scratch.data(), out_w, out_h);
     }
-
-    D3D11_TEXTURE2D_DESC desc{};
-    src_tex->GetDesc(&desc);
-    if (desc.Width == 0 || desc.Height == 0) {
-      return;
-    }
-    if (!staging_tex || staging_w != desc.Width || staging_h != desc.Height) {
-      D3D11_TEXTURE2D_DESC st_desc = desc;
-      st_desc.Usage = D3D11_USAGE_STAGING;
-      st_desc.BindFlags = 0;
-      st_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      st_desc.MiscFlags = 0;
-      staging_tex.Reset();
-      if (FAILED(d3d_device->CreateTexture2D(&st_desc, nullptr, &staging_tex))) {
-        return;
-      }
-      staging_w = desc.Width;
-      staging_h = desc.Height;
-    }
-
-    d3d_context->CopyResource(staging_tex.Get(), src_tex.Get());
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (FAILED(d3d_context->Map(staging_tex.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
-      return;
-    }
-
-    const size_t row_bytes = static_cast<size_t>(desc.Width) * 4u;
-    rgba_scratch.resize(row_bytes * static_cast<size_t>(desc.Height));
-    const auto* src_bytes = static_cast<const uint8_t*>(mapped.pData);
-    for (UINT y = 0; y < desc.Height; ++y) {
-      const uint8_t* src_row = src_bytes + static_cast<size_t>(y) * mapped.RowPitch;
-      uint8_t* dst_row = rgba_scratch.data() + static_cast<size_t>(y) * row_bytes;
-      for (UINT x = 0; x < desc.Width; ++x) {
-        const size_t idx = static_cast<size_t>(x) * 4u;
-        dst_row[idx + 0] = src_row[idx + 2];
-        dst_row[idx + 1] = src_row[idx + 1];
-        dst_row[idx + 2] = src_row[idx + 0];
-        dst_row[idx + 3] = src_row[idx + 3];
-      }
-    }
-    d3d_context->Unmap(staging_tex.Get(), 0);
-    on_frame(rgba_scratch.data(), desc.Width, desc.Height);
   }
 
   bool TryStartWgc(const WindowsCaptureSource& source,
                    int clamped_fps,
                    const WgcFrameCallback& on_frame,
                    WgcCaptureSession* owner) {
-    D3D_FEATURE_LEVEL level{};
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                 D3D11_SDK_VERSION, &d3d_device, &level, &d3d_context))) {
-      return false;
-    }
-    ComPtr<IDXGIDevice> dxgi_dev;
-    ComPtr<IInspectable> insp_dev;
-    if (FAILED(d3d_device.As(&dxgi_dev)) ||
-        FAILED(CreateDirect3D11DeviceFromDXGIDevice(dxgi_dev.Get(), &insp_dev)) ||
-        FAILED(insp_dev.As(&winrt_device))) {
-      return false;
-    }
-
-    HStringRef item_cls(RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureItem);
-    ComPtr<IGraphicsCaptureItemInterop> interop;
-    if (FAILED(RoGetActivationFactory(item_cls.get(), IID_PPV_ARGS(&interop))) || !interop) {
-      return false;
-    }
-    HRESULT item_hr = E_FAIL;
-    if (source.is_window && source.window_handle != nullptr) {
-      item_hr = interop->CreateForWindow(source.window_handle, IID_PPV_ARGS(&capture_item));
-    } else if (!source.is_window && source.monitor_handle != nullptr) {
-      item_hr = interop->CreateForMonitor(source.monitor_handle, IID_PPV_ARGS(&capture_item));
-    }
-    if (FAILED(item_hr) || !capture_item) {
+    if (!CreateD3D11AndWinRtDevice(d3d_device, d3d_context, winrt_device) ||
+        !CreateWgcCaptureItem(source, capture_item)) {
       return false;
     }
 
@@ -211,23 +112,22 @@ struct WgcCaptureSession::Impl {
     auto [tex_w, tex_h] = GpuTexturePool::ClampAspectPreserving(item_size.Width, item_size.Height);
     SizeInt32 pool_size{static_cast<INT32>(tex_w), static_cast<INT32>(tex_h)};
 
-    HStringRef pool_cls(RuntimeClass_Windows_Graphics_Capture_Direct3D11CaptureFramePool);
-    ComPtr<IDirect3D11CaptureFramePoolStatics2> pool_s2;
-    if (SUCCEEDED(RoGetActivationFactory(pool_cls.get(), IID_PPV_ARGS(&pool_s2))) && pool_s2) {
-      pool_s2->CreateFreeThreaded(
-          winrt_device.Get(), DirectXPixelFormat_B8G8R8A8UIntNormalized, 2, pool_size, &frame_pool);
-    } else {
-      ComPtr<IDirect3D11CaptureFramePoolStatics> pool_s1;
-      if (SUCCEEDED(RoGetActivationFactory(pool_cls.get(), IID_PPV_ARGS(&pool_s1))) && pool_s1) {
-        pool_s1->Create(
-            winrt_device.Get(), DirectXPixelFormat_B8G8R8A8UIntNormalized, 2, pool_size, &frame_pool);
-      }
-    }
-    if (!frame_pool || FAILED(frame_pool->CreateCaptureSession(capture_item.Get(), &capture_session)) ||
+    if (!CreateWgcFramePool(winrt_device.Get(), pool_size, frame_pool) ||
+        FAILED(frame_pool->CreateCaptureSession(capture_item.Get(), &capture_session)) ||
         !capture_session) {
       return false;
     }
+    AttachCaptureCallbacks(clamped_fps, on_frame, owner);
+    ComPtr<IGraphicsCaptureSession2> s2;
+    if (SUCCEEDED(capture_session.As(&s2)) && s2) {
+      s2->put_IsCursorCaptureEnabled(TRUE);
+    }
+    return SUCCEEDED(capture_session->StartCapture());
+  }
 
+  void AttachCaptureCallbacks(int clamped_fps,
+                              const WgcFrameCallback& on_frame,
+                              WgcCaptureSession* owner) {
     auto closed_cb = Microsoft::WRL::Callback<Microsoft::WRL::Implements<
         Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
         ItemClosedHandler, Microsoft::WRL::FtmBase>>(
@@ -249,12 +149,6 @@ struct WgcCaptureSession::Impl {
     if (SUCCEEDED(frame_pool->add_FrameArrived(frame_cb.Get(), &frame_token))) {
       has_frame_token = true;
     }
-
-    ComPtr<IGraphicsCaptureSession2> s2;
-    if (SUCCEEDED(capture_session.As(&s2)) && s2) {
-      s2->put_IsCursorCaptureEnabled(TRUE);
-    }
-    return SUCCEEDED(capture_session->StartCapture());
   }
 };
 
@@ -266,7 +160,7 @@ std::vector<WindowsCaptureSource> WgcCaptureSession::EnumerateSources(HWND exclu
 }
 
 bool WgcCaptureSession::IsWgcSupported() {
-  HStringRef class_id(RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureSession);
+  WgcHStringRef class_id(RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureSession);
   ComPtr<IGraphicsCaptureSessionStatics> statics;
   if (FAILED(RoGetActivationFactory(class_id.get(), IID_PPV_ARGS(&statics))) || !statics) {
     return false;

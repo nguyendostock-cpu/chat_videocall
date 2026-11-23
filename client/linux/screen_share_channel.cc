@@ -4,61 +4,10 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
+#include "screen_share_payloads.h"
 #include "wayland_portal_screencast.h"
 #include "x11_source_capture.h"
-
-namespace {
-
-std::string ArgStr(FlValue* args, const char* key, const std::string& fb) {
-  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return fb;
-  FlValue* val = fl_value_lookup_string(args, key);
-  return (val && fl_value_get_type(val) == FL_VALUE_TYPE_STRING)
-      ? std::string(fl_value_get_string(val)) : fb;
-}
-
-int64_t ArgInt(FlValue* args, const char* key, int64_t fb) {
-  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return fb;
-  FlValue* val = fl_value_lookup_string(args, key);
-  return (val && fl_value_get_type(val) == FL_VALUE_TYPE_INT) ? fl_value_get_int(val) : fb;
-}
-
-FlValue* MissingPackagesToFlList(const std::vector<std::string>& pkgs) {
-  FlValue* list = fl_value_new_list();
-  for (const auto& p : pkgs) {
-    fl_value_append_take(list, fl_value_new_string(p.c_str()));
-  }
-  return list;
-}
-
-FlValue* BuildPortalUnavailableDetails(const WaylandPortalAvailability& avail) {
-  FlValue* map = fl_value_new_map();
-  fl_value_set_string_take(map, "errorCode", fl_value_new_string("LINUX_PORTAL_UNAVAILABLE"));
-  fl_value_set_string_take(map, "sessionType", fl_value_new_string("wayland"));
-  fl_value_set_string_take(map, "portalAvailable", fl_value_new_bool(avail.portal_available ? TRUE : FALSE));
-  fl_value_set_string_take(map, "pipewireAvailable", fl_value_new_bool(avail.pipewire_available ? TRUE : FALSE));
-  fl_value_set_string_take(map, "missingPackages", MissingPackagesToFlList(avail.missing_packages));
-  fl_value_set_string_take(map, "installCommand", fl_value_new_string(avail.install_command.c_str()));
-  fl_value_set_string_take(map, "detail", fl_value_new_string(avail.detail.c_str()));
-  return map;
-}
-
-FlValue* BuildSourceMap(const X11SourceInfo& s) {
-  FlValue* m = fl_value_new_map();
-  fl_value_set_string_take(m, "id", fl_value_new_string(s.id.c_str()));
-  fl_value_set_string_take(m, "sourceId", fl_value_new_string(s.id.c_str()));
-  fl_value_set_string_take(m, "title", fl_value_new_string(s.title.c_str()));
-  fl_value_set_string_take(m, "kind", fl_value_new_string(s.is_window ? "window" : "display"));
-  fl_value_set_string_take(m, "isWindow", fl_value_new_bool(s.is_window ? TRUE : FALSE));
-  fl_value_set_string_take(m, "isPrimary", fl_value_new_bool(s.is_primary ? TRUE : FALSE));
-  fl_value_set_string_take(m, "width", fl_value_new_int(s.width));
-  fl_value_set_string_take(m, "height", fl_value_new_int(s.height));
-  fl_value_set_string_take(m, "dpiScalePercent", fl_value_new_int(s.dpi_scale_percent));
-  return m;
-}
-
-}  // namespace
 
 struct _LinuxScreenShareChannel {
   LinuxGpuTexturePool* texture_pool = nullptr;
@@ -77,10 +26,10 @@ struct _LinuxScreenShareChannel {
 
 namespace {
 
+using namespace linux_screen_share;
+
 void EmitEvent(LinuxScreenShareChannel* c, FlValue* payload) {
-  if (c == nullptr || c->disposed || !c->events_listening || c->event_channel == nullptr) {
-    return;
-  }
+  if (c == nullptr || c->disposed || !c->events_listening || c->event_channel == nullptr) return;
   g_autoptr(GError) error = nullptr;
   fl_event_channel_send(c->event_channel, payload, nullptr, &error);
 }
@@ -91,35 +40,14 @@ void EmitPortalMissingEvent(LinuxScreenShareChannel* c, const WaylandPortalAvail
   EmitEvent(c, ev);
 }
 
-void EmitStartedEvent(LinuxScreenShareChannel* c, const std::string& sid,
-                      const std::string& title, int64_t tid,
-                      uint32_t w, uint32_t h, int dpi_pct) {
-  g_autoptr(FlValue) ev = fl_value_new_map();
-  fl_value_set_string_take(ev, "type", fl_value_new_string("screen_share_started"));
-  fl_value_set_string_take(ev, "sourceId", fl_value_new_string(sid.c_str()));
-  fl_value_set_string_take(ev, "title", fl_value_new_string(title.c_str()));
-  fl_value_set_string_take(ev, "textureId", fl_value_new_int(tid));
-  fl_value_set_string_take(ev, "width", fl_value_new_int(w));
-  fl_value_set_string_take(ev, "height", fl_value_new_int(h));
-  fl_value_set_string_take(ev, "dpiScalePercent", fl_value_new_int(dpi_pct));
-  EmitEvent(c, ev);
+void RespondSuccess(FlMethodCall* call, FlValue* val) {
+  g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(val));
+  fl_method_call_respond(call, ok, nullptr);
 }
 
-FlValue* BuildStartSuccessMap(const std::string& sid, const std::string& title,
-                              int64_t tid, uint32_t w, uint32_t h,
-                              int dpi_pct, int fps, int64_t bitrate) {
-  FlValue* map = fl_value_new_map();
-  fl_value_set_string_take(map, "textureId", fl_value_new_int(tid));
-  fl_value_set_string_take(map, "sourceId", fl_value_new_string(sid.c_str()));
-  fl_value_set_string_take(map, "title", fl_value_new_string(title.c_str()));
-  fl_value_set_string_take(map, "width", fl_value_new_int(w));
-  fl_value_set_string_take(map, "height", fl_value_new_int(h));
-  fl_value_set_string_take(map, "dpiScalePercent", fl_value_new_int(dpi_pct));
-  fl_value_set_string_take(map, "fps", fl_value_new_int(fps));
-  fl_value_set_string_take(map, "bitrateKbps", fl_value_new_int(bitrate));
-  fl_value_set_string_take(map, "contentHint", fl_value_new_string("detail"));
-  fl_value_set_string_take(map, "canceled", fl_value_new_bool(FALSE));
-  return map;
+void RespondError(FlMethodCall* call, const char* code, const char* msg, FlValue* details = nullptr) {
+  g_autoptr(FlMethodResponse) err = FL_METHOD_RESPONSE(fl_method_error_response_new(code, msg, details));
+  fl_method_call_respond(call, err, nullptr);
 }
 
 void StopActiveCapture(LinuxScreenShareChannel* c, const char* reason, bool emit_event) {
@@ -136,11 +64,7 @@ void StopActiveCapture(LinuxScreenShareChannel* c, const char* reason, bool emit
   c->active_source_id.clear();
 
   if (emit_event && !c->disposed) {
-    g_autoptr(FlValue) ev = fl_value_new_map();
-    fl_value_set_string_take(ev, "type", fl_value_new_string("screen_share_stopped"));
-    fl_value_set_string_take(ev, "reason", fl_value_new_string(reason));
-    if (!sid.empty()) fl_value_set_string_take(ev, "sourceId", fl_value_new_string(sid.c_str()));
-    if (tid) fl_value_set_string_take(ev, "textureId", fl_value_new_int(*tid));
+    g_autoptr(FlValue) ev = BuildStoppedEventMap(reason, sid, tid);
     EmitEvent(c, ev);
   }
 }
@@ -151,24 +75,29 @@ void HandleWaylandPreflight(LinuxScreenShareChannel* c, FlMethodCall* call, bool
       c->dbus, [c, held_call, emit_missing](const WaylandPortalAvailability& avail) {
         if (!c->disposed) {
           const bool ok = avail.portal_available && avail.pipewire_available;
-          g_autoptr(FlValue) res_map = fl_value_new_map();
-          fl_value_set_string_take(res_map, "granted", fl_value_new_bool(ok ? TRUE : FALSE));
-          fl_value_set_string_take(res_map, "requiresRestart", fl_value_new_bool(FALSE));
-          fl_value_set_string_take(res_map, "canOpenSettings", fl_value_new_bool(FALSE));
-          fl_value_set_string_take(res_map, "platform", fl_value_new_string("linux"));
-          fl_value_set_string_take(res_map, "sessionType", fl_value_new_string("wayland"));
-          if (!ok) {
-            fl_value_set_string_take(res_map, "errorCode", fl_value_new_string("LINUX_PORTAL_UNAVAILABLE"));
-            fl_value_set_string_take(res_map, "missingPackages", MissingPackagesToFlList(avail.missing_packages));
-            fl_value_set_string_take(res_map, "installCommand", fl_value_new_string(avail.install_command.c_str()));
-            fl_value_set_string_take(res_map, "detail", fl_value_new_string(avail.detail.c_str()));
-            if (emit_missing) EmitPortalMissingEvent(c, avail);
-          }
-          g_autoptr(FlMethodResponse) res = FL_METHOD_RESPONSE(fl_method_success_response_new(res_map));
-          fl_method_call_respond(held_call, res, nullptr);
+          g_autoptr(FlValue) res_map = BuildWaylandPreflightMap(avail, ok);
+          if (!ok && emit_missing) EmitPortalMissingEvent(c, avail);
+          RespondSuccess(held_call, res_map);
         }
         g_object_unref(held_call);
       });
+}
+
+void HandleListWaylandSources(LinuxScreenShareChannel* c, FlMethodCall* call) {
+  FlMethodCall* held = FL_METHOD_CALL(g_object_ref(call));
+  WaylandPortalScreenCast::CheckAvailabilityAsync(c->dbus, [c, held](const WaylandPortalAvailability& avail) {
+    if (!c->disposed) {
+      if (!avail.portal_available || !avail.pipewire_available) {
+        EmitPortalMissingEvent(c, avail);
+        g_autoptr(FlValue) details = BuildPortalUnavailableDetails(avail);
+        RespondError(held, "LINUX_PORTAL_UNAVAILABLE", "xdg-desktop-portal or PipeWire unavailable", details);
+      } else {
+        g_autoptr(FlValue) empty = fl_value_new_list();
+        RespondSuccess(held, empty);
+      }
+    }
+    g_object_unref(held);
+  });
 }
 
 void HandleStartWayland(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue* args) {
@@ -184,18 +113,15 @@ void HandleStartWayland(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue*
           auto [tw, th] = linux_gpu_texture_pool_clamp_aspect(stream.width, stream.height);
           auto tid = linux_gpu_texture_pool_allocate(c->texture_pool, tw, th);
           if (!tid) {
-            g_autoptr(FlMethodResponse) err = FL_METHOD_RESPONSE(
-                fl_method_error_response_new("TEXTURE_POOL_EXHAUSTED", "GPU texture pool exhausted", nullptr));
-            fl_method_call_respond(held_call, err, nullptr);
+            RespondError(held_call, "TEXTURE_POOL_EXHAUSTED", "GPU texture pool exhausted");
           } else {
             c->active_texture_id = *tid;
             c->active_source_id = "wayland:pipewire:" + std::to_string(stream.pipewire_node_id);
-            EmitStartedEvent(c, c->active_source_id, "Wayland ScreenCast", *tid, tw, th, 100);
-            g_autoptr(FlValue) map = BuildStartSuccessMap(
-                c->active_source_id, "Wayland ScreenCast", *tid, tw, th, 100, fps, bitrate);
+            g_autoptr(FlValue) started = BuildStartedEventMap(c->active_source_id, "Wayland ScreenCast", *tid, tw, th, 100);
+            EmitEvent(c, started);
+            g_autoptr(FlValue) map = BuildStartSuccessMap(c->active_source_id, "Wayland ScreenCast", *tid, tw, th, 100, fps, bitrate);
             fl_value_set_string_take(map, "pipewireNodeId", fl_value_new_int(stream.pipewire_node_id));
-            g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(map));
-            fl_method_call_respond(held_call, ok, nullptr);
+            RespondSuccess(held_call, map);
           }
         }
         g_object_unref(held_call);
@@ -209,8 +135,7 @@ void HandleStartWayland(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue*
           g_autoptr(FlValue) map = fl_value_new_map();
           fl_value_set_string_take(map, "canceled", fl_value_new_bool(TRUE));
           fl_value_set_string_take(map, "reason", fl_value_new_string("portal_canceled"));
-          g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(map));
-          fl_method_call_respond(held_call, ok, nullptr);
+          RespondSuccess(held_call, map);
         }
         g_object_unref(held_call);
       },
@@ -218,9 +143,7 @@ void HandleStartWayland(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue*
         if (!c->disposed) {
           EmitPortalMissingEvent(c, avail);
           g_autoptr(FlValue) details = BuildPortalUnavailableDetails(avail);
-          g_autoptr(FlMethodResponse) err = FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "LINUX_PORTAL_UNAVAILABLE", "xdg-desktop-portal or PipeWire unavailable", details));
-          fl_method_call_respond(held_call, err, nullptr);
+          RespondError(held_call, "LINUX_PORTAL_UNAVAILABLE", "xdg-desktop-portal or PipeWire unavailable", details);
         }
         g_object_unref(held_call);
       },
@@ -230,9 +153,7 @@ void HandleStartWayland(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue*
 void HandleStartX11(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue* args) {
   auto sources = X11SourceCapture::EnumerateSources(c->window);
   if (sources.empty()) {
-    g_autoptr(FlMethodResponse) err = FL_METHOD_RESPONSE(
-        fl_method_error_response_new("SOURCE_UNAVAILABLE", "No X11 display or window available", nullptr));
-    fl_method_call_respond(call, err, nullptr);
+    RespondError(call, "SOURCE_UNAVAILABLE", "No X11 display or window available");
     return;
   }
   const std::string req_id = ArgStr(args, "sourceId", ArgStr(args, "id", ""));
@@ -243,13 +164,10 @@ void HandleStartX11(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue* arg
   StopActiveCapture(c, "user_stopped", false);
   const int fps = static_cast<int>(std::clamp<int64_t>(ArgInt(args, "targetFps", ArgInt(args, "maxFps", 12)), 5, 15));
   const int64_t bitrate = std::clamp<int64_t>(ArgInt(args, "targetBitrateKbps", ArgInt(args, "maxBitrateKbps", 450)), 200, 800);
-  auto [tw, th] = linux_gpu_texture_pool_clamp_aspect(
-      ArgInt(args, "width", chosen->width), ArgInt(args, "height", chosen->height));
+  auto [tw, th] = linux_gpu_texture_pool_clamp_aspect(ArgInt(args, "width", chosen->width), ArgInt(args, "height", chosen->height));
   auto tid = linux_gpu_texture_pool_allocate(c->texture_pool, tw, th);
   if (!tid) {
-    g_autoptr(FlMethodResponse) err = FL_METHOD_RESPONSE(
-        fl_method_error_response_new("TEXTURE_POOL_EXHAUSTED", "GPU texture pool exhausted", nullptr));
-    fl_method_call_respond(call, err, nullptr);
+    RespondError(call, "TEXTURE_POOL_EXHAUSTED", "GPU texture pool exhausted");
     return;
   }
   c->active_texture_id = *tid;
@@ -257,11 +175,10 @@ void HandleStartX11(LinuxScreenShareChannel* c, FlMethodCall* call, FlValue* arg
   c->x11_capture.Start(*chosen, fps, c->texture_pool, *tid,
                        [c](const char* reason) { StopActiveCapture(c, reason, true); });
 
-  EmitStartedEvent(c, chosen->id, chosen->title, *tid, tw, th, chosen->dpi_scale_percent);
-  g_autoptr(FlValue) map = BuildStartSuccessMap(
-      chosen->id, chosen->title, *tid, tw, th, chosen->dpi_scale_percent, fps, bitrate);
-  g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(map));
-  fl_method_call_respond(call, ok, nullptr);
+  g_autoptr(FlValue) started = BuildStartedEventMap(chosen->id, chosen->title, *tid, tw, th, chosen->dpi_scale_percent);
+  EmitEvent(c, started);
+  g_autoptr(FlValue) map = BuildStartSuccessMap(chosen->id, chosen->title, *tid, tw, th, chosen->dpi_scale_percent, fps, bitrate);
+  RespondSuccess(call, map);
 }
 
 void HandleMethodCall(FlMethodChannel*, FlMethodCall* call, gpointer user_data) {
@@ -270,48 +187,18 @@ void HandleMethodCall(FlMethodChannel*, FlMethodCall* call, gpointer user_data) 
   FlValue* args = fl_method_call_get_args(call);
   const bool wayland = WaylandPortalScreenCast::IsWaylandSession(c->window);
 
-  if (method == "preflightPermission" || method == "checkMacosScreenCaptureAccess" ||
-      method == "requestPermission") {
+  if (method == "preflightPermission" || method == "checkMacosScreenCaptureAccess" || method == "requestPermission") {
     if (wayland) { HandleWaylandPreflight(c, call, method == "requestPermission"); return; }
-    g_autoptr(FlValue) map = fl_value_new_map();
-    fl_value_set_string_take(map, "granted", fl_value_new_bool(TRUE));
-    fl_value_set_string_take(map, "requiresRestart", fl_value_new_bool(FALSE));
-    fl_value_set_string_take(map, "platform", fl_value_new_string("linux"));
-    fl_value_set_string_take(map, "sessionType", fl_value_new_string("x11"));
-    g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(map));
-    fl_method_call_respond(call, ok, nullptr);
-  } else if (method == "openSystemSettings" || method == "openMacosScreenCaptureSettings" ||
-             method == "restartApp") {
+    g_autoptr(FlValue) map = BuildX11PreflightMap();
+    RespondSuccess(call, map);
+  } else if (method == "openSystemSettings" || method == "openMacosScreenCaptureSettings" || method == "restartApp") {
     g_autoptr(FlValue) val = fl_value_new_bool(FALSE);
-    g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(val));
-    fl_method_call_respond(call, ok, nullptr);
+    RespondSuccess(call, val);
   } else if (method == "listSources") {
-    if (wayland) {
-      FlMethodCall* held = FL_METHOD_CALL(g_object_ref(call));
-      WaylandPortalScreenCast::CheckAvailabilityAsync(c->dbus, [c, held](const WaylandPortalAvailability& avail) {
-        if (!c->disposed) {
-          if (!avail.portal_available || !avail.pipewire_available) {
-            EmitPortalMissingEvent(c, avail);
-            g_autoptr(FlValue) details = BuildPortalUnavailableDetails(avail);
-            g_autoptr(FlMethodResponse) err = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "LINUX_PORTAL_UNAVAILABLE", "xdg-desktop-portal or PipeWire unavailable", details));
-            fl_method_call_respond(held, err, nullptr);
-          } else {
-            g_autoptr(FlValue) empty = fl_value_new_list();
-            g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(empty));
-            fl_method_call_respond(held, ok, nullptr);
-          }
-        }
-        g_object_unref(held);
-      });
-      return;
-    }
+    if (wayland) { HandleListWaylandSources(c, call); return; }
     g_autoptr(FlValue) list = fl_value_new_list();
-    for (const auto& s : X11SourceCapture::EnumerateSources(c->window)) {
-      fl_value_append_take(list, BuildSourceMap(s));
-    }
-    g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(list));
-    fl_method_call_respond(call, ok, nullptr);
+    for (const auto& s : X11SourceCapture::EnumerateSources(c->window)) fl_value_append_take(list, BuildSourceMap(s));
+    RespondSuccess(call, list);
   } else if (method == "startScreenShare") {
     if (wayland) HandleStartWayland(c, call, args);
     else HandleStartX11(c, call, args);
@@ -319,8 +206,7 @@ void HandleMethodCall(FlMethodChannel*, FlMethodCall* call, gpointer user_data) 
     const bool had_active = c->active_texture_id.has_value() || !c->active_source_id.empty();
     StopActiveCapture(c, "user_stopped", had_active);
     g_autoptr(FlValue) val = fl_value_new_bool(TRUE);
-    g_autoptr(FlMethodResponse) ok = FL_METHOD_RESPONSE(fl_method_success_response_new(val));
-    fl_method_call_respond(call, ok, nullptr);
+    RespondSuccess(call, val);
   } else {
     g_autoptr(FlMethodResponse) not_impl = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
     fl_method_call_respond(call, not_impl, nullptr);
@@ -340,10 +226,8 @@ FlMethodErrorResponse* OnEventsCancel(FlEventChannel*, FlValue*, gpointer user_d
 }  // namespace
 
 LinuxScreenShareChannel* linux_screen_share_channel_new(
-    FlBinaryMessenger* messenger,
-    LinuxGpuTexturePool* texture_pool,
-    GDBusConnection* dbus,
-    GtkWindow* window) {
+    FlBinaryMessenger* messenger, LinuxGpuTexturePool* texture_pool,
+    GDBusConnection* dbus, GtkWindow* window) {
   auto* c = new LinuxScreenShareChannel();
   c->texture_pool = texture_pool;
   c->dbus = dbus != nullptr ? G_DBUS_CONNECTION(g_object_ref(dbus)) : nullptr;

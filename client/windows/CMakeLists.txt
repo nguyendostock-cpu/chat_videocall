@@ -13,6 +13,7 @@ set(CHAT_WINDOWS_RUNNER_SOURCES
   "runner/platform_media_channels.cpp"
   "runner/screen_share_channel.cpp"
   "runner/wgc_capture_session.cpp"
+  "runner/wgc_frame_converter.cpp"
   "runner/win32_source_enumerator.cpp"
   "runner/runner.exe.manifest"
   "flutter/generated_plugin_registrant.cc"
