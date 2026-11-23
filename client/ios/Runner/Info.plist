@@ -8,6 +8,16 @@
   <string>com.chatvideocall.client</string>
   <key>MinimumOSVersion</key>
   <string>15.0</string>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>voip</string>
+    <string>audio</string>
+    <string>remote-notification</string>
+  </array>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Chat &amp; Video Call requires microphone access for voice and video calls.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Chat &amp; Video Call requires camera access for video calls and media capture.</string>
   <!-- SQLite WAL strictly confined to Main App private container; NSE must never open SQLite WAL (BLK-02). -->
 </dict>
 </plist>

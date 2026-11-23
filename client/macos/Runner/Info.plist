@@ -8,5 +8,9 @@
   <string>com.chatvideocall.client</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Chat &amp; Video Call requires microphone access for voice and video calls.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Chat &amp; Video Call requires camera access for video calls.</string>
 </dict>
 </plist>

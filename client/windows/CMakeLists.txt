@@ -1,4 +1,27 @@
 # Windows Flutter Runner CMake scaffold (Per-Monitor DPI v2 enabled via runner.exe.manifest).
 cmake_minimum_required(VERSION 3.14)
 project(chat_client LANGUAGES CXX)
+
 set(BINARY_NAME "chat_client")
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(CHAT_WINDOWS_RUNNER_SOURCES
+  "runner/flutter_window.cpp"
+  "runner/desktop_call_bridge.cpp"
+  "runner/runner.exe.manifest"
+  "flutter/generated_plugin_registrant.cc"
+)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/flutter/CMakeLists.txt")
+  add_subdirectory("flutter")
+  add_executable(${BINARY_NAME} WIN32 ${CHAT_WINDOWS_RUNNER_SOURCES})
+  target_link_libraries(${BINARY_NAME} PRIVATE
+    flutter
+    flutter_wrapper_app
+    shell32
+    ole32
+    user32
+  )
+  include(flutter/generated_plugins.cmake)
+endif()
