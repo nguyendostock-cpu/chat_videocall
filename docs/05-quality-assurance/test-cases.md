@@ -137,3 +137,72 @@
     - `TC-US042-01` (Admin CLI 5 lệnh + `SIGHUP`/reload + `kick` xóa ngay `MokaSessionRevocationCache`): **`PASS`**.
     - `TC-US042-02` (Restore + Epoch Bump sau sửa `BUG-P1-001` tại `7c61d9a`): Cả khôi phục vào DB trống (`Scenario A`) lẫn khôi phục tại chỗ trên DB PostgreSQL 18 có sẵn phân vùng `messages_*` (`Scenario B`) đều thoát mã `0`, `0` lỗi ràng buộc kế thừa, `global_timeline_epoch = 2`, `conv_epoch = 2, min_ret = 43, head = 42`, `Tier 3 = 0` (`PASS`).
     - `TC-US042-03` (Cảnh báo Ops khi backup/restore lỗi sau sửa `BUG-P1-003` tại `7c61d9a`): `5/5` tình huống lỗi bắn đúng JSON Zero-PII (`Sev-1` restore / `Sev-2` backup, `0%` lộ passphrase) tới `ALERT_WEBHOOK_URL` và giữ nguyên vẹn bản backup hợp lệ liền trước qua `sha256sum -c` (`PASS`).
+
+---
+
+# Phần II — Ma Trận Ca Kiểm Thử Toàn Diện Giai Đoạn 2 (`WP-20` / Wave 4B)
+
+- **Gói công việc**: `WP-20` (Wave 4B) — Kiểm định Độc lập Toàn diện Giai đoạn 2 & Load Test VPS 2 GB (`qa-wp20` / `agile-qa`)
+- **Phạm vi truy vết**: **10/10 User Stories GĐ2 (`52 SP`)** (`US-006`, `US-017`..`US-024`, `US-037`) + Hạng mục tồn đọng **`LOW-G3-R2-01`** + Các kịch bản AppSec Wave 4A ([security-audit-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audit-report.md))
+
+## 3. Bảng Truy Vết 1-1 Tới 10 User Stories Giai Đoạn 2 & AppSec
+
+| Story / Hạng mục | Tên Yêu Cầu | Mã Test Case (`TC-*`) | Tệp Kiểm Thử Tự Động / Mã Nguồn Đối Chiếu | Kết Quả |
+| :--- | :--- | :--- | :--- | :---: |
+| **`US-006`** | Xóa Tài khoản Ẩn danh Hóa, Chuyển `OWNER` & Báo cáo Vi phạm (Store Safety) | `TC-US006-01..04` | [store_safety_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/store_safety_test.rs), [phase2_appsec_abuse_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/phase2_appsec_abuse_test.rs), [phase2_call_and_lifecycle_e2e_test.dart](file:///D:/Project/Idea/chat_videocall/client/test/integration/phase2_call_and_lifecycle_e2e_test.dart) | **PASS** |
+| **`US-017`** | Signaling Cuộc gọi 1-1, Glare Deterministic, Đa thiết bị, `CALL_EVENT` & GCRA `5/min` | `TC-US017-01..05` | [push_and_signaling_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/push_and_signaling_test.rs), [phase2_appsec_abuse_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/phase2_appsec_abuse_test.rs), [phase2_call_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase2_call_load_harness.py) | **PASS** |
+| **`US-018`** | Gọi Thoại 1-1 P2P Opus + STUN/`coturn` TURN-TLS `443` L4 SNI + Bridge Native | `TC-US018-01..04` | [calls_and_turn_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/calls_and_turn_test.rs), [phase2_call_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase2_call_load_harness.py), [webrtc_media_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/webrtc_media_bridge.dart) | **FAIL** (`BUG-P2-001`, `BUG-P2-002`) |
+| **`US-019`** | Gọi Video 1-1 P2P VP9/H.264, `Texture` 0-Copy & Fallback Tự Động Audio-First | `TC-US019-01..04` | [call_fsm/mod.rs](file:///D:/Project/Idea/chat_videocall/core-sdk/src/call_fsm/mod.rs), [call_page.dart](file:///D:/Project/Idea/chat_videocall/client/lib/pages/call/call_page.dart), [webrtc_media_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/webrtc_media_bridge.dart) | **FAIL** (`BUG-P2-002`) |
+| **`US-020`** | Điều khiển Mic/Cam/Route, ICE Restart Chuyển Mạng & CallKit 10s Cleanup | `TC-US020-01..04` | [call_fsm/mod.rs](file:///D:/Project/Idea/chat_videocall/core-sdk/src/call_fsm/mod.rs), [CallKitAudioController.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/CallKitAudioController.swift), [callkit_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/callkit_bridge.dart) | **FAIL** (`BUG-P2-003`) |
+| **`US-021`** | iOS PushKit + CallKit Đồng Bộ Tức Thì, Zero-PII VoIP Payload & Chặn `user_blocks` | `TC-US021-01..04` | [push_and_signaling_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/push_and_signaling_test.rs), [PushKitCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/ios/Runner/PushKitCallBridge.swift), [callkit_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/callkit_bridge.dart) | **FAIL** (`BUG-P2-003`) |
+| **`US-022`** | Android 14+ FGS `microphone`/`camera`, Telecom, Full-Screen Intent & Permission Wizard | `TC-US022-01..04` | [AndroidManifest.xml](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/AndroidManifest.xml), [AndroidCallChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/AndroidCallChannel.kt), [android_call_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/android_call_bridge.dart) | **FAIL** (`BUG-P2-004`) |
+| **`US-023`** | Thông báo Native Desktop (Windows, macOS, Linux Wayland/D-Bus) & Luật DND/Active Room | `TC-US023-01..04` | [desktop_notification_bridge.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/platform/desktop_notification_bridge.dart), [DesktopCallBridge.swift](file:///D:/Project/Idea/chat_videocall/client/macos/Runner/DesktopCallBridge.swift), [desktop_call_bridge.cc](file:///D:/Project/Idea/chat_videocall/client/linux/desktop_call_bridge.cc), [desktop_call_bridge.cpp](file:///D:/Project/Idea/chat_videocall/client/windows/runner/desktop_call_bridge.cpp) | **FAIL** (`BUG-P2-004`) |
+| **`US-024`** | Tối ưu Pin Di động: Ngắt WS Chạy Nền (`0` Frame 30s), Active-Call Guard & Early NAT Cut | `TC-US024-01..03` | [mobile_battery_proxy_test.rs](file:///D:/Project/Idea/chat_videocall/core-sdk/tests/mobile_battery_proxy_test.rs), [ws_client/tests.rs](file:///D:/Project/Idea/chat_videocall/core-sdk/src/transport/ws_client/tests.rs) | **PASS** |
+| **`US-037`** | Hạ tầng `coturn`HMAC-SHA1, Quota/Bandwidth, SSRF `denied-peer-ip` & L4 TLS SNI `443` | `TC-US037-01..04` | [turnserver.conf](file:///D:/Project/Idea/chat_videocall/deploy/coturn/turnserver.conf), [calls_and_turn_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/calls_and_turn_test.rs), [phase2_appsec_abuse_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/phase2_appsec_abuse_test.rs), [phase2_call_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase2_call_load_harness.py) | **FAIL** (`BUG-P2-001`) |
+| **`LOW-G3-R2-01`** | Đóng hạng mục lưu trữ nội bộ Android `context.filesDir` qua `platform_storage` | `TC-G3R2-01` | [PlatformStorageChannel.kt](file:///D:/Project/Idea/chat_videocall/client/android/app/src/main/kotlin/com/chatvideocall/client/PlatformStorageChannel.kt), [platform_storage_paths.dart](file:///D:/Project/Idea/chat_videocall/client/lib/shared/sdk/platform_storage_paths.dart) | **PASS** |
+
+---
+
+## 4. Đặc Tả Chi Tiết Ca Kiểm Thử Giai Đoạn 2 Theo Mô Hình AAA (`Arrange – Act – Assert`)
+
+### Nhóm D — Signaling 1-1, STUN/`coturn` TURN-TLS 443 L4 SNI & Anti-Relay Abuse (`US-017`, `US-018`, `US-019`, `US-037`)
+
+- **`TC-US017-01..05` (`US-017` — Signaling 1-1, Glare Tie-breaker, Sibling Suppression, BOLA Guard & GCRA `5/min`)**:
+  - *Arrange*: Khởi chạy `TestGateway` trên PostgreSQL 18.7 thật + chạy tải `30` cặp gọi đồng thời trên `2.000` WS (`phase2_call_load_harness.py`).
+  - *Act*: Thực hiện trọn vòng đời `CallInvite -> CallRinging -> CallAnswer -> CallIceCandidate -> CallMediaStateUpdate -> CallHangup`; tạo xung đột Glare đồng thời giữa 2 phía (so sánh UUIDv7 nhỏ hơn thắng); trả lời trên 1 thiết bị để kiểm tra dập chuông thiết bị phụ (`ANSWERED_ELSEWHERE` + push cancel); để hết hạn 45s không bắt máy; dùng kẻ tấn công thứ 3 (`Mallory`) thử chiếm quyền `CallAnswer`/`CallHangup`/`CallIceCandidate` (BOLA); gọi quá `5` cuộc/phút/user; kiểm tra `user_blocks` 2 chiều.
+  - *Assert*: Vòng đời signaling hoàn tất chuẩn, ghi đúng `1` bản ghi `CALL_EVENT` vào phân vùng `messages` kèm thời lượng; Glare giải quyết tất định không treo; thiết bị phụ tắt chuông ngay; BOLA bị chặn cứng `FORBIDDEN`; vượt ngưỡng `5/min` bị chặn `RATE_LIMITED`; `user_blocks` chặn cả `CallInvite` lẫn push hai chiều. (`PASS`)
+
+- **`TC-US018-01..04` & `TC-US037-01..04` (`US-018`, `US-037` — `GET /api/v1/calls/ice-servers`, `coturn:3478`, L4 TLS SNI `:9443 -> coturn:5349` & SSRF `denied-peer-ip`)**:
+  - *Arrange*: `chat-gateway` (`TURN_SHARED_SECRET=CHANGE_ME_TURN_HMAC_SECRET`), `coturn:4.6.3` (`use-auth-secret`, `max-bps=3000000`, `user-quota=12`, `total-quota=120`, `stale-nonce=600`, `denied-peer-ip`), `nginx` L4 SNI `turn.example.com` trên `127.0.0.1:9443`.
+  - *Act*: Gọi `GET /api/v1/calls/ice-servers` (kiểm tra HMAC-SHA1 `timestamp:user_id`, TTL `43.200s`, GCRA `10 req/min/user`, chặn phiên `SESSION_REVOKED`); dùng thông tin xác thực thật gửi gói RFC 5389/5766 STUN Binding + TURN Allocate + `CreatePermission(127.0.0.1)` + `CreatePermission(10.0.0.1)` lên `coturn:3478` (UDP/TCP) và qua TLS SNI `turn.example.com` tới `127.0.0.1:9443`; đối soát `WebRtcMediaBridge.dart` với 5 OS native.
+  - *Assert*:
+    - `TC-US037-01,03,04` (`ice-servers` HMAC + `coturn:3478` UDP/TCP + SSRF guard): Cấp phát địa chỉ relay thành công trên `:3478`, từ chối chính xác **`403 Forbidden IP`** cho cả `127.0.0.1` và `10.0.0.1` (`PASS`).
+    - `TC-US018-03` & `TC-US037-02` (`turns:turn.example.com:443?transport=tcp` L4 SNI): **Thất bại (`ConnectionResetError` / Nginx `111: Connection refused` tới `coturn:5349`)** do `privkey.pem` có mode `0600 root:root` khiến `coturn` (`nobody`) không khởi chạy listener TLS `:5349` (**`FAIL` — `BUG-P2-001`**).
+    - `TC-US018-01..02` & `TC-US019-01..03` (Cầu nối `chat.videocall/webrtc_media` 5 OS): FSM Rust (`core-sdk/src/call_fsm`) kiểm chứng đạt Opus DTX/FEC/RED, VP9/H.264 và Audio-First Fallback (5s vào / 10s hồi phục), nhưng 10/10 lệnh WebRTC của `WebRtcMediaBridge.dart` trả `NotImplemented` ở cả 5 OS native (**`FAIL` — `BUG-P2-002`**).
+
+---
+
+### Nhóm E — Trải Nghiệm OS Native 5 Nền Tảng, Tối Ưu Pin & Store Safety (`US-006`, `US-020`..`US-024`, `LOW-G3-R2-01`)
+
+- **`TC-US020-01..04` & `TC-US021-01..04` (`US-020`, `US-021` — ICE Restart, PushKit Zero-PII & Hợp đồng CallKit iOS)**:
+  - *Arrange*: Kiểm thử `push_and_signaling_test.rs` (payload APNs VoIP `apns-push-type: voip`, `apns-priority: 10`, Zero-PII), `call_fsm` (ICE Restart 20s & stale push > 45s), và đối soát trực tiếp `callkit_bridge.dart` ↔ `PushKitCallBridge.swift` / `CallKitAudioController.swift`.
+  - *Act*: Kiểm tra luồng PushKit đồng bộ `reportNewIncomingCall`, luồng báo kết nối thành công hủy watchdog 10s, luồng gọi đi và luồng nhận sự kiện CallKit.
+  - *Assert*: Server PushKit Zero-PII, `Info.plist` (`voip`, `audio`, `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`) và lưu trữ riêng tư iOS đạt chuẩn; tuy nhiên `CallKitBridge.dart` gọi `'reportCallConnected'`/`'reportOutgoingCall'` lệch với `'markCallConnected'`/`'startOutgoingCall'` bên Swift (làm nổ watchdog 10s ngắt mọi cuộc gọi sau 10s) và lắng nghe sai kênh (`MethodChannel` thay vì `EventChannel('chat.videocall/callkit_events')`) (**`FAIL` — `BUG-P2-003`**).
+
+- **`TC-US022-01..04`, `TC-US023-01..04` & `TC-G3R2-01` (`US-022`, `US-023`, `LOW-G3-R2-01` — Android 14+ FGS/Telecom, Desktop Notifications & `filesDir`)**:
+  - *Arrange*: Đối soát `AndroidManifest.xml`, `CallForegroundService.kt`, `ChatConnectionService.kt`, `IncomingCallPushService.kt`, `AndroidCallChannel.kt`, `PlatformStorageChannel.kt`, `DesktopCallBridge.{swift,cc,cpp}` với `android_call_bridge.dart`, `desktop_notification_bridge.dart`, `platform_storage_paths.dart`.
+  - *Act*: Kiểm tra quyền FGS Android 14+, tra cứu `getAppFilesDir`, kiểm tra hàm quyền thông báo trên `PermissionHealthWizardCard`, kiểm tra luật DND/phòng active và luồng bấm Accept/Decline trên thông báo Android & Desktop.
+  - *Assert*:
+    - `TC-G3R2-01`: `PlatformStorageChannel.kt` trả đúng `context.filesDir.absolutePath` cho `getAppFilesDir` (`PASS` — đóng `LOW-G3-R2-01`).
+    - `TC-US022-01,03` & `TC-US023-03,04`: Khai báo FGS Android 14+ động (`microphone` vs `microphone|camera`), fallback Wayland `XDG_ACTIVATION_TOKEN` / D-Bus missing daemon và hàm `shouldNotify` (chặn DND & phòng đang mở foreground) đạt chuẩn (`PASS`).
+    - `TC-US022-02,04` & `TC-US023-01,02`: `AndroidCallBridge` gọi `'hasPostNotificationsPermission'` lệch với `'hasNotificationPermission'` của Kotlin; cả `EventChannel('chat.videocall/android_call_events')` lẫn `EventChannel('chat.videocall/desktop_notify_events')` đều chưa có subscriber bên Dart (**`FAIL` — `BUG-P2-004`**).
+
+- **`TC-US024-01..03` (`US-024` — Ngắt WS Chạy Nền `0` Frame 30s, Active-Call Guard & Early NAT Cut)**:
+  - *Arrange*: Khởi chạy máy chủ WS cục bộ đo đếm chính xác từng khung đến trong [mobile_battery_proxy_test.rs](file:///D:/Project/Idea/chat_videocall/core-sdk/tests/mobile_battery_proxy_test.rs).
+  - *Act*: (1) Chuyển app mobile sang nền (`set_app_Execution_mode(MobileBackground)`) khi không có cuộc gọi và lắng nghe suốt `30` giây, sau đó quay lại Foreground; (2) Chuyển sang nền khi đang có cuộc gọi P2P active (`active_call_guard = true`); (3) Cắt kết nối NAT sớm ở giây thứ 5 để kiểm tra `AdaptiveHeartbeatTracker`.
+  - *Assert*: Suốt `30s` ở nền phát sinh **`0` khung mạng (`0` wakeup timer)** và tự đồng bộ lại khi lên Foreground; khi đang gọi P2P ở nền WS giữ nguyên kết nối không bị ngắt; khi đứt NAT sớm bậc thang nhịp tim hạ nấc an toàn và reset khi đổi mạng. (`PASS`)
+
+- **`TC-US006-01..04` (`US-006` — Báo cáo Vi phạm GCRA `10/h` & Xóa Tài khoản Ẩn danh Hóa / Chuyển `OWNER`)**:
+  - *Arrange*: Live PostgreSQL 18.7 (`store_safety_test.rs`, `phase2_appsec_abuse_test.rs`) + UI Flutter (`report_abuse_dialog.dart`, `delete_account_dialog.dart`, `phase2_call_and_lifecycle_e2e_test.dart`).
+  - *Act*: Gửi báo cáo vi phạm hợp lệ, thử tự báo cáo chính mình, bắn quá `10` báo cáo/giờ/user; gọi `POST /api/v1/users/me/delete` với mật khẩu sai rồi mật khẩu đúng khi user đang là `OWNER` của nhóm có `ADMIN`/`MEMBER` và đang có phiên thiết bị hoạt động.
+  - *Assert*: Tự báo cáo bị chặn `400`, báo cáo thứ 11 bị chặn `429 RATE_LIMITED`, `audit_logs` không chứa PII; xóa tài khoản bắt xác nhận mật khẩu, chuyển nguyên tử quyền `OWNER` cho `ADMIN`/thành viên lâu nhất (hoặc đóng nhóm đơn độc), thu hồi tức thì toàn bộ thiết bị (`revoked_sessions`), ẩn danh hóa hồ sơ thành `"Người dùng đã xóa"` và giải phóng `email`/`username` để đăng ký lại hợp lệ. (`PASS`)

@@ -85,3 +85,41 @@ flowchart TD
 - Thực thi trọn vẹn **5 Trụ cột Kiểm chứng** với dữ liệu chạy thật sau lần chỉnh sửa test cuối cùng.
 - Xuất bản đầy đủ 5 tài liệu chuẩn QA trong `docs/05-quality-assurance/`.
 - **Điều kiện đạt `[PASS - ĐẠT DoD]`**: `0` lỗi mở ở mức **Critical (`Sev-1`)** hoặc **Major (`Sev-2`)**, `100%` AC của 23 User Stories GĐ1 vượt qua kiểm thử tự động/diễn tập thực tế, `0` cảnh báo Clippy/Flutter Analyze, `0` vi phạm kiến trúc VSA/FSD. Nếu tồn tại bất kỳ lỗi `Critical`/`Major` hoặc vi phạm AC trên code/script sản xuất → bắt buộc trả phán quyết **`[FAIL - CẦN SỬA LỖI]`**.
+
+---
+
+# Phần II — Kế Hoạch Kiểm Định Độc Lập Toàn Diện Giai Đoạn 2 (`WP-20` / Wave 4B)
+
+- **Giai đoạn kiểm định**: **Giai đoạn 2 (`GĐ2`)** — Gọi 1-1 P2P Audio/Video, STUN/`coturn` TURN-TLS 443 L4 SNI, Trải nghiệm OS Native 5 Nền tảng, Tối ưu Pin Di động & Store Safety (`10 User Stories / 52 SP`: `US-006`, `US-017`..`US-024`, `US-037`)
+- **Gói công việc**: `WP-20` (Wave 4B) — Kiểm định Độc lập Toàn diện GĐ2 & Load Test VPS 2 GB (`qa-wp20` / `agile-qa`)
+- **Đầu vào kiểm toán bảo mật**: [security-audit-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audit-report.md) (`WP-19` / Wave 4A đã đạt **`[SECURITY PASS]`**, `0` Critical/High)
+- **Ngày cập nhật**: 2026-11-23
+
+## 6. Mục Tiêu Kiểm Định Giai Đoạn 2 (`WP-20`)
+
+Thực thi kiểm định **hộp đen + hộp trắng độc lập, dựa trên số liệu đo thực tế** trên toàn bộ hệ thống sau khi hợp nhất Giai đoạn 2 (`WP-13`..`WP-19`), bao phủ **4 Nhóm Kiểm Chứng Bắt Buộc**:
+1. **Nhóm 1 — Phân tích Tĩnh, Kiến trúc, Khóa Hợp đồng & Cross-Compile 5 OS**:
+   - Kiểm chứng `0` thay đổi trái phép trên 5 nhóm tệp khóa cứng (`proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `client/pubspec.yaml`).
+   - Kiểm chứng `cargo fmt --check`, Strict Clippy (`cognitive_complexity <= 15`, `too_many_lines <= 60`, `-D warnings`), `SQLX_OFFLINE=true cargo check`, 5 cổng kiến trúc VSA/FSD (`check-dependency-policy.{ps1,sh}`), cross-compile Windows MSVC + Linux GNU, `flutter_rust_bridge_codegen` `0` drift, `dart format`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test` và chuẩn dòng `100% LF` (`CR = 0`).
+2. **Nhóm 2 — Toàn bộ Unit, Benchmark & Live Integration Tests (Hồi quy GĐ1 + Nghiệp vụ GĐ2 + AppSec)**:
+   - Chạy toàn bộ unit/doc tests của 5 crate Rust (`chat-common`, `chat-proto`, `chat-sync-engine`, `chat-gateway`, `core-sdk`), benchmark `fts_100k_benchmark_test` (`--release`), `sync_epoch_and_tombstone_test`, và `mobile_battery_proxy_test` (`US-024`: `0` frame WS trong 30s nền mobile + active-call guard + 5s early NAT cut).
+   - Chạy toàn bộ các bộ test tích hợp thật (`TEST_REQUIRE_LIVE_DB=1`) trên PostgreSQL 18.7 + MinIO S3 cho `chat-sync-engine` (2 bộ) và `chat-gateway` (9 bộ gồm 5 bộ GĐ1 + 3 bộ GĐ2 `calls_and_turn_test`, `push_and_signaling_test`, `store_safety_test` + bộ `phase2_appsec_abuse_test`).
+3. **Nhóm 3 — Load Test VPS 2 GB GĐ2 Thực Chiến (`2.000 WS + 150 msg/s + 30 P2P Calls + coturn <= 1.400 MB`)**:
+   - Xây dựng công cụ tải độc lập [phase2_call_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase2_call_load_harness.py) (`<= 400` LOC, zero-dependency Python 3 `asyncio`, bảo toàn nguyên vẹn `ws_load_harness.py` GĐ1).
+   - Thực thi đồng thời trên bản build `--release` (`DB_MAX_CONNECTIONS=20`): `2.000` phiên Binary WS xác thực Ed25519 JWT + `150 msg/s` tin nhắn nhóm + `30` cuộc gọi 1-1 P2P (`60` user tạo phòng `DIRECT`, lấy `GET /api/v1/calls/ice-servers`, trao đổi đầy đủ `CallInvite -> CallRinging -> CallAnswer -> CallIceCandidate -> CallMediaStateUpdate -> CallHangup`) + kiểm chứng trực tiếp RFC 5389/5766 STUN Binding & HMAC-SHA1 TURN Allocate lên `coturn:3478` (UDP/TCP), L4 TLS SNI `turn.example.com` qua Nginx `127.0.0.1:9443 -> coturn:5349`, và `denied-peer-ip` chặn SSRF `127.0.0.1` / `10.0.0.1`.
+   - Đo Peak RSS thực tế của toàn cụm (`chat-gateway.exe` + `postgres` + `nginx` + `coturn` <= `1.400 MB`; riêng `chat-gateway <= 420 MiB`, `coturn <= 150 MB`) và quét `0%` lộ PII/SDP/ICE IP/HMAC secret trong JSON log thực tế.
+4. **Nhóm 4 — Đối soát Native 5-OS, Hợp đồng MethodChannel/EventChannel & Store Safety**:
+   - Kiểm tra chéo từng dòng mã giữa tầng Dart (`client/lib/shared/platform/*.dart`, `client/lib/features/call/*.dart`, `client/lib/shared/sdk/platform_storage_paths.dart`) và mã Native 5 hệ điều hành (`client/ios/Runner/*.swift`, `client/android/app/src/main/**`, `client/macos/Runner/*.swift`, `client/linux/*.cc`, `client/windows/runner/*.cpp`) cho `US-006`, `US-018`..`US-024`, bao gồm xác minh đóng `LOW-G3-R2-01` (`context.filesDir`) và lập quy trình Release Gate đo pin 24h trên thiết bị thật (`US-024` AC#2b).
+
+## 7. Phạm Vi Giai Đoạn 2 & Hạ Tầng Bổ Sung
+
+| Hạng mục | Phạm vi User Stories / Cấu hình thực tế | Thành phần kiểm chứng |
+| :--- | :--- | :--- |
+| **Signaling 1-1, Glare, Handover & Chất lượng Audio/Video** | `US-017`, `US-018`, `US-019`, `US-020` | `server/gateway/src/{signaling,ws_dispatch/signaling.rs}`, `core-sdk/src/call_fsm`, `client/lib/{features/call,pages/call}` |
+| **Hạ tầng STUN / `coturn` TURN-TLS 443 L4 SNI & Anti-Relay Abuse** | `US-018`, `US-037` (`use-auth-secret`, `max-bps=3000000`, `user-quota=12`, `total-quota=120`, `stale-nonce=600`, `denied-peer-ip`) | `deploy/coturn/turnserver.conf`, `deploy/nginx/nginx.docker.conf`, `deploy/docker-compose.yml`, `server/gateway/src/modules/calls` |
+| **iOS PushKit/CallKit, Android 14+ FGS/Telecom, Desktop Notify & Pin** | `US-021`, `US-022`, `US-023`, `US-024`, `LOW-G3-R2-01` | `server/gateway/src/push`, `core-sdk/src/transport/ws_client`, `client/{ios,android,macos,linux,windows,lib/shared/platform}` |
+| **Store Safety: Báo cáo Vi phạm & Xóa Tài khoản Ẩn danh Hóa** | `US-006` | `server/gateway/src/modules/{reports,users}`, `client/lib/{features/safety,widgets/safety}` |
+
+### Ràng Buộc Độc Lập & Vệ Sinh Môi Trường (`WP-20`)
+- **Zero Self-Fix**: QA tuyệt đối không sửa bất kỳ tệp code sản xuất hay hạ tầng nào (`server/*/src/**`, `core-sdk/src/**`, `client/**`, `deploy/**`, `.github/**`). Mọi khuyết tật tích hợp/hợp đồng phát hiện được ghi nhận minh bạch tại [bug-reports.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/bug-reports.md) và dẫn tới phán quyết **`[FAIL - CẦN SỬA LỖI]`** nếu ở mức `Sev-1` / `Sev-2` hoặc vi phạm AC/Exit Criteria.
+- **Vệ sinh hậu kiểm**: Bắt buộc dừng sạch tiến trình `chat-gateway.exe`, xóa toàn bộ tệp token/log tạm và `DROP DATABASE ... WITH (FORCE)` mọi CSDL tạm trên PostgreSQL 18.7 sau khi thu thập xong số liệu.
