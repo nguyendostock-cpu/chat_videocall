@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/call_notification_prefs.dart';
+import 'package:chat_client/features/call/call_os_event_router.dart';
 import 'package:chat_client/features/call/call_signal_handler.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
 import 'package:chat_client/shared/platform/callkit_bridge.dart';
@@ -26,17 +27,37 @@ class CallController extends Notifier<CallSessionView> {
         desktopNotify: ref.read(desktopNotificationBridgeProvider),
       );
 
+  CallOsEventRouter get _osEventRouter => CallOsEventRouter(
+        readState: () => state,
+        callSdk: ref.read(chatCallSdkProvider),
+        onAcceptIncoming: acceptIncomingCall,
+        onDeclineIncoming: declineIncomingCall,
+        onHangup: hangup,
+        onToggleMic: toggleMic,
+        onSetAudioRoute: setAudioRoute,
+        onIncomingPush: receiveIncomingPush,
+        onActivateConversation: _activateConversation,
+      );
+
   @override
   CallSessionView build() {
     final callSub = ref.watch(chatCallSdkProvider).watchCallEvents().listen(
           (event) => unawaited(handleSignalEvent(event)),
         );
     final kitSub = ref.watch(callKitBridgeProvider).actions.listen(
-          (action) => unawaited(_handleCallKitAction(action)),
+          (action) => unawaited(_osEventRouter.handleCallKitAction(action)),
+        );
+    final androidSub = ref.watch(androidCallBridgeProvider).events.listen(
+          (event) => unawaited(_osEventRouter.handleAndroidCallEvent(event)),
+        );
+    final desktopSub = ref.watch(desktopNotificationBridgeProvider).events.listen(
+          (event) => unawaited(_osEventRouter.handleDesktopNotificationEvent(event)),
         );
     ref.onDispose(() {
       unawaited(callSub.cancel());
       unawaited(kitSub.cancel());
+      unawaited(androidSub.cancel());
+      unawaited(desktopSub.cancel());
     });
     return CallSessionView.idle();
   }
@@ -67,15 +88,14 @@ class CallController extends Notifier<CallSessionView> {
       );
       if (!ref.mounted) return null;
 
-      await ref.read(callKitBridgeProvider).reportOutgoingCall(
-            callId: callId,
-            calleeName: peerDisplayName,
-            hasVideo: videoEnabled,
-          );
-      await ref.read(androidCallBridgeProvider).startCallForegroundService(
-            callId: callId,
-            hasVideo: videoEnabled,
-          );
+      await webRtc.rebindSession(fromCallId: provisionalId, toCallId: callId);
+      if (!ref.mounted) return null;
+
+      await _coordinator.notifyOutgoingBridges(
+        callId: callId,
+        calleeName: peerDisplayName,
+        hasVideo: videoEnabled,
+      );
       if (!ref.mounted) return null;
 
       state = CallSessionView(
@@ -108,6 +128,8 @@ class CallController extends Notifier<CallSessionView> {
     required CallMediaKind mediaKind,
     required int createdAtMs,
     String? sdpOffer,
+    bool notifyCallKitIncoming = true,
+    bool notifyAndroidIncoming = true,
   }) async {
     try {
       await ref.read(chatCallSdkProvider).handleIncomingCallPush(
@@ -141,6 +163,9 @@ class CallController extends Notifier<CallSessionView> {
         activeConversationId: ref.read(activeConversationIdProvider),
         isAppForeground: ref.read(appIsForegroundProvider),
         isDndEnabled: ref.read(dndEnabledProvider),
+        createdAtMs: createdAtMs,
+        notifyCallKitIncoming: notifyCallKitIncoming,
+        notifyAndroidIncoming: notifyAndroidIncoming,
       );
     } on Object catch (error) {
       if (!ref.mounted) return;
@@ -162,10 +187,7 @@ class CallController extends Notifier<CallSessionView> {
         iceServers: iceServers.map((s) => s.toWebRtcMap()).toList(),
       );
       await callSdk.callAnswer(callId: state.callId, sdpAnswer: answer.sdp);
-      await ref.read(androidCallBridgeProvider).startCallForegroundService(
-            callId: state.callId,
-            hasVideo: withVideo,
-          );
+      await _coordinator.notifyCallAccepted(callId: state.callId, hasVideo: withVideo);
       if (!ref.mounted) return;
       state = state.copyWith(
         phase: CallUiPhase.connecting,
@@ -210,7 +232,7 @@ class CallController extends Notifier<CallSessionView> {
   Future<void> toggleMic() async {
     if (!state.isActiveSession) return;
     final nextMuted = !state.controls.micMuted;
-    await ref.read(webRtcMediaBridgeProvider).setMicMuted(callId: state.callId, muted: nextMuted);
+    await _coordinator.setMicMuted(callId: state.callId, muted: nextMuted);
     await _syncControls(state.controls.copyWith(micMuted: nextMuted));
   }
 
@@ -234,10 +256,7 @@ class CallController extends Notifier<CallSessionView> {
 
   Future<void> setAudioRoute(CallAudioRoute route) async {
     if (!state.isActiveSession) return;
-    await ref
-        .read(webRtcMediaBridgeProvider)
-        .setAudioRoute(callId: state.callId, route: route.name);
-    await ref.read(callKitBridgeProvider).setAudioRoute(callId: state.callId, route: route.name);
+    await _coordinator.setAudioRoute(callId: state.callId, route: route.name);
     if (!ref.mounted) return;
     state = state.copyWith(controls: state.controls.copyWith(audioRoute: route));
   }
@@ -288,24 +307,9 @@ class CallController extends Notifier<CallSessionView> {
     }
   }
 
-  Future<void> _handleCallKitAction(CallKitActionEvent action) async {
-    if (action.callId != state.callId) return;
-    switch (action.kind) {
-      case CallKitActionKind.answer:
-        await acceptIncomingCall(withVideo: state.mediaKind == CallMediaKind.video);
-      case CallKitActionKind.decline:
-        await declineIncomingCall();
-      case CallKitActionKind.end:
-        await hangup();
-      case CallKitActionKind.muteToggled:
-        if (action.muted != null && action.muted != state.controls.micMuted) {
-          await toggleMic();
-        }
-      case CallKitActionKind.audioRouteChanged:
-        final route = CallAudioRoute.values.where((r) => r.name == action.audioRoute).firstOrNull;
-        if (route != null) {
-          await setAudioRoute(route);
-        }
+  void _activateConversation(String conversationId) {
+    if (ref.mounted) {
+      ref.read(activeConversationIdProvider.notifier).setActive(conversationId);
     }
   }
 

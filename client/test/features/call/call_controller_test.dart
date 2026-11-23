@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/call_history_event.dart';
+import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
@@ -31,6 +32,8 @@ void main() {
   late _MockWebRtcMediaBridge webRtc;
   late StreamController<CallSignalEventDto> callEventsController;
   late StreamController<CallKitActionEvent> callKitActionsController;
+  late StreamController<AndroidCallEvent> androidEventsController;
+  late StreamController<DesktopNotificationEvent> desktopEventsController;
 
   setUpAll(() {
     registerFallbackValue(CallMediaKindDto.audio);
@@ -52,9 +55,19 @@ void main() {
     webRtc = _MockWebRtcMediaBridge();
     callEventsController = StreamController<CallSignalEventDto>.broadcast();
     callKitActionsController = StreamController<CallKitActionEvent>.broadcast();
+    androidEventsController = StreamController<AndroidCallEvent>.broadcast();
+    desktopEventsController = StreamController<DesktopNotificationEvent>.broadcast();
 
     when(() => callSdk.watchCallEvents()).thenAnswer((_) => callEventsController.stream);
+    when(
+      () => callSdk.updatePushTokens(
+        pushToken: any(named: 'pushToken'),
+        voipPushToken: any(named: 'voipPushToken'),
+      ),
+    ).thenAnswer((_) async {});
     when(() => callKit.actions).thenAnswer((_) => callKitActionsController.stream);
+    when(() => androidCall.events).thenAnswer((_) => androidEventsController.stream);
+    when(() => desktopNotify.events).thenAnswer((_) => desktopEventsController.stream);
     when(
       () => callKit.reportOutgoingCall(
         callId: any(named: 'callId'),
@@ -77,6 +90,12 @@ void main() {
       ),
     ).thenAnswer((_) async {});
     when(
+      () => callKit.setMuted(
+        callId: any(named: 'callId'),
+        muted: any(named: 'muted'),
+      ),
+    ).thenAnswer((_) async {});
+    when(
       () => callKit.setAudioRoute(
         callId: any(named: 'callId'),
         route: any(named: 'route'),
@@ -91,6 +110,30 @@ void main() {
     when(() => androidCall.stopCallForegroundService(callId: any(named: 'callId')))
         .thenAnswer((_) async {});
     when(
+      () => androidCall.registerTelecomConnection(
+        callId: any(named: 'callId'),
+        callerName: any(named: 'callerName'),
+        isOutgoing: any(named: 'isOutgoing'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(
+      () => androidCall.endTelecomConnection(
+        callId: any(named: 'callId'),
+        reason: any(named: 'reason'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(
+      () => androidCall.showIncomingCallNotification(
+        callId: any(named: 'callId'),
+        conversationId: any(named: 'conversationId'),
+        callerName: any(named: 'callerName'),
+        hasVideo: any(named: 'hasVideo'),
+        createdAtMs: any(named: 'createdAtMs'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(() => androidCall.dismissIncomingCallNotification(callId: any(named: 'callId')))
+        .thenAnswer((_) async => true);
+    when(
       () => desktopNotify.notifyIncomingCall(
         callId: any(named: 'callId'),
         conversationId: any(named: 'conversationId'),
@@ -101,12 +144,20 @@ void main() {
         isDndEnabled: any(named: 'isDndEnabled'),
       ),
     ).thenAnswer((_) async => true);
+    when(
+      () => webRtc.rebindSession(
+        fromCallId: any(named: 'fromCallId'),
+        toCallId: any(named: 'toCallId'),
+      ),
+    ).thenAnswer((_) async => true);
     when(() => webRtc.disposeSession(callId: any(named: 'callId'))).thenAnswer((_) async {});
   });
 
   tearDown(() async {
     await callEventsController.close();
     await callKitActionsController.close();
+    await androidEventsController.close();
+    await desktopEventsController.close();
   });
 
   ProviderContainer createContainer() {
@@ -124,7 +175,8 @@ void main() {
   }
 
   group('CallController lifecycle, Audio-First fallback & ICE restart', () {
-    test('should start outgoing video call, connect, activate fallback, and hangup', () async {
+    test('should start outgoing video call, rebind session, connect, toggle mic, and hangup',
+        () async {
       // Arrange
       when(() => callSdk.getIceServers()).thenAnswer(
         (_) async => const IceServersConfigDto(
@@ -182,12 +234,25 @@ void main() {
             mediaKind: CallMediaKind.video,
           );
 
-      // Assert OutgoingRinging
+      // Assert OutgoingRinging + rebindSession + Telecom registration
       expect(callId, 'call-100');
       var view = container.read(callControllerProvider);
       expect(view.phase, CallUiPhase.outgoingRinging);
       expect(view.localTextureId, 11);
       expect(view.remoteTextureId, 22);
+      verify(
+        () => webRtc.rebindSession(
+          fromCallId: any(named: 'fromCallId'),
+          toCallId: 'call-100',
+        ),
+      ).called(1);
+      verify(
+        () => androidCall.registerTelecomConnection(
+          callId: 'call-100',
+          callerName: 'Bob',
+          isOutgoing: true,
+        ),
+      ).called(1);
 
       // Act 2: Answer + Connected + Audio-First fallback event
       callEventsController.add(
@@ -220,14 +285,18 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(container.read(callControllerProvider).controls.audioFirstFallbackActive, isTrue);
 
-      // Act 3: Toggle mic and hangup
+      // Act 3: Toggle mic (syncs WebRTC + CallKit) and hangup
       await container.read(callControllerProvider.notifier).toggleMic();
       expect(container.read(callControllerProvider).controls.micMuted, isTrue);
+      verify(() => callKit.setMuted(callId: 'call-100', muted: true)).called(1);
 
       await container.read(callControllerProvider.notifier).hangup();
       view = container.read(callControllerProvider);
       expect(view.phase, CallUiPhase.ended);
       verify(() => webRtc.disposeSession(callId: 'call-100')).called(1);
+      verify(() => androidCall.dismissIncomingCallNotification(callId: 'call-100')).called(1);
+      verify(() => androidCall.endTelecomConnection(callId: 'call-100', reason: 'NORMAL'))
+          .called(1);
     });
 
     test('should handle incoming call push, accept with video, and trigger ICE restart', () async {
@@ -286,6 +355,15 @@ void main() {
         sdpOffer: 'v=0-in-offer',
       );
       expect(container.read(callControllerProvider).phase, CallUiPhase.incomingRinging);
+      verify(
+        () => androidCall.showIncomingCallNotification(
+          callId: 'call-in-1',
+          conversationId: 'conv-2',
+          callerName: 'Alice',
+          hasVideo: true,
+          createdAtMs: 1700000000,
+        ),
+      ).called(1);
 
       await notifier.acceptIncomingCall(withVideo: true);
       expect(container.read(callControllerProvider).phase, CallUiPhase.connecting);
@@ -301,6 +379,137 @@ void main() {
           isAnswer: false,
         ),
       ).called(1);
+    });
+  });
+
+  group('CallOsEventRouter via CallController (iOS, Android & Desktop EventChannels)', () {
+    test('should sync voip_token_updated, handle incoming_push & network_lost_timeout from CallKit',
+        () async {
+      // Arrange
+      when(
+        () => callSdk.handleIncomingCallPush(
+          callId: 'call-kit-1',
+          conversationId: 'conv-kit',
+          callerUserId: any(named: 'callerUserId'),
+          callerDisplayName: 'Alice iOS',
+          mediaKind: CallMediaKindDto.video,
+          createdAtMs: 1700005000,
+        ),
+      ).thenAnswer((_) async {});
+      when(() => callSdk.callHangup(callId: 'call-kit-1', reason: 'NETWORK_LOST'))
+          .thenAnswer((_) async {});
+
+      final container = createContainer();
+      final sub = container.listen(callControllerProvider, (_, __) {});
+      addTearDown(sub.close);
+
+      // Act 1: VoIP token updated (non-empty syncs, empty ignored)
+      callKitActionsController.add(
+        const CallKitActionEvent(
+          kind: CallKitActionKind.voipTokenUpdated,
+          callId: '',
+          voipToken: 'voip-token-hex-123',
+        ),
+      );
+      callKitActionsController.add(
+        const CallKitActionEvent(
+          kind: CallKitActionKind.voipTokenUpdated,
+          callId: '',
+          voipToken: '',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 1
+      verify(() => callSdk.updatePushTokens(voipPushToken: 'voip-token-hex-123')).called(1);
+
+      // Act 2: Incoming push from CallKit -> starts incomingRinging
+      callKitActionsController.add(
+        const CallKitActionEvent(
+          kind: CallKitActionKind.incomingPush,
+          callId: 'call-kit-1',
+          conversationId: 'conv-kit',
+          callerName: 'Alice iOS',
+          hasVideo: true,
+          createdAtMs: 1700005000,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(callControllerProvider).phase, CallUiPhase.incomingRinging);
+
+      // Act 3: network_lost_timeout ends call with NETWORK_LOST
+      callKitActionsController.add(
+        const CallKitActionEvent(
+          kind: CallKitActionKind.end,
+          callId: 'call-kit-1',
+          reason: 'NETWORK_LOST',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 3
+      final view = container.read(callControllerProvider);
+      expect(view.phase, CallUiPhase.ended);
+      expect(view.endReason, 'NETWORK_LOST');
+      verify(() => callSdk.callHangup(callId: 'call-kit-1', reason: 'NETWORK_LOST')).called(1);
+    });
+
+    test('should handle Android events and Desktop notification_clicked conversation activation',
+        () async {
+      // Arrange
+      when(
+        () => callSdk.handleIncomingCallPush(
+          callId: 'call-and-9',
+          conversationId: 'conv-and',
+          callerUserId: any(named: 'callerUserId'),
+          callerDisplayName: 'Bob Android',
+          mediaKind: CallMediaKindDto.audio,
+          createdAtMs: 1700006000,
+        ),
+      ).thenAnswer((_) async {});
+      when(() => callSdk.callReject(callId: 'call-and-9', reason: 'DECLINED'))
+          .thenAnswer((_) async {});
+
+      final container = createContainer();
+      final sub = container.listen(callControllerProvider, (_, __) {});
+      addTearDown(sub.close);
+
+      // Act 1: Android incoming push -> Desktop decline
+      androidEventsController.add(
+        const AndroidCallEvent(
+          kind: AndroidCallEventKind.incomingPush,
+          callId: 'call-and-9',
+          conversationId: 'conv-and',
+          callerName: 'Bob Android',
+          hasVideo: false,
+          createdAtMs: 1700006000,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(callControllerProvider).callId, 'call-and-9');
+
+      desktopEventsController.add(
+        const DesktopNotificationEvent(
+          kind: DesktopNotificationEventKind.callDeclined,
+          callId: 'call-and-9',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(callControllerProvider).phase, CallUiPhase.ended);
+      verify(() => callSdk.callReject(callId: 'call-and-9', reason: 'DECLINED')).called(1);
+
+      // Act 2: Desktop notification_clicked activates target conversation
+      desktopEventsController.add(
+        const DesktopNotificationEvent(
+          kind: DesktopNotificationEventKind.notificationClicked,
+          notificationId: 'notif-77',
+          conversationId: 'conv-target-77',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert 2
+      expect(container.read(activeConversationIdProvider), 'conv-target-77');
     });
   });
 
