@@ -37,9 +37,9 @@ pub use repo::{
 };
 pub use sfu_repo::{InMemorySfuInviteChecker, PgSfuInviteChecker, SfuInviteChecker};
 pub use sfu_types::{
-    DEFAULT_RECONNECT_MAX_JITTER_MS, MAX_SFU_ROOM_ID_CHARS, MAX_SFU_ROOM_PARTICIPANTS,
-    MAX_THIRD_PARTY_INVITES, PendingSfuUpgrade, SfuRoomRecord, SfuUpgradeDeps,
-    ValidatedInviteThirdParty, ValidatedSfuControl,
+    DEFAULT_RECONNECT_MAX_JITTER_MS, MAX_SFU_JSON_PARAMS_BYTES, MAX_SFU_ROOM_ID_CHARS,
+    MAX_SFU_ROOM_PARTICIPANTS, MAX_THIRD_PARTY_INVITES, PendingSfuUpgrade, SfuRoomRecord,
+    SfuUpgradeDeps, ValidatedInviteThirdParty, ValidatedSfuControl,
 };
 pub use sfu_upgrade::{
     SfuUpgradeRegistry, StartPendingUpgradeParams, UpgradeAnswerOutcome, UpgradeRejectOutcome,

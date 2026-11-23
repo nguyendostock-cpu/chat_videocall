@@ -63,11 +63,10 @@ impl CallSignalingManager {
             .reap_empty_rooms(now_unix_secs, timeout_secs)
             .await
             .map_err(AppError::from)?;
-        if !reaped.is_empty() {
-            let mut sfu_reg = self.lock_sfu_registry();
-            for room_id in &reaped {
-                sfu_reg.remove_room(room_id);
-            }
+        let mut sfu_reg = self.lock_sfu_registry();
+        sfu_reg.prune_expired_revocations(now_unix_secs);
+        for room_id in &reaped {
+            sfu_reg.remove_room(room_id);
         }
         Ok(reaped)
     }
@@ -182,8 +181,9 @@ impl CallSignalingManager {
         parsed: &ValidatedSfuControl,
         verifier: &SfuTokenVerifier,
     ) -> Result<(), AppError> {
+        let now_unix_secs = self.deps.clock.now_unix_secs();
         let sfu_reg = self.lock_sfu_registry();
-        if sfu_reg.is_kicked(&parsed.room_id, session.user_id) {
+        if sfu_reg.is_kicked(&parsed.room_id, session.user_id, now_unix_secs) {
             return Err(AppError::Forbidden);
         }
         if parsed.action == SfuControlAction::Join {
@@ -191,7 +191,6 @@ impl CallSignalingManager {
             let token = parsed.call_join_token.as_ref().ok_or(AppError::Auth {
                 code: ErrorCode::Unauthenticated,
             })?;
-            let now_unix_secs = self.deps.clock.now_unix_secs();
             let claims = verifier
                 .verify_join_token(token.expose(), &parsed.room_id, now_unix_secs)
                 .map_err(AppError::from)?;

@@ -60,6 +60,8 @@ pub struct SfuUpgradeRegistry {
     by_invite_call: HashMap<String, String>,
     pub(super) rooms: HashMap<String, SfuRoomRecord>,
     pub(super) rooms_by_conv: HashMap<Uuid, Vec<String>>,
+    pub(super) revoked_members: HashMap<(Uuid, Uuid), i64>,
+    pub(super) revoked_by_room: HashMap<(String, Uuid), i64>,
     upgrade_seq: u64,
 }
 

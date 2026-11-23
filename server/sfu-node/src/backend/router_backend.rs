@@ -55,7 +55,8 @@ impl SfuRouterBackend {
             options.worker_count,
             token_verifier,
             Arc::clone(&clock),
-        )?;
+        )?
+        .with_bind_ip(options.bind_ip);
         let udp_pool = UdpForwardingPool::new(
             options.bind_ip,
             options.udp_ports,
@@ -196,6 +197,18 @@ impl SfuRouterBackend {
         Ok(notices)
     }
 
+    /// Records a conversation-scoped member revocation (`>= 300s` TTL) surviving room reaping (`SEC-G3-H01`).
+    pub fn record_member_revocation(
+        &self,
+        conversation_id: Uuid,
+        user_id: Uuid,
+        now_unix_secs: i64,
+    ) -> Result<(), SfuError> {
+        let mut guard = self.lock_registry()?;
+        guard.record_member_revocation(conversation_id, user_id, now_unix_secs);
+        Ok(())
+    }
+
     /// Returns the configured [`SfuRouterOptions`].
     #[must_use]
     pub const fn options(&self) -> &SfuRouterOptions {
@@ -289,5 +302,29 @@ impl SfuMediaBackend for SfuRouterBackend {
     async fn list_rooms(&self) -> Result<Vec<SfuRoomSummary>, SfuError> {
         let guard = self.lock_registry()?;
         Ok(guard.list_rooms())
+    }
+
+    fn is_member_revoked(&self, conversation_id: Uuid, user_id: Uuid, now_unix_secs: i64) -> bool {
+        self.registry
+            .lock()
+            .map(|guard| guard.is_member_revoked(conversation_id, user_id, now_unix_secs))
+            .unwrap_or(false)
+    }
+
+    async fn evict_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        let (drops, events) = {
+            let mut guard = self.lock_registry()?;
+            guard.evict_device_session(user_id, device_id)?
+        };
+        for drop_item in &drops {
+            self.udp_pool
+                .remove_peer_routes(&drop_item.room_id, drop_item.user_id);
+        }
+        let _ = self.metrics_snapshot()?;
+        Ok(events)
     }
 }

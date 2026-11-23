@@ -9,7 +9,10 @@ use crate::backend::{
 use super::control::encode_json;
 use super::registry::SfuRoomRegistry;
 use super::types::{PeerRoutesToDrop, build_producer_closed_events, purge_peer_media_state};
-use super::{DEFAULT_RECONNECT_MAX_JITTER_MS, ReconnectMediaNotice, RoomStateKind, WorkerPool};
+use super::{
+    DEFAULT_RECONNECT_MAX_JITTER_MS, ReconnectMediaNotice, RoomStateKind, SFU_REVOCATION_TTL_SECS,
+    WorkerPool,
+};
 
 impl SfuRoomRegistry {
     /// Removes a leaving peer and returns events + route drop marker.
@@ -57,19 +60,28 @@ impl SfuRoomRegistry {
         ))
     }
 
-    /// Evicts `user_id`, adds them to `kicked_users` blocklist, and emits `ProducerClosed` + `PeerKicked`.
+    /// Evicts `user_id`, adds them to `kicked_users` + TTL revocation cache, and emits events.
     pub fn kick_participant(
         &mut self,
         room_id: &str,
         user_id: Uuid,
     ) -> Result<(PeerRoutesToDrop, Vec<SfuEmittedEvent>), SfuError> {
         let now = self.clock.now_unix_secs();
-        let room = self.room_mut(room_id)?;
-        room.kicked_users.insert(user_id);
-        room.participants.remove(&user_id);
-        let closed_producers = purge_peer_media_state(room, user_id);
-        let was_active = matches!(room.state, RoomStateKind::Active);
-        room.update_empty_state(now, was_active);
+        let (conversation_id, closed_producers) = {
+            let room = self.room_mut(room_id)?;
+            let conversation_id = room.spec.conversation_id;
+            room.kicked_users.insert(user_id);
+            room.participants.remove(&user_id);
+            let closed_producers = purge_peer_media_state(room, user_id);
+            let was_active = matches!(room.state, RoomStateKind::Active);
+            room.update_empty_state(now, was_active);
+            (conversation_id, closed_producers)
+        };
+        self.record_member_revocation(conversation_id, user_id, now);
+        self.revoked_by_room.insert(
+            (room_id.to_owned(), user_id),
+            now.saturating_add(SFU_REVOCATION_TTL_SECS),
+        );
 
         let mut events = build_producer_closed_events(room_id, user_id, &closed_producers)?;
         events.push(SfuEmittedEvent {
@@ -91,6 +103,62 @@ impl SfuRoomRegistry {
         ))
     }
 
+    /// Evicts a globally revoked `(user_id, device_id)` session from all matching active SFU rooms
+    /// (`SEC-G3-M01`) and records a TTL device revocation so its join token cannot be replayed.
+    pub fn evict_device_session(
+        &mut self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<(Vec<PeerRoutesToDrop>, Vec<SfuEmittedEvent>), SfuError> {
+        let now = self.clock.now_unix_secs();
+        self.prune_expired_revocations(now);
+        if !device_id.is_nil() {
+            self.revoked_devices.insert(
+                (user_id, device_id),
+                now.saturating_add(SFU_REVOCATION_TTL_SECS),
+            );
+        }
+        let target_rooms: Vec<String> = self
+            .rooms
+            .iter()
+            .filter_map(|(rid, room)| {
+                let slot = room.participants.get(&user_id)?;
+                (device_id.is_nil() || slot.device_id == device_id).then(|| rid.clone())
+            })
+            .collect();
+
+        let mut drops = Vec::with_capacity(target_rooms.len());
+        let mut all_events = Vec::new();
+        for room_id in target_rooms {
+            let closed_producers = {
+                let Some(room) = self.rooms.get_mut(&room_id) else {
+                    continue;
+                };
+                room.participants.remove(&user_id);
+                let closed = purge_peer_media_state(room, user_id);
+                let was_active = matches!(room.state, RoomStateKind::Active);
+                room.update_empty_state(now, was_active);
+                closed
+            };
+            all_events.extend(build_producer_closed_events(
+                &room_id,
+                user_id,
+                &closed_producers,
+            )?);
+            all_events.push(SfuEmittedEvent {
+                room_id: room_id.clone(),
+                kind: SfuEventKind::PeerLeft,
+                peer_user_id: user_id,
+                json_payload: encode_json(&serde_json::json!({
+                    "user_id": user_id,
+                    "reason": "SESSION_REVOKED",
+                }))?,
+            });
+            drops.push(PeerRoutesToDrop { room_id, user_id });
+        }
+        Ok((drops, all_events))
+    }
+
     /// Closes a room and releases its worker assignment.
     pub fn close_room(&mut self, room_id: &str) -> Result<(), SfuError> {
         let Some(room) = self.rooms.remove(room_id) else {
@@ -104,6 +172,7 @@ impl SfuRoomRegistry {
 
     /// Reaps all rooms at `<= 1` participant whose idle age meets or exceeds `empty_timeout_secs`.
     pub fn reap_empty_rooms(&mut self, now_unix_secs: i64, empty_timeout_secs: u64) -> Vec<String> {
+        self.prune_expired_revocations(now_unix_secs);
         let expired_ids: Vec<String> = self
             .rooms
             .iter()

@@ -3,6 +3,7 @@
 mod control;
 mod lifecycle;
 mod media_actions;
+mod peer_addr;
 mod registry;
 mod types;
 mod workers;
@@ -13,9 +14,10 @@ use crate::backend::SfuError;
 
 pub use control::{
     ConnectTransportParams, ConsumeParams, ConsumerTargetParams, CreateTransportParams,
-    JoinRequestParams, MediaKindParam, ProduceParams, SetLayersParams, encode_json,
-    parse_json_or_default, parse_json_required,
+    JoinRequestParams, MAX_SFU_CONTROL_JSON_BYTES, MediaKindParam, ProduceParams, SetLayersParams,
+    encode_json, parse_json_or_default, parse_json_required,
 };
+pub use peer_addr::{is_forbidden_remote_ip, validate_remote_udp_addr};
 pub use registry::SfuRoomRegistry;
 pub use types::{PeerRoutesToDrop, PreparedTransportRequest};
 pub use workers::{
@@ -33,6 +35,14 @@ pub const DEFAULT_MAX_PARTICIPANTS_PER_ROOM: u16 = 16;
 pub const DEFAULT_EMPTY_ROOM_TIMEOUT_SECS: u64 = 60;
 /// Maximum jitter window for `ReconnectMedia` notifications (`US-025`).
 pub const DEFAULT_RECONNECT_MAX_JITTER_MS: u32 = 2_500;
+/// Maximum UDP transports a single peer may hold concurrently in one room (`SEC-G3-H02`).
+pub const MAX_TRANSPORTS_PER_PEER: usize = 4;
+/// Maximum producers a single peer may register concurrently in one room (`SEC-G3-H02`).
+pub const MAX_PRODUCERS_PER_PEER: usize = 4;
+/// Maximum consumers a single peer may register concurrently in one room (`SEC-G3-H02`).
+pub const MAX_CONSUMERS_PER_PEER: usize = 64;
+/// Revocation retention window (`>= MAX_CALL_JOIN_TOKEN_TTL_SECS (300s)` + `30s` skew, `SEC-G3-H01`).
+pub const SFU_REVOCATION_TTL_SECS: i64 = 330;
 
 /// Lifecycle phase of an allocated SFU room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

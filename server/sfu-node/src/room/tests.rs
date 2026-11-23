@@ -174,3 +174,69 @@ fn worker_pool_assigns_least_loaded_and_restart_bounds_jitter_within_2500ms() {
         assert_eq!(notice.reason, RECONNECT_REASON_WORKER_RESTART);
     }
 }
+
+#[test]
+fn registry_enforces_max_64_consumers_per_peer_and_control_json_cap() {
+    use super::control::{MAX_SFU_CONTROL_JSON_BYTES, parse_json_or_default, parse_json_required};
+    use super::types::{ProducerRecord, ensure_peer_consumer_quota};
+    use super::{MAX_CONSUMERS_PER_PEER, MediaKindParam};
+    use crate::svc::SfuTrackSourceKind;
+
+    let now = 1_763_900_000_i64;
+    let (mut reg, _, seed) = build_registry(now);
+    reg.allocate_room(SfuRoomSpec {
+        room_id: "room-c64".to_owned(),
+        conversation_id: Uuid::now_v7(),
+        max_participants: 16,
+        created_at_unix_secs: now,
+    })
+    .expect("alloc");
+    let (uid, did, tid) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let tok = sign_token(seed, "room-c64", uid, did, now);
+    let jp = serde_json::to_vec(&serde_json::json!({ "call_join_token": tok })).unwrap();
+    reg.join_peer("room-c64", uid, did, &jp).expect("join");
+    let local = "127.0.0.1:45000".parse().unwrap();
+    reg.commit_transport(
+        "room-c64",
+        uid,
+        tid,
+        crate::router::TransportDirection::Recv,
+        local,
+    )
+    .expect("tr");
+
+    let mut pids = Vec::with_capacity(MAX_CONSUMERS_PER_PEER + 1);
+    for i in 0..=MAX_CONSUMERS_PER_PEER {
+        let pid = Uuid::now_v7();
+        let rec = ProducerRecord {
+            producer_id: pid,
+            user_id: Uuid::now_v7(),
+            ssrc: 1000 + u32::try_from(i).unwrap(),
+            kind: MediaKindParam::Video,
+            source_kind: SfuTrackSourceKind::Camera,
+        };
+        reg.rooms
+            .get_mut("room-c64")
+            .unwrap()
+            .producers
+            .insert(pid, rec);
+        pids.push(pid);
+    }
+    for &pid in &pids[..MAX_CONSUMERS_PER_PEER] {
+        let params = super::ConsumeParams {
+            transport_id: tid,
+            producer_id: pid,
+            paused: false,
+            spatial: None,
+            temporal: None,
+        };
+        reg.register_consumer("room-c64", uid, params)
+            .expect("within 64 cap");
+    }
+    let room = reg.rooms.get("room-c64").expect("room");
+    assert!(ensure_peer_consumer_quota(room, uid, pids[MAX_CONSUMERS_PER_PEER]).is_err());
+
+    let oversized = vec![b' '; MAX_SFU_CONTROL_JSON_BYTES + 1];
+    assert!(parse_json_required::<serde_json::Value>(&oversized, "TEST").is_err());
+    assert!(parse_json_or_default::<super::CreateTransportParams>(&oversized, "TEST").is_err());
+}

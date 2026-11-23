@@ -15,6 +15,7 @@ use uuid::Uuid;
 use chat_common::clock::Clock;
 
 use crate::backend::SfuError;
+use crate::room::validate_remote_udp_addr;
 use crate::svc::ActiveSpeakerTracker;
 
 use super::udp_forwarding::{
@@ -153,6 +154,9 @@ impl UdpForwardingPool {
         transport_id: Uuid,
         remote_addr: Option<SocketAddr>,
     ) -> Result<(), SfuError> {
+        if let Some(addr) = remote_addr {
+            validate_remote_udp_addr(addr, self.bind_ip.is_loopback())?;
+        }
         let mut guard = self
             .table
             .write()

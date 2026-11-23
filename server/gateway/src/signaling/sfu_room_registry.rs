@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
+use chat_sfu_node::room::SFU_REVOCATION_TTL_SECS;
+
 use super::sfu_types::SfuRoomRecord;
 use super::sfu_upgrade::SfuUpgradeRegistry;
 
@@ -14,12 +16,47 @@ impl SfuUpgradeRegistry {
         self.rooms.len()
     }
 
-    /// Checks whether `user_id` was kicked from `room_id`.
+    /// Checks whether `user_id` was kicked from `room_id` or its parent conversation within TTL.
     #[must_use]
-    pub fn is_kicked(&self, room_id: &str, user_id: Uuid) -> bool {
-        self.rooms
-            .get(room_id)
-            .is_some_and(|r| r.kicked_users.contains(&user_id))
+    pub fn is_kicked(&self, room_id: &str, user_id: Uuid, now_unix_secs: i64) -> bool {
+        if let Some(room) = self.rooms.get(room_id) {
+            if room.kicked_users.contains(&user_id) {
+                return true;
+            }
+            if !room.conversation_id.is_nil()
+                && self
+                    .revoked_members
+                    .get(&(room.conversation_id, user_id))
+                    .is_some_and(|&exp| now_unix_secs < exp)
+            {
+                return true;
+            }
+        }
+        self.revoked_by_room
+            .get(&(room_id.to_owned(), user_id))
+            .is_some_and(|&exp| now_unix_secs < exp)
+    }
+
+    /// Records a conversation-scoped revocation (`>= 300s` TTL) surviving room reaping (`SEC-G3-H01`).
+    pub fn record_conversation_revocation(
+        &mut self,
+        conversation_id: Uuid,
+        user_id: Uuid,
+        now_unix_secs: i64,
+    ) {
+        self.prune_expired_revocations(now_unix_secs);
+        if !conversation_id.is_nil() {
+            self.revoked_members.insert(
+                (conversation_id, user_id),
+                now_unix_secs.saturating_add(SFU_REVOCATION_TTL_SECS),
+            );
+        }
+    }
+
+    /// Drops expired revocation markers (`expires_at <= now_unix_secs`).
+    pub fn prune_expired_revocations(&mut self, now_unix_secs: i64) {
+        self.revoked_members.retain(|_, exp| *exp > now_unix_secs);
+        self.revoked_by_room.retain(|_, exp| *exp > now_unix_secs);
     }
 
     /// Checks whether `user_id` is currently joined in `room_id`.
@@ -52,14 +89,44 @@ impl SfuUpgradeRegistry {
         }
     }
 
-    /// Marks `user_id` as kicked and returns all active participant targets for event fanout.
-    pub fn mark_kicked(&mut self, room_id: &str, user_id: Uuid) -> Vec<(Uuid, Uuid)> {
+    /// Removes `user_id` from every active SFU room where the joined `device_id` matches (`SEC-G3-M01`).
+    pub fn evict_device_session(&mut self, user_id: Uuid, device_id: Uuid) -> Vec<String> {
+        let mut affected = Vec::new();
+        for (room_id, room) in &mut self.rooms {
+            let matches_device = room
+                .participants
+                .get(&user_id)
+                .is_some_and(|&joined_did| device_id.is_nil() || joined_did == device_id);
+            if matches_device {
+                room.participants.remove(&user_id);
+                affected.push(room_id.clone());
+            }
+        }
+        affected
+    }
+
+    /// Marks `user_id` as kicked with TTL retention and returns remaining participants for fanout.
+    pub fn mark_kicked(
+        &mut self,
+        room_id: &str,
+        user_id: Uuid,
+        now_unix_secs: i64,
+    ) -> Vec<(Uuid, Uuid)> {
+        self.prune_expired_revocations(now_unix_secs);
+        let expires_at = now_unix_secs.saturating_add(SFU_REVOCATION_TTL_SECS);
+        self.revoked_by_room
+            .insert((room_id.to_owned(), user_id), expires_at);
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Vec::new();
         };
+        let conv_id = room.conversation_id;
         room.kicked_users.insert(user_id);
         room.participants.remove(&user_id);
-        room.participants.iter().map(|(&u, &d)| (u, d)).collect()
+        let remaining = room.participants.iter().map(|(&u, &d)| (u, d)).collect();
+        if !conv_id.is_nil() {
+            self.revoked_members.insert((conv_id, user_id), expires_at);
+        }
+        remaining
     }
 
     /// Lists all active `(user_id, device_id)` pairs in `room_id`.

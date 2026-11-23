@@ -1,8 +1,10 @@
 //! Synchronous SFU room allocation, join, and observability registry (`ADR-009`, `WP-23`).
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::Arc;
 
+use rand::RngExt as _;
 use uuid::Uuid;
 
 use chat_common::clock::Clock;
@@ -16,7 +18,9 @@ use crate::token::SfuTokenVerifier;
 
 use super::control::{JoinRequestParams, encode_json, parse_json_required};
 use super::types::{ProducerInfoView, RoomRecord};
-use super::{RoomCapacityPolicy, RoomParticipantSlot, RoomStateKind, WorkerPool};
+use super::{
+    RoomCapacityPolicy, RoomParticipantSlot, RoomStateKind, SFU_REVOCATION_TTL_SECS, WorkerPool,
+};
 
 /// Core SFU room & worker registry coordinating capacity, token verification, kicks, and reaping.
 #[derive(Debug)]
@@ -25,7 +29,11 @@ pub struct SfuRoomRegistry {
     pub(super) worker_pool: WorkerPool,
     token_verifier: SfuTokenVerifier,
     pub(super) clock: Arc<dyn Clock>,
+    pub(super) allow_private_remote_addrs: bool,
     pub(super) rooms: HashMap<String, RoomRecord>,
+    pub(super) revoked_members: HashMap<(Uuid, Uuid), i64>,
+    pub(super) revoked_by_room: HashMap<(String, Uuid), i64>,
+    pub(super) revoked_devices: HashMap<(Uuid, Uuid), i64>,
 }
 
 impl SfuRoomRegistry {
@@ -43,8 +51,82 @@ impl SfuRoomRegistry {
             worker_pool,
             token_verifier,
             clock,
+            allow_private_remote_addrs: false,
             rooms: HashMap::new(),
+            revoked_members: HashMap::new(),
+            revoked_by_room: HashMap::new(),
+            revoked_devices: HashMap::new(),
         })
+    }
+
+    /// Configures remote UDP SSRF allowance from `bind_ip` (`true` only when `bind_ip.is_loopback()`).
+    #[must_use]
+    pub const fn with_bind_ip(mut self, bind_ip: IpAddr) -> Self {
+        self.allow_private_remote_addrs = bind_ip.is_loopback();
+        self
+    }
+
+    /// Records a conversation-scoped member revocation (`>= 300s` TTL) that survives room reaping.
+    pub fn record_member_revocation(
+        &mut self,
+        conversation_id: Uuid,
+        user_id: Uuid,
+        now_unix_secs: i64,
+    ) {
+        self.prune_expired_revocations(now_unix_secs);
+        if !conversation_id.is_nil() {
+            let expires_at = now_unix_secs.saturating_add(SFU_REVOCATION_TTL_SECS);
+            self.revoked_members
+                .insert((conversation_id, user_id), expires_at);
+        }
+    }
+
+    /// Returns `true` if `(conversation_id, user_id)` is still inside the post-kick revocation TTL.
+    #[must_use]
+    pub fn is_member_revoked(
+        &self,
+        conversation_id: Uuid,
+        user_id: Uuid,
+        now_unix_secs: i64,
+    ) -> bool {
+        if conversation_id.is_nil() {
+            return false;
+        }
+        self.revoked_members
+            .get(&(conversation_id, user_id))
+            .is_some_and(|&expires_at| now_unix_secs < expires_at)
+    }
+
+    pub(super) fn is_room_user_revoked(
+        &self,
+        room_id: &str,
+        conversation_id: Uuid,
+        user_id: Uuid,
+        now_unix_secs: i64,
+    ) -> bool {
+        if self.is_member_revoked(conversation_id, user_id, now_unix_secs) {
+            return true;
+        }
+        self.revoked_by_room
+            .get(&(room_id.to_owned(), user_id))
+            .is_some_and(|&expires_at| now_unix_secs < expires_at)
+    }
+
+    pub(super) fn is_device_revoked(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+        now_unix_secs: i64,
+    ) -> bool {
+        self.revoked_devices
+            .get(&(user_id, device_id))
+            .is_some_and(|&expires_at| now_unix_secs < expires_at)
+    }
+
+    pub(super) fn prune_expired_revocations(&mut self, now_unix_secs: i64) {
+        self.revoked_members.retain(|_, exp| *exp > now_unix_secs);
+        self.revoked_by_room.retain(|_, exp| *exp > now_unix_secs);
+        self.revoked_devices.retain(|_, exp| *exp > now_unix_secs);
     }
 
     /// Allocates a new room bounded by `policy.max_rooms` (`<= 10`) and `<= 16` participants.
@@ -73,6 +155,7 @@ impl SfuRoomRegistry {
         let effective_max = spec
             .max_participants
             .min(self.policy.max_participants_per_room);
+        let initial_ssrc_seed: u32 = rand::rng().random_range(1..=u32::MAX);
         let room = RoomRecord {
             effective_max_participants: effective_max,
             worker_id,
@@ -82,7 +165,7 @@ impl SfuRoomRegistry {
             transports: HashMap::new(),
             producers: HashMap::new(),
             consumers: HashMap::new(),
-            next_ssrc_seed: 100_000,
+            next_ssrc_seed: initial_ssrc_seed,
             spec,
         };
         let summary = room.summary();
@@ -107,6 +190,19 @@ impl SfuRoomRegistry {
             device_id,
             now,
         )?;
+
+        if self.is_device_revoked(user_id, device_id, now) {
+            return Err(SfuError::Unauthorized {
+                reason: "device_session_revoked",
+            });
+        }
+        let conversation_id = self.room_ref(room_id)?.spec.conversation_id;
+        if self.is_room_user_revoked(room_id, conversation_id, user_id, now) {
+            return Err(SfuError::PeerKicked {
+                room_id: room_id.to_owned(),
+                user_id,
+            });
+        }
 
         let room = self.room_mut(room_id)?;
         if room.kicked_users.contains(&user_id) {

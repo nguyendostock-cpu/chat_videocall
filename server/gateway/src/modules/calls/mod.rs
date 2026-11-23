@@ -14,7 +14,10 @@ pub use repo::{
     CallMembershipChecker, InMemoryCallMembershipChecker, PgCallMembershipChecker,
     SQL_CHECK_CALL_CONVERSATION_MEMBER,
 };
-pub use sfu_token::{CallJoinTokenSigner, SignCallJoinTokenParams, validate_sfu_token_request};
+pub use sfu_token::{
+    CallJoinTokenSigner, SignCallJoinTokenParams, is_room_id_scoped_to_conversation,
+    validate_sfu_token_request,
+};
 pub use turn_hmac::{hmac_sha1, sha1_digest, turn_hmac_sha1_base64};
 pub use types::{
     CallMembershipInfo, DEFAULT_SFU_TOKEN_AUDIENCE, DEFAULT_SFU_TOKEN_ISSUER, IceServerEntry,

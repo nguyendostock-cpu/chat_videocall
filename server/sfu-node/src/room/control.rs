@@ -114,8 +114,18 @@ pub struct SetLayersParams {
     pub is_active_speaker: Option<bool>,
 }
 
+/// Hard upper bound on `json_params` payload size for SFU control commands (`SEC-G3-L02`).
+pub const MAX_SFU_CONTROL_JSON_BYTES: usize = 16 * 1024;
+
 /// Deserializes a required JSON control payload, mapping parse errors to `SfuError::InvalidInput`.
 pub fn parse_json_required<T: DeserializeOwned>(raw: &[u8], action: &str) -> Result<T, SfuError> {
+    if raw.len() > MAX_SFU_CONTROL_JSON_BYTES {
+        return Err(SfuError::InvalidInput {
+            message: format!(
+                "{action} json_params exceeds max size ({MAX_SFU_CONTROL_JSON_BYTES} bytes)"
+            ),
+        });
+    }
     if raw.is_empty() {
         return Err(SfuError::InvalidInput {
             message: format!("{action} requires non-empty json_params"),
@@ -131,6 +141,13 @@ pub fn parse_json_or_default<T: DeserializeOwned + Default>(
     raw: &[u8],
     action: &str,
 ) -> Result<T, SfuError> {
+    if raw.len() > MAX_SFU_CONTROL_JSON_BYTES {
+        return Err(SfuError::InvalidInput {
+            message: format!(
+                "{action} json_params exceeds max size ({MAX_SFU_CONTROL_JSON_BYTES} bytes)"
+            ),
+        });
+    }
     if raw.is_empty() {
         return Ok(T::default());
     }

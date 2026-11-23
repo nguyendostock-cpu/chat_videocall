@@ -115,6 +115,15 @@ impl UdpForwardingPool {
         Ok(())
     }
 
+    /// Removes a single transport socket and any attached routes without touching sibling transports.
+    pub fn remove_transport(&self, transport_id: Uuid) {
+        if let Ok(mut guard) = self.table.write() {
+            remove_transport_routes(&mut guard, transport_id);
+            self.recompute_paused_count(&guard);
+        }
+        self.stop_transport_tasks(&[transport_id]);
+    }
+
     /// Removes all transports, producers, and consumers belonging to `user_id` in `room_id`.
     pub fn remove_peer_routes(&self, room_id: &str, user_id: Uuid) {
         let removed_transports = {

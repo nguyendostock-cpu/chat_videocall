@@ -7,9 +7,10 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use chat_common::clock::Clock;
+use chat_common::clock::{Clock, SystemClock};
 use chat_common::config::SfuConfig;
 use chat_common::error::AppError;
+use chat_sfu_node::room::SFU_REVOCATION_TTL_SECS;
 use chat_sfu_node::{
     SfuControlEnvelope, SfuControlOutcome, SfuEmittedEvent, SfuError, SfuHealthStatus,
     SfuMediaBackend, SfuRoomSpec, SfuRoomSummary, SfuRouterBackend, SfuTokenVerifier,
@@ -38,17 +39,43 @@ struct TrackedSfuRoom {
 #[derive(Debug)]
 pub struct TrackedSfuBackend {
     inner: Arc<SfuRouterBackend>,
+    clock: Arc<dyn Clock>,
     rooms: Mutex<HashMap<String, TrackedSfuRoom>>,
+    revoked_members: Mutex<HashMap<(Uuid, Uuid), i64>>,
 }
 
 impl TrackedSfuBackend {
-    /// Wraps an initialized [`SfuRouterBackend`].
+    /// Wraps an initialized [`SfuRouterBackend`] using [`SystemClock`].
     #[must_use]
     pub fn new(inner: Arc<SfuRouterBackend>) -> Self {
+        Self::with_clock(inner, Arc::new(SystemClock))
+    }
+
+    /// Wraps an initialized [`SfuRouterBackend`] with an injectable [`Clock`].
+    #[must_use]
+    pub fn with_clock(inner: Arc<SfuRouterBackend>, clock: Arc<dyn Clock>) -> Self {
         Self {
             inner,
+            clock,
             rooms: Mutex::new(HashMap::new()),
+            revoked_members: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Records a conversation-scoped member revocation (`>= 300s` TTL) surviving room reaping (`SEC-G3-H01`).
+    pub fn record_member_revocation(&self, conversation_id: Uuid, user_id: Uuid) {
+        if conversation_id.is_nil() {
+            return;
+        }
+        let now = self.clock.now_unix_secs();
+        let expires_at = now.saturating_add(SFU_REVOCATION_TTL_SECS);
+        let mut rev = self.lock_revoked();
+        rev.retain(|_, exp| *exp > now);
+        rev.insert((conversation_id, user_id), expires_at);
+        drop(rev);
+        let _ = self
+            .inner
+            .record_member_revocation(conversation_id, user_id, now);
     }
 
     /// Returns room IDs associated with `conversation_id` where `user_id` has not yet been kicked.
@@ -74,6 +101,12 @@ impl TrackedSfuBackend {
 
     fn lock_rooms(&self) -> std::sync::MutexGuard<'_, HashMap<String, TrackedSfuRoom>> {
         self.rooms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn lock_revoked(&self) -> std::sync::MutexGuard<'_, HashMap<(Uuid, Uuid), i64>> {
+        self.revoked_members
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -107,9 +140,17 @@ impl SfuMediaBackend for TrackedSfuBackend {
         user_id: Uuid,
     ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
         let events = self.inner.kick_participant(room_id, user_id).await?;
-        let mut guard = self.lock_rooms();
-        if let Some(meta) = guard.get_mut(room_id) {
-            meta.kicked_users.insert(user_id);
+        let conv_id = {
+            let mut guard = self.lock_rooms();
+            if let Some(meta) = guard.get_mut(room_id) {
+                meta.kicked_users.insert(user_id);
+                Some(meta.conversation_id)
+            } else {
+                None
+            }
+        };
+        if let Some(cid) = conv_id {
+            self.record_member_revocation(cid, user_id);
         }
         Ok(events)
     }
@@ -135,11 +176,33 @@ impl SfuMediaBackend for TrackedSfuBackend {
                 guard.remove(room_id);
             }
         }
+        self.lock_revoked().retain(|_, exp| *exp > now_unix_secs);
         Ok(reaped)
     }
 
     async fn list_rooms(&self) -> Result<Vec<SfuRoomSummary>, SfuError> {
         self.inner.list_rooms().await
+    }
+
+    fn is_member_revoked(&self, conversation_id: Uuid, user_id: Uuid, now_unix_secs: i64) -> bool {
+        if !conversation_id.is_nil()
+            && self
+                .lock_revoked()
+                .get(&(conversation_id, user_id))
+                .is_some_and(|&exp| now_unix_secs < exp)
+        {
+            return true;
+        }
+        self.inner
+            .is_member_revoked(conversation_id, user_id, now_unix_secs)
+    }
+
+    async fn evict_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        self.inner.evict_device_session(user_id, device_id).await
     }
 }
 
@@ -178,6 +241,8 @@ impl ConversationSfuKickHook for CallSignalingKickHook {
         if !self.sfu_enabled {
             return Ok(0);
         }
+        self.tracked_sfu
+            .record_member_revocation(conversation_id, user_id);
         let mut total = self
             .call_signaling
             .kick_participant_from_conversation(conversation_id, user_id)
@@ -221,7 +286,10 @@ pub(super) fn build_sfu_bundle(
         SfuRouterBackend::from_sfu_config(&config, token_verifier.clone(), Arc::clone(clock))
             .map_err(AppError::from)?,
     );
-    let tracked_backend = Arc::new(TrackedSfuBackend::new(Arc::clone(&router_backend)));
+    let tracked_backend = Arc::new(TrackedSfuBackend::with_clock(
+        Arc::clone(&router_backend),
+        Arc::clone(clock),
+    ));
     Ok(SfuWiringBundle {
         config,
         router_backend,

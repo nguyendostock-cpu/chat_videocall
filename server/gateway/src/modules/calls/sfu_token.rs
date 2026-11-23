@@ -185,9 +185,12 @@ pub fn validate_sfu_token_request(
 ) -> Result<ValidatedSfuTokenInput, AppError> {
     let call_id = parse_token_identifier(raw_call_id, MAX_CALL_ID_CHARS, "call_id")?;
     let conversation_id = resolve_conversation_id(&call_id, req.conversation_id)?;
-    let room_id = match req.room_id.as_deref() {
-        Some(raw) => parse_token_identifier(raw, MAX_ROOM_ID_CHARS, "room_id")?,
-        None => format!("sfu-{call_id}"),
+    let (room_id, explicit_room_id) = match req.room_id.as_deref() {
+        Some(raw) => (
+            parse_token_identifier(raw, MAX_ROOM_ID_CHARS, "room_id")?,
+            true,
+        ),
+        None => (derive_scoped_room_id(conversation_id, &call_id), false),
     };
     let configured_max_ttl = cfg
         .join_token_ttl_secs
@@ -202,10 +205,36 @@ pub fn validate_sfu_token_request(
         call_id,
         conversation_id,
         room_id,
+        explicit_room_id,
         can_publish: req.can_publish.unwrap_or(true),
         can_screen_share: req.can_screen_share.unwrap_or(true),
         ttl_secs,
     })
+}
+
+/// Returns `true` when `room_id` belongs to the namespace reserved for `conversation_id` (`SEC-G3-H01`).
+#[must_use]
+pub fn is_room_id_scoped_to_conversation(room_id: &str, conversation_id: Uuid) -> bool {
+    let exact = format!("sfu-{conversation_id}");
+    if room_id == exact {
+        return true;
+    }
+    let prefix = format!("{exact}-");
+    room_id.starts_with(&prefix) && room_id.len() > prefix.len()
+}
+
+fn derive_scoped_room_id(conversation_id: Uuid, call_id: &str) -> String {
+    let conv_text = conversation_id.to_string();
+    if call_id == conv_text {
+        return format!("sfu-{conv_text}");
+    }
+    let candidate = format!("sfu-{conv_text}-{call_id}");
+    if candidate.len() <= MAX_ROOM_ID_CHARS {
+        return candidate;
+    }
+    let digest = hex::encode(Sha256::digest(call_id.as_bytes()));
+    let suffix = digest.get(..32).unwrap_or(&digest);
+    format!("sfu-{conv_text}-{suffix}")
 }
 
 fn resolve_conversation_id(call_id: &str, explicit: Option<Uuid>) -> Result<Uuid, AppError> {

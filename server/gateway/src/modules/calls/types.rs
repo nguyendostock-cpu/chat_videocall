@@ -81,6 +81,7 @@ pub struct ValidatedSfuTokenInput {
     pub call_id: String,
     pub conversation_id: Uuid,
     pub room_id: String,
+    pub explicit_room_id: bool,
     pub can_publish: bool,
     pub can_screen_share: bool,
     pub ttl_secs: u64,
