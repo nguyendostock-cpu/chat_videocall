@@ -12,10 +12,10 @@ import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
-import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/chat_room_app_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
 import 'package:chat_client/widgets/chat/message_composer_bar.dart';
@@ -207,7 +207,6 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final connectionState = ref.watch(connectionStateProvider);
     final roomTitle = ref.watch(conversationListProvider.select(_resolveConversationTitle));
     final myRole = ref.watch(conversationListProvider.select((v) => _findConversation(v)?.myRole));
-    final canStartGroupCall = !conversationRemoved && connectionState != ConnectionStateDto.offline;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -216,93 +215,25 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
             constraints.maxWidth < AppBreakpoints.mediumMinWidth;
 
         return Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: !widget.embeddedMode,
-            centerTitle: isCompactApple,
-            leading: widget.onBackPressed != null
-                ? IconButton(
-                    tooltip: 'Quay lại danh sách',
-                    onPressed: widget.onBackPressed,
-                    icon: Icon(isCompactApple ? Icons.arrow_back_ios_new : Icons.arrow_back),
-                  )
-                : null,
-            title: Tooltip(
-              message: roomTitle,
-              child: Text(
-                roomTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            actions: <Widget>[
-              if (widget.isGroup)
-                Semantics(
-                  button: true,
-                  enabled: canStartGroupCall,
-                  label: 'Bắt đầu họp nhóm video SFU',
-                  child: showFullGroupCallLabel
-                      ? Padding(
-                          padding: const EdgeInsets.only(right: AppSpacing.xs),
-                          child: FilledButton.tonalIcon(
-                            onPressed: canStartGroupCall
-                                ? () => unawaited(_handleGroupSfuCall(roomTitle))
-                                : null,
-                            icon: const Icon(Icons.video_call, size: 18),
-                            label: const Text('Họp nhóm SFU'),
-                          ),
-                        )
-                      : IconButton(
-                          tooltip: conversationRemoved
-                              ? 'Đã rời nhóm'
-                              : (connectionState == ConnectionStateDto.offline
-                                  ? 'Cần mạng để họp nhóm'
-                                  : 'Họp nhóm SFU'),
-                          onPressed: canStartGroupCall
-                              ? () => unawaited(_handleGroupSfuCall(roomTitle))
-                              : null,
-                          icon: const Icon(Icons.video_call),
-                        ),
-                )
-              else ...<Widget>[
-                IconButton(
-                  tooltip: 'Gọi thoại 1-1',
-                  onPressed: conversationRemoved
-                      ? null
-                      : () => unawaited(_startCall(CallMediaKind.audio, roomTitle)),
-                  icon: const Icon(Icons.call),
-                ),
-                IconButton(
-                  tooltip: 'Gọi video 1-1',
-                  onPressed: conversationRemoved
-                      ? null
-                      : () => unawaited(_startCall(CallMediaKind.video, roomTitle)),
-                  icon: const Icon(Icons.videocam),
-                ),
-              ],
-              IconButton(
-                tooltip: 'Tìm trong phòng',
-                onPressed: widget.onOpenSearch ??
-                    () {
-                      unawaited(
-                        context.push(AppRoutes.searchPath(conversationId: widget.conversationId)),
-                      );
-                    },
-                icon: const Icon(Icons.search),
-              ),
-              IconButton(
-                tooltip: 'Báo cáo vi phạm',
-                onPressed: () => unawaited(_openReportDialog()),
-                icon: const Icon(Icons.flag_outlined),
-              ),
-              IconButton(
-                tooltip: 'Chi tiết nhóm',
-                onPressed: widget.onToggleInspector ??
-                    () {
-                      unawaited(context.push(AppRoutes.groupDetailsPath(widget.conversationId)));
-                    },
-                icon: const Icon(Icons.info_outline),
-              ),
-            ],
+          appBar: ChatRoomAppBar(
+            roomTitle: roomTitle,
+            isGroup: widget.isGroup,
+            embeddedMode: widget.embeddedMode,
+            isCompactApple: isCompactApple,
+            showFullGroupCallLabel: showFullGroupCallLabel,
+            conversationRemoved: conversationRemoved,
+            connectionState: connectionState,
+            onBackPressed: widget.onBackPressed,
+            onStartGroupSfuCall: () => unawaited(_handleGroupSfuCall(roomTitle)),
+            onStartAudioCall: () => unawaited(_startCall(CallMediaKind.audio, roomTitle)),
+            onStartVideoCall: () => unawaited(_startCall(CallMediaKind.video, roomTitle)),
+            onOpenSearch: widget.onOpenSearch ??
+                () => unawaited(
+                      context.push(AppRoutes.searchPath(conversationId: widget.conversationId)),
+                    ),
+            onOpenReport: () => unawaited(_openReportDialog()),
+            onToggleInspector: widget.onToggleInspector ??
+                () => unawaited(context.push(AppRoutes.groupDetailsPath(widget.conversationId))),
           ),
           body: Column(
             children: <Widget>[
@@ -338,40 +269,27 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                         mediaExpiredIds: mediaExpiredIds,
                         hasMoreOlder: hasMoreOlder,
                         isLoadingMore: isLoadingMore,
-                        onLoadOlder: () {
-                          unawaited(ref.read(provider.notifier).loadOlderMessages());
-                        },
-                        onRetryOutbox: (clientMsgId) {
-                          unawaited(ref.read(provider.notifier).retryOutboxMessage(clientMsgId));
-                        },
-                        onEditMessage: (msg) {
-                          unawaited(_openEditDialog(msg));
-                        },
-                        onRevokeMessage: (serverMsgId) {
-                          unawaited(ref.read(provider.notifier).revokeMessage(serverMsgId));
-                        },
-                        onOpenMedia: (msg) {
-                          unawaited(_openMediaViewer(msg));
-                        },
-                        onReportMessage: (msg) {
-                          unawaited(
-                            _openReportDialog(
-                              messageId: msg.serverMsgId,
-                              targetUserId: msg.senderId,
-                            ),
-                          );
-                        },
+                        onLoadOlder: () =>
+                            unawaited(ref.read(provider.notifier).loadOlderMessages()),
+                        onRetryOutbox: (clientMsgId) =>
+                            unawaited(ref.read(provider.notifier).retryOutboxMessage(clientMsgId)),
+                        onEditMessage: (msg) => unawaited(_openEditDialog(msg)),
+                        onRevokeMessage: (serverMsgId) =>
+                            unawaited(ref.read(provider.notifier).revokeMessage(serverMsgId)),
+                        onOpenMedia: (msg) => unawaited(_openMediaViewer(msg)),
+                        onReportMessage: (msg) => unawaited(
+                          _openReportDialog(
+                            messageId: msg.serverMsgId,
+                            targetUserId: msg.senderId,
+                          ),
+                        ),
                       ),
               ),
               MessageComposerBar(
                 controller: _messageController,
                 enabled: !conversationRemoved,
-                onAttachMedia: () {
-                  unawaited(_pickAndSendMedia());
-                },
-                onSendText: () {
-                  unawaited(_sendText());
-                },
+                onAttachMedia: () => unawaited(_pickAndSendMedia()),
+                onSendText: () => unawaited(_sendText()),
               ),
             ],
           ),

@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_os_event_router.dart';
+import 'package:chat_client/features/call/call_session_actions.dart';
 import 'package:chat_client/features/call/call_signal_handler.dart';
 import 'package:chat_client/features/call/pending_chat_navigation_provider.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
@@ -29,6 +29,13 @@ class CallController extends Notifier<CallSessionView> {
         callKit: ref.read(callKitBridgeProvider),
         androidCall: ref.read(androidCallBridgeProvider),
         desktopNotify: ref.read(desktopNotificationBridgeProvider),
+      );
+
+  CallSessionActions get _actions => CallSessionActions(
+        callSdk: ref.read(chatCallSdkProvider),
+        webRtc: ref.read(webRtcMediaBridgeProvider),
+        callKit: ref.read(callKitBridgeProvider),
+        coordinator: _coordinator,
       );
 
   CallOsEventRouter get _osEventRouter => CallOsEventRouter(
@@ -59,11 +66,11 @@ class CallController extends Notifier<CallSessionView> {
         );
     ref.listen<AuthSessionDto?>(authSessionProvider, (prev, next) {
       if (prev == null && next != null) {
-        unawaited(_syncCachedVoipToken());
+        unawaited(_actions.syncCachedVoipToken(isMounted: () => ref.mounted));
       }
     });
     if (ref.read(authSessionProvider) != null) {
-      unawaited(_syncCachedVoipToken());
+      unawaited(_actions.syncCachedVoipToken(isMounted: () => ref.mounted));
     }
     ref.onDispose(() {
       unawaited(callSub.cancel());
@@ -81,37 +88,17 @@ class CallController extends Notifier<CallSessionView> {
     required CallMediaKind mediaKind,
   }) async {
     try {
-      final callSdk = ref.read(chatCallSdkProvider);
-      final webRtc = ref.read(webRtcMediaBridgeProvider);
-      final iceServers = await _loadIceServers(callSdk);
-      if (!ref.mounted) return null;
-
-      final provisionalId = 'outgoing-${DateTime.now().millisecondsSinceEpoch}';
       final videoEnabled = mediaKind == CallMediaKind.video;
-      final session = await webRtc.createOffer(
-        callId: provisionalId,
-        videoEnabled: videoEnabled,
-        iceServers: iceServers.map((s) => s.toWebRtcMap()).toList(),
-      );
-      final callId = await callSdk.callStart1to1(
+      final started = await _actions.startOutgoingSession(
         conversationId: conversationId,
-        mediaKind: videoEnabled ? CallMediaKindDto.video : CallMediaKindDto.audio,
-        sdpOffer: session.sdp,
+        peerDisplayName: peerDisplayName,
+        videoEnabled: videoEnabled,
+        isMounted: () => ref.mounted,
       );
-      if (!ref.mounted) return null;
-
-      await webRtc.rebindSession(fromCallId: provisionalId, toCallId: callId);
-      if (!ref.mounted) return null;
-
-      await _coordinator.notifyOutgoingBridges(
-        callId: callId,
-        calleeName: peerDisplayName,
-        hasVideo: videoEnabled,
-      );
-      if (!ref.mounted) return null;
+      if (started == null || !ref.mounted) return null;
 
       state = CallSessionView(
-        callId: callId,
+        callId: started.callId,
         conversationId: conversationId,
         peerUserId: peerUserId,
         peerDisplayName: peerDisplayName,
@@ -119,12 +106,12 @@ class CallController extends Notifier<CallSessionView> {
         phase: CallUiPhase.outgoingRinging,
         isIncoming: false,
         startedAtMs: DateTime.now().millisecondsSinceEpoch,
-        localTextureId: session.localTextureId,
-        remoteTextureId: session.remoteTextureId,
-        iceServers: iceServers,
+        localTextureId: started.session.localTextureId,
+        remoteTextureId: started.session.remoteTextureId,
+        iceServers: started.iceServers,
         controls: CallMediaControlsState(cameraEnabled: videoEnabled),
       );
-      return callId;
+      return started.callId;
     } on Object catch (error) {
       if (!ref.mounted) return null;
       state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
@@ -187,29 +174,21 @@ class CallController extends Notifier<CallSessionView> {
 
   Future<void> acceptIncomingCall({required bool withVideo}) async {
     if (state.callId.isEmpty) return;
-    final activeCallId = state.callId;
     try {
-      final callSdk = ref.read(chatCallSdkProvider);
-      final webRtc = ref.read(webRtcMediaBridgeProvider);
-      final iceServers =
-          state.iceServers.isNotEmpty ? state.iceServers : await _loadIceServers(callSdk);
-      final answer = await webRtc.createAnswer(
-        callId: activeCallId,
+      final accepted = await _actions.acceptIncomingSession(
+        callId: state.callId,
         remoteSdpOffer: _pendingRemoteOfferSdp ?? '',
-        videoEnabled: withVideo,
-        iceServers: iceServers.map((s) => s.toWebRtcMap()).toList(),
+        withVideo: withVideo,
+        existingIceServers: state.iceServers,
+        isMounted: () => ref.mounted,
       );
-      await callSdk.callAnswer(callId: activeCallId, sdpAnswer: answer.sdp);
-      await _coordinator.notifyCallAccepted(callId: activeCallId, hasVideo: withVideo);
-      if (!ref.mounted) return;
-      await ref.read(callKitBridgeProvider).reportCallConnected(callId: activeCallId);
-      if (!ref.mounted) return;
+      if (accepted == null || !ref.mounted) return;
       state = state.copyWith(
         phase: CallUiPhase.active,
         connectedAtMs: state.connectedAtMs ?? DateTime.now().millisecondsSinceEpoch,
-        localTextureId: answer.localTextureId,
-        remoteTextureId: answer.remoteTextureId,
-        iceServers: iceServers,
+        localTextureId: accepted.answer.localTextureId,
+        remoteTextureId: accepted.answer.remoteTextureId,
+        iceServers: accepted.iceServers,
         controls: state.controls.copyWith(cameraEnabled: withVideo),
         clearError: true,
       );
@@ -277,26 +256,13 @@ class CallController extends Notifier<CallSessionView> {
     state = state.copyWith(controls: state.controls.copyWith(audioRoute: route));
   }
 
-  Future<void> cycleAudioRoute() {
-    final next = switch (state.controls.audioRoute) {
-      CallAudioRoute.earpiece => CallAudioRoute.speaker,
-      CallAudioRoute.speaker => CallAudioRoute.bluetooth,
-      CallAudioRoute.bluetooth => CallAudioRoute.earpiece,
-    };
-    return setAudioRoute(next);
-  }
+  Future<void> cycleAudioRoute() =>
+      setAudioRoute(CallSessionActions.nextAudioRoute(state.controls.audioRoute));
 
   Future<void> triggerIceRestart() async {
     if (!state.isActiveSession) return;
     state = state.copyWith(phase: CallUiPhase.reconnecting);
-    final sdp =
-        await ref.read(webRtcMediaBridgeProvider).createIceRestartOffer(callId: state.callId);
-    if (sdp == null || !ref.mounted) return;
-    await ref.read(chatCallSdkProvider).callSendIceRestart(
-          callId: state.callId,
-          sdp: sdp,
-          isAnswer: false,
-        );
+    await _actions.triggerIceRestart(callId: state.callId, isMounted: () => ref.mounted);
   }
 
   void dismissEndedCall() {
@@ -330,42 +296,10 @@ class CallController extends Notifier<CallSessionView> {
     ref.read(pendingChatNavigationProvider.notifier).requestNavigation(conversationId);
   }
 
-  Future<void> _syncCachedVoipToken() async {
-    try {
-      final token = await ref.read(callKitBridgeProvider).getVoipPushToken();
-      if (!ref.mounted || token == null || token.isEmpty) return;
-      await ref.read(chatCallSdkProvider).updatePushTokens(voipPushToken: token);
-    } on Object catch (error, stackTrace) {
-      developer.log(
-        'CallController failed to sync cached VoIP push token.',
-        name: 'chat_client.call_controller',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
-  }
-
   Future<void> _syncControls(CallMediaControlsState nextControls) async {
     if (!ref.mounted) return;
     state = state.copyWith(controls: nextControls);
-    try {
-      await ref.read(chatCallSdkProvider).callUpdateMediaState(
-            callId: state.callId,
-            state: CallMediaStateDto(
-              micMuted: nextControls.micMuted,
-              cameraEnabled: nextControls.cameraEnabled,
-              screenShareActive: nextControls.screenShareActive,
-              audioFirstFallbackActive: nextControls.audioFirstFallbackActive,
-            ),
-          );
-    } on Object {
-      // Best-effort signaling sync; local track state remains updated.
-    }
-  }
-
-  Future<List<IceServerViewDto>> _loadIceServers(ChatCallSdk callSdk) async {
-    final config = await callSdk.getIceServers();
-    return config.iceServers.map(IceServerViewDto.fromSdk).toList();
+    await _actions.syncMediaState(callId: state.callId, controls: nextControls);
   }
 
   Future<void> _endLocalSession({required String callId, required String reason}) async {

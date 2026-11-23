@@ -1,128 +1,33 @@
-import 'dart:async';
-
 import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
-import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/screen_share_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
-import 'package:chat_client/shared/platform/android_call_bridge.dart';
-import 'package:chat_client/shared/platform/callkit_bridge.dart';
 import 'package:chat_client/shared/platform/screen_share_bridge.dart';
-import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
-import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-class _MockSfuCallGateway extends Mock implements SfuCallGateway {}
-
-class _MockWebRtcMediaBridge extends Mock implements WebRtcMediaBridge {}
-
-class _MockCallKitBridge extends Mock implements CallKitBridge {}
-
-class _MockAndroidCallBridge extends Mock implements AndroidCallBridge {}
-
-class _MockScreenShareBridge extends Mock implements ScreenShareBridge {}
-
-class _MockChatCoreSdk extends Mock implements ChatCoreSdk {}
+import '../../support/group_call_test_harness.dart';
 
 void main() {
-  late _MockSfuCallGateway gateway;
-  late _MockWebRtcMediaBridge webRtc;
-  late _MockCallKitBridge callKit;
-  late _MockAndroidCallBridge androidCall;
-  late _MockScreenShareBridge screenShareBridge;
-  late _MockChatCoreSdk coreSdk;
-  late StreamController<SfuEventEnvelope> sfuEvents;
-  late StreamController<CoreEvent> coreEvents;
-  late StreamController<ScreenShareNativeEvent> shareEvents;
+  late GroupCallTestHarness harness;
 
   setUp(() {
-    gateway = _MockSfuCallGateway();
-    webRtc = _MockWebRtcMediaBridge();
-    callKit = _MockCallKitBridge();
-    androidCall = _MockAndroidCallBridge();
-    screenShareBridge = _MockScreenShareBridge();
-    coreSdk = _MockChatCoreSdk();
-    sfuEvents = StreamController<SfuEventEnvelope>.broadcast();
-    coreEvents = StreamController<CoreEvent>.broadcast();
-    shareEvents = StreamController<ScreenShareNativeEvent>.broadcast();
-
-    when(gateway.watchSfuEvents).thenAnswer((_) => sfuEvents.stream);
-    when(() => coreSdk.events).thenAnswer((_) => coreEvents.stream);
-    when(() => screenShareBridge.events).thenAnswer((_) => shareEvents.stream);
-    when(() => screenShareBridge.targetPlatform).thenReturn(TargetPlatform.windows);
-    var nextTex = 10;
-    when(
-      () => webRtc.createRendererTexture(width: any(named: 'width'), height: any(named: 'height')),
-    ).thenAnswer((_) async => nextTex++);
-    when(() => webRtc.disposeRendererTexture(textureId: any(named: 'textureId')))
-        .thenAnswer((_) async => true);
-    when(() => webRtc.disposeRendererTextures(any())).thenAnswer((_) async {});
-    when(() => webRtc.disposeSession(callId: any(named: 'callId'))).thenAnswer((_) async {});
-    when(
-      () => webRtc.rebindSession(
-        fromCallId: any(named: 'fromCallId'),
-        toCallId: any(named: 'toCallId'),
-      ),
-    ).thenAnswer((_) async => true);
-    when(() => callKit.endCall(callId: any(named: 'callId'), reason: any(named: 'reason')))
-        .thenAnswer((_) async {});
-    when(() => androidCall.stopCallForegroundService(callId: any(named: 'callId')))
-        .thenAnswer((_) async {});
-    when(
-      () => gateway.sfuSendControl(
-        roomId: any(named: 'roomId'),
-        action: any(named: 'action'),
-        params: any(named: 'params'),
-      ),
-    ).thenAnswer((_) async => '{}');
-    when(
-      () => gateway.sfuUpdateViewport(
-        roomId: any(named: 'roomId'),
-        visibleProducerIds: any(named: 'visibleProducerIds'),
-        isAppMinimized: any(named: 'isAppMinimized'),
-      ),
-    ).thenAnswer((_) async {});
-    when(() => gateway.leaveGroupCall(roomId: any(named: 'roomId'))).thenAnswer((_) async {});
+    harness = GroupCallTestHarness();
   });
 
-  tearDown(() async {
-    await sfuEvents.close();
-    await coreEvents.close();
-    await shareEvents.close();
-  });
-
-  ProviderContainer createContainer({bool? isWayland}) {
-    const session = AuthSessionDto(
-      user: UserProfileDto(id: 'u-local', username: 'local', displayName: 'Local User'),
-      deviceId: 'dev-1',
-    );
-    final container = ProviderContainer(
-      overrides: [
-        sfuCallGatewayProvider.overrideWithValue(gateway),
-        webRtcMediaBridgeProvider.overrideWithValue(webRtc),
-        callKitBridgeProvider.overrideWithValue(callKit),
-        androidCallBridgeProvider.overrideWithValue(androidCall),
-        screenShareBridgeProvider.overrideWithValue(screenShareBridge),
-        chatCoreSdkProvider.overrideWithValue(coreSdk),
-        initialAuthSessionProvider.overrideWithValue(session),
-        if (isWayland != null) screenShareWaylandOverrideProvider.overrideWithValue(isWayland),
-      ],
-    );
-    addTearDown(container.dispose);
-    return container;
-  }
+  tearDown(() => harness.dispose());
 
   group('GroupCallController SFU lifecycle, MBB, Audio-First, Reconnect & Kick', () {
     test(
         'should join SFU, promote top-4 Active Speakers, isolate Audio-First & recover RECONNECT_MEDIA',
         () async {
       // Arrange
-      when(() => gateway.joinGroupCall(conversationId: 'conv-g1', videoEnabled: true)).thenAnswer(
+      when(() => harness.gateway.joinGroupCall(conversationId: 'conv-g1', videoEnabled: true))
+          .thenAnswer(
         (_) async => const SfuJoinInfo(
           callId: 'call-g1',
           roomId: 'room-g1',
@@ -131,7 +36,8 @@ void main() {
           participantUserIds: <String>['u-1', 'u-2', 'u-3', 'u-4', 'u-5'],
         ),
       );
-      final container = createContainer();
+      final container = harness.createContainer();
+      addTearDown(container.dispose);
       final sub = container.listen(groupCallControllerProvider, (_, __) {});
       addTearDown(sub.close);
 
@@ -141,12 +47,14 @@ void main() {
                 conversationId: 'conv-g1',
                 roomTitle: 'Backend Team',
               );
+
+      // Assert 1
       expect(joined, isTrue);
       expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.active);
       expect(container.read(groupCallControllerProvider).participants, hasLength(6));
 
       // Act 2: ACTIVE_SPEAKERS promotes u-5 & u-4
-      sfuEvents.add(
+      harness.sfuEvents.add(
         const SfuEventEnvelope(
           roomId: 'room-g1',
           eventType: 'ACTIVE_SPEAKERS',
@@ -156,13 +64,15 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
+
+      // Assert 2
       final ordered = container.read(groupCallControllerProvider).participants;
       expect(ordered[0].userId, 'u-5');
       expect(ordered[0].isActiveSpeaker, isTrue);
       expect(ordered[1].userId, 'u-4');
 
       // Act 3: Per-stream Audio-First degrades ONLY u-3, keeping u-5 video intact
-      sfuEvents.add(
+      harness.sfuEvents.add(
         const SfuEventEnvelope(
           roomId: 'room-g1',
           eventType: 'AUDIO_FIRST_FALLBACK',
@@ -171,6 +81,8 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
+
+      // Assert 3
       final stateAfterAudioFirst = container.read(groupCallControllerProvider);
       expect(
         stateAfterAudioFirst.participants.firstWhere((p) => p.userId == 'u-3').isAudioFirst,
@@ -182,7 +94,7 @@ void main() {
       );
 
       // Act 4: RECONNECT_MEDIA stays in call, then MEDIA_READY restores active
-      sfuEvents.add(
+      harness.sfuEvents.add(
         const SfuEventEnvelope(
           roomId: 'room-g1',
           eventType: 'RECONNECT_MEDIA',
@@ -192,30 +104,28 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.reconnectingMedia);
 
-      sfuEvents.add(const SfuEventEnvelope(roomId: 'room-g1', eventType: 'MEDIA_READY'));
+      harness.sfuEvents.add(const SfuEventEnvelope(roomId: 'room-g1', eventType: 'MEDIA_READY'));
       await Future<void>.delayed(Duration.zero);
+
+      // Assert 4
       expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.active);
     });
 
     test('should handle ROOM_CAPACITY_REACHED and rollback Make-Before-Break P2P->SFU safely',
         () async {
       // Arrange
-      when(() => gateway.joinGroupCall(conversationId: 'conv-full', videoEnabled: true)).thenThrow(
-        const CoreError(
-          code: CoreErrorCode.roomCapacityReached,
-          isRetryable: false,
-          userHintKey: L10nKeys.errorRoomCapacityReached,
-        ),
+      const fullError = CoreError(
+        code: CoreErrorCode.roomCapacityReached,
+        isRetryable: false,
+        userHintKey: L10nKeys.errorRoomCapacityReached,
       );
-      when(() => gateway.callUpgradeToSfu(callId: 'p2p-1', inviteUserIds: <String>['u-3']))
-          .thenThrow(
-        const CoreError(
-          code: CoreErrorCode.roomCapacityReached,
-          isRetryable: false,
-          userHintKey: L10nKeys.errorRoomCapacityReached,
-        ),
-      );
-      final container = createContainer();
+      when(() => harness.gateway.joinGroupCall(conversationId: 'conv-full', videoEnabled: true))
+          .thenThrow(fullError);
+      when(
+        () => harness.gateway.callUpgradeToSfu(callId: 'p2p-1', inviteUserIds: <String>['u-3']),
+      ).thenThrow(fullError);
+      final container = harness.createContainer();
+      addTearDown(container.dispose);
 
       // Act 1: 17th user blocked
       final joined =
@@ -223,6 +133,8 @@ void main() {
                 conversationId: 'conv-full',
                 roomTitle: 'Full Room',
               );
+
+      // Assert 1
       expect(joined, isFalse);
       expect(container.read(groupCallControllerProvider).isCapacityBlocked, isTrue);
 
@@ -233,19 +145,22 @@ void main() {
         roomTitle: '1-1 Call',
         inviteUserIds: <String>['u-3'],
       );
+
+      // Assert 2
       expect(upgraded, isFalse);
       expect(
         container.read(groupCallControllerProvider).upgradeState,
         SfuUpgradeState.rolledBack,
       );
-      verifyNever(() => webRtc.disposeSession(callId: 'p2p-1'));
+      verifyNever(() => harness.webRtc.disposeSession(callId: 'p2p-1'));
     });
 
     test(
         'should evict on PEER_KICKED, lock reconnect, and auto-revoke closed share without dropping call',
         () async {
       // Arrange
-      when(() => gateway.joinGroupCall(conversationId: 'conv-kick', videoEnabled: true)).thenAnswer(
+      when(() => harness.gateway.joinGroupCall(conversationId: 'conv-kick', videoEnabled: true))
+          .thenAnswer(
         (_) async => const SfuJoinInfo(
           callId: 'call-kick',
           roomId: 'room-kick',
@@ -255,13 +170,13 @@ void main() {
         ),
       );
       when(
-        () => screenShareBridge.stopScreenShare(
+        () => harness.screenShareBridge.stopScreenShare(
           sourceId: any(named: 'sourceId'),
           textureId: any(named: 'textureId'),
         ),
       ).thenAnswer((_) async => true);
       when(
-        () => screenShareBridge.startScreenShare(
+        () => harness.screenShareBridge.startScreenShare(
           sourceId: any(named: 'sourceId'),
           callId: any(named: 'callId'),
           roomId: any(named: 'roomId'),
@@ -275,7 +190,8 @@ void main() {
           textureId: 88,
         ),
       );
-      final container = createContainer();
+      final container = harness.createContainer();
+      addTearDown(container.dispose);
       final subGroup = container.listen(groupCallControllerProvider, (_, __) {});
       final subShare = container.listen(screenShareControllerProvider, (_, __) {});
       addTearDown(subGroup.close);
@@ -291,8 +207,8 @@ void main() {
           );
       expect(container.read(groupCallControllerProvider).activeScreenShare?.sourceId, 'win-ide');
 
-      // Act 1: Shared window closed -> stage closes, group call stays ACTIVE!
-      shareEvents.add(
+      // Act 1: Shared window closed -> stage closes, group call stays ACTIVE
+      harness.shareEvents.add(
         const ScreenShareNativeEvent(
           kind: ScreenShareNativeEventKind.stopped,
           sourceId: 'win-ide',
@@ -301,12 +217,14 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
+
+      // Assert 1
       expect(container.read(screenShareControllerProvider).isSharing, isFalse);
       expect(container.read(groupCallControllerProvider).activeScreenShare, isNull);
       expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.active);
 
       // Act 2: PEER_KICKED -> immediate kicked state, cleanup, and reconnect lock
-      sfuEvents.add(
+      harness.sfuEvents.add(
         const SfuEventEnvelope(
           roomId: 'room-kick',
           eventType: 'PEER_KICKED',
@@ -314,6 +232,8 @@ void main() {
         ),
       );
       await Future<void>.delayed(Duration.zero);
+
+      // Assert 2
       expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.kicked);
       expect(container.read(groupCallControllerProvider).kickedFromRoom, isTrue);
 
@@ -328,27 +248,29 @@ void main() {
     test('ScreenShareController handles macOS TCC block, Wayland Cancel & Portal missing',
         () async {
       // Arrange macOS TCC denied
-      when(() => screenShareBridge.targetPlatform).thenReturn(TargetPlatform.macOS);
-      when(() => screenShareBridge.preflightPermission()).thenAnswer(
+      when(() => harness.screenShareBridge.targetPlatform).thenReturn(TargetPlatform.macOS);
+      when(() => harness.screenShareBridge.preflightPermission()).thenAnswer(
         (_) async => const ScreenSharePreflightResult(
           granted: false,
           requiresRestart: true,
           errorCode: 'MACOS_TCC_DENIED',
         ),
       );
-      final macContainer = createContainer();
+      final macContainer = harness.createContainer();
+      addTearDown(macContainer.dispose);
       final macSub = macContainer.listen(screenShareControllerProvider, (_, __) {});
       addTearDown(macSub.close);
 
+      // Act & Assert macOS TCC
       final macStatus =
           await macContainer.read(screenShareControllerProvider.notifier).beginScreenShareFlow();
       expect(macStatus, ScreenShareUiStatus.preflightBlockedMacos);
       expect(macContainer.read(screenShareControllerProvider).requiresRestart, isTrue);
 
       // Arrange Linux Wayland Cancel & Portal Missing
-      when(() => screenShareBridge.targetPlatform).thenReturn(TargetPlatform.linux);
+      when(() => harness.screenShareBridge.targetPlatform).thenReturn(TargetPlatform.linux);
       when(
-        () => screenShareBridge.startScreenShare(
+        () => harness.screenShareBridge.startScreenShare(
           sourceId: any(named: 'sourceId'),
           callId: any(named: 'callId'),
           roomId: any(named: 'roomId'),
@@ -356,20 +278,22 @@ void main() {
           targetBitrateKbps: any(named: 'targetBitrateKbps'),
         ),
       ).thenAnswer((_) async => const ScreenShareStartResult(sourceId: '', awaitingPortal: true));
-      final linuxContainer = createContainer(isWayland: true);
+      final linuxContainer = harness.createContainer(isWayland: true);
+      addTearDown(linuxContainer.dispose);
       final linuxSub = linuxContainer.listen(screenShareControllerProvider, (_, __) {});
       addTearDown(linuxSub.close);
 
+      // Act & Assert Linux Wayland
       final waylandStatus =
           await linuxContainer.read(screenShareControllerProvider.notifier).beginScreenShareFlow();
       expect(waylandStatus, ScreenShareUiStatus.awaitingOsPicker);
 
-      shareEvents
+      harness.shareEvents
           .add(const ScreenShareNativeEvent(kind: ScreenShareNativeEventKind.portalCanceled));
       await Future<void>.delayed(Duration.zero);
       expect(linuxContainer.read(screenShareControllerProvider).status, ScreenShareUiStatus.idle);
 
-      shareEvents.add(
+      harness.shareEvents.add(
         const ScreenShareNativeEvent(
           kind: ScreenShareNativeEventKind.portalMissing,
           missingPackages: <String>['pipewire', 'xdg-desktop-portal'],
