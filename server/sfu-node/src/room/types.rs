@@ -12,7 +12,10 @@ use crate::backend::{
 use crate::svc::SfuTrackSourceKind;
 
 use super::control::{MediaKindParam, encode_json};
-use super::{RoomParticipantSlot, RoomStateKind};
+use super::{
+    MAX_CONSUMERS_PER_PEER, MAX_PRODUCERS_PER_PEER, MAX_TRANSPORTS_PER_PEER, RoomParticipantSlot,
+    RoomStateKind,
+};
 
 /// Pre-validated room/worker context gathered prior to async UDP socket binding.
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +74,7 @@ impl RoomRecord {
     pub(super) fn summary(&self) -> SfuRoomSummary {
         SfuRoomSummary {
             room_id: self.spec.room_id.clone(),
+            conversation_id: self.spec.conversation_id,
             participant_count: self.participants.len(),
             active_producers: self.producers.len(),
             worker_id: self.worker_id,
@@ -113,6 +117,64 @@ pub(super) fn ensure_joined_member<'a>(
             room_id: room_id.to_owned(),
             user_id,
         })
+}
+
+pub(super) fn ensure_peer_transport_quota(
+    room: &RoomRecord,
+    user_id: Uuid,
+) -> Result<(), SfuError> {
+    let count = room
+        .transports
+        .values()
+        .filter(|t| t.user_id == user_id)
+        .count();
+    if count >= MAX_TRANSPORTS_PER_PEER {
+        return Err(SfuError::InvalidInput {
+            message: format!("peer transport quota exceeded (max {MAX_TRANSPORTS_PER_PEER})"),
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_peer_producer_quota(room: &RoomRecord, user_id: Uuid) -> Result<(), SfuError> {
+    let count = room
+        .producers
+        .values()
+        .filter(|p| p.user_id == user_id)
+        .count();
+    if count >= MAX_PRODUCERS_PER_PEER {
+        return Err(SfuError::InvalidInput {
+            message: format!("peer producer quota exceeded (max {MAX_PRODUCERS_PER_PEER})"),
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_peer_consumer_quota(
+    room: &RoomRecord,
+    user_id: Uuid,
+    producer_id: Uuid,
+) -> Result<(), SfuError> {
+    if room
+        .consumers
+        .values()
+        .any(|c| c.user_id == user_id && c.producer_id == producer_id)
+    {
+        return Err(SfuError::InvalidInput {
+            message: format!("consumer already registered for producer {producer_id}"),
+        });
+    }
+    let count = room
+        .consumers
+        .values()
+        .filter(|c| c.user_id == user_id)
+        .count();
+    if count >= MAX_CONSUMERS_PER_PEER {
+        return Err(SfuError::InvalidInput {
+            message: format!("peer consumer quota exceeded (max {MAX_CONSUMERS_PER_PEER})"),
+        });
+    }
+    Ok(())
 }
 
 pub(super) fn purge_peer_media_state(room: &mut RoomRecord, user_id: Uuid) -> Vec<Uuid> {

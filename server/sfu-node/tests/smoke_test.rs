@@ -35,6 +35,7 @@ impl SfuMediaBackend for MockSfuBackend {
     async fn allocate_room(&self, spec: SfuRoomSpec) -> Result<SfuRoomSummary, SfuError> {
         let summary = SfuRoomSummary {
             room_id: spec.room_id.clone(),
+            conversation_id: spec.conversation_id,
             participant_count: 0,
             active_producers: 0,
             worker_id: 0,

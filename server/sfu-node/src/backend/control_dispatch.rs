@@ -40,7 +40,7 @@ impl SfuRouterBackend {
             )
         };
         if commit_res.is_err() {
-            self.udp_pool.remove_peer_routes(&cmd.room_id, cmd.user_id);
+            self.udp_pool.remove_transport(allocated.transport_id);
         }
         commit_res
     }

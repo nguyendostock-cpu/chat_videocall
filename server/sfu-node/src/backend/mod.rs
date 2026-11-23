@@ -50,6 +50,27 @@ pub trait SfuMediaBackend: Send + Sync + fmt::Debug {
 
     /// Lists active SFU room summaries for admin stats and observability.
     async fn list_rooms(&self) -> Result<Vec<SfuRoomSummary>, SfuError>;
+
+    /// Returns `true` if `user_id` is within the post-kick revocation window (`>= 300s`)
+    /// for `conversation_id`, persisting across empty-room reaps (`SEC-G3-H01`).
+    fn is_member_revoked(
+        &self,
+        _conversation_id: Uuid,
+        _user_id: Uuid,
+        _now_unix_secs: i64,
+    ) -> bool {
+        false
+    }
+
+    /// Immediately disconnects a revoked `(user_id, device_id)` session from all active SFU rooms
+    /// and tears down its UDP sockets/routes (`SEC-G3-M01`).
+    async fn evict_device_session(
+        &self,
+        _user_id: Uuid,
+        _device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        Ok(Vec::new())
+    }
 }
 
 #[cfg(test)]

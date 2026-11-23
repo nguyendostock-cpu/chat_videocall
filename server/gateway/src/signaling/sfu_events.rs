@@ -1,11 +1,18 @@
-//! SFU room event broadcasting, `< 3s` mid-call `kick_participant`, and `ReconnectMedia` fanout.
+//! SFU room event broadcasting, `< 3s` mid-call `kick_participant`, session revocation eviction,
+//! and `ReconnectMedia` fanout.
 
+use std::sync::Arc;
+
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tracing::warn;
 use uuid::Uuid;
 
 use chat_common::error::AppError;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use chat_sfu_node::{SfuEmittedEvent, SfuEventKind};
+use chat_sync_engine::broker::{BrokerEvent, BrokerRecvError, BrokerSubscription};
 
 use crate::ws::FramePriority;
 
@@ -15,9 +22,10 @@ impl CallSignalingManager {
     /// Evicts `user_id` from SFU `room_id` (`< 3s` SLA), blocks reconnect, and broadcasts `PEER_KICKED`.
     pub async fn kick_participant(&self, room_id: &str, user_id: Uuid) -> Result<usize, AppError> {
         let backend = self.require_sfu_backend()?;
+        let now_unix_secs = self.deps.clock.now_unix_secs();
         let remaining_peers = {
             let mut sfu_reg = self.lock_sfu_registry();
-            sfu_reg.mark_kicked(room_id, user_id)
+            sfu_reg.mark_kicked(room_id, user_id, now_unix_secs)
         };
         let events = backend
             .kick_participant(room_id, user_id)
@@ -50,8 +58,10 @@ impl CallSignalingManager {
         conversation_id: Uuid,
         user_id: Uuid,
     ) -> Result<usize, AppError> {
+        let now_unix_secs = self.deps.clock.now_unix_secs();
         let room_ids = {
             let mut sfu_reg = self.lock_sfu_registry();
+            sfu_reg.record_conversation_revocation(conversation_id, user_id, now_unix_secs);
             sfu_reg.remove_user_from_conv_upgrades(conversation_id, user_id);
             sfu_reg.rooms_for_conversation(conversation_id)
         };
@@ -60,6 +70,55 @@ impl CallSignalingManager {
             total = total.saturating_add(self.kick_participant(&room_id, user_id).await?);
         }
         Ok(total)
+    }
+
+    /// Evicts a globally revoked `(user_id, device_id)` session from all active SFU rooms and
+    /// immediately tears down its UDP forwarding sockets (`SEC-G3-M01`).
+    pub async fn evict_revoked_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<usize, AppError> {
+        let Ok(backend) = self.require_sfu_backend() else {
+            return Ok(0);
+        };
+        {
+            let mut sfu_reg = self.lock_sfu_registry();
+            let _ = sfu_reg.evict_device_session(user_id, device_id);
+        }
+        let events = backend
+            .evict_device_session(user_id, device_id)
+            .await
+            .map_err(AppError::from)?;
+        Ok(self.emit_sfu_events(&events))
+    }
+
+    /// Spawns a background listener draining `BrokerTopic::SessionRevocations` to tear down
+    /// SFU UDP transports immediately upon logout, device revocation, account deletion, or admin kick.
+    #[must_use]
+    pub fn spawn_session_revocation_listener(
+        self: &Arc<Self>,
+        mut sub: BrokerSubscription,
+        mut drain_rx: watch::Receiver<bool>,
+    ) -> JoinHandle<()> {
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    changed = drain_rx.changed() => {
+                        if changed.is_err() || *drain_rx.borrow() {
+                            break;
+                        }
+                    }
+                    recv = sub.recv() => {
+                        if !handle_sfu_revocation_msg(&manager, recv).await {
+                            break;
+                        }
+                    }
+                }
+            }
+        })
     }
 
     /// Broadcasts `ReconnectMedia` (67) with staggered bounded jitter (`<= max_jitter_ms`)
@@ -141,6 +200,38 @@ impl CallSignalingManager {
             }
         }
         delivered
+    }
+}
+
+async fn handle_sfu_revocation_msg(
+    manager: &CallSignalingManager,
+    recv: Result<chat_sync_engine::broker::BrokerMessage, BrokerRecvError>,
+) -> bool {
+    match recv {
+        Ok(msg) => {
+            if let BrokerEvent::SessionRevoked(sig) = msg.event {
+                evict_revoked_signal(manager, sig.user_id, sig.device_id).await;
+            }
+            true
+        }
+        Err(BrokerRecvError::Lagged { skipped }) => {
+            warn!(
+                service = "gateway",
+                skipped, "SFU session revocation broker subscription lagged"
+            );
+            true
+        }
+        Err(BrokerRecvError::Closed) => false,
+    }
+}
+
+async fn evict_revoked_signal(manager: &CallSignalingManager, user_id: Uuid, device_id: Uuid) {
+    if let Err(err) = manager.evict_revoked_session(user_id, device_id).await {
+        warn!(
+            service = "gateway",
+            error_code = err.error_code().as_str(),
+            "failed to evict revoked session from SFU rooms"
+        );
     }
 }
 

@@ -213,6 +213,7 @@ impl CallEventRecorder for MockCallEventRecorder {
 pub(super) struct MockSfuBackend {
     rooms: Mutex<HashMap<String, SfuRoomSummary>>,
     kicked: Mutex<HashSet<(String, Uuid)>>,
+    evicted_devices: Mutex<Vec<(Uuid, Uuid)>>,
     allocate_calls: AtomicU64,
     close_calls: AtomicU64,
     fail_allocate_capacity: Mutex<bool>,
@@ -229,6 +230,10 @@ impl MockSfuBackend {
 
     pub(super) fn set_fail_allocate_capacity(&self, fail: bool) {
         *self.fail_allocate_capacity.lock().unwrap() = fail;
+    }
+
+    pub(super) fn evicted_devices(&self) -> Vec<(Uuid, Uuid)> {
+        self.evicted_devices.lock().unwrap().clone()
     }
 }
 
@@ -253,6 +258,7 @@ impl SfuMediaBackend for MockSfuBackend {
         }
         let summary = SfuRoomSummary {
             room_id: spec.room_id.clone(),
+            conversation_id: spec.conversation_id,
             participant_count: 0,
             active_producers: 0,
             worker_id: 0,
@@ -344,10 +350,45 @@ impl SfuMediaBackend for MockSfuBackend {
         _now_unix_secs: i64,
         _empty_timeout_secs: u64,
     ) -> Result<Vec<String>, SfuError> {
-        Ok(Vec::new())
+        let mut guard = self.rooms.lock().unwrap();
+        let reaped: Vec<String> = guard
+            .iter()
+            .filter(|(_, r)| r.participant_count <= 1)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &reaped {
+            guard.remove(id);
+        }
+        Ok(reaped)
     }
 
     async fn list_rooms(&self) -> Result<Vec<SfuRoomSummary>, SfuError> {
         Ok(self.rooms.lock().unwrap().values().cloned().collect())
+    }
+
+    async fn evict_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        self.evicted_devices
+            .lock()
+            .unwrap()
+            .push((user_id, device_id));
+        let mut guard = self.rooms.lock().unwrap();
+        let room_ids: Vec<String> = guard.keys().cloned().collect();
+        for room in guard.values_mut() {
+            room.participant_count = room.participant_count.saturating_sub(1);
+        }
+        drop(guard);
+        Ok(room_ids
+            .into_iter()
+            .map(|room_id| SfuEmittedEvent {
+                room_id,
+                kind: SfuEventKind::PeerLeft,
+                peer_user_id: user_id,
+                json_payload: br#"{"reason":"SESSION_REVOKED"}"#.to_vec(),
+            })
+            .collect())
     }
 }

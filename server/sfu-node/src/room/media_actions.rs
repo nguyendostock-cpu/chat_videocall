@@ -14,13 +14,16 @@ use super::control::{
     ConnectTransportParams, ConsumeParams, ProduceParams, SetLayersParams,
     compute_updated_consumer_layers, encode_json,
 };
+use super::peer_addr::validate_remote_udp_addr;
 use super::registry::SfuRoomRegistry;
 use super::types::{
-    ConsumerRecord, PreparedTransportRequest, ProducerRecord, TransportRecord, ensure_joined_member,
+    ConsumerRecord, PreparedTransportRequest, ProducerRecord, TransportRecord,
+    ensure_joined_member, ensure_peer_consumer_quota, ensure_peer_producer_quota,
+    ensure_peer_transport_quota,
 };
 
 impl SfuRoomRegistry {
-    /// Validates joined membership before async UDP socket allocation.
+    /// Validates joined membership and per-peer transport quota before async UDP socket allocation.
     pub fn prepare_transport(
         &self,
         room_id: &str,
@@ -28,6 +31,7 @@ impl SfuRoomRegistry {
     ) -> Result<PreparedTransportRequest, SfuError> {
         let room = self.room_ref(room_id)?;
         ensure_joined_member(room, room_id, user_id)?;
+        ensure_peer_transport_quota(room, user_id)?;
         Ok(PreparedTransportRequest {
             transport_id: Uuid::now_v7(),
             worker_id: room.worker_id,
@@ -45,6 +49,7 @@ impl SfuRoomRegistry {
     ) -> Result<SfuControlOutcome, SfuError> {
         let room = self.room_mut(room_id)?;
         ensure_joined_member(room, room_id, user_id)?;
+        ensure_peer_transport_quota(room, user_id)?;
         let worker_id = room.worker_id;
         room.transports.insert(
             transport_id,
@@ -77,6 +82,9 @@ impl SfuRoomRegistry {
         params: ConnectTransportParams,
     ) -> Result<(Option<SocketAddr>, SfuControlOutcome), SfuError> {
         let remote_addr = params.resolve_remote_addr()?;
+        if let Some(addr) = remote_addr {
+            validate_remote_udp_addr(addr, self.allow_private_remote_addrs)?;
+        }
         let room = self.room_mut(room_id)?;
         ensure_joined_member(room, room_id, user_id)?;
         let Some(transport) = room.transports.get_mut(&params.transport_id) else {
@@ -135,8 +143,9 @@ impl SfuRoomRegistry {
                 reason: "transport_ownership_mismatch",
             });
         }
+        ensure_peer_producer_quota(room, user_id)?;
         let ssrc = params.ssrc.unwrap_or_else(|| {
-            room.next_ssrc_seed = room.next_ssrc_seed.saturating_add(1);
+            room.next_ssrc_seed = room.next_ssrc_seed.wrapping_add(1).max(1);
             room.next_ssrc_seed
         });
         let producer_id = Uuid::now_v7();
@@ -178,6 +187,7 @@ impl SfuRoomRegistry {
                 message: format!("unknown producer {}", params.producer_id),
             });
         };
+        ensure_peer_consumer_quota(room, user_id, producer.producer_id)?;
         let default_layers = SvcLayerTier::High720p.to_layer_selection();
         let layers = SfuLayerSelection::clamped(
             params.spatial.unwrap_or(default_layers.spatial),

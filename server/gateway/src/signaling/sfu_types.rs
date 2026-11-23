@@ -26,6 +26,8 @@ pub const MAX_THIRD_PARTY_INVITES: usize = 14;
 pub const DEFAULT_RECONNECT_MAX_JITTER_MS: u32 = 2_500;
 /// Maximum `room_id` string length accepted on wire frames.
 pub const MAX_SFU_ROOM_ID_CHARS: usize = 128;
+/// Maximum allowed `json_params` byte size on `SfuControlRequest` (`SEC-G3-L02`).
+pub const MAX_SFU_JSON_PARAMS_BYTES: usize = 16 * 1024;
 /// Non-SDP placeholder marker used on `CallInvite` frames generated for SFU upgrade invites.
 pub(super) const UPGRADE_INVITE_SDP_MARKER: &str = "sfu-upgrade-pending";
 
@@ -135,6 +137,13 @@ impl ValidatedSfuControl {
         if raw.action.trim().len() > MAX_CALL_ID_CHARS {
             return Err(AppError::InvalidInput {
                 message: "SFU action exceeds max length".to_owned(),
+            });
+        }
+        if raw.json_params.len() > MAX_SFU_JSON_PARAMS_BYTES {
+            return Err(AppError::InvalidInput {
+                message: format!(
+                    "SFU json_params exceeds max size ({MAX_SFU_JSON_PARAMS_BYTES} bytes)"
+                ),
             });
         }
         let action: SfuControlAction = raw.action.parse().map_err(AppError::from)?;

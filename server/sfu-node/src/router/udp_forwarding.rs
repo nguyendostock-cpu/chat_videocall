@@ -92,9 +92,9 @@ pub(super) async fn run_transport_recv_loop(
             }
             recv_res = ctx.socket.recv_from(&mut buf) => {
                 match recv_res {
-                    Ok((len, _src)) => {
+                    Ok((len, src)) => {
                         if let Some(packet) = buf.get(..len) {
-                            forward_single_packet(&ctx, packet).await;
+                            forward_single_packet(&ctx, packet, src).await;
                         }
                     }
                     Err(_) => break,
@@ -146,12 +146,12 @@ struct ForwardingBatch {
     targets: Vec<ForwardTarget>,
 }
 
-async fn forward_single_packet(ctx: &RecvLoopContext, packet: &[u8]) {
+async fn forward_single_packet(ctx: &RecvLoopContext, packet: &[u8], src: SocketAddr) {
     let Ok(meta) = parse_rtp_packet_metadata(packet, ctx.ext_map) else {
         record_drops(&ctx.dropped_packets, 1);
         return;
     };
-    let Some(batch) = resolve_forwarding_targets(ctx, &meta) else {
+    let Some(batch) = resolve_forwarding_targets(ctx, &meta, src) else {
         return;
     };
 
@@ -182,11 +182,22 @@ async fn forward_single_packet(ctx: &RecvLoopContext, packet: &[u8]) {
 fn resolve_forwarding_targets(
     ctx: &RecvLoopContext,
     meta: &RtpMetadataView,
+    src: SocketAddr,
 ) -> Option<ForwardingBatch> {
     let Ok(guard) = ctx.table.read() else {
         record_drops(&ctx.dropped_packets, 1);
         return None;
     };
+    let Some(transport) = guard.transports.get(&ctx.transport_id) else {
+        record_drops(&ctx.dropped_packets, 1);
+        return None;
+    };
+    if let Some(expected) = transport.remote_addr
+        && src != expected
+    {
+        record_drops(&ctx.dropped_packets, 1);
+        return None;
+    }
     let Some(producer) = guard.producers.get(&(ctx.transport_id, meta.fixed.ssrc)) else {
         record_drops(&ctx.dropped_packets, 1);
         return None;

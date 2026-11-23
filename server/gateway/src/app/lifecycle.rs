@@ -13,6 +13,7 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use chat_common::error::AppError;
+use chat_sync_engine::broker::BrokerTopic;
 use chat_sync_engine::ttl_gc::{PgTtlGcStore, TtlGcRunner};
 
 use crate::admin_socket::{serve_admin_socket, spawn_sighup_reloader};
@@ -109,7 +110,7 @@ impl RunningGateway {
             .map_err(|err| AppError::Storage(Box::new(err)))?;
 
         run_optional_startup_gc(&state, run_startup_ttl_gc).await;
-        let worker_handles = spawn_background_workers(&state, cfg, enable_admin_listener);
+        let worker_handles = spawn_background_workers(&state, cfg, enable_admin_listener).await;
 
         let (http_shutdown_tx, http_shutdown_rx) = watch::channel(false);
         let http_handle = spawn_http_server(
@@ -202,7 +203,7 @@ async fn run_optional_startup_gc(state: &AppState, run_startup_ttl_gc: bool) {
 
 const DEFAULT_SFU_REAP_INTERVAL: Duration = Duration::from_secs(15);
 
-fn spawn_background_workers(
+async fn spawn_background_workers(
     state: &AppState,
     cfg: &GatewayConfig,
     enable_admin_listener: bool,
@@ -234,6 +235,22 @@ fn spawn_background_workers(
             drain_rx.clone(),
             DEFAULT_SFU_REAP_INTERVAL,
         ));
+        match state
+            .broker
+            .subscribe(BrokerTopic::SessionRevocations)
+            .await
+        {
+            Ok(sub) => handles.push(
+                state
+                    .call_signaling
+                    .spawn_session_revocation_listener(sub, drain_rx.clone()),
+            ),
+            Err(err) => warn!(
+                service = "gateway",
+                error_code = err.error_code().as_str(),
+                "failed to subscribe SFU session revocation listener"
+            ),
+        }
     }
 
     if enable_admin_listener {

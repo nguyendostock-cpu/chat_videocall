@@ -19,7 +19,10 @@ use crate::middleware::rate_limit::{RateLimitBucket, RateLimitState};
 
 use super::domain::build_ice_servers_response;
 use super::repo::CallMembershipChecker;
-use super::sfu_token::{CallJoinTokenSigner, SignCallJoinTokenParams, validate_sfu_token_request};
+use super::sfu_token::{
+    CallJoinTokenSigner, SignCallJoinTokenParams, is_room_id_scoped_to_conversation,
+    validate_sfu_token_request,
+};
 use super::types::{IssueSfuTokenRequest, IssueSfuTokenResponse, ValidatedSfuTokenInput};
 
 /// Shared state for `/api/v1/calls/*` routes.
@@ -158,6 +161,7 @@ async fn issue_sfu_token_inner(
             backend.as_ref(),
             &state.sfu_config,
             &validated,
+            principal.user_id,
             now_unix_secs,
         )
         .await?;
@@ -185,17 +189,29 @@ async fn ensure_sfu_room_capacity(
     backend: &dyn SfuMediaBackend,
     cfg: &SfuConfig,
     validated: &ValidatedSfuTokenInput,
+    user_id: uuid::Uuid,
     now_unix_secs: i64,
 ) -> Result<(), AppError> {
+    if backend.is_member_revoked(validated.conversation_id, user_id, now_unix_secs) {
+        return Err(AppError::Forbidden);
+    }
     let max_participants = cfg
         .max_participants_per_room
         .min(MAX_SFU_PARTICIPANTS_PER_ROOM);
     let rooms = backend.list_rooms().await.map_err(AppError::from)?;
     if let Some(existing) = rooms.iter().find(|r| r.room_id == validated.room_id) {
+        if existing.conversation_id != validated.conversation_id {
+            return Err(AppError::Forbidden);
+        }
         if existing.participant_count >= usize::from(max_participants) {
             return Err(AppError::RoomCapacityReached);
         }
         return Ok(());
+    }
+    if validated.explicit_room_id
+        && !is_room_id_scoped_to_conversation(&validated.room_id, validated.conversation_id)
+    {
+        return Err(AppError::Forbidden);
     }
     if rooms.len() >= cfg.max_rooms {
         return Err(AppError::RoomCapacityReached);

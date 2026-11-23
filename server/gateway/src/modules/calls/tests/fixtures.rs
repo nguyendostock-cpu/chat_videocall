@@ -1,6 +1,6 @@
 //! Shared ICE/TURN and SFU test harnesses for `modules::calls` unit tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use async_trait::async_trait;
@@ -81,20 +81,29 @@ pub(super) fn build_harness(secret: Option<&str>) -> (Router, String, Uuid, i64)
 #[derive(Debug, Default)]
 pub(super) struct MockSfuBackend {
     rooms: StdMutex<HashMap<String, SfuRoomSummary>>,
+    revoked: StdMutex<HashSet<(Uuid, Uuid)>>,
 }
 
 impl MockSfuBackend {
-    pub(super) fn set_room(&self, room_id: &str, participant_count: usize) {
+    pub(super) fn set_room(&self, room_id: &str, conversation_id: Uuid, participant_count: usize) {
         self.rooms.lock().unwrap().insert(
             room_id.to_owned(),
             SfuRoomSummary {
                 room_id: room_id.to_owned(),
+                conversation_id,
                 participant_count,
                 active_producers: 0,
                 worker_id: 0,
                 created_at_unix_secs: 1_760_000_000,
             },
         );
+    }
+
+    pub(super) fn revoke_member(&self, conversation_id: Uuid, user_id: Uuid) {
+        self.revoked
+            .lock()
+            .unwrap()
+            .insert((conversation_id, user_id));
     }
 }
 
@@ -116,6 +125,7 @@ impl SfuMediaBackend for MockSfuBackend {
         }
         let summary = SfuRoomSummary {
             room_id: spec.room_id.clone(),
+            conversation_id: spec.conversation_id,
             participant_count: 0,
             active_producers: 0,
             worker_id: 0,
@@ -157,6 +167,13 @@ impl SfuMediaBackend for MockSfuBackend {
 
     async fn list_rooms(&self) -> Result<Vec<SfuRoomSummary>, SfuError> {
         Ok(self.rooms.lock().unwrap().values().cloned().collect())
+    }
+
+    fn is_member_revoked(&self, conversation_id: Uuid, user_id: Uuid, _now_unix_secs: i64) -> bool {
+        self.revoked
+            .lock()
+            .unwrap()
+            .contains(&(conversation_id, user_id))
     }
 }
 

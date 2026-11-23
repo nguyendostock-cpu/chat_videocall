@@ -128,6 +128,7 @@ pub struct SfuRoomSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SfuRoomSummary {
     pub room_id: String,
+    pub conversation_id: Uuid,
     pub participant_count: usize,
     pub active_producers: usize,
     pub worker_id: usize,
