@@ -1,5 +1,3 @@
-// ignore_for_file: always_put_required_named_parameters_first
-
 import 'dart:async';
 
 import 'package:chat_client/app/app.dart';
@@ -15,15 +13,10 @@ import 'package:chat_client/pages/chat/conversation_list_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/platform/screen_share_bridge.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
-import 'package:chat_client/shared/sdk/sdk_types.dart';
-import 'package:chat_client/src/rust/api/dto.dart' as d;
-import 'package:chat_client/src/rust/api/dto_calls.dart' as k;
-import 'package:chat_client/src/rust/api/dto_chat.dart' as c;
-import 'package:chat_client/src/rust/api/dto_events.dart' as ev;
-import 'package:chat_client/src/rust/api/error.dart' as er;
-import 'package:chat_client/src/rust/frb_generated.dart' as g;
+import 'package:chat_client/src/rust/api/dto.dart' as frb_dto;
+import 'package:chat_client/src/rust/api/dto_calls.dart' as frb_calls;
+import 'package:chat_client/src/rust/api/dto_events.dart' as frb_events;
 import 'package:chat_client/widgets/call/macos_tcc_preflight_dialog.dart';
-import 'package:chat_client/widgets/call/screen_share_source_dialog.dart';
 import 'package:chat_client/widgets/call/screen_share_stage.dart';
 import 'package:chat_client/widgets/call/sfu_video_grid.dart';
 import 'package:chat_client/widgets/chat/group_inspector_panel.dart';
@@ -31,173 +24,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show PlatformInt64;
 import 'package:flutter_test/flutter_test.dart';
 
-c.ConversationSummaryDto _conv(String id, bool grp, String title) => c.ConversationSummaryDto(
-      id: id,
-      isGroup: grp,
-      title: title,
-      unreadCount: 0,
-      lastMessageAtMs: 1700000100,
-      myRole: grp ? c.MemberRoleDto.owner : null,
-      lastMessagePreview: 'Ping',
-      currentEpoch: 1,
-      serverHeadSeq: BigInt.from(1),
-      lastReadSeqId: BigInt.from(1),
-    );
-
-k.SfuJoinInfoDto _join(String callId, String roomId, List<String> peers) => k.SfuJoinInfoDto(
-      callId: callId,
-      roomId: roomId,
-      sfuEndpoint: 'wss://sfu.local',
-      callJoinToken: 'jwt-$roomId',
-      expiresInSecs: BigInt.from(300),
-      participantUserIds: peers,
-      canPublish: true,
-      canScreenShare: true,
-    );
-
-Future<k.SfuJoinInfoDto> _err(er.CoreErrorCode code, String key) =>
-    Future.error(er.CoreError(code: code, isRetryable: false, userHintKey: key));
-
-const _session = AuthSessionDto(
-  user: UserProfileDto(id: 'u-me', username: 'minh', displayName: 'Minh Nguyễn'),
-  deviceId: 'dev-me',
-);
-const _s = ScreenShareSourceInfo(sourceId: 'w', title: 'I', isWindow: false, dpiScalePercent: 150);
-const _view = ActiveScreenShareView(
-  sharerUserId: 'u-me',
-  sharerDisplayName: 'Minh',
-  sourceId: 'w',
-  sourceTitle: 'IDE',
-  dpiScalePercent: 150,
-  textureId: 11,
-  isLocal: true,
-);
-const _aux = ['callkit', 'android_call', 'desktop_notify'];
-const _chs = ['webrtc_media', 'screen_share', 'screen_share_events', ..._aux];
-void _noop([Object? _]) {}
-const _winSrcDlg = ScreenShareSourceDialog(sources: [_s], onRefresh: _noop, onStartShare: _noop);
-const _winStg = ScreenShareStage(
-  activeShare: _view,
-  speakerStrip: [],
-  onSwitchToGrid: _noop,
-  onTogglePin: _noop,
-);
-
-class _FakeApi extends Fake implements g.RustLibApi {
-  _FakeApi(this.ctrl);
-  final StreamController<ev.CoreEventEnvelope> ctrl;
-  bool failJoin = false;
-  bool failUpgrade = false;
-  final controls = <String>[];
-  final vpCalls = <({String roomId, List<String> producers, bool minimized})>[];
-
-  @override
-  Stream<ev.CoreEventEnvelope> crateApiSystemSubscribeEvents() => ctrl.stream;
-  @override
-  Future<void> crateApiSystemOnAppLifecycleChanged({required d.AppLifecyclePhase state}) async {}
-  @override
-  Future<List<c.ConversationSummaryDto>> crateApiConversationsListConversations({
-    required int limit,
-    PlatformInt64? beforeMs,
-  }) async =>
-      [
-        _conv('conv-g1', true, 'Nhóm SFU 3-16'),
-        _conv('conv-p2p', false, 'Alice Trần'),
-        _conv('conv-3', false, 'Charlie Lê'),
-      ];
-  @override
-  Future<c.ConversationDetailDto> crateApiConversationsGetConversationDetails({
-    required String convId,
-  }) async =>
-      c.ConversationDetailDto(summary: _conv(convId, true, 'Nhóm SFU 3-16'), members: const []);
-  @override
-  Future<List<c.MessageDto>> crateApiMessagesGetMessagesPage({
-    required String convId,
-    PlatformInt64? anchorRowid,
-    required c.PageDirectionDto direction,
-    required int limit,
-  }) async =>
-      const [];
-  @override
-  Future<k.IceServersConfigDto> crateApiCallsGetIceServers() async =>
-      k.IceServersConfigDto(ttlSecs: BigInt.from(3600), iceServers: const []);
-  @override
-  Future<String> crateApiCallsCallStart1To1({
-    required String convId,
-    required k.CallMediaKindDto mediaKind,
-    required String sdpOffer,
-  }) async =>
-      'call-p2p-1';
-  @override
-  Future<void> crateApiCallsCallUpdateMediaState({
-    required String callId,
-    required k.CallMediaStateDto state,
-  }) async {}
-  @override
-  Future<k.SfuJoinInfoDto> crateApiCallsCallJoinGroupSfu({
-    required String conversationId,
-    required bool videoEnabled,
-  }) =>
-      failJoin
-          ? _err(er.CoreErrorCode.roomCapacityReached, 'error.call.room_capacity_reached')
-          : Future.value(_join('sfu-conv-g1', 'sfu-conv-g1', const ['u-me', 'u-bob', 'u-c']));
-  @override
-  Future<k.SfuJoinInfoDto> crateApiCallsCallUpgradeToSfu({
-    required String callId,
-    required List<String> inviteUserIds,
-  }) =>
-      failUpgrade
-          ? _err(er.CoreErrorCode.conflict, 'error.common.conflict')
-          : Future.value(_join('call-p2p-1', 'sfu-mbb-1', const ['u-me', 'conv-p2p', 'conv-3']));
-  @override
-  Future<String> crateApiCallsSfuSendControl({
-    required String roomId,
-    required String action,
-    required String jsonParams,
-  }) async {
-    controls.add('$roomId:$action');
-    return '{"ok":true}';
-  }
-
-  @override
-  Future<void> crateApiCallsSfuUpdateViewport({
-    required String roomId,
-    required List<String> visibleProducerIds,
-    required bool isAppMinimized,
-  }) async =>
-      vpCalls.add((roomId: roomId, producers: visibleProducerIds, minimized: isAppMinimized));
-  @override
-  Future<void> crateApiCallsCallLeaveGroupSfu({required String roomId}) async {}
-}
+import '../support/phase3_e2e_fixtures.dart';
 
 void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
-  MethodChannel ch(String s) => MethodChannel('chat.videocall/$s');
-  Override bridgeFor(TargetPlatform p) =>
-      screenShareBridgeProvider.overrideWithValue(ScreenShareBridge(platformOverride: p));
-  void hasKey(String kStr) => expect(find.text(L10nKeys.resolve(kStr)), findsOneWidget);
-  void setSize(WidgetTester t, Size s) {
-    t.view.physicalSize = s;
-    t.view.devicePixelRatio = 1.0;
-    addTearDown(t.view.resetPhysicalSize);
-    addTearDown(t.view.resetDevicePixelRatio);
+
+  MethodChannel ch(String name) => MethodChannel('chat.videocall/$name');
+  Override bridgeFor(TargetPlatform platform) =>
+      screenShareBridgeProvider.overrideWithValue(ScreenShareBridge(platformOverride: platform));
+  void expectKey(String key) => expect(find.text(L10nKeys.resolve(key)), findsOneWidget);
+
+  void setViewportSize(WidgetTester tester, Size size) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
   }
 
   tearDown(() {
-    for (final n in _chs) {
-      messenger.setMockMethodCallHandler(ch(n), null);
+    for (final name in phase3AllChannels) {
+      messenger.setMockMethodCallHandler(ch(name), null);
     }
   });
-  Future<void> tapSettle(WidgetTester t, Finder f) => t.tap(f).then((_) => t.pumpAndSettle());
+
+  Future<void> tapAndSettle(WidgetTester tester, Finder finder) =>
+      tester.tap(finder).then((_) => tester.pumpAndSettle());
+
   Future<void> pumpApp(
-    WidgetTester t,
-    _FakeApi api,
-    StreamController<ev.CoreEventEnvelope> ctrl, {
+    WidgetTester tester,
+    Phase3FakeRustLibApi api,
+    StreamController<frb_events.CoreEventEnvelope> ctrl, {
     Size size = const Size(1280, 800),
-    List<Override> extra = const [],
+    List<Override> extra = const <Override>[],
     Widget? home,
   }) async {
     var tex = 10;
@@ -207,154 +67,188 @@ void main() {
           ? tex++
           : (call.method == 'getIceServers' ? <Object?>[] : null),
     );
-    for (final n in _aux) {
-      messenger.setMockMethodCallHandler(ch(n), (_) async => null);
+    for (final name in phase3AuxChannels) {
+      messenger.setMockMethodCallHandler(ch(name), (_) async => null);
     }
-    setSize(t, size);
-    await t.pumpWidget(
+    setViewportSize(tester, size);
+    await tester.pumpWidget(
       ProviderScope(
-        overrides: [
+        overrides: <Override>[
           buildFrbChatCoreSdkOverride(api: api),
-          initialAuthSessionProvider.overrideWithValue(_session),
+          initialAuthSessionProvider.overrideWithValue(phase3TestSession),
           ...extra,
         ],
         child: home != null ? MaterialApp(home: Scaffold(body: home)) : const ChatClientApp(),
       ),
     );
-    await (home == null ? t.pumpAndSettle() : t.pump());
+    await (home == null ? tester.pumpAndSettle() : tester.pump());
     if (home == null) {
       ctrl.add(
-        const ev.CoreEventEnvelope(
-          kind: ev.CoreEventKind.connectionStateChanged,
-          state: d.ConnectionStateDto.connected,
+        const frb_events.CoreEventEnvelope(
+          kind: frb_events.CoreEventKind.connectionStateChanged,
+          state: frb_dto.ConnectionStateDto.connected,
         ),
       );
-      await t.pumpAndSettle();
+      await tester.pumpAndSettle();
     }
   }
 
-  ({StreamController<ev.CoreEventEnvelope> ctrl, _FakeApi api}) mkEnv() {
-    final sc = StreamController<ev.CoreEventEnvelope>.broadcast();
+  ({StreamController<frb_events.CoreEventEnvelope> ctrl, Phase3FakeRustLibApi api}) createEnv() {
+    final sc = StreamController<frb_events.CoreEventEnvelope>.broadcast();
     addTearDown(sc.close);
-    return (ctrl: sc, api: _FakeApi(sc));
+    return (ctrl: sc, api: Phase3FakeRustLibApi(sc));
   }
 
   testWidgets(
     'UI-D1 Mobile vs Desktop, Group SFU 3-16, 250ms debounce & minimize, PEER_KICKED',
-    (t) async {
-      final env = mkEnv();
-      await pumpApp(t, env.api, env.ctrl, size: const Size(390, 844));
+    (tester) async {
+      // Arrange
+      final env = createEnv();
+      await pumpApp(tester, env.api, env.ctrl, size: const Size(390, 844));
       expect(find.byType(ConversationListPage), findsOneWidget);
       expect(find.byType(GroupInspectorPanel), findsNothing);
-      setSize(t, const Size(1280, 800));
-      await t.pumpAndSettle();
+
+      // Act 1: Expand to desktop workspace and join Group SFU call
+      setViewportSize(tester, const Size(1280, 800));
+      await tester.pumpAndSettle();
       expect(find.byType(AdaptiveWorkspaceShell), findsOneWidget);
-      await tapSettle(t, find.text('Nhóm SFU 3-16').first);
+      await tapAndSettle(tester, find.text('Nhóm SFU 3-16').first);
       expect(find.byType(GroupInspectorPanel), findsOneWidget);
-      await tapSettle(t, find.text('Họp nhóm SFU').first);
+      await tapAndSettle(tester, find.text('Họp nhóm SFU').first);
+
+      // Assert 1: SFU grid mounted and JOIN control dispatched
       expect(find.byType(GroupCallPage), findsOneWidget);
       expect(find.byType(SfuVideoGrid), findsOneWidget);
       expect(env.api.controls, contains('sfu-conv-g1:JOIN'));
+
+      // Act 2: Debounced viewport updates & app minimize pause
       env.api.vpCalls.clear();
-      final gc = ProviderScope.containerOf(t.element(find.byType(GroupCallPage)))
+      final gc = ProviderScope.containerOf(tester.element(find.byType(GroupCallPage)))
           .read(groupCallControllerProvider.notifier);
       gc.setViewportProfile(SfuViewportProfile.mobile);
-      await t.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
       expect(env.api.vpCalls, isEmpty);
       gc.setViewportProfile(SfuViewportProfile.desktop);
-      await t.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(env.api.vpCalls, hasLength(1));
-      final lc = t.binding.handleAppLifecycleStateChanged;
+
+      final lc = tester.binding.handleAppLifecycleStateChanged;
       lc(AppLifecycleState.inactive);
       lc(AppLifecycleState.hidden);
       lc(AppLifecycleState.paused);
-      await t.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(env.api.vpCalls.last.minimized, isTrue);
+
       lc(AppLifecycleState.hidden);
       lc(AppLifecycleState.inactive);
       lc(AppLifecycleState.resumed);
-      await t.pump();
+      await tester.pump();
+
+      // Act 3: PEER_KICKED evicts user cleanly
       env.ctrl.add(
-        const ev.CoreEventEnvelope(
-          kind: ev.CoreEventKind.sfuEventReceived,
+        const frb_events.CoreEventEnvelope(
+          kind: frb_events.CoreEventKind.sfuEventReceived,
           roomId: 'sfu-conv-g1',
           sfuEventType: 'PEER_KICKED',
           sfuPeerUserId: 'u-me',
           sfuJsonPayload: '{}',
         ),
       );
-      await t.pumpAndSettle();
+      await tester.pumpAndSettle();
+
+      // Assert 3
       expect(find.byType(GroupCallPage), findsNothing);
-      hasKey(L10nKeys.callGroupPeerKickedNotice);
+      expectKey(L10nKeys.callGroupPeerKickedNotice);
     },
   );
+
   testWidgets(
     'ROOM_CAPACITY_REACHED (409) & Make-Before-Break P2P->SFU rollback vs upgrade',
-    (t) async {
-      final env = mkEnv();
+    (tester) async {
+      // Arrange
+      final env = createEnv();
       env.api.failJoin = true;
-      await pumpApp(t, env.api, env.ctrl);
-      await tapSettle(t, find.text('Nhóm SFU 3-16').first);
-      await tapSettle(t, find.text('Họp nhóm SFU').first);
-      hasKey(L10nKeys.errorRoomCapacityReached);
-      await tapSettle(t, find.text('Alice Trần').first);
-      await tapSettle(t, find.byTooltip('Gọi video 1-1'));
+      await pumpApp(tester, env.api, env.ctrl);
+
+      // Act 1: 17th participant hits capacity error
+      await tapAndSettle(tester, find.text('Nhóm SFU 3-16').first);
+      await tapAndSettle(tester, find.text('Họp nhóm SFU').first);
+      expectKey(L10nKeys.errorRoomCapacityReached);
+
+      // Act 2: Active 1-1 P2P call -> MBB upgrade rollback then success
+      await tapAndSettle(tester, find.text('Alice Trần').first);
+      await tapAndSettle(tester, find.byTooltip('Gọi video 1-1'));
       env.ctrl.add(
-        const ev.CoreEventEnvelope(
-          kind: ev.CoreEventKind.callSignalReceived,
-          callEvent: k.CallSignalEventDto(
+        const frb_events.CoreEventEnvelope(
+          kind: frb_events.CoreEventKind.callSignalReceived,
+          callEvent: frb_calls.CallSignalEventDto(
             callId: 'call-p2p-1',
             eventType: 'ANSWER',
             payloadJson: '{"sdp_answer":"v=0-ans"}',
           ),
         ),
       );
-      await t.pumpAndSettle();
+      await tester.pumpAndSettle();
       expect(find.byType(CallPage), findsOneWidget);
-      for (final fail in [true, false]) {
+
+      // Assert 2
+      for (final fail in <bool>[true, false]) {
         env.api.failUpgrade = fail;
-        await tapSettle(t, find.byIcon(Icons.person_add_alt_1_outlined));
-        await t.tap(find.text('Charlie Lê'));
-        await t.pump();
-        await tapSettle(t, find.text(L10nKeys.resolve(L10nKeys.callGroupInviteSendAndUpgrade)));
+        await tapAndSettle(tester, find.byIcon(Icons.person_add_alt_1_outlined));
+        await tester.tap(find.text('Charlie Lê'));
+        await tester.pump();
+        await tapAndSettle(
+          tester,
+          find.text(L10nKeys.resolve(L10nKeys.callGroupInviteSendAndUpgrade)),
+        );
         expect(find.byType(fail ? CallPage : GroupCallPage), findsOneWidget);
-        if (fail) hasKey(L10nKeys.callGroupUpgradeFallbackP2p);
+        if (fail) expectKey(L10nKeys.callGroupUpgradeFallbackP2p);
       }
     },
   );
+
   testWidgets(
     'Screen Share 5 OS (macOS TCC, Linux cancel/portal, Windows DPI/close, Android)',
-    (t) async {
-      final env = mkEnv();
+    (tester) async {
+      // Arrange
+      final env = createEnv();
       var mode = 'mac';
       messenger.setMockMethodCallHandler(
         ch('screen_share'),
         (call) async => switch (call.method) {
           'preflightPermission' => mode == 'mac'
-              ? {'granted': false, 'requiresRestart': true, 'canOpenSettings': true}
-              : {'granted': true},
-          'requestPermission' => {'granted': true},
+              ? <String, Object?>{
+                  'granted': false,
+                  'requiresRestart': true,
+                  'canOpenSettings': true,
+                }
+              : <String, Object?>{'granted': true},
+          'requestPermission' => <String, Object?>{'granted': true},
           'startScreenShare' => switch (mode) {
-              'lxCancel' => {'canceled': true},
-              'lxPortal' => {
+              'lxCancel' => <String, Object?>{'canceled': true},
+              'lxPortal' => <String, Object?>{
                   'errorCode': 'LINUX_PORTAL_UNAVAILABLE',
-                  'missingPackages': ['pipewire'],
+                  'missingPackages': <String>['pipewire'],
                 },
-              _ => {'producerId': 'scr-1', 'fps': 12, 'bitrateKbps': 450},
+              _ => <String, Object?>{'producerId': 'scr-1', 'fps': 12, 'bitrateKbps': 450},
             },
           _ => null,
         },
       );
-      await pumpApp(t, env.api, env.ctrl, extra: [bridgeFor(TargetPlatform.macOS)]);
-      await tapSettle(t, find.text('Nhóm SFU 3-16').first);
-      await tapSettle(t, find.text('Họp nhóm SFU').first);
-      await t.sendKeyEvent(LogicalKeyboardKey.keyS);
-      await t.pumpAndSettle();
+
+      // Act & Assert 1: macOS TCC preflight blocks empty capture and shows System Settings + Restart
+      await pumpApp(tester, env.api, env.ctrl, extra: <Override>[bridgeFor(TargetPlatform.macOS)]);
+      await tapAndSettle(tester, find.text('Nhóm SFU 3-16').first);
+      await tapAndSettle(tester, find.text('Họp nhóm SFU').first);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.pumpAndSettle();
       expect(find.byType(MacosTccPreflightDialog), findsOneWidget);
-      hasKey(L10nKeys.screenShareMacosTccOpenSettings);
-      hasKey(L10nKeys.screenShareMacosTccRestartApp);
+      expectKey(L10nKeys.screenShareMacosTccOpenSettings);
+      expectKey(L10nKeys.screenShareMacosTccRestartApp);
+
+      // Act & Assert 2: Linux Wayland cancel & missing portal
       final lx = ProviderContainer(
-        overrides: [
+        overrides: <Override>[
           bridgeFor(TargetPlatform.linux),
           screenShareWaylandOverrideProvider.overrideWithValue(true),
         ],
@@ -365,31 +259,37 @@ void main() {
       expect(await lxSc.beginScreenShareFlow(), ScreenShareUiStatus.idle);
       mode = 'lxPortal';
       expect(await lxSc.beginScreenShareFlow(), ScreenShareUiStatus.portalMissingLinux);
+
+      // Act & Assert 3: Windows DPI badge, Android share start & source_closed cleanup
       mode = 'android';
       await pumpApp(
-        t,
+        tester,
         env.api,
         env.ctrl,
-        extra: [bridgeFor(TargetPlatform.android)],
+        extra: <Override>[bridgeFor(TargetPlatform.android)],
         home: const Column(
-          children: [SizedBox(height: 300, child: _winSrcDlg), Expanded(child: _winStg)],
+          children: <Widget>[
+            SizedBox(height: 300, child: phase3SourceDialog),
+            Expanded(child: phase3ShareStage),
+          ],
         ),
       );
       expect(find.textContaining('150% DPI'), findsWidgets);
-      final andC = ProviderScope.containerOf(t.element(find.byType(ScreenShareStage)));
+      final andC = ProviderScope.containerOf(tester.element(find.byType(ScreenShareStage)));
       await andC
           .read(groupCallControllerProvider.notifier)
           .joinOrStartGroupCall(conversationId: 'conv-g1', roomTitle: 'SFU');
       final andSc = andC.read(screenShareControllerProvider.notifier);
       expect(await andSc.beginScreenShareFlow(), ScreenShareUiStatus.active);
+
       await messenger.handlePlatformMessage(
         'chat.videocall/screen_share_events',
         const StandardMethodCodec().encodeSuccessEnvelope(
-          {'type': 'screen_share_stopped', 'reason': 'source_closed'},
+          const <String, Object?>{'type': 'screen_share_stopped', 'reason': 'source_closed'},
         ),
-        _noop,
+        phase3Noop,
       );
-      await t.pump();
+      await tester.pump();
       expect(andC.read(screenShareControllerProvider).status, ScreenShareUiStatus.idle);
       expect(andC.read(groupCallControllerProvider).isLiveSession, isTrue);
     },

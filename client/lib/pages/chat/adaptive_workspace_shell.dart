@@ -6,19 +6,14 @@ import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
-import 'package:chat_client/pages/chat/adaptive_shell_panes.dart';
-import 'package:chat_client/pages/chat/chat_room_page.dart';
+import 'package:chat_client/pages/chat/adaptive_workspace_layouts.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
-import 'package:chat_client/pages/contacts/contacts_page.dart';
-import 'package:chat_client/pages/settings/settings_page.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
-import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/conversation_master_pane.dart';
-import 'package:chat_client/widgets/chat/group_inspector_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -154,10 +149,22 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationListProvider);
     final connectionState = ref.watch(connectionStateProvider);
+    final selectedId = _selectedConversationId;
+    final recentMedia = selectedId == null
+        ? const <MessageDto>[]
+        : ref.watch(
+            chatRoomProvider(
+              ChatRoomArgs(conversationId: selectedId, anchorRowId: _selectedAnchorRowId),
+            ).select((s) => s.messages),
+          );
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final sizeClass = AppBreakpoints.fromWidth(constraints.maxWidth);
+        final masterPane = _buildMasterPane(conversationsAsync, connectionState);
+        final searchPane = _buildSearchPane();
+        final quickSearchPane = _buildSearchPane(quickSearch: true);
+
         return CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
@@ -170,12 +177,44 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
             focusNode: _shellFocusNode,
             autofocus: true,
             child: sizeClass == WindowSizeClass.compact
-                ? _buildCompactLayout(context, conversationsAsync, connectionState)
-                : _buildMultiPaneLayout(
-                    context,
-                    sizeClass,
-                    conversationsAsync,
-                    connectionState,
+                ? AdaptiveCompactWorkspaceLayout(
+                    navIndex: _navIndex,
+                    quickSearchOpen: _quickSearchOpen,
+                    selectedConversationId: _selectedConversationId,
+                    selectedAnchorRowId: _selectedAnchorRowId,
+                    selectedIsGroup: _selectedIsGroup,
+                    masterPane: masterPane,
+                    searchPane: searchPane,
+                    quickSearchPane: quickSearchPane,
+                    onStartGroupSfuCall: widget.onStartGroupSfuCall,
+                    onSelectNavIndex: (idx) => setState(() => _navIndex = idx),
+                    onBackFromRoom: () => setState(() => _selectedConversationId = null),
+                    onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
+                  )
+                : AdaptiveMultiPaneWorkspaceLayout(
+                    sizeClass: sizeClass,
+                    navIndex: _navIndex,
+                    quickSearchOpen: _quickSearchOpen,
+                    inspectorOpen: _inspectorOpen,
+                    selectedConversationId: _selectedConversationId,
+                    selectedAnchorRowId: _selectedAnchorRowId,
+                    selectedIsGroup: _selectedIsGroup,
+                    recentMediaMessages: recentMedia,
+                    masterPane: masterPane,
+                    searchPane: searchPane,
+                    quickSearchPane: quickSearchPane,
+                    onStartGroupSfuCall: widget.onStartGroupSfuCall,
+                    onSelectNavIndex: (idx) => setState(() {
+                      _navIndex = idx;
+                      _quickSearchOpen = false;
+                    }),
+                    onToggleInspector: () => setState(() => _inspectorOpen = !_inspectorOpen),
+                    onCloseInspector: () => setState(() => _inspectorOpen = false),
+                    onLeaveGroupCompleted: () => setState(() {
+                      _inspectorOpen = false;
+                      _selectedConversationId = null;
+                    }),
+                    onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
                   ),
           ),
         );
@@ -184,7 +223,6 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
   }
 
   Widget _buildMasterPane(
-    BuildContext context,
     AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
     ConnectionStateDto connectionState,
   ) {
@@ -202,27 +240,29 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
         _quickSearchOpen = true;
       }),
       onOpenInviteRedeem: () => setState(() => _navIndex = 1),
-      onStartCallFromMenu: (conv) {
-        if (conv.isGroup && widget.onStartGroupSfuCall != null) {
-          widget.onStartGroupSfuCall!();
-        } else if (conv.isGroup) {
-          unawaited(_startGroupSfuFromMenu(conv));
-        } else {
-          unawaited(
-            ref.read(callControllerProvider.notifier).startOutgoingCall(
-                  conversationId: conv.id,
-                  peerUserId: conv.id,
-                  peerDisplayName: conv.title,
-                  mediaKind: CallMediaKind.video,
-                ),
-          );
-        }
-      },
+      onStartCallFromMenu: _handleStartCallFromMenu,
       onOpenRoomDetails: (conv) {
         _selectConversation(conv);
         setState(() => _inspectorOpen = true);
       },
     );
+  }
+
+  void _handleStartCallFromMenu(ConversationSummaryDto conv) {
+    if (conv.isGroup && widget.onStartGroupSfuCall != null) {
+      widget.onStartGroupSfuCall!();
+    } else if (conv.isGroup) {
+      unawaited(_startGroupSfuFromMenu(conv));
+    } else {
+      unawaited(
+        ref.read(callControllerProvider.notifier).startOutgoingCall(
+              conversationId: conv.id,
+              peerUserId: conv.id,
+              peerDisplayName: conv.title,
+              mediaKind: CallMediaKind.video,
+            ),
+      );
+    }
   }
 
   Widget _buildSearchPane({bool quickSearch = false}) => FtsSearchPage(
@@ -237,136 +277,4 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
           _quickSearchOpen = false;
         }),
       );
-
-  Widget _buildCompactLayout(
-    BuildContext context,
-    AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
-    ConnectionStateDto connectionState,
-  ) {
-    if (_quickSearchOpen) {
-      return _buildSearchPane(quickSearch: true);
-    }
-
-    if (_navIndex == 0 && _selectedConversationId != null) {
-      return ChatRoomPage(
-        key: ValueKey<String>(_selectedConversationId!),
-        conversationId: _selectedConversationId!,
-        anchorRowId: _selectedAnchorRowId,
-        isGroup: _selectedIsGroup,
-        onStartGroupSfuCall: widget.onStartGroupSfuCall,
-        onBackPressed: () => setState(() => _selectedConversationId = null),
-        onOpenSearch: () => setState(() => _quickSearchOpen = true),
-      );
-    }
-
-    final body = switch (_navIndex) {
-      1 => const ContactsPage(embeddedMode: true),
-      2 => _buildSearchPane(),
-      3 => const SettingsPage(embeddedMode: true),
-      _ => _buildMasterPane(context, conversationsAsync, connectionState),
-    };
-
-    return Scaffold(
-      body: SafeArea(child: body),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _navIndex,
-        onDestinationSelected: (idx) => setState(() => _navIndex = idx),
-        destinations: const <NavigationDestination>[
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.contacts_outlined), label: 'Danh bạ'),
-          NavigationDestination(icon: Icon(Icons.search), label: 'Tìm FTS5'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Cài đặt'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMultiPaneLayout(
-    BuildContext context,
-    WindowSizeClass sizeClass,
-    AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
-    ConnectionStateDto connectionState,
-  ) {
-    final showChatView = _navIndex == 0 && !_quickSearchOpen;
-
-    final detailPane = switch (_navIndex) {
-      1 => const ContactsPage(embeddedMode: true),
-      2 => _buildSearchPane(),
-      3 => const SettingsPage(embeddedMode: true),
-      _ when _quickSearchOpen => _buildSearchPane(quickSearch: true),
-      _ when _selectedConversationId != null => ChatRoomPage(
-          key: ValueKey<String>('${_selectedConversationId!}_${_selectedAnchorRowId ?? 0}'),
-          conversationId: _selectedConversationId!,
-          anchorRowId: _selectedAnchorRowId,
-          isGroup: _selectedIsGroup,
-          embeddedMode: true,
-          onStartGroupSfuCall: widget.onStartGroupSfuCall,
-          onToggleInspector: () => setState(() => _inspectorOpen = !_inspectorOpen),
-          onOpenSearch: () => setState(() => _quickSearchOpen = true),
-        ),
-      _ => const EmptyWorkspaceDetail(),
-    };
-
-    final hasRoom = showChatView && _inspectorOpen && _selectedConversationId != null;
-    final showInlineInspector = sizeClass == WindowSizeClass.expanded && hasRoom;
-    final showOverlayInspector = sizeClass == WindowSizeClass.medium && hasRoom;
-
-    final selectedId = _selectedConversationId;
-    final recentMedia = selectedId == null
-        ? const <MessageDto>[]
-        : ref.watch(
-            chatRoomProvider(
-              ChatRoomArgs(conversationId: selectedId, anchorRowId: _selectedAnchorRowId),
-            ).select((s) => s.messages),
-          );
-
-    return Scaffold(
-      body: Stack(
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              AdaptiveWorkspaceNavRail(
-                selectedIndex: _navIndex,
-                onDestinationSelected: (idx) => setState(() {
-                  _navIndex = idx;
-                  _quickSearchOpen = false;
-                }),
-              ),
-              const VerticalDivider(width: 1),
-              if (_navIndex == 0) ...<Widget>[
-                SizedBox(
-                  width: AppSpacing.masterPaneWidth,
-                  child: _buildMasterPane(context, conversationsAsync, connectionState),
-                ),
-                const VerticalDivider(width: 1),
-              ],
-              Expanded(child: detailPane),
-              if (showInlineInspector) ...<Widget>[
-                const VerticalDivider(width: 1),
-                GroupInspectorPanel(
-                  conversationId: _selectedConversationId!,
-                  recentMediaMessages: recentMedia,
-                  onClose: () => setState(() => _inspectorOpen = false),
-                  onLeaveGroupCompleted: () => setState(() {
-                    _inspectorOpen = false;
-                    _selectedConversationId = null;
-                  }),
-                ),
-              ],
-            ],
-          ),
-          if (showOverlayInspector)
-            MediumOverlayInspector(
-              conversationId: _selectedConversationId!,
-              recentMediaMessages: recentMedia,
-              onClose: () => setState(() => _inspectorOpen = false),
-              onLeaveGroupCompleted: () => setState(() {
-                _inspectorOpen = false;
-                _selectedConversationId = null;
-              }),
-            ),
-        ],
-      ),
-    );
-  }
 }
