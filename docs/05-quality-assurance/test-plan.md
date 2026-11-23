@@ -123,3 +123,39 @@ Thực thi kiểm định **hộp đen + hộp trắng độc lập, dựa trên
 ### Ràng Buộc Độc Lập & Vệ Sinh Môi Trường (`WP-20`)
 - **Zero Self-Fix**: QA tuyệt đối không sửa bất kỳ tệp code sản xuất hay hạ tầng nào (`server/*/src/**`, `core-sdk/src/**`, `client/**`, `deploy/**`, `.github/**`). Mọi khuyết tật tích hợp/hợp đồng phát hiện được ghi nhận minh bạch tại [bug-reports.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/bug-reports.md) và dẫn tới phán quyết **`[FAIL - CẦN SỬA LỖI]`** nếu ở mức `Sev-1` / `Sev-2` hoặc vi phạm AC/Exit Criteria.
 - **Vệ sinh hậu kiểm**: Bắt buộc dừng sạch tiến trình `chat-gateway.exe`, xóa toàn bộ tệp token/log tạm và `DROP DATABASE ... WITH (FORCE)` mọi CSDL tạm trên PostgreSQL 18.7 sau khi thu thập xong số liệu.
+
+---
+
+# Phần III — Kế Hoạch Kiểm Định Độc Lập Toàn Diện Giai Đoạn 3 (`WP-30` / Wave 4)
+
+- **Giai đoạn kiểm định**: **Giai đoạn 3 (`GĐ3`)** — Họp Nhóm 3–16 Người Qua Pure-Rust Zero-Decryption SFU (`chat-sfu-node`), Nâng Cấp Make-Before-Break P2P → SFU, VP9/AV1 SVC & Viewport-Aware Subscription, Chia Sẻ Màn Hình 5 OS, Giao Diện Thích Ứng Nền Tảng `UI-D1` & Hardening Bảo Mật `SEC-G2-M01..M02` (`5 User Stories / 40 SP`: `US-025`..`US-029`)
+- **Gói công việc**: `WP-30` (Wave 4) — Kiểm định QA Độc lập GĐ3 & Load Test VPS 4 GB (`qa-wp30` / `agile-qa`)
+- **Baseline mã nguồn**: Nhánh `main @ 1b5c64b`
+- **Đầu vào kiểm toán bảo mật**: [security-audit-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audit-report.md) (`WP-29` Vòng 2 đạt **`[SECURITY PASS - AN TOÀN LÊN PRODUCTION]`**, đóng sạch `SEC-G2-M01`, `SEC-G2-M02`, `SEC-G2-L03` và `SEC-G3-H01..H02`, `M01`, `L01..L02`)
+- **Ngày cập nhật**: `2026-11-24`
+
+## 8. Mục Tiêu & 4 Nhóm Kiểm Chứng Độc Lập Giai Đoạn 3 (`WP-30`)
+
+1. **Nhóm 1 — Tĩnh, Kiến trúc 5 Cổng, Clean Code & Khóa Hợp đồng**:
+   - Xác minh `git diff 4b8967e..HEAD -- proto/v1 server/migrations client/pubspec.yaml client/pubspec.lock Cargo.toml Cargo.lock` rỗng tuyệt đối (`0` diff).
+   - Quét toàn bộ kho Git xác nhận `0` tệp mã nguồn/test/script nghiệp vụ `> 400` dòng (ngoại trừ `proto/src/generated/` và `frb_generated*`), `0` tên tệp/thư mục `utils`/`util`/`helpers`/`helper`, `CR = 0` (`100% LF`), và `check-dependency-policy.{ps1,sh}` đạt `0 violations` (`0` OpenSSL, `#![forbid(unsafe_code)]` trên `chat-sfu-node`).
+   - Thực thi `cargo fmt --all -- --check`, `SQLX_OFFLINE=true cargo clippy -j 2 --workspace --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings`, cross-compile 5-OS Gate (Windows MSVC + Linux GNU), và Docker `chat-flutter-sdk:local` (`flutter_rust_bridge_codegen generate` `0` git drift, `dart format --set-exit-if-changed`, `flutter analyze --fatal-infos --fatal-warnings`).
+2. **Nhóm 2 — Unit, Pure-Rust SFU UDP, Live PG18 + MinIO, Battery, FTS5 100k & Flutter E2E**:
+   - Chạy toàn bộ `cargo test -j 2 --workspace --lib --bins` (`346` unit tests) và `cargo test -j 2 -p chat-sfu-node --tests` (`11` integration tests).
+   - Chạy toàn bộ Live PostgreSQL `18.7` + MinIO S3 (`TEST_REQUIRE_LIVE_DB=1`): `chat-sync-engine --tests` (`4/4`) và `chat-gateway --tests` (**`17/17` binaries / `34/34` tests**, gồm `phase3_sfu_and_upgrade_test`, `phase3_security_body_and_reports_test`, `phase3_appsec_abuse_test`, `phase3_appsec_sfu_hardening_test` và 13 bộ hồi quy GĐ1–GĐ2).
+   - Chạy `core-sdk` (`sync_epoch_and_tombstone_test` `2/2`, `mobile_battery_proxy_test` `2/2`, `--release fts_100k_benchmark_test` `1/1` `P95 <= 50 ms`) và Docker `flutter test --reporter expanded` (`103/103` tests).
+3. **Nhóm 3 — Load Test Hỗn Hợp VPS 4 GB Thực Tế (`5.000 WS + 150–300 msg/s + 30–50 P2P + 5–10 SFU <= 3.000 MB`)**:
+   - Chạy `target\release\chat-gateway.exe` với cấu hình VPS 4 GB (`DB_MAX_CONNECTIONS=25`, `ARGON2_MAX_CONCURRENCY=4`, `WS_GLOBAL_SEND_CAP_BYTES=268435456`, `SFU_ENABLED=true`, `SFU_BIND_IP=127.0.0.1`, `SFU_ANNOUNCED_IP=127.0.0.1`, log JSON ghi ra `$env:TEMP` ngoài cây Git) trên CSDL PG18 tạm riêng (`5.000` user × `250` phòng).
+   - Thực thi [phase3_sfu_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase3_sfu_load_harness.py) (`--connections 5000 --rate 200 --p2p-calls 40 --sfu-rooms 8 --sfu-peers-min 3 --sfu-peers-max 16 --require-budgets`), chứng minh Peak RSS toàn cụm `<= 3.000 MB`, `sfu_join_p95_ms <= 2.000 ms`, `cpu_core_pct <= 70%`, `udp_packets_received > 0`, `errors == 0`, `pii_leak_count == 0`, và thực hiện dọn dẹp bắt buộc (`Stop-Process`, `DROP DATABASE ... WITH (FORCE)`, xóa tệp tạm & `__pycache__`).
+4. **Nhóm 4 — Đối soát 5-OS Screen Share, Pool `1..=4096` & `UI-D1`**:
+   - Kiểm chứng mã nguồn và bài test cho Windows WGC + Per-Monitor DPI v2, macOS `CGPreflightScreenCaptureAccess()` TCC preflight, Linux Wayland `xdg-desktop-portal` + PipeWire / X11 fallback, Android 14+ `MediaProjectionForegroundService` (`0 SecurityException`), iOS ReplayKit (`0` SQLite WAL), hồ `GpuTexturePool` kẹp `1..=4096` (`<= 64` textures), và bố cục `UI-D1` (`< 720px` Mobile 1 cột / `4` ô SFU vs `>= 720px` Desktop 2–3 cột Master-Detail / `9` ô SFU).
+
+## 9. Phạm Vi Kiểm Định Giai Đoạn 3 (`In-Scope`)
+
+| Nhóm Nghiệp vụ / Kỹ thuật | Phạm vi User Stories / Quyết định | Thành phần Hệ thống Kiểm chứng |
+| :--- | :--- | :--- |
+| **Pure-Rust SFU 3–16, `CallJoinToken <= 5m`, Kick `< 3s` & Worker Recovery** | `US-025`, `ADR-009`, `SEC-G3-H01..H02`, `SEC-G3-M01`, `SEC-G3-L01..L02` | `server/sfu-node/**`, `server/gateway/src/{modules/calls,signaling,state/sfu_wiring.rs,modules/probes,admin_socket}`, `core-sdk/src/sfu` |
+| **Make-Before-Break P2P → SFU (`<= 1,5s`) & Auto-Reap `60s`** | `US-026` | `server/gateway/src/signaling`, `core-sdk/src/{call_fsm,sfu/session*}`, `client/lib/{features/call,widgets/call/invite_third_party_sheet.dart}` |
+| **VP9/AV1 SVC, Active Speaker, Independent BWE & Debounce `250 ms`** | `US-027` | `server/sfu-node/src/svc`, `core-sdk/src/sfu/viewport*`, `client/lib/{features/call/sfu_viewport_debouncer.dart,widgets/call/sfu_video_grid.dart}` |
+| **Screen Share 5 OS & Multi-Texture GPU Pool `1..=4096`** | `US-028`, `US-029`, `SEC-G2-L03` | `client/{windows,macos,linux,android,ios}/**`, `client/lib/shared/platform/screen_share_bridge.dart`, `client/lib/widgets/call/screen_share_*` |
+| **Platform-Adaptive UI (`UI-D1`) & Hardening `SEC-G2-M01..M02`** | `UI-D1`, `SEC-G2-M01`, `SEC-G2-M02` | `client/lib/{shared/ui,pages/chat,widgets/chat}/**`, `server/gateway/src/{app/router.rs,modules/reports}`, `deploy/nginx/**` |
