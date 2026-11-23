@@ -1,10 +1,8 @@
 import 'dart:async';
 
-import 'package:chat_client/entities/session/auth_session_state.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
-import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/widgets/safety/delete_account_dialog.dart';
 import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
@@ -117,6 +115,8 @@ void main() {
           ],
         );
         addTearDown(container.dispose);
+        final sessionSub = container.listen(sessionProvider, (_, __) {});
+        addTearDown(sessionSub.close);
 
         when(() => callSdk.deleteAccount(currentPassword: 'wrong-password')).thenThrow(
           const CoreError(

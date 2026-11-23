@@ -74,9 +74,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Cài đặt & Chẩn đoán')),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: <Widget>[
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
           if (linuxKeyringMissing) ...<Widget>[
             Card(
               color: Theme.of(context).colorScheme.errorContainer,
@@ -223,15 +225,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             label: const Text('Đăng xuất'),
           ),
           const SizedBox(height: 12),
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () => unawaited(_openDeleteAccountDialog()),
+              icon: const Icon(Icons.delete_forever),
+              label: Text(L10nKeys.resolve(L10nKeys.safetyDeleteTitle)),
             ),
-            onPressed: () => unawaited(_openDeleteAccountDialog()),
-            icon: const Icon(Icons.delete_forever),
-            label: Text(L10nKeys.resolve(L10nKeys.safetyDeleteTitle)),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

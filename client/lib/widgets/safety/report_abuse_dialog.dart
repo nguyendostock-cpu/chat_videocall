@@ -157,9 +157,7 @@ class _ReportAbuseDialogState extends State<ReportAbuseDialog> {
         TextButton(
           onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
           child: Text(
-            _reportSubmitted
-                ? L10nKeys.resolve(L10nKeys.callActionClose, locale: locale)
-                : 'Hủy',
+            _reportSubmitted ? L10nKeys.resolve(L10nKeys.callActionClose, locale: locale) : 'Hủy',
           ),
         ),
         if (!_reportSubmitted)

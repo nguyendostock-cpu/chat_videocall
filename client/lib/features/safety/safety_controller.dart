@@ -1,7 +1,5 @@
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
-import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
-import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,7 +17,7 @@ class SafetyState {
 }
 
 /// Controller for reporting abuse, blocking the reported user, and deleting the account (`US-006`).
-final safetyControllerProvider = NotifierProvider.autoDispose<SafetyController, SafetyState>(
+final safetyControllerProvider = NotifierProvider<SafetyController, SafetyState>(
   SafetyController.new,
 );
 

@@ -25,9 +25,7 @@ class DesktopNotificationBridge {
     if (isDndEnabled) {
       return false;
     }
-    if (isAppForeground &&
-        activeConversationId != null &&
-        activeConversationId == conversationId) {
+    if (isAppForeground && activeConversationId != null && activeConversationId == conversationId) {
       return false;
     }
     return true;

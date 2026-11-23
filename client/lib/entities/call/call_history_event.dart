@@ -75,9 +75,9 @@ class CallHistoryEventMeta {
       final rawKind = decoded['media_kind'] ?? decoded['mediaKind'];
       final rawDuration = decoded['duration_secs'] ?? decoded['durationSecs'];
       final duration = switch (rawDuration) {
-        int v => v < 0 ? 0 : v,
-        num v => v < 0 ? 0 : v.toInt(),
-        String s => int.tryParse(s) ?? 0,
+        final int v => v < 0 ? 0 : v,
+        final num v => v < 0 ? 0 : v.toInt(),
+        final String s => int.tryParse(s) ?? 0,
         _ => 0,
       };
       return CallHistoryEventMeta(
@@ -122,8 +122,6 @@ class CallHistoryEventMeta {
   }
 
   static CallMediaKind _parseMediaKind(String raw) {
-    return raw.trim().toUpperCase().contains('VIDEO')
-        ? CallMediaKind.video
-        : CallMediaKind.audio;
+    return raw.trim().toUpperCase().contains('VIDEO') ? CallMediaKind.video : CallMediaKind.audio;
   }
 }

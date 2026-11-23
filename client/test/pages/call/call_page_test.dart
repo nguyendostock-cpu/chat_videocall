@@ -146,7 +146,12 @@ void main() {
         expect(activeController.flippedCamera, isTrue);
         expect(activeController.audioRouted, isTrue);
         expect(activeController.hungUp, isTrue);
+      },
+    );
 
+    testWidgets(
+      'should display Audio-First fallback banner and pause video textures',
+      (tester) async {
         // Arrange Audio-First Fallback active
         final fallbackController = _FakeCallController(
           const CallSessionView(

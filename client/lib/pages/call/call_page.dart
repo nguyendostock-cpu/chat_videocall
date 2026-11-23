@@ -24,30 +24,14 @@ class CallPage extends ConsumerWidget {
 
   String _phaseSubtitle(CallUiPhase phase) {
     return switch (phase) {
-      CallUiPhase.idle || CallUiPhase.ended => L10nKeys.resolve(
-          L10nKeys.callPhaseEnded,
-          locale: locale,
-        ),
-      CallUiPhase.incomingRinging => L10nKeys.resolve(
-          L10nKeys.callPhaseIncoming,
-          locale: locale,
-        ),
-      CallUiPhase.outgoingRinging => L10nKeys.resolve(
-          L10nKeys.callPhaseOutgoing,
-          locale: locale,
-        ),
-      CallUiPhase.connecting => L10nKeys.resolve(
-          L10nKeys.callPhaseConnecting,
-          locale: locale,
-        ),
-      CallUiPhase.active => L10nKeys.resolve(
-          L10nKeys.callPhaseActive,
-          locale: locale,
-        ),
-      CallUiPhase.reconnecting => L10nKeys.resolve(
-          L10nKeys.callPhaseReconnecting,
-          locale: locale,
-        ),
+      CallUiPhase.idle ||
+      CallUiPhase.ended =>
+        L10nKeys.resolve(L10nKeys.callPhaseEnded, locale: locale),
+      CallUiPhase.incomingRinging => L10nKeys.resolve(L10nKeys.callPhaseIncoming, locale: locale),
+      CallUiPhase.outgoingRinging => L10nKeys.resolve(L10nKeys.callPhaseOutgoing, locale: locale),
+      CallUiPhase.connecting => L10nKeys.resolve(L10nKeys.callPhaseConnecting, locale: locale),
+      CallUiPhase.active => L10nKeys.resolve(L10nKeys.callPhaseActive, locale: locale),
+      CallUiPhase.reconnecting => L10nKeys.resolve(L10nKeys.callPhaseReconnecting, locale: locale),
     };
   }
 
@@ -72,10 +56,8 @@ class CallPage extends ConsumerWidget {
       ),
       body: Column(
         children: <Widget>[
-          if (session.phase == CallUiPhase.reconnecting)
-            CallReconnectingBanner(locale: locale),
-          if (session.controls.audioFirstFallbackActive)
-            CallAudioFirstBanner(locale: locale),
+          if (session.phase == CallUiPhase.reconnecting) CallReconnectingBanner(locale: locale),
+          if (session.controls.audioFirstFallbackActive) CallAudioFirstBanner(locale: locale),
           if (session.errorMessage != null)
             Padding(
               padding: const EdgeInsets.all(8),

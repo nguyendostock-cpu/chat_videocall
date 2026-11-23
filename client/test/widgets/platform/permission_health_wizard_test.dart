@@ -81,10 +81,7 @@ void main() {
 
       // Assert
       expect(find.text(L10nKeys.resolve(L10nKeys.permissionWizardStatusOk)), findsNWidgets(3));
-      expect(
-        find.text(L10nKeys.resolve(L10nKeys.permissionWizardOpenSettings)),
-        findsNothing,
-      );
+      expect(find.text(L10nKeys.resolve(L10nKeys.permissionWizardOpenSettings)), findsNothing);
     });
   });
 }

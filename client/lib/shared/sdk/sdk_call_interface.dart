@@ -143,6 +143,8 @@ abstract interface class ChatCallSdk {
 
   Future<void> deleteAccount({required String currentPassword});
 
+  Future<void> updatePushTokens({String? pushToken, String? voipPushToken});
+
   Stream<CallSignalEventDto> watchCallEvents();
 }
 
@@ -255,6 +257,13 @@ class UnimplementedChatCallSdk implements ChatCallSdk {
   Future<void> deleteAccount({required String currentPassword}) {
     return Future<void>.error(
       UnimplementedError('deleteAccount requires Wave 3 WP-19b wiring.'),
+    );
+  }
+
+  @override
+  Future<void> updatePushTokens({String? pushToken, String? voipPushToken}) {
+    return Future<void>.error(
+      UnimplementedError('updatePushTokens requires Wave 3 WP-19b wiring.'),
     );
   }
 

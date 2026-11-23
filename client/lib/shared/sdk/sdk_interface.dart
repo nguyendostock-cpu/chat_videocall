@@ -47,7 +47,6 @@ abstract interface class ChatCoreSdk {
   });
   Future<List<DeviceDto>> listDevices();
   Future<void> revokeDevice(String deviceId);
-  Future<void> updatePushTokens({String? pushToken, String? voipPushToken});
   Future<UserProfileDto> getMyProfile();
   Future<UserProfileDto> updateMyProfile({
     String? displayName,
