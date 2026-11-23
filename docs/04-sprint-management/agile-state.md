@@ -13,7 +13,7 @@
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
 | **Gate 3 (GĐ1)** | Phase 1: MVP Core Chat & Ops Day-1 (`23 US / 103 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ1 & 5 Đánh đổi Chiến lược (`G3-P1-D1`, `main @ 805c590`); QA **`[PASS - ĐẠT DoD]`** & Critic **`[APPROVED FOR GATE]`**, `256/256` tests xanh |
 | **Gate 3 (GĐ2)** | Phase 2: 1-1 P2P Call, TURN L4 SNI, Store Safety & 5-OS Lifecycle (`10 US / 62 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ2 & 3 Đánh đổi Chiến lược (`G3-P2-D1`, `main @ 856111e`); AppSec **`[SECURITY PASS]`**, QA Vòng 3 **`[PASS - ĐẠT DoD]`** (`377/377` tests, Load `2k WS + 30 Calls`, `502,96 MiB`), Critic Vòng 2 **`[APPROVED FOR GATE]`** |
-| **Gate 3 (GĐ3)** | Phase 3: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02` (`5 US / 40 SP`) | `IN_PROGRESS (Wave 0A Design & Sprint Delta)` | Khởi động theo `G3-P2-D2` trên ngân sách **1 VPS 4 GB RAM (`<= 3.000 MB`)**; cho phép mở khóa có kiểm soát kiến trúc/crate SFU qua **`ADR-009`**; đang chạy Wave 0A (`tech-lead-p3`, `ui-ux-p3`, `scrum-master-p3`) |
+| **Gate 3 (GĐ3)** | Phase 3: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02` (`5 US / 40 SP`) | `IN_PROGRESS (Wave 1 Parallel Core & Security)` | Khởi động theo `G3-P2-D2` trên ngân sách **1 VPS 4 GB RAM (`<= 3.000 MB`)**; đã hợp nhất Wave 0A (`557de43`) & Wave 0B `WP-22` (`4b8967e`), đang chạy Wave 1 (`WP-23`..`WP-25`) |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -110,10 +110,14 @@
 
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `monitor-g3` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `STARTING (Wave 0A)` | Giám sát liên tục tiến độ Swarm Giai đoạn 3 (`Wave 0..Wave 4`) |
-| `tech-lead-p3` | `agile-tech-lead` | `gemini-4-hydrogen-xhigh` | `share` | `STARTING (Wave 0A)` | Soạn **`ADR-009`** (`chat-sfu-node` Pure-Rust Zero-Decryption RTP/SRTP Router, 5-OS Screen Share, Body Limit `64 KiB / 26 MiB`) & cập nhật `tech-stack-decision.md` |
-| `ui-ux-p3` | `agile-ui-ux` | `gemini-4-hydrogen-xhigh` | `share` | `STARTING (Wave 0A)` | Xuất bản `ui-ux-design-system.md` & `screen-specs.md` cho `UI-D1` Platform-Adaptive UI & Group Call 3–16 / Screen Share |
-| `scrum-master-p3` | `agile-scrum-master` | `gemini-4-neon-medium` | `share` | `STARTING (Wave 0A)` | Phân rã Mục 8 (`WP-22`..`WP-31`, DAG & ma trận 0% xung đột) trong `sprint-backlog.md` |
+| `monitor-g3` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `ACTIVE (Wave 0..4)` | Giám sát liên tục tiến độ Swarm Giai đoạn 3 (`Wave 0..Wave 4`) |
+| `tech-lead-p3` | `agile-tech-lead` | `gemini-4-hydrogen-xhigh` | `share` | `DONE (Wave 0A, 557de43, killed)` | Soạn **`ADR-009`** (`chat-sfu-node` Pure-Rust Zero-Decryption RTP/SRTP Router, 5-OS Screen Share, Body Limit `64 KiB / 26 MiB`) & cập nhật `tech-stack-decision.md` |
+| `ui-ux-p3` | `agile-ui-ux` | `gemini-4-hydrogen-xhigh` | `share` | `DONE (Wave 0A, 557de43, killed)` | Xuất bản `ui-ux-design-system.md` & `screen-specs.md` cho `UI-D1` Platform-Adaptive UI & Group Call 3–16 / Screen Share |
+| `scrum-master-p3` | `agile-scrum-master` | `gemini-4-neon-medium` | `share` | `DONE (Wave 0A, 557de43, killed)` | Phân rã Mục 8 (`WP-22`..`WP-31`, DAG & ma trận 0% xung đột) trong `sprint-backlog.md` |
+| `dev-wp22` | `agile-developer` (Lõi) | `gemini-4-hydrogen-xhigh` | `share` | `DONE (Wave 0B, 4b8967e, killed)` | Scaffold `server/sfu-node`, `SfuConfig` + `GatewayConfig.sfu`, `SfuTokenUser` GCRA, `core-sdk/src/sfu`, Nginx `64k/26m`, Compose/runbooks VPS 4 GB (`284` + `1` tests PASS) |
+| `dev-wp23-sfu` | `agile-developer` (Lõi) | `gemini-4-hydrogen-xhigh` | `share` | `STARTING (Wave 1)` | `server/sfu-node/{src,tests}/**`: Safe Rust RTP/SRTP zero-decryption router, 3–16 cap, kick `< 3s`, empty `60s`, SVC/Active Speaker & worker restart (`WP-23`) |
+| `dev-wp24-gw-sec` | `agile-developer` (Lõi) | `gemini-4-hydrogen-xhigh` | `share` | `STARTING (Wave 1)` | `server/gateway/src/{modules/{calls,reports,media/handlers/mod},signaling,app/router}`: `CallJoinToken`, MBB P2P->SFU, `SEC-G2-M01` (`64k/26m`), `SEC-G2-M02` (`WP-24`) |
+| `dev-wp25-sdk-sfu` | `agile-developer` (Lõi) | `gemini-4-hydrogen-xhigh` | `share` | `STARTING (Wave 1)` | `core-sdk/src/{sfu,call_fsm,transport/http_client}/**`: SFU room FSM, MBB `<= 1,5s`, Viewport `250 ms` debounce & Screen Share FSM (`WP-25`) |
 
 ## 4. Nhật ký Dự Án
 
@@ -174,3 +178,6 @@
   - **Wave 4C.3 (`critic-wp21`, `e32575a`) — `[APPROVED FOR GATE]`**: Tái kiểm toán độc lập xác nhận `6/6` Blocker & High Risk cùng `MED-G3-P2-01`, `LOW-G3-P2-01`, `OBS-P2-001` đã đóng tận gốc (`0` Blocker/High mở; giữ `SEC-G2-M01..M02` sang GĐ3 & `SEC-G2-L02` + AEAD sang GĐ4), `0` thay đổi trên `5` nhóm tệp khóa cứng (`805c590..e32575a`), `check-dependency-policy.ps1` `0` violations, `0` tệp production `> 400` dòng trên `563` tệp, `100% LF` (`CR = 0`). Đã dọn toàn bộ Swarm workers (`0` active) và git worktrees phụ -> sẵn sàng trình Người dùng duyệt **Gate 3 (GĐ2)**.
 - **2026-11-23 (Gate 3 GĐ2 APPROVED → Khởi động Giai đoạn 3 `GĐ3`: `5 US / 40 SP` + `UI-D1` + `SEC-G2-M01..M02`)**:
   - Người dùng phê duyệt **Gate 3 — GĐ2** (`G3-P2-D1` tại `856111e`) và kích hoạt ngay **Giai đoạn 3 (`G3-P2-D2`)**: Group Call 3–16 SFU (`US-025`), Make-Before-Break P2P->SFU (`US-026`), SVC & Viewport-Aware (`US-027`), Screen Share 5 OS (`US-028`..`US-029`), Platform-Adaptive UI (`UI-D1`), đóng `SEC-G2-M01..M02` trên ngân sách VPS 4 GB RAM (`<= 3.000 MB`). Khởi chạy **Wave 0A** (`tech-lead-p3`, `ui-ux-p3`, `scrum-master-p3`) + `monitor-g3`.
+- **2026-11-23 (Wave 0A `[557de43]` & Wave 0B `WP-22` `[4b8967e]` DONE → Mở khóa Wave 1 `WP-23`..`WP-25`)**:
+  - **Wave 0A (`557de43`)**: Hợp nhất sạch `ADR-009` (`architecture-decision-record.md` + `tech-stack-decision.md`), bộ specs `UI-D1` & Group Call/Screen Share (`ui-ux-design-system.md` + `screen-specs.md`), và Mục 8 GĐ3 (`sprint-backlog.md` `1153` dòng); `CR = 0`, `check-dependency-policy.ps1` (`0` vi phạm).
+  - **Wave 0B (`WP-22`, `4b8967e`)**: Hợp nhất scaffold `server/sfu-node` (`#![forbid(unsafe_code)]`, `0` OpenSSL, `0` crate ngoài mới), `SfuConfig` + `GatewayConfig.sfu`, `RateLimitBucket::SfuTokenUser`, `core-sdk/src/sfu`, Nginx `64k/26m`, Compose/runbooks VPS 4 GB (`task-771`, `task-772`): `284/284` lib/bin tests + `1/1` `smoke_test`, `cargo fmt`, `cargo clippy --workspace --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings` (`0` warnings), `nginx -t` PASS, `0` diff trên `.proto`/`migrations`/`pubspec.yaml`. Mở khóa **Wave 1 (`dev-wp23-sfu`, `dev-wp24-gw-sec`, `dev-wp25-sdk-sfu`)**.
