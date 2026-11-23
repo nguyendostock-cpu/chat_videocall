@@ -43,14 +43,18 @@
   - [ ] `SERVER_TTL_DAYS=14`, `MAX_CALLS_PER_MIN=5`, `WS_CONN_SEND_CAP_BYTES=131072`, `WS_GLOBAL_SEND_CAP_BYTES=134217728`.
   - [ ] Nhóm biến GĐ2 `coturn` & Push (nếu bật GĐ2): `TURN_SHARED_SECRET` (khớp 100% với `static-auth-secret` của `coturn`), `TURN_DOMAIN=turn.<domain>`, `TURN_REALM=turn.<domain>`, `TURN_TTL_SECS=43200`, `TURN_MAX_BPS=3000000`, `APNS_*`, `FCM_*`, `PUSH_AUTH_BEARER`.
   - [ ] `BACKUP_ENCRYPTION_PASSPHRASE` đủ mạnh lưu riêng trong Password Manager / Vault ngoài VPS.
-- [ ] Cấu hình chứng chỉ TLS SAN (`chat.<domain>` + `turn.<domain>`) và Certbot deploy-hook **reload kép** `nginx` & `coturn`:
+- [ ] Cấu hình chứng chỉ TLS SAN (`chat.<domain>` + `turn.<domain>`) và Certbot `--deploy-hook` **sao chép khóa an toàn cho `turnserver` + reload kép** `nginx` & `coturn`:
   ```bash
-  sudo certbot certonly --standalone -d chat.<domain> -d turn.<domain>
-  # Đặt vào /etc/letsencrypt/renewal-hooks/deploy/reload-chat-edge.sh (chmod +x):
+  sudo certbot certonly --standalone -d chat.<domain> -d turn.<domain> \
+    --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/reload-chat-edge.sh
+  # Nội dung /etc/letsencrypt/renewal-hooks/deploy/reload-chat-edge.sh (chmod +x):
+  # #!/usr/bin/env bash
+  # set -euo pipefail
   # ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem
   # ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem
-  # ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
-  # ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
+  # install -d -m 0750 -o root -g turnserver /etc/coturn/certs
+  # install -m 0644 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
+  # install -m 0640 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
   # systemctl reload nginx && systemctl reload coturn
   ```
 - [ ] Kiểm tra `nginx -v` đạt **`>= 1.30.7`** và cấu hình hợp lệ với `sudo nginx -t`.
@@ -97,7 +101,7 @@ sudo cp deploy/nginx/nginx.conf /etc/nginx/nginx.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
 - **Triển khai `coturn` trên Host VPS**:
-  1. Render `/etc/turnserver.conf` từ `deploy/coturn/turnserver.conf` (thay `CHANGE_ME_TURN_HMAC_SECRET` = `TURN_SHARED_SECRET`, `turn.example.com` = `TURN_REALM`, khóa `chmod 640 root:turnserver`) và kiểm tra đủ 11 dải `denied-peer-ip`.
+  1. Render `/etc/turnserver.conf` từ `deploy/coturn/turnserver.conf` (thay `CHANGE_ME_TURN_HMAC_SECRET` = `TURN_SHARED_SECRET`, `turn.example.com` = `TURN_REALM`, khóa `chmod 640 root:turnserver`) và kiểm tra đủ 13 dải `denied-peer-ip`.
   2. Chạy `sudo systemctl enable coturn && sudo systemctl restart coturn && sudo systemctl status coturn`.
 - **Hoặc qua Docker Compose (Local/Staging)**:
   ```bash
