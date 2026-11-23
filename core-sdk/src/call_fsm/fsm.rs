@@ -85,6 +85,22 @@ impl CallFsm {
         self.ice_recovery.reset();
     }
 
+    /// Replaces an empty or `"peer"` placeholder `remote_user_id` on an active session once the
+    /// real `caller_user_id` arrives via WebSocket `CallInvite` or push (`HRK-G3-P2-03`).
+    pub fn update_remote_user_id_if_placeholder(&mut self, call_id: &str, caller_user_id: &str) {
+        let trimmed = caller_user_id.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("peer") {
+            return;
+        }
+        if let Some(session) = self.session.as_mut()
+            && session.call_id == call_id
+            && (session.remote_user_id.trim().is_empty()
+                || session.remote_user_id.eq_ignore_ascii_case("peer"))
+        {
+            trimmed.clone_into(&mut session.remote_user_id);
+        }
+    }
+
     /// Applies an Audio-First fallback toggle computed by [`super::bwe_fallback::BweController`]
     /// and returns the outbound `CallMediaStateUpdate` effect when a call is live.
     #[must_use]
@@ -226,8 +242,10 @@ impl CallFsm {
                 self.on_remote_end(&call_id, CallEndReason::Timeout, now_ms)
             }
             CallCommand::ReceiveAnsweredElsewhere {
-                call_id, now_ms, ..
-            } => self.on_remote_end(&call_id, CallEndReason::AnsweredElsewhere, now_ms),
+                call_id,
+                winning_device_id,
+                now_ms,
+            } => self.on_receive_answered_elsewhere(&call_id, &winning_device_id, now_ms),
             CallCommand::ReceiveIceRestart {
                 call_id,
                 sdp,

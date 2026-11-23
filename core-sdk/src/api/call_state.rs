@@ -45,6 +45,35 @@ impl CallRuntimeState {
         })
     }
 
+    #[must_use]
+    pub(super) fn is_local_device_winning(&self, call_id: &str, winning_device_id: &str) -> bool {
+        if winning_device_id.is_empty() {
+            return false;
+        }
+        self.fsm.lock().is_ok_and(|g| {
+            g.session().is_some_and(|s| {
+                s.call_id == call_id
+                    && !s.local_device_id.is_empty()
+                    && s.local_device_id == winning_device_id
+            })
+        })
+    }
+
+    pub(super) fn update_remote_user_id_if_placeholder(&self, call_id: &str, caller_user_id: &str) {
+        if let Ok(mut guard) = self.fsm.lock() {
+            guard.update_remote_user_id_if_placeholder(call_id, caller_user_id);
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn remote_user_id(&self) -> Option<String> {
+        self.fsm
+            .lock()
+            .ok()
+            .and_then(|g| g.session().map(|s| s.remote_user_id.clone()))
+    }
+
     pub(super) fn handle_command(&self, cmd: CallCommand) -> Result<Vec<CallEffect>, CoreError> {
         let mut guard = self
             .fsm

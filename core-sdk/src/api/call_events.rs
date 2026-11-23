@@ -105,13 +105,21 @@ fn handle_ws_answer(runtime: &CoreRuntime, ans: proto::CallAnswer, now_ms: i64) 
         },
     );
     publish_call_signal(
-        ans.call_id,
+        ans.call_id.clone(),
         "ANSWER",
         &json!({
             "callee_device_id": ans.callee_device_id,
             "sdp_answer": ans.sdp_answer,
         }),
     );
+    apply_fsm_best_effort(
+        runtime,
+        CallCommand::MediaConnected {
+            call_id: ans.call_id.clone(),
+            now_ms,
+        },
+    );
+    publish_call_signal(ans.call_id, "MEDIA_CONNECTED", &json!({}));
 }
 
 fn handle_ws_ice_candidate(runtime: &CoreRuntime, cand: proto::CallIceCandidate) {
@@ -216,19 +224,29 @@ async fn handle_call_status_end_payload(
     now_ms: i64,
 ) -> bool {
     let (cmd, call_id, event_type, payload) = match body {
-        wire_payload::Body::CallAnsweredElsewhere(ae) => (
-            CallCommand::ReceiveAnsweredElsewhere {
-                call_id: ae.call_id.clone(),
-                winning_device_id: ae.winning_device_id.clone(),
-                now_ms,
-            },
-            ae.call_id,
-            "ANSWERED_ELSEWHERE",
-            json!({
-                "winning_device_id": ae.winning_device_id,
-                "reason": "ANSWERED_ELSEWHERE",
-            }),
-        ),
+        wire_payload::Body::CallAnsweredElsewhere(ae) => {
+            if is_local_device_winning_call(runtime, &ae.call_id, &ae.winning_device_id) {
+                debug!(
+                    target: "core_sdk::api::call_events",
+                    call_id = %ae.call_id,
+                    "ignored CallAnsweredElsewhere for local winning device"
+                );
+                return true;
+            }
+            (
+                CallCommand::ReceiveAnsweredElsewhere {
+                    call_id: ae.call_id.clone(),
+                    winning_device_id: ae.winning_device_id.clone(),
+                    now_ms,
+                },
+                ae.call_id,
+                "ANSWERED_ELSEWHERE",
+                json!({
+                    "winning_device_id": ae.winning_device_id,
+                    "reason": "ANSWERED_ELSEWHERE",
+                }),
+            )
+        }
         wire_payload::Body::CallBusy(busy) => (
             CallCommand::ReceiveBusy {
                 call_id: busy.call_id.clone(),
@@ -267,9 +285,11 @@ async fn finish_remote_call(
 
 async fn handle_ws_invite(runtime: &Arc<CoreRuntime>, inv: proto::CallInvite, now_ms: i64) {
     let media_kind = CallMediaKind::from_proto_i32(inv.media_kind);
-    if !runtime.call_state().is_incoming_ringing_for(&inv.call_id)
-        && !register_ws_invite(runtime, &inv, media_kind, now_ms).await
-    {
+    if runtime.call_state().is_incoming_ringing_for(&inv.call_id) {
+        runtime
+            .call_state()
+            .update_remote_user_id_if_placeholder(&inv.call_id, &inv.caller_user_id);
+    } else if !register_ws_invite(runtime, &inv, media_kind, now_ms).await {
         return;
     }
 
@@ -337,6 +357,20 @@ async fn register_ws_invite(
     }
     sync_ws_lifecycle(runtime).await;
     true
+}
+
+fn is_local_device_winning_call(
+    runtime: &CoreRuntime,
+    call_id: &str,
+    winning_device_id: &str,
+) -> bool {
+    if winning_device_id.is_empty() {
+        return false;
+    }
+    runtime
+        .call_state()
+        .is_local_device_winning(call_id, winning_device_id)
+        || runtime.http().current_device_id().as_deref() == Some(winning_device_id)
 }
 
 fn apply_fsm_best_effort(runtime: &CoreRuntime, cmd: CallCommand) {

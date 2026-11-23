@@ -495,3 +495,95 @@ fn callkit_10s_cleanup_fires_when_media_fails_after_accept() {
     assert!(!tracker.is_callkit_accept_timed_out(10_999));
     assert!(tracker.is_callkit_accept_timed_out(11_000));
 }
+
+#[test]
+fn receive_answered_elsewhere_ignores_same_local_device_and_ends_for_other_device() {
+    // Arrange
+    let mut winning_fsm = CallFsm::new();
+    let _ = winning_fsm
+        .handle(incoming_cmd(
+            "call-ae-1",
+            "conv-1",
+            USER_LOW,
+            USER_HIGH,
+            1_000,
+            1_100,
+        ))
+        .expect("incoming");
+    let _ = winning_fsm
+        .handle(CallCommand::AcceptIncoming {
+            call_id: "call-ae-1".to_owned(),
+            sdp_answer: SECRET_SDP.to_owned(),
+            now_ms: 1_200,
+        })
+        .expect("accept");
+
+    let mut losing_fsm = CallFsm::new();
+    let _ = losing_fsm
+        .handle(incoming_cmd(
+            "call-ae-1",
+            "conv-1",
+            USER_LOW,
+            USER_HIGH,
+            1_000,
+            1_100,
+        ))
+        .expect("incoming losing");
+
+    // Act
+    let ignored_eff = winning_fsm
+        .handle(CallCommand::ReceiveAnsweredElsewhere {
+            call_id: "call-ae-1".to_owned(),
+            winning_device_id: "dev-b".to_owned(),
+            now_ms: 1_250,
+        })
+        .expect("same device ignored");
+    let ended_eff = losing_fsm
+        .handle(CallCommand::ReceiveAnsweredElsewhere {
+            call_id: "call-ae-1".to_owned(),
+            winning_device_id: "dev-other".to_owned(),
+            now_ms: 1_250,
+        })
+        .expect("other device ended");
+
+    // Assert
+    assert!(ignored_eff.is_empty());
+    assert_eq!(winning_fsm.state(), CallState::Connecting);
+    assert_eq!(winning_fsm.session().expect("s").end_reason, None);
+
+    assert_eq!(losing_fsm.state(), CallState::Ended);
+    assert_eq!(
+        losing_fsm.session().expect("s").end_reason,
+        Some(CallEndReason::AnsweredElsewhere)
+    );
+    assert!(ended_eff.iter().any(|e| matches!(
+        e,
+        CallEffect::CleanupCallKit {
+            reason: CallEndReason::AnsweredElsewhere,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn update_remote_user_id_replaces_peer_placeholder_only() {
+    // Arrange
+    let mut fsm = CallFsm::new();
+    let _ = fsm
+        .handle(incoming_cmd(
+            "call-push-1",
+            "conv-1",
+            USER_LOW,
+            "peer",
+            1_000,
+            1_100,
+        ))
+        .expect("incoming push");
+
+    // Act
+    fsm.update_remote_user_id_if_placeholder("call-push-1", USER_HIGH);
+    fsm.update_remote_user_id_if_placeholder("call-push-1", "other-user-ignored");
+
+    // Assert
+    assert_eq!(fsm.session().expect("s").remote_user_id, USER_HIGH);
+}

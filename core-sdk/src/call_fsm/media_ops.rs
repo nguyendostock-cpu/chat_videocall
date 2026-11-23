@@ -114,6 +114,23 @@ impl CallFsm {
         Ok(self.emit_media_state_effects(call_id))
     }
 
+    pub(super) fn on_receive_answered_elsewhere(
+        &mut self,
+        call_id: &str,
+        winning_device_id: &str,
+        now_ms: i64,
+    ) -> Result<Vec<CallEffect>, CallFsmError> {
+        self.ensure_matching_call(call_id)?;
+        if !winning_device_id.is_empty()
+            && self.session.as_ref().is_some_and(|s| {
+                !s.local_device_id.is_empty() && s.local_device_id == winning_device_id
+            })
+        {
+            return Ok(Vec::new());
+        }
+        self.on_remote_end(call_id, CallEndReason::AnsweredElsewhere, now_ms)
+    }
+
     pub(super) fn on_remote_end(
         &mut self,
         call_id: &str,
