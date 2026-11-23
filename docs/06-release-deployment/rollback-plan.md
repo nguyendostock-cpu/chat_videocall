@@ -79,12 +79,13 @@ BASE_URL="https://chat.<domain>" bash scripts/synthetic-probe.sh
   sudo cp /etc/nginx/nginx.conf.bak /etc/nginx/nginx.conf
   sudo nginx -t && sudo systemctl reload nginx && sudo systemctl restart coturn
   ```
-- **Trường hợp `coturn` hết hạn TLS sau Certbot renew**:
+- **Trường hợp `coturn` hết hạn TLS sau Certbot renew** *(sao chép khóa với quyền `0640` nhóm `turnserver` / GID `65533`, không trỏ symlink tới tệp `0600` của Let's Encrypt)*:
   ```bash
   sudo ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem
   sudo ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem
-  sudo ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
-  sudo ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
+  sudo install -d -m 0750 -o root -g turnserver /etc/coturn/certs
+  sudo install -m 0644 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
+  sudo install -m 0640 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
   sudo systemctl reload nginx && sudo systemctl reload coturn
   ```
 - **Trường hợp `coturn` gây OOM trên VPS 2 GB (ngưng khẩn cấp relay mà vẫn giữ Chat/WSS & P2P STUN)**:

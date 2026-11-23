@@ -114,12 +114,13 @@ Tham chiếu chính xác `deploy/nginx/nginx.conf`:
      ```bash
      sudo certbot certonly --standalone -d chat.<domain> -d turn.<domain>
      ```
-   - Mỗi lần gia hạn (`certbot renew --deploy-hook`), **bắt buộc** cập nhật symlink cho cả Nginx (`/etc/nginx/certs/{fullchain,privkey}.pem`) lẫn `coturn` (`/etc/coturn/certs/{fullchain,privkey}.pem`) và **reload kép cả 2 dịch vụ**:
+   - Mỗi lần gia hạn (`certbot renew --deploy-hook`), **bắt buộc** cập nhật symlink cho Nginx (`/etc/nginx/certs/{fullchain,privkey}.pem`), sao chép chứng chỉ & khóa cho `coturn` (`/etc/coturn/certs/{fullchain,privkey}.pem`, quyền `0640` nhóm `turnserver` / GID `65533` để tiến trình non-root đọc được) và **reload kép cả 2 dịch vụ**:
      ```bash
      ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem && \
      ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem && \
-     ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem && \
-     ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem && \
+     install -d -m 0750 -o root -g turnserver /etc/coturn/certs && \
+     install -m 0644 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem && \
+     install -m 0640 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem && \
      systemctl reload nginx && systemctl reload coturn
      ```
 
