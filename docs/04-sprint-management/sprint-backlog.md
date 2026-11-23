@@ -822,3 +822,332 @@ flowchart TB
 | **Wave 3** | `WP-19a`, `WP-19b` | Tách cứng Server vs Client: `WP-19a` độc quyền `server/gateway/src/{state/**,modules/mod.rs,ws_dispatch/**}`, `server/gateway/tests/{calls_and_turn_test,store_safety_test,push_and_signaling_test}.rs`, `.sqlx/**`; `WP-19b` độc quyền `core-sdk/src/api/**`, `core-sdk/tests/mobile_battery_proxy_test.rs`, `client/lib/src/rust/**`, `client/lib/shared/sdk/{sdk_bridge_provider,sdk_bridge_calls_mixin,sdk_bridge_mappers,sdk_bridge_events}.dart`, `client/test/integration/phase2_call_and_lifecycle_e2e_test.dart`. | **0% Xung đột** |
 | **Wave 4** | `WP-20` → `WP-21` *(tuần tự)* | `WP-20` ghi `docs/05-quality-assurance/test-reports/phase-2-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-21` ghi `docs/05-quality-assurance/critique-reviews/gate-3-phase-2-critique.md`. | **0% (Tuần tự)** |
 
+---
+
+## 8. Kế Hoạch Thực Thi Chi Tiết Giai Đoạn 3 (`WP-22` .. `WP-31`, Sprint 6 — 5 US / 40 SP + `UI-D1` + `SEC-G2-M01..M02`)
+
+Mục này phân rã chi tiết **Giai đoạn 3 (`GĐ3`: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02`)** được mở khóa theo quyết định **`G3-P2-D2`** (`agile-state.md` §2) trên nền tảng GĐ2 đã nghiệm thu tại `main @ 856111e`.
+
+### 8.1. Ràng Buộc Cứng Giai Đoạn 3 (Phase 3 Hard Guardrails)
+
+1. **Mở Khóa Có Kiểm Soát Crate `server/sfu-node` (`ADR-009`) & Khóa Cứng 3 Nhóm Tệp Hợp Đồng**:
+   - Cho phép tạo duy nhất 01 workspace crate mới **`server/sfu-node` (`chat-sfu-node`)** theo **`ADR-009`**: **100% Safe Rust** (`#[forbid(unsafe_code)]`) đằng sau trait **`SfuMediaBackend`** (Zero-Decryption RTP/SRTP Router), **`0` OpenSSL (`openssl`/`openssl-sys`)**, **`0` crate ngoài mới** (chỉ tái sử dụng workspace dependencies đã ghim trong `Cargo.toml`/`Cargo.lock`).
+   - **NGHIÊM CẤM sửa** 3 nhóm tệp hợp đồng/phụ thuộc: **`proto/v1/*.proto`**, **`server/migrations/*.sql`**, **`client/pubspec.yaml`**.
+   - Ngoại lệ `unsafe_code` duy nhất toàn dự án giữ nguyên tại `core-sdk/src/storage/fts_vi.rs` (+ `#[allow(unsafe_code)]` bọc `mod frb_generated;` trong `core-sdk/src/lib.rs`).
+2. **Kỷ Luật Kiến Trúc 3 Cấp, Trần Kích Thước & Chuẩn Tệp**:
+   - Mọi tệp code production giữ mục tiêu `150–300` dòng, **trần cứng `<= 400` dòng**; hàm **`<= 60` dòng**; **`Cognitive Complexity <= 15`**; độ sâu lồng nhau `<= 3`; cấm tuyệt đối tệp rác `utils.*`/`helpers.*`.
+   - **Tách riêng 100% Unit Tests** (`tests.rs` / `*_tests.rs` / `tests/**` / `*_test.dart`, **0 khối inline `mod tests {`**).
+   - **Backend VSA**: Cửa ngõ `mod.rs` duy nhất mỗi miền; `0` `sqlx::query` ngoài `repo.rs`/`repo/*.rs` (`domain.rs` 0% SQL/HTTP/System Clock; `handlers.rs` 0% SQL).
+   - **Flutter FSD 6 Tầng (`A4` + `UI-D1`)**: Phụ thuộc 1 chiều `app -> pages -> widgets -> features -> entities -> shared`; cấm 2 slice ngang hàng trong `features/` import nhau; chỉ `client/lib/shared/sdk/**` được import `src/rust/**`; media đi 100% qua Native `Texture(textureId)` (`1..=4096`).
+   - **Định dạng xuống dòng**: 100% tệp mã nguồn, cấu hình, script và tài liệu dùng chuẩn **`LF` (`CR = 0`)**.
+3. **Ngân Sách Tài Nguyên VPS 4 GB (`A1`, `G3-P2-D2`)**:
+   - Tải GĐ3 trên **1 VPS 4 GB RAM / 2–4 vCPU**: **`5.000 WS online + 150–300 msg/s + 30–50 P2P + 5–10 phòng SFU (3–16 người)`** giữ tổng **Peak RSS `<= 3.000 MB` (`73,2% < 80%`)**, thời gian vào phòng SFU **P95 `<= 2,0 s`**, CPU/core SFU **`<= 70%`**, Client Group Call **Upload `<= 1,2 Mbps` / Download `<= 1,5 Mbps`**, RAM Client **`<= 320 MB` (Desktop) / `<= 220 MB` (Mobile)**, **`0%` PII** trong log JSON.
+
+### 8.2. Ma Trận Truy Vết 100% Phạm Vi Giai Đoạn 3 (`US-025`..`US-029`, `UI-D1`, `SEC-G2-M01..M02`)
+
+| Mã Phạm Vi | Phân Loại / Sprint | Nội Dung Cốt Lõi & Ngưỡng Nghiệm Thu | SP | Truy Vết NFR / Audit | Gói Công Việc Phụ Trách (`WP-22`..`WP-31`) |
+| :---: | :---: | :--- | :---: | :--- | :--- |
+| **`US-025`** | Functional (S6) | Gọi nhóm **3–16 người qua SFU Không Giải Mã** (`chat-sfu-node` Safe Rust sau `SfuMediaBackend`), `CallJoinToken` ký ngắn hạn `<= 5m` (`room_id`, `user_id`, `device_id`, `can_publish`, `can_screen_share`), join P95 `<= 2,0 s`, CPU/core SFU `<= 70%`, cap 16 (`ROOM_CAPACITY_REACHED`), kick mid-call ngắt transport `<= 3s` + chặn reconnect, worker crash phát `RECONNECT_MEDIA` `<= 5s`. | `8` | `NFR-04`, `NFR-05`, `ADR-009` | `WP-22` (scaffold + `SfuConfig` + GCRA `SfuTokenUser`), `WP-23` (`server/sfu-node`), `WP-24` (`modules/calls`, `signaling`), `WP-25` (`core-sdk/sfu`), `WP-27b` (Group Call UI), `WP-28a` (wiring + kick hook + `/readyz` + `phase3_sfu_and_upgrade_test`), `WP-28b` (FRB + E2E), `WP-29`..`WP-31` |
+| **`US-026`** | Functional (S6) | Nâng cấp liền mạch **Make-Before-Break 1-1 P2P → Phòng nhóm SFU** khi mời người thứ 3: gián đoạn âm thanh `<= 1,5 s`; người được mời từ chối/timeout `45s` giữ nguyên 1-1 P2P (0 tốn SFU); phòng SFU còn `<= 1` người quá `60s` tự đóng giải phóng RAM; lỗi khởi tạo SFU giữ nguyên 1-1 P2P. | `8` | `NFR-04` | `WP-23` (empty room `60s` + upgrade room alloc), `WP-24` (P2P→SFU signaling + `45s` timeout/fallback), `WP-25` (`call_fsm` + `sfu` Make-Before-Break), `WP-27b` (Add-member & upgrade UI), `WP-28a` (`phase3_sfu_and_upgrade_test`), `WP-28b` (E2E), `WP-30`..`WP-31` |
+| **`US-027`** | Functional (S6) | Tối ưu băng thông & RAM gọi nhóm bằng **VP9/AV1 SVC & Viewport-Aware Subscription**: Upload `<= 1,2 Mbps`, Download `<= 1,5 Mbps`, RAM `<= 320 MB` (Desktop) / `<= 220 MB` (Mobile); ô nhỏ nhận lớp `180p`, ưu tiên `2–4` Active Speakers, `pause` luồng ngoài khung nhìn & khi thu nhỏ app, independent BWE (`transport-cc`/GCC) chỉ hạ riêng thành viên mạng yếu, vuốt lưới nhanh debounce `200–300 ms`. | `8` | `NFR-04` | `WP-23` (Active Speaker + SVC layer routing + per-subscriber BWE), `WP-25` (Viewport-aware controller + `200–300 ms` debounce + background pause), `WP-26` (multi-texture `<= 16` pool), `WP-27b` (Paginated grid + Active Speaker highlight), `WP-28b` (FRB + E2E), `WP-30`..`WP-31` |
+| **`US-028`** | Functional (S6) | **Chia sẻ màn hình Windows (WGC + Per-Monitor DPI v2) & macOS (TCC Preflight)**: `contentHint="detail"`, `5–15 fps`, `200–800 kbps` tĩnh; Windows mixed DPI `150%`/`100%` không cắt góc/lệch chuột; macOS kiểm tra `CGPreflightScreenCaptureAccess` trước (không phát desktop trống, mở System Settings + nút khởi động lại); đóng cửa sổ đang chia sẻ kết thúc sạch không rớt cuộc gọi. | `8` | `NFR-03`, `NFR-04` | `WP-25` (Screen Share FSM `detail` / `5–15 fps` / `200–800 kbps`), `WP-26` (`client/{windows,macos}/**`), `WP-27b` (`ScreenShareBridge` + macOS TCC prompt & stage UI), `WP-28b` (FRB + E2E), `WP-29`..`WP-31` |
+| **`US-029`** | Functional (S6) | **Chia sẻ màn hình Ubuntu/Debian (Wayland PipeWire + X11) & Android 14+ (`mediaProjection` FGS)** *(kèm cầu nối iOS ReplayKit)*: Wayland gọi bất đồng bộ `xdg-desktop-portal` + PipeWire (không treo UI, Cancel sạch, báo rõ gói thiếu nếu không có portal/PipeWire) + X11 fallback; Android 14+ khởi chạy đúng FGS `mediaProjection` (`0 SecurityException`). | `8` | `NFR-03`, `NFR-04` | `WP-25` (Screen Share FSM), `WP-26` (`client/{linux,android,ios}/**`), `WP-27b` (`ScreenShareBridge` + Linux portal error dialog), `WP-28b` (FRB + E2E), `WP-29`..`WP-31` |
+| **`UI-D1`** | Architecture / UX (`agile-state.md` §2) | **Platform-Adaptive UI trên Hybrid `A4`**: Giữ 1 codebase Flutter FSD 6 tầng + 100% Native 5-OS Bridges; Desktop `>= 720px` dùng bố cục **2–3 cột Master-Detail** + phím tắt + hover + menu chuột phải; Mobile `< 720px` giữ 1 cột gọn + điều khiển `.adaptive` (iOS Cupertino / Android Material 3). | `—` *(Tech/UX)* | `A4`, `UI-D1` | `WP-27a` (`shared/ui/**`, `widgets/chat/**`, `pages/{chat,contacts,settings}/**`), `WP-27b` (`shared/l10n/**`, adaptive call layout), `WP-28b` (`app/router.dart` + E2E), `WP-30`..`WP-31` |
+| **`SEC-G2-M01`** | AppSec Medium (`CWE-770`) | **Tách Body Limit `64 KiB` vs `26 MiB`**: Áp `DefaultBodyLimit::max(64 * 1024)` (`64 KiB`) cho toàn bộ REST JSON routes và chỉ mở `26 MiB` riêng cho `PUT /api/v1/media/{media_id}/upload-stream` trên cả Axum Router (`app/router.rs`) lẫn `location` Nginx (`deploy/nginx/**`). | `—` *(AppSec)* | `SEC-G2-M01`, `NFR-05` | `WP-22` (`deploy/nginx/**`), `WP-24` (`server/gateway/src/app/router.rs`), `WP-28a` (`phase3_security_body_and_reports_test.rs`), `WP-29` (AppSec re-audit), `WP-30`..`WP-31` |
+| **`SEC-G2-M02`** | AppSec Medium (`CWE-863`) | **Kiểm tra thành viên trên `POST /api/v1/reports`**: Khi `conversation_id` khác `None`, xác minh `reporter_id` thuộc `conversation_members` (trả lỗi đồng nhất `403 FORBIDDEN` hoặc `404 NOT_FOUND` nếu không thuộc phòng) trước khi ghi `abuse_reports`. | `—` *(AppSec)* | `SEC-G2-M02`, `NFR-05` | `WP-24` (`server/gateway/src/modules/reports/**`), `WP-28a` (`phase3_security_body_and_reports_test.rs`), `WP-29` (AppSec re-audit), `WP-30`..`WP-31` |
+| **TỔNG** | **Sprint 6 (`GĐ3`)** | **5 User Stories (`US-025`..`US-029`) + `UI-D1` + `SEC-G2-M01..M02` (Khớp 100% Backlog & Audit)** | **40** | `NFR-03,04,05` | **`WP-22` .. `WP-31` (Wave 0B → Wave 4)** |
+
+### 8.3. Sơ Đồ Phụ Thuộc & Phân Đợt Thực Thi Song Song Giai Đoạn 3 (Wave 0B → Wave 4 DAG)
+
+> *Ghi chú tiền đề*: **Wave 0A** (`tech-lead-p3` soạn `ADR-009` + `tech-stack-decision.md`, `ui-ux-p3` xuất bản `ui-ux-design-system.md` & `screen-specs.md`, `scrum-master-p3` hoàn thiện Mục 8 `sprint-backlog.md`) hoàn tất trước khi mở khóa **Wave 0B (`WP-22`)**.
+
+```mermaid
+flowchart LR
+    subgraph W0B["Wave 0B - Scaffold & Config (Tuan tu)"]
+        WP22["WP-22: server/sfu-node Scaffold, Cargo.toml,\nSfuConfig, GCRA SfuTokenUser, core-sdk/sfu stub,\nNginx 64KiB/26MiB & VPS 4GB Runbook\n(dev-wp22: neon-high, share)"]
+    end
+
+    subgraph W1["Wave 1 - SFU Core, Gateway & SDK (3 Workers song song)"]
+        WP23["WP-23: server/sfu-node Safe Rust\nZero-Decryption SRTP Router, SVC, BWE,\nCap 16 & Empty Room 60s\n(dev-wp23: neon-high, share)"]
+        WP24["WP-24: Gateway calls/reports/signaling\nCallJoinToken <= 5m, P2P->SFU,\nSEC-G2-M01 router & SEC-G2-M02 reports\n(dev-wp24: neon-high, share)"]
+        WP25["WP-25: core-sdk sfu/call_fsm/http_client\nMake-Before-Break <= 1.5s, Viewport SVC,\nDebounce 200-300ms & Screen Share FSM\n(dev-wp25: neon-high, share)"]
+    end
+
+    subgraph W2["Wave 2 - Native 5-OS & Adaptive Flutter UI (3 Workers song song)"]
+        WP26["WP-26: Native 5-OS Screen Share\nWGC DPI v2, macOS TCC, Wayland PipeWire/X11,\nAndroid 14+ mediaProjection, iOS & Multi-Texture\n(dev-wp26: neon-high, share)"]
+        WP27a["WP-27a: UI-D1 Adaptive Shell >= 720px\nMaster-Detail 2-3 Cot, Phim Tat, Hover,\nContext Menu & .adaptive Controls\n(dev-wp27a: hydrogen-high, share)"]
+        WP27b["WP-27b: ScreenShareBridge, L10n &\nGroup Call 3-16 Controller/Grid UI\n(dev-wp27b: hydrogen-high, share)"]
+    end
+
+    subgraph W3["Wave 3 - Wiring, FRB Codegen & Live Tests (2 Workers song song)"]
+        WP28a["WP-28a: Gateway Wiring (state, modules/mod,\nconversations kick, probes, admin_socket, ws),\n2 Live PG18 Suites, Load Harness & .sqlx\n(dev-wp28a: neon-high, share)"]
+        WP28b["WP-28b: core-sdk/api, FRB v2 Codegen,\nshared/sdk, router/coordinator &\nPhase 3 Adaptive + ScreenShare E2E\n(dev-wp28b: neon-high, share)"]
+    end
+
+    subgraph W4["Wave 4 - AppSec, QA VPS 4GB & Critic Gate 3 (Tuan tu)"]
+        WP29["WP-29: Independent AppSec Audit\nSEC-G2-M01/M02, SFU Safe Rust & Token/BOLA\n(sec-audit-p3: carbon-high, inherit)"]
+        WP30["WP-30: Independent QA & Load VPS 4GB\n5k WS + 5-10 SFU <= 3,000 MB + 5-OS Parity\n(qa-wp30: carbon-medium / argon-high, inherit)"]
+        WP31["WP-31: Independent Critique & Gate 3 GD3\n(critic-wp31: carbon-high, inherit)"]
+    end
+
+    WP22 --> WP23
+    WP22 --> WP24
+    WP22 --> WP25
+
+    WP25 --> WP26
+    WP22 --> WP27a
+    WP25 --> WP27b
+
+    WP23 --> WP28a
+    WP24 --> WP28a
+
+    WP25 --> WP28b
+    WP26 --> WP28b
+    WP27a --> WP28b
+    WP27b --> WP28b
+
+    WP28a --> WP29
+    WP28b --> WP29
+    WP29 --> WP30
+    WP30 --> WP31
+```
+
+### 8.4. Chi Tiết Các Gói Công Việc Giai Đoạn 3 (`WP-22` .. `WP-31`)
+
+---
+
+#### Wave 0B — Scaffold `server/sfu-node`, `SfuConfig`, GCRA `SfuTokenUser` & Hạ Tầng VPS 4 GB *(Chạy tuần tự sau Wave 0A)*
+
+##### `WP-22`: Scaffold Crate `server/sfu-node` (`chat-sfu-node`), Workspace `Cargo.toml`, `SfuConfig`, GCRA `SfuTokenUser`, `core-sdk/src/sfu/mod.rs` & Runbook VPS 4 GB
+- **Worker, Vai trò & Model**: `dev-wp22` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **Phạm vi đóng góp**: Khóa toàn bộ nền móng cấu hình, workspace crate `chat-sfu-node` theo `ADR-009`, giới hạn Nginx `SEC-G2-M01` và cấu hình VPS 4 GB cho toàn bộ Wave 1–3.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `Cargo.toml` *(thêm duy nhất member `"server/sfu-node"` & khai báo nội bộ `chat-sfu-node = { path = "server/sfu-node" }` — **KHÔNG** thêm crate ngoài mới, giữ nguyên `Cargo.lock` không kéo `openssl`/`openssl-sys`)* & `server/gateway/Cargo.toml` *(thêm phụ thuộc nội bộ `chat-sfu-node = { workspace = true }`)*.
+  - `server/sfu-node/**` *(tạo mới khung crate `chat-sfu-node`: `Cargo.toml` kế thừa `[workspace.lints]` với `unsafe_code = "forbid"`, `src/lib.rs`, `src/backend/mod.rs` định nghĩa trait `SfuMediaBackend`, `src/{room,router,svc,token,metrics}/mod.rs` pre-wired stubs để `WP-23` triển khai 100% Safe Rust mà không sửa `Cargo.toml`)*.
+  - `server/common/src/config*` *(bổ sung `SfuConfig` bọc Zero-PII `Redacted<T>`: `SFU_ENABLED`, `SFU_MAX_ROOMS` mặc định `10`, `SFU_MAX_PARTICIPANTS_PER_ROOM` mặc định `16`, `SFU_JOIN_TOKEN_TTL_SECS` kẹp cứng `<= 300`, `SFU_EMPTY_ROOM_TIMEOUT_SECS` mặc định `60`, `SFU_WORKER_COUNT` mặc định `2`, `SFU_UDP_MIN_PORT`/`SFU_UDP_MAX_PORT`, `SFU_SIGNING_SECRET`)* + unit tests tách riêng.
+  - `server/gateway/src/middleware/rate_limit*` *(bổ sung bucket GCRA **`SfuTokenUser`** bounded memory giới hạn cấp `CallJoinToken` theo `user_id`)* + unit tests tách riêng.
+  - `core-sdk/src/lib.rs` & `core-sdk/src/sfu/mod.rs` *(pre-wired stub cho `WP-25`, giữ `#[allow(unsafe_code)]` duy nhất cho `frb_generated`)*.
+  - `.env.example`, `deploy/docker-compose.yml`, `deploy/nginx/**` *(cấu hình tài nguyên VPS 4 GB `<= 3.000 MB`, dải cổng UDP SFU, và đóng phần Nginx của **`SEC-G2-M01`**: mặc định `client_max_body_size 64k;` trên `/api/` và mở `client_max_body_size 26m;` duy nhất cho `location ~ ^/api/v1/media/[^/]+/upload-stream$`)* & `docs/06-release-deployment/**` *(cập nhật runbook triển khai, checklist & rollback cho cấu hình VPS 4 GB RAM + SFU)*.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `proto/v1/*.proto`, `server/migrations/*.sql`, `client/pubspec.yaml`; 0 crate ngoài mới; 0 OpenSSL.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  SQLX_OFFLINE=true cargo check --workspace --all-targets
+  cargo test --workspace --lib --bins
+  docker compose -f deploy/docker-compose.yml config -q
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `chat-sfu-node` biên dịch sạch với `#[forbid(unsafe_code)]` và `0` crate ngoài mới; `SfuConfig` Zero-PII & GCRA `SfuTokenUser` pass unit test; Nginx cấu hình `64k` vs `26m` hợp lệ `nginx -t`; `check-dependency-policy` `0` vi phạm; `CR = 0`.
+
+---
+
+#### Wave 1 — SFU Core Engine, Gateway Calls/Reports/Signaling & `core-sdk` SFU/FSM *(3 Workers song song trên `workspace: "share"` — 0% File Collision)*
+
+##### `WP-23`: Lõi SFU Không Giải Mã 100% Safe Rust (`server/sfu-node/**`)
+- **Worker, Vai trò & Model**: `dev-wp23` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-025` *(SFU core — 5/8 SP)*, `US-026` *(room alloc & empty cleanup — 2/8 SP)*, `US-027` *(SVC + Active Speaker + per-subscriber BWE — 4/8 SP)* — **11 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi file prod `<= 400` dòng, tách riêng `tests.rs`)**:
+  - `server/sfu-node/src/**` & `server/sfu-node/tests/**` *(KHÔNG sửa `server/sfu-node/Cargo.toml`)*:
+    - `backend/**`: Hiện thực 100% Safe Rust cho trait **`SfuMediaBackend`** — Zero-Decryption RTP/SRTP Packet Router (chỉ định tuyến tiêu đề RTP/SSRC/layer metadata, tuyệt đối không giải mã payload media, hỗ trợ đa worker `1–2` workers).
+    - `token/**`: Xác thực chữ ký `CallJoinToken` (`<= 5 phút`, kiểm tra `room_id`, `user_id`, `device_id`, `can_publish`, `can_screen_share`, chống replay/expired).
+    - `room/**`: Quản lý vòng đời 5–10 phòng đồng thời, **trần cứng 16 thành viên/phòng** (người thứ 17 trả `ROOM_CAPACITY_REACHED`), hỗ trợ `kick_participant` ngắt transport trong **`<= 3s`** + chặn reconnect, tự động đóng phòng khi còn **`<= 1` người quá `60s`**, và cơ chế phát tín hiệu phục hồi **`RECONNECT_MEDIA`** khi worker restart (`<= 5s`).
+    - `svc/**`: Bộ chọn lớp **VP9/AV1 SVC** & **Viewport-Aware Subscription** (cấp lớp `180p` cho ô nhỏ, ưu tiên `2–4` Active Speakers, hỗ trợ `pause`/`resume` theo khung nhìn và thu nhỏ app) cùng **Independent BWE (`transport-cc`/GCC)** chỉ hạ lớp cho riêng thành viên mạng yếu mà không ảnh hưởng người còn lại.
+    - `metrics/**`: Phơi bày bộ đếm số phòng active, số participant, số luồng paused, gói SRTP chuyển tiếp và ước lượng CPU/RAM worker.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p chat-sfu-node --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p chat-sfu-node --lib
+  cargo test -p chat-sfu-node --tests
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `0` dòng `unsafe`, `0` OpenSSL, `0` crate ngoài mới; unit & integration tests (với `Clock` tiêm được) chứng minh cap 16 `ROOM_CAPACITY_REACHED`, kick `<= 3s`, empty room `60s`, worker crash `RECONNECT_MEDIA`, independent BWE không làm giảm chất lượng 7 người còn lại, và `<= 400` dòng/file prod, `CR = 0`.
+
+##### `WP-24`: Server Gateway — `CallJoinToken`, Make-Before-Break P2P→SFU Signaling & Đóng `SEC-G2-M01` / `SEC-G2-M02`
+- **Worker, Vai trò & Model**: `dev-wp24` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-025` *(token & RBAC — 2/8 SP)*, `US-026` *(server upgrade signaling — 3/8 SP)* + đóng **`SEC-G2-M01`** & **`SEC-G2-M02`** — **5 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi miền VSA tách `mod.rs`/`types`/`domain`/`repo`/`handlers`/`tests.rs`, `<= 400` dòng/file prod)**:
+  - `server/gateway/src/modules/calls/**`: Bổ sung endpoint cấp **`CallJoinToken`** (`<= 5 phút`, kiểm tra RBAC `conversation_members` & GCRA `SfuTokenUser`, gắn cờ `can_publish`/`can_screen_share`, Zero-PII log) và kiểm tra điều kiện nâng cấp P2P → SFU.
+  - `server/gateway/src/modules/reports/**`: **Đóng `SEC-G2-M02` (`CWE-863`)** — khi `conversation_id` là `Some(cid)` trong `POST /api/v1/reports`, truy vấn `conversation_members` xác minh `reporter_id` là thành viên hợp lệ trước khi chèn `abuse_reports`; trả lỗi đồng nhất `403 FORBIDDEN` (hoặc `404 NOT_FOUND` không rò rỉ sự tồn tại phòng) nếu không thuộc phòng.
+  - `server/gateway/src/signaling/**`: Mở rộng điều phối Group Call 3–16 & **Make-Before-Break 1-1 P2P → SFU (`US-026`)**: khi A đang gọi 1-1 với B và mời C, giữ nguyên phiên P2P cho tới khi C đồng ý và A/B thiết lập xong transport SFU; nếu C từ chối / timeout `45s` hoặc SFU trả lỗi/đầy → **giữ nguyên 1-1 P2P không tốn tài nguyên SFU**; hỗ trợ chuyển tiếp lệnh `kick_participant` và `RECONNECT_MEDIA`.
+  - `server/gateway/src/app/router.rs`: **Đóng `SEC-G2-M01` (`CWE-770`)** — tách lớp giới hạn thân gói tin trên Axum Router: mặc định **`DefaultBodyLimit::max(64 * 1024)` (`64 KiB`)** cho toàn bộ REST JSON routes và gắn riêng **`DefaultBodyLimit::max(26 * 1024 * 1024)` (`26 MiB`)** duy nhất cho route `PUT /api/v1/media/{media_id}/upload-stream`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p chat-gateway --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p chat-gateway --lib modules::calls:: modules::reports:: signaling:: app::
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Unit tests chứng minh: payload JSON `> 64 KiB` trên `/auth/login`, `/reports`, `/conversations` bị từ chối `413 Payload Too Large` trong khi `/media/{id}/upload-stream` vẫn nhận tới `26 MiB` (`SEC-G2-M01`); người ngoài phòng gửi `POST /reports` kèm `conversation_id` bị chặn (`SEC-G2-M02`); Make-Before-Break P2P→SFU rollback sạch khi C từ chối/`45s` timeout/SFU lỗi; `0` `sqlx::query` trong `domain.rs`/`handlers.rs`; `<= 400` dòng/file, `CR = 0`.
+
+##### `WP-25`: Client `core-sdk` — SFU Session, Make-Before-Break P2P→SFU, Viewport-Aware SVC & Screen Share FSM
+- **Worker, Vai trò & Model**: `dev-wp25` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-025` *(client SFU — 1/8 SP)*, `US-026` *(client Make-Before-Break — 3/8 SP)*, `US-027` *(Viewport SVC + debounce — 3/8 SP)*, `US-028`/`US-029` *(Screen Share FSM — 2 SP)* — **9 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi file prod `<= 400` dòng + `tests.rs` tách riêng)**:
+  - `core-sdk/src/sfu/**`:
+    - Quản lý phiên gọi nhóm 3–16 với `CallJoinToken` (`<= 5m`), xử lý `ROOM_CAPACITY_REACHED`, tự động thương lượng lại trong **`<= 5s`** khi nhận `RECONNECT_MEDIA` (không đóng cửa sổ họp).
+    - **Make-Before-Break P2P → SFU (`US-026`)**: mở song song transport SFU, đồng bộ xác nhận sẵn sàng rồi mới đóng PeerConnection P2P cũ với độ gián đoạn âm thanh **`<= 1,5 s`**; tự hủy nhánh SFU và giữ nguyên P2P nếu nâng cấp lỗi/bị hủy.
+    - **Viewport-Aware SVC & Active Speaker (`US-027`)**: tính tập đăng ký lớp `180p` cho ô nhỏ, ưu tiên `2–4` Active Speakers, gửi lệnh `pause` cho luồng ngoài khung nhìn hoặc khi ứng dụng thu nhỏ, áp **debounce `200–300 ms`** khi người dùng vuốt lưới nhanh, thực thi trần băng thông **Upload `<= 1,2 Mbps` / Download `<= 1,5 Mbps`**.
+    - **Screen Share State Machine (`US-028`, `US-029`)**: áp cấu hình `contentHint="detail"`, **`5–15 fps`**, **`200–800 kbps`**, tự kết thúc chia sẻ sạch và báo cả phòng khi cửa sổ/nguồn bị đóng mà không làm rớt cuộc gọi.
+  - `core-sdk/src/call_fsm/**`: Mở rộng chuyển pha `Active1to1 -> UpgradingToSfu -> ActiveSfu` và nhánh rollback sạch về `Active1to1`.
+  - `core-sdk/src/transport/http_client/**`: Bổ sung REST client gọi endpoint cấp `CallJoinToken` SFU & nâng cấp phòng gọi.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib sfu:: call_fsm:: transport::http_client::
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Unit tests (dùng `Clock` tiêm được) chứng minh đủ: Make-Before-Break `<= 1,5 s` & rollback P2P, `RECONNECT_MEDIA` `<= 5s`, Viewport debounce `200–300 ms` + background pause + trần `1,2/1,5 Mbps`, Screen Share `detail`/`5–15 fps`/`200–800 kbps` & đóng cửa sổ an toàn; `<= 400` dòng/file, `CR = 0`.
+
+---
+
+#### Wave 2 — Native 5-OS Screen Share & Flutter Platform-Adaptive / Group Call UI *(3 Workers song song trên `workspace: "share"` — 0% File Collision; KHÔNG sửa `client/pubspec.yaml`)*
+
+##### `WP-26`: Native 5-OS Screen Share & Multi-Texture Pool (`client/{windows,macos,linux,android,ios}/**`)
+- **Worker, Vai trò & Model**: `dev-wp26` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-027` *(multi-texture pool — 1/8 SP)*, `US-028` *(Windows WGC DPI v2 + macOS TCC — 5/8 SP)*, `US-029` *(Linux Wayland PipeWire/X11 + Android 14+ `mediaProjection` + iOS ReplayKit — 5/8 SP)* — **11 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mỗi file prod `<= 400` dòng)**:
+  - `client/windows/**` *(C++)*: Triển khai **Windows Graphics Capture (WGC)** kèm Per-Monitor DPI Awareness v2 xử lý chuẩn nhiều màn hình mixed DPI (`150%` / `100%`, không cắt góc hay lệch tọa độ chuột), phát sự kiện `onCaptureSourceClosed` khi cửa sổ chia sẻ bị đóng; mở rộng pool `Texture` hỗ trợ đồng thời tới 16 video + 1 screen share (kẹp cứng kích thước `1..=4096`).
+  - `client/macos/**` *(Swift)*: Kiểm tra quyền trước bằng **`CGPreflightScreenCaptureAccess()`** (tuyệt đối không phát desktop trống khi chưa cấp quyền), mở thẳng `x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture` + trả cờ yêu cầu khởi động lại ứng dụng; triển khai capture cửa sổ/màn hình kèm multi-texture pool (`1..=4096`).
+  - `client/linux/**` *(C++/GIO/PipeWire)*: Triển khai luồng bất đồng bộ **`xdg-desktop-portal` (`org.freedesktop.portal.ScreenCast`) + PipeWire** cho Ubuntu 22.04/24.04 & Debian 12 Wayland (không treo UI khi mở hộp thoại hệ thống, xử lý Cancel quay về bình thường ngay, bắt lỗi thiếu `xdg-desktop-portal`/PipeWire trả rõ tên gói hệ thống cần cài) + **X11 capture fallback**; mở rộng multi-texture pool (`1..=4096`).
+  - `client/android/**` *(Kotlin + `AndroidManifest.xml`)*: Khai báo quyền `FOREGROUND_SERVICE_MEDIA_PROJECTION`, triển khai `MediaProjectionForegroundService` đúng trình tự Android 14+ (xin `MediaProjectionManager.createScreenCaptureIntent()` → `startForeground(..., FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)` → `getMediaProjection`, đảm bảo **`0 SecurityException`**); hỗ trợ multi-texture pool (`1..=4096`).
+  - `client/ios/**` *(Swift)*: Triển khai `ScreenShareBridge.swift` (`ReplayKit` / `RPSystemBroadcastPickerView` bridge) + multi-texture pool (`1..=4096`), giữ nguyên **`0`** NSE chạm SQLite WAL.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.yaml`, `client/lib/**`, `client/test/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Đầy đủ mã native 5 OS sạch sẽ, `<= 400` dòng/file, `CR = 0`, kẹp cứng `1..=4096` mọi texture, 0 `SecurityException` pattern trên Android 14+, 0 phát desktop trống trên macOS TCC, 0 treo UI Wayland Portal, 0 NSE chạm SQLite WAL.
+
+##### `WP-27a`: Flutter `UI-D1` Platform-Adaptive Shell & Desktop Affordances (`shared/ui/**`, `widgets/chat/**`, `pages/{chat,contacts,settings}/**`)
+- **Worker, Vai trò & Model**: `dev-wp27a` (`agile-developer` Chuẩn) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **Phạm vi đóng góp**: Triển khai trọn vẹn **`UI-D1` Platform-Adaptive UI** theo đặc tả `ui-ux-design-system.md` & `screen-specs.md` (Wave 0A).
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — tuân thủ FSD 6 tầng, `<= 400` dòng/file prod)**:
+  - `client/lib/shared/ui/**`: Hệ thống breakpoints thích ứng (`< 720px` Mobile 1 cột, `>= 720px` Desktop **2–3 cột Master-Detail**), `AdaptiveScaffold` / Navigation Rail, bộ điều khiển `.adaptive` (iOS Cupertino vs Android Material 3 / Desktop), Keyboard Shortcuts registry (`Ctrl/Cmd+K`, `Esc`, `Ctrl/Cmd+Enter`), hover states & context menu (menu chuột phải).
+  - `client/lib/widgets/chat/**`: Nâng cấp bong bóng tin nhắn, thanh nhập liệu, hàng hội thoại hỗ trợ hover actions, menu chuột phải (Trả lời / Sửa / Thu hồi / Sao chép / Báo cáo) và hiển thị tối ưu cho màn hình rộng.
+  - `client/lib/pages/chat/**`, `client/lib/pages/contacts/**`, `client/lib/pages/settings/**`: Tích hợp bố cục Master-Detail 2–3 cột trên Desktop (`>= 720px`) và giữ điều hướng 1 cột mượt mà trên Mobile (`< 720px`).
+  - `client/test/ui/**`: Bộ Widget tests kiểm chứng đầy đủ breakpoint `< 720px` vs `>= 720px`, `.adaptive` iOS/Android, phím tắt & menu chuột phải.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.yaml`, `client/{windows,macos,linux,android,ios}/**`, `client/lib/shared/{platform,l10n,sdk}/**`, `client/lib/{entities,features,widgets,pages}/call/**`, `client/lib/app/{router,app_call_coordinator}.dart`, `client/lib/src/rust/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test test/ui/ --reporter expanded
+  ```
+  - **DoD**: 0 vi phạm FSD 6 tầng & trần `<= 400` dòng; `dart format`, `flutter analyze --fatal-infos --fatal-warnings` & 100% widget tests xanh trong Docker `chat-flutter-sdk:local`; `CR = 0`.
+
+##### `WP-27b`: Flutter `ScreenShareBridge`, Localization & Group Call 3–16 Controller/UI (`shared/{platform,l10n}/**`, `{entities,features,widgets,pages}/call/**`)
+- **Worker, Vai trò & Model**: `dev-wp27b` (`agile-developer` Chuẩn) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-028` *(Flutter Screen Share UI/TCC — 2/8 SP)*, `US-029` *(Flutter Linux/Android Screen Share UI — 2/8 SP)* — **4 SP** *(kèm UI gọi nhóm cho `US-025`, `US-026`, `US-027`)*
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — tuân thủ FSD 6 tầng, `<= 400` dòng/file prod)**:
+  - `client/lib/shared/platform/**`: Triển khai `ScreenShareBridge` giao tiếp `MethodChannel` 5 OS (Windows WGC, macOS TCC preflight + System Settings + nút restart, Linux Wayland PipeWire/X11 cancel & missing-package guide, Android 14+ `mediaProjection`, iOS ReplayKit) và quản lý Multi-Texture IDs (`Texture(textureId: ...)`).
+  - `client/lib/shared/l10n/**`: Bổ sung đầy đủ keys bản địa hóa (VI/EN) cho Group Call 3–16, P2P→SFU upgrade, `ROOM_CAPACITY_REACHED`, `RECONNECT_MEDIA`, Screen Share 5 OS (macOS TCC, Linux PipeWire, Android `mediaProjection`) và Adaptive UI.
+  - `client/lib/entities/call/**`: Mở rộng UI models cho Group Call participants (`<= 16`), Active Speakers, SVC viewport page, Screen Share state.
+  - `client/lib/features/call/**`, `client/lib/widgets/call/**`, `client/lib/pages/call/**`: Controller & giao diện Group Call 3–16 (lưới phân trang Viewport-Aware kèm debounce `200–300 ms`, viền nổi bật Active Speaker, sân khấu Screen Share sắc nét chữ, nút "Thêm người" kích hoạt Make-Before-Break P2P → SFU, biểu ngữ `RECONNECT_MEDIA` / `ROOM_CAPACITY_REACHED`, hộp thoại hướng dẫn quyền macOS TCC & Linux PipeWire).
+  - `client/test/features/call/**` & `client/test/platform/**`: Unit & Widget tests dùng `mocktail` kiểm chứng Group Call grid, viewport debounce, P2P→SFU UI transitions, và `ScreenShareBridge` 5 OS.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.yaml`, `client/{windows,macos,linux,android,ios}/**`, `client/lib/shared/{ui,sdk}/**`, `client/lib/widgets/chat/**`, `client/lib/pages/{chat,contacts,settings}/**`, `client/lib/app/{router,app_call_coordinator}.dart`, `client/lib/src/rust/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test test/features/call/ test/platform/ --reporter expanded
+  ```
+  - **DoD**: 0 vi phạm FSD 6 tầng & trần `<= 400` dòng; `StreamProvider.autoDispose` + `ref.select()`; `dart format`, `flutter analyze --fatal-infos --fatal-warnings` & 100% unit/widget tests xanh trong Docker `chat-flutter-sdk:local`; `CR = 0`.
+
+---
+
+#### Wave 3 — Đấu Nối Entrypoint Server/Client, FRB v2 Codegen, Live PG18 & Load Harness *(2 Workers song song — 0% File Collision)*
+
+##### `WP-28a`: Đấu Nối Server Gateway (`state`, `modules/mod.rs`, `conversations`, `probes`, `admin_socket`, `ws_dispatch`), 2 Bộ Live PG18 Tests, Load Harness VPS 4 GB & `.sqlx` Cache
+- **Worker, Vai trò & Model**: `dev-wp28a` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **Phạm vi đóng góp**: Tích hợp đầu-cuối phía Server cho `US-025`, `US-026`, `US-027`, `SEC-G2-M01`, `SEC-G2-M02` và chuẩn bị công cụ kiểm tải VPS 4 GB.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `server/gateway/src/state/**`: Gắn `SfuManager`/`SfuMediaBackend`, `SfuConfig` và bucket GCRA `SfuTokenUser` vào `AppState`.
+  - `server/gateway/src/modules/mod.rs`: Mount đầy đủ routes SFU (`CallJoinToken`, nâng cấp P2P→SFU) đi qua phân tầng body limit `SEC-G2-M01`.
+  - `server/gateway/src/modules/conversations/**`: Gắn hook khi `OWNER`/`ADMIN` xóa thành viên khỏi phòng nhóm → tự động gọi `SfuManager::kick_participant` ngắt transport SFU trong **`<= 3s`** & chặn reconnect (`US-025` AC#3).
+  - `server/gateway/src/modules/probes/**`: Mở rộng `/readyz` kiểm tra sức khỏe SFU worker (`US-041` AC#1) và `/metrics` xuất OpenMetrics cho số phòng SFU, số người tham gia, trạng thái worker.
+  - `server/gateway/src/admin_socket/**`: Bổ sung thống kê phòng SFU đang chạy vào lệnh `stats` (`US-042` AC#1).
+  - `server/gateway/src/ws_dispatch/**`: Đấu nối khung báo hiệu Group Call SFU, Make-Before-Break P2P→SFU, viewport pause/resume và `RECONNECT_MEDIA`.
+  - **2 bộ Live PostgreSQL 18 Integration Tests** (`server/gateway/tests/`, mỗi file `<= 400` dòng):
+    1. `server/gateway/tests/phase3_sfu_and_upgrade_test.rs` *(kiểm chứng `CallJoinToken <= 5m`, cap 16 `ROOM_CAPACITY_REACHED`, kick mid-call `<= 3s`, Make-Before-Break P2P→SFU & decline/timeout `45s` giữ nguyên P2P, empty room `60s`, worker crash `RECONNECT_MEDIA`)*.
+    2. `server/gateway/tests/phase3_security_body_and_reports_test.rs` *(kiểm chứng đóng triệt để **`SEC-G2-M01`**: payload `> 64 KiB` bị chặn `413` trên JSON routes còn `/media/{id}/upload-stream` cho phép tới `26 MiB`; và **`SEC-G2-M02`**: `POST /reports` có `conversation_id` chặn người không phải thành viên `conversation_members`)*.
+  - `scripts/load-test/phase3_sfu_load_harness.py` *(`<= 400` dòng — kịch bản tải VPS 4 GB: **`5.000 WS + 150–300 msg/s + 30–50 P2P + 5–10 phòng SFU`**, đo Peak RSS `<= 3.000 MB`, join P95 `<= 2,0 s`, CPU/core SFU `<= 70%`, `0%` PII)*.
+  - `.sqlx/**`: Chạy `cargo sqlx prepare --workspace` cập nhật cache biên dịch offline.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  SQLX_OFFLINE=true cargo check --workspace --all-targets
+  cargo test --workspace --lib --bins
+  TEST_REQUIRE_LIVE_DB=1 cargo test -p chat-gateway --test phase3_sfu_and_upgrade_test --test phase3_security_body_and_reports_test
+  python -m py_compile scripts/load-test/phase3_sfu_load_harness.py
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `SQLX_OFFLINE=true` biên dịch `0` warning; 2/2 bộ Live PG18 integration tests xanh 100%; `phase3_sfu_load_harness.py` biên dịch cú pháp sạch; `0` vi phạm VSA/400-line policy; `CR = 0`.
+
+##### `WP-28b`: Đấu Nối `core-sdk/src/api/**`, FRB v2 Codegen, `shared/sdk/**`, `app/{router,app_call_coordinator}.dart` & Phase 3 E2E
+- **Worker, Vai trò & Model**: `dev-wp28b` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **Phạm vi đóng góp**: Tích hợp đầu-cuối phía Client cho toàn bộ `US-025`..`US-029` và `UI-D1`, đảm bảo `0` drift FRB v2 và 5-OS cross-compile xanh.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `core-sdk/src/api/**` *(mỗi file prod `<= 400` dòng: phơi bày đầy đủ hàm `#[frb]` cho Group Call SFU join/leave/upgrade, Make-Before-Break P2P→SFU, Viewport-aware subscription/debounce/pause và Screen Share state events)*.
+  - `client/lib/src/rust/**` *(mã tự sinh bởi `flutter_rust_bridge_codegen generate` — yêu cầu `0` drift)*.
+  - `client/lib/shared/sdk/**` *(`sdk_interface.dart`, `sdk_bridge_provider.dart`, `sdk_bridge_calls_mixin.dart`, `sdk_bridge_mappers.dart`, `sdk_bridge_events.dart` — cửa ngõ duy nhất import `src/rust/**`)*.
+  - `client/lib/app/router.dart` & `client/lib/app/app_call_coordinator.dart` *(đấu nối tuyến Adaptive Shell `UI-D1` `>= 720px` / `< 720px`, luồng chuyển mạch P2P → SFU và sự kiện `ScreenShareBridge` 5 OS)*.
+  - `client/test/integration/phase3_sfu_adaptive_and_screenshare_e2e_test.dart` *(E2E xác minh Group Call 3–16, Make-Before-Break P2P→SFU, Viewport debounce `200–300 ms`, Screen Share 5-OS bridges gồm macOS TCC/Linux PipeWire/Android `mediaProjection`, và `UI-D1` Master-Detail Desktop vs Mobile)*.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib
+  flutter_rust_bridge_codegen generate && git diff --exit-code client/lib/src/rust/
+  bash scripts/ci-cross-compile-5os.sh
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test --reporter expanded
+  ```
+  - **DoD**: `0` drift FRB v2; `phase3_sfu_adaptive_and_screenshare_e2e_test.dart` & toàn bộ `flutter test` xanh; `scripts/ci-cross-compile-5os.{ps1,sh}` PASS; `0` vi phạm FSD/400-line policy; `CR = 0`.
+
+---
+
+#### Wave 4 — Kiểm Toán AppSec, Kiểm Định QA VPS 4 GB & Phản Biện Gate 3 GĐ3 *(Chạy tuần tự: `WP-29` → `WP-30` → `WP-31`)*
+
+##### `WP-29`: Kiểm Toán Bảo Mật Ứng Dụng Độc Lập Giai Đoạn 3 (AppSec & STRIDE Audit)
+- **Worker, Vai trò & Model**: `sec-audit-p3` (`agile-security`) — **`gemini-4-carbon-high`** | **Workspace**: `inherit`
+- **Phạm vi kiểm toán**: Xác minh đóng triệt để **`SEC-G2-M01`** (`64 KiB` JSON vs `26 MiB` upload-stream trên cả Axum & Nginx) & **`SEC-G2-M02`** (`POST /reports` membership check), kiểm toán `server/sfu-node` (`#[forbid(unsafe_code)]`, `0` OpenSSL, `0` crate ngoài mới, SRTP zero-decryption, `CallJoinToken <= 5m` chống giả mạo/replay, BOLA/IDOR phòng SFU & kick mid-call `<= 3s`, Zero-PII log) và kiểm toán quyền riêng tư 5-OS Screen Share (macOS TCC, Wayland Portal, Android 14+ `mediaProjection`).
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/03-system-design/security-design.md` *(cập nhật Threat Model STRIDE cho SFU 3–16 & Screen Share 5 OS)*
+  - `docs/05-quality-assurance/security-audit-report.md` *(bổ sung kết quả kiểm toán GĐ3 & xác nhận đóng `SEC-G2-M01..M02`)*
+  - `server/gateway/tests/phase3_appsec_abuse_test.rs` *(`<= 400` dòng — Live PG18 abuse-case tests cho SFU token forgery/expiry, BOLA phòng SFU, kick-reconnect bypass, `SEC-G2-M01` `> 64 KiB` JSON DoS & `SEC-G2-M02` non-member report)*
+- **Tiêu chí hoàn thành (DoD)**: `0` Critical, `0` High mở; `SEC-G2-M01` & `SEC-G2-M02` được xác nhận `CLOSED`; `phase3_appsec_abuse_test.rs` PASS 100% trên Live PG18; đóng dấu **`[SECURITY PASS]`**.
+
+##### `WP-30`: Kiểm Định QA Độc Lập Giai Đoạn 3 & Load Test VPS 4 GB (`5.000 WS + 5–10 SFU <= 3.000 MB`)
+- **Worker, Vai trò & Model**: `qa-wp30` (`agile-qa`) — **`gemini-4-carbon-medium`** *(dự phòng: **`gemini-4-argon-high`**, tách biệt hoàn toàn với nhánh viết code)* | **Workspace**: `inherit`
+- **Phạm vi kiểm định**: Nghiệm thu độc lập toàn bộ **5 User Stories GĐ3 (`US-025`..`US-029` = 40 SP)** + **`UI-D1`** + **`SEC-G2-M01..M02`**, đồng thời xác nhận `0` hồi quy trên 33 US GĐ1–GĐ2.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/05-quality-assurance/test-reports/phase-3-qa-report.md` *(Báo cáo kiểm định GĐ3 đầy đủ số liệu đo thực tế, bảng đối chiếu SLO và khuyến nghị Gate 3 GĐ3)*
+  - Cập nhật bổ sung phần GĐ3 vào bộ tài liệu QA chuẩn: `docs/05-quality-assurance/{test-plan.md,test-cases.md,bug-reports.md,dod-verification.md}`
+  - Các bài test hồi quy bổ sung (nếu cần) trong `server/gateway/tests/**`, `server/sfu-node/tests/**`, `core-sdk/tests/**`, `client/test/integration/**` (`<= 400` dòng/file).
+- **Ma trận Kiểm chứng Bắt buộc phải ghi nhận số liệu thực**:
+  1. **Tĩnh, Kiến trúc & Khóa Hợp Đồng**: Xác nhận `0` thay đổi trên `proto/v1/*.proto`, `server/migrations/*.sql`, `client/pubspec.yaml`; `0` OpenSSL & `0` crate ngoài mới; `cargo fmt`, `cargo clippy -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings`, `SQLX_OFFLINE=true cargo check`, `check-dependency-policy.{ps1,sh}` (`0` vi phạm), `ci-cross-compile-5os.{ps1,sh}`, `dart format`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter_rust_bridge_codegen` (`0` drift), `CR = 0`.
+  2. **Toàn bộ Unit, Live PG18 & E2E Tests**: 100% Rust unit (`chat-sfu-node` + workspace), Live PG18 integration tests (GĐ1 + GĐ2 + `phase3_sfu_and_upgrade_test` + `phase3_security_body_and_reports_test` + `phase3_appsec_abuse_test`), `mobile_battery_proxy_test.rs`, và 100% Flutter unit/widget/E2E (`phase3_sfu_adaptive_and_screenshare_e2e_test.dart`) xanh.
+  3. **Load Test VPS 4 GB Giai Đoạn 3**: Chạy `scripts/load-test/phase3_sfu_load_harness.py` với tải **`5.000 WS online + 150–300 msg/s + 30–50 P2P + 5–10 phòng SFU (3–16 người)`** → xác minh tổng **Peak RSS `<= 3.000 MB`**, thời gian vào phòng SFU **P95 `<= 2,0 s`**, CPU/core SFU **`<= 70%`**, `0` lỗi rò rỉ bộ nhớ và **`0%` PII** trong log JSON.
+  4. **Đối soát 5-OS Screen Share & `UI-D1` Adaptive UI**: Xác minh mã nguồn & test cho Windows WGC/DPI v2, macOS `CGPreflightScreenCaptureAccess`, Linux Wayland `xdg-desktop-portal`+PipeWire/X11, Android 14+ `mediaProjection` FGS (`0 SecurityException`), iOS ReplayKit, và bố cục Desktop `>= 720px` Master-Detail vs Mobile `< 720px`.
+- **Tiêu chí hoàn thành (DoD)**: Đóng dấu **`[PASS - ĐẠT DoD]`** với `0` bug Blocker/High mở.
+
+##### `WP-31`: Phản Biện Độc Lập & Rà Soát Gate 3 Giai Đoạn 3
+- **Worker, Vai trò & Model**: `critic-wp31` (`agile-critic`) — **`gemini-4-carbon-high`** | **Workspace**: `inherit`
+- **Phạm vi phản biện**: Đánh giá độc lập toàn bộ sản phẩm bàn giao GĐ3 (mã nguồn, `ADR-009`, `security-audit-report.md` từ `WP-29`, `phase-3-qa-report.md` & bộ tài liệu QA từ `WP-30`) trước khi trình Người dùng duyệt **Gate 3 (GĐ3)**.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/05-quality-assurance/critique-reviews/gate-3-phase-3-critique.md`
+- **Tiêu chí hoàn thành (DoD)**: Xác nhận `0` `BLOCKER` / `HIGH` mở, `0` vi phạm ràng buộc cứng GĐ3 (`ADR-009`, `0` OpenSSL, `0` thay đổi `.proto`/`migrations`/`pubspec.yaml`, `<= 400` dòng/file, `CR = 0`), đóng dấu **`[APPROVED FOR GATE]`** để Scrum Master cập nhật `agile-state.md` và trình Người dùng duyệt **Gate 3 (GĐ3)**.
+
+### 8.5. Ma Trận Kiểm Toán 0% Xung Đột Tệp Giai Đoạn 3 (Wave 0B → Wave 4)
+
+| Wave | Các WP chạy song song | Phạm vi sở hữu độc quyền (`Directory-Scoped Slice`) & Kiểm chứng tệp dùng chung | Trạng thái xung đột |
+| :---: | :--- | :--- | :---: |
+| **Wave 0A** | `tech-lead-p3`, `ui-ux-p3`, `scrum-master-p3` | Tách cứng 3 tài liệu thiết kế/quản trị: `ADR-009` + `tech-stack-decision.md` (`tech-lead-p3`) vs `ui-ux-design-system.md` + `screen-specs.md` (`ui-ux-p3`) vs `sprint-backlog.md` Mục 8 (`scrum-master-p3`). | **0% Xung đột** |
+| **Wave 0B** | `WP-22` *(đơn luồng)* | Độc quyền `Cargo.toml`, `server/gateway/Cargo.toml`, scaffold `server/sfu-node/**`, `server/common/src/config*`, `server/gateway/src/middleware/rate_limit*`, `core-sdk/src/{lib.rs,sfu/mod.rs}`, `.env.example`, `deploy/docker-compose.yml`, `deploy/nginx/**`, `docs/06-release-deployment/**`. **KHÔNG sửa** `proto/v1/*.proto`, `server/migrations/*.sql`, `client/pubspec.yaml`. | **0% (Tuần tự)** |
+| **Wave 1** | `WP-23`, `WP-24`, `WP-25` | Không WP nào sửa `Cargo.toml`, `lib.rs`, `modules/mod.rs`, `state/**`, `ws_dispatch/**`, `api/**`, `client/**`. Tách cứng 3 vùng: `server/sfu-node/{src,tests}/**` (`WP-23`) vs `server/gateway/src/{modules/{calls,reports}/**,signaling/**,app/router.rs}` (`WP-24`) vs `core-sdk/src/{sfu,call_fsm,transport/http_client}/**` (`WP-25`). | **0% Xung đột** |
+| **Wave 2** | `WP-26`, `WP-27a`, `WP-27b` | Không WP nào sửa `client/pubspec.yaml`, `client/lib/src/rust/**`, `client/lib/shared/sdk/**`, `client/lib/app/{router,app_call_coordinator}.dart`. Tách cứng 3 vùng: Native 5 OS `client/{windows,macos,linux,android,ios}/**` (`WP-26`) vs `UI-D1` `client/lib/{shared/ui,widgets/chat,pages/{chat,contacts,settings}}/**` + `client/test/ui/**` (`WP-27a`) vs Group Call & ScreenShare `client/lib/{shared/{platform,l10n},entities/call,features/call,widgets/call,pages/call}/**` + `client/test/{features/call,platform}/**` (`WP-27b`). | **0% Xung đột** |
+| **Wave 3** | `WP-28a`, `WP-28b` | Tách cứng Server vs Client: `WP-28a` độc quyền `server/gateway/src/{state/**,modules/mod.rs,modules/conversations/**,modules/probes/**,admin_socket/**,ws_dispatch/**}`, `server/gateway/tests/{phase3_sfu_and_upgrade_test,phase3_security_body_and_reports_test}.rs`, `scripts/load-test/phase3_sfu_load_harness.py`, `.sqlx/**`; `WP-28b` độc quyền `core-sdk/src/api/**`, `client/lib/src/rust/**`, `client/lib/shared/sdk/**`, `client/lib/app/{router,app_call_coordinator}.dart`, `client/test/integration/phase3_sfu_adaptive_and_screenshare_e2e_test.dart`. | **0% Xung đột** |
+| **Wave 4** | `WP-29` → `WP-30` → `WP-31` *(tuần tự)* | `WP-29` ghi `security-design.md`, `security-audit-report.md`, `phase3_appsec_abuse_test.rs`; `WP-30` ghi `test-reports/phase-3-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-31` ghi `critique-reviews/gate-3-phase-3-critique.md`. | **0% (Tuần tự)** |
+
