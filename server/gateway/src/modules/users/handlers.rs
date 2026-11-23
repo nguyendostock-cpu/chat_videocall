@@ -11,7 +11,8 @@ use axum::{Json, Router};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tracing::info;
+use tracing::{info, warn};
+use uuid::Uuid;
 
 use chat_common::clock::Clock;
 use chat_common::error::{AppError, ErrorCode};
@@ -28,9 +29,9 @@ use super::domain::{
 };
 use super::repo::{PgUsersRepository, UsersRepository};
 use super::types::{
-    DeleteAccountOutcome, DeleteAccountParams, DeleteAccountRequest, SearchUsersQuery,
-    SearchUsersResponse, UpdateProfileRequest, ValidatedDeleteAccountInput, ValidatedProfileUpdate,
-    ValidatedSearchQuery,
+    DeleteAccountOutcome, DeleteAccountParams, DeleteAccountRequest, RevokedUserDevice,
+    SearchUsersQuery, SearchUsersResponse, UpdateProfileRequest, ValidatedDeleteAccountInput,
+    ValidatedProfileUpdate, ValidatedSearchQuery,
 };
 
 /// Optional dependencies wired in `WP-19a` for `DELETE /api/v1/users/me` (`US-006` AC#3).
@@ -313,18 +314,7 @@ async fn finalize_account_deletion(
     for dev in &outcome.revoked_devices {
         deps.jwt
             .mark_revoked(dev.device_id, dev.revoked_session_ver);
-        let _ = deps
-            .broker
-            .publish(
-                BrokerTopic::SessionRevocations,
-                BrokerEvent::SessionRevoked(SessionRevokedSignal {
-                    user_id: principal.user_id,
-                    device_id: dev.device_id,
-                    revoked_session_ver: dev.revoked_session_ver,
-                    reason: "ACCOUNT_DELETED".to_owned(),
-                }),
-            )
-            .await;
+        publish_account_deleted_revocation(deps, principal.user_id, dev).await;
     }
 
     deps.audit
@@ -349,4 +339,29 @@ async fn finalize_account_deletion(
         revoked_devices = outcome.revoked_devices.len(),
         "user account deleted and PII anonymized"
     );
+}
+
+async fn publish_account_deleted_revocation(
+    deps: &AccountDeletionDeps,
+    user_id: Uuid,
+    dev: &RevokedUserDevice,
+) {
+    let signal = BrokerEvent::SessionRevoked(SessionRevokedSignal {
+        user_id,
+        device_id: dev.device_id,
+        revoked_session_ver: dev.revoked_session_ver,
+        reason: "ACCOUNT_DELETED".to_owned(),
+    });
+    if let Err(err) = deps
+        .broker
+        .publish(BrokerTopic::SessionRevocations, signal)
+        .await
+    {
+        warn!(
+            service = "gateway",
+            device_id = %dev.device_id,
+            error_code = err.error_code().as_str(),
+            "best-effort broker publish of account-deleted revocation failed"
+        );
+    }
 }

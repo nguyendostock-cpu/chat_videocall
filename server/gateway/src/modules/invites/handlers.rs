@@ -179,18 +179,34 @@ where
 
 async fn publish_group_join_event(state: &InvitesState, conversation_id: Uuid, user_id: Uuid) {
     let ev = build_member_added_event(conversation_id, user_id);
-    let _ = state
-        .broker
-        .publish(
-            BrokerTopic::Conversation(conversation_id),
-            BrokerEvent::ConversationUpdated(ev.clone()),
-        )
-        .await;
-    let _ = state
-        .broker
-        .publish(
-            BrokerTopic::User(user_id),
-            BrokerEvent::ConversationUpdated(ev),
-        )
-        .await;
+    publish_invite_event_best_effort(
+        state,
+        BrokerTopic::Conversation(conversation_id),
+        BrokerEvent::ConversationUpdated(ev.clone()),
+        "conversation",
+    )
+    .await;
+    publish_invite_event_best_effort(
+        state,
+        BrokerTopic::User(user_id),
+        BrokerEvent::ConversationUpdated(ev),
+        "user",
+    )
+    .await;
+}
+
+async fn publish_invite_event_best_effort(
+    state: &InvitesState,
+    topic: BrokerTopic,
+    event: BrokerEvent,
+    target: &'static str,
+) {
+    if let Err(err) = state.broker.publish(topic, event).await {
+        tracing::warn!(
+            service = "gateway",
+            target,
+            error_code = err.error_code().as_str(),
+            "failed to publish group invite join event"
+        );
+    }
 }

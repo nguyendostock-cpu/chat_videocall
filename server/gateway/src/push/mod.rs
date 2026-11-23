@@ -6,9 +6,10 @@ mod dispatcher;
 mod domain;
 mod planner;
 mod repo;
+mod transport;
 mod types;
 
-pub use dispatcher::{PushDispatcher, PushHttpTransport, ReqwestPushTransport};
+pub use dispatcher::PushDispatcher;
 pub use domain::{
     APNS_ALERT_EXPIRATION_SECS, APNS_PROD_HOST, APNS_SANDBOX_HOST, APNS_VOIP_EXPIRATION_SECS,
     FCM_ALERT_TTL_STR, FCM_CALL_TTL_STR, FCM_V1_BASE, build_apns_alert_message,
@@ -25,6 +26,7 @@ pub use repo::{
     SQL_GET_USER_DISPLAY_NAME, SQL_IS_BLOCKED_EITHER_WAY, SQL_LIST_ACTIVE_PUSH_DEVICES,
     UserBlockCheckerAdapter,
 };
+pub use transport::{PushHttpTransport, ReqwestPushTransport};
 pub use types::{
     CallCancelPushReason, CallCancelPushRequest, CallPushMediaKind, DevicePlatform,
     IncomingCallPushRequest, MAX_CALLER_DISPLAY_NAME_CHARS, MessageAlertPushRequest,

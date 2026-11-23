@@ -8,33 +8,31 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use sqlx::PgPool;
 use tracing::{info, warn};
-use uuid::Uuid;
 
 use chat_common::clock::{Clock, SystemClock};
 use chat_common::config::RuntimeConfigStore;
 use chat_common::error::AppError;
-use chat_common::storage::{ObjectStorage, StorageBackendKind};
+use chat_common::storage::ObjectStorage;
 
 use super::domain::{
     AUX_DELETE_BATCH_SIZE, AUX_EXPIRED_GRACE_HOURS, CONSECUTIVE_FAILURE_ALERT_THRESHOLD,
-    GcCycleReport, MAX_BATCH_ITERATIONS_PER_CYCLE, MEDIA_GC_BATCH_SIZE, ORPHAN_MEDIA_GRACE_HOURS,
-    PRECREATE_FUTURE_MONTHS, TtlGcOptions, add_months, dates_to_precreate,
-    is_daily_partition_expired, is_monthly_audit_partition_expired, parse_daily_partition_name,
-    parse_monthly_audit_partition_name,
+    GcCycleReport, MAX_BATCH_ITERATIONS_PER_CYCLE, PRECREATE_FUTURE_MONTHS, TtlGcOptions,
+    add_months, dates_to_precreate, is_daily_partition_expired, is_monthly_audit_partition_expired,
+    parse_daily_partition_name, parse_monthly_audit_partition_name,
 };
-use super::repo::{MediaGcCandidate, PgTtlGcStore, TtlGcStore};
+use super::repo::{PgTtlGcStore, TtlGcStore};
 use super::{DiskUsageProbe, GcAlertSink, TracingGcAlertSink};
 
 /// Daily Partition TTL GC & Media Cleaner runner with consecutive-failure alerting (`US-038`).
 #[derive(Debug)]
 pub struct TtlGcRunner<S: TtlGcStore> {
-    store: S,
-    storage: Arc<dyn ObjectStorage>,
+    pub(super) store: S,
+    pub(super) storage: Arc<dyn ObjectStorage>,
     config_store: Arc<RuntimeConfigStore>,
     clock: Arc<dyn Clock>,
-    disk_probe: Arc<dyn DiskUsageProbe>,
+    pub(super) disk_probe: Arc<dyn DiskUsageProbe>,
     alert_sink: Arc<dyn GcAlertSink>,
-    options: TtlGcOptions,
+    pub(super) options: TtlGcOptions,
     consecutive_failures: AtomicU32,
 }
 
@@ -102,6 +100,12 @@ impl<S: TtlGcStore> TtlGcRunner<S> {
                 self.record_cycle_failure(&err);
                 Err(err)
             }
+        }
+    }
+
+    pub(super) async fn pause(&self, duration: Duration) {
+        if !duration.is_zero() {
+            tokio::time::sleep(duration).await;
         }
     }
 
@@ -208,16 +212,17 @@ impl<S: TtlGcStore> TtlGcRunner<S> {
             let Some(month_start) = parse_monthly_audit_partition_name(&part_name) else {
                 continue;
             };
-            if is_monthly_audit_partition_expired(
+            if !is_monthly_audit_partition_expired(
                 month_start,
                 today,
                 self.options.audit_retention_days,
             ) {
-                self.store
-                    .detach_and_drop_audit_partition(&part_name)
-                    .await?;
-                report.dropped_audit_partitions.push(part_name);
+                continue;
             }
+            self.store
+                .detach_and_drop_audit_partition(&part_name)
+                .await?;
+            report.dropped_audit_partitions.push(part_name);
         }
         Ok(())
     }
@@ -271,117 +276,5 @@ impl<S: TtlGcStore> TtlGcRunner<S> {
             self.pause(self.options.aux_batch_pause).await;
         }
         Ok(total)
-    }
-
-    async fn cleanup_media(
-        &self,
-        now: DateTime<Utc>,
-        report: &mut GcCycleReport,
-    ) -> Result<(), AppError> {
-        report.cleaned_orphan_media = self.cleanup_orphan_media(now).await?;
-        report.expired_ttl_media = self.cleanup_expired_ttl_media(now).await?;
-        if self.storage.backend_kind() == StorageBackendKind::LocalFs {
-            report.early_evicted_media = self.run_early_eviction(now).await?;
-        }
-        Ok(())
-    }
-
-    async fn cleanup_orphan_media(&self, now: DateTime<Utc>) -> Result<u64, AppError> {
-        let batch_usize = usize::try_from(MEDIA_GC_BATCH_SIZE).unwrap_or(500);
-        let orphan_cutoff = now - chrono::Duration::hours(ORPHAN_MEDIA_GRACE_HOURS);
-        let mut total: u64 = 0;
-        for _ in 0..MAX_BATCH_ITERATIONS_PER_CYCLE {
-            let batch = self
-                .store
-                .select_orphan_media_batch(orphan_cutoff, MEDIA_GC_BATCH_SIZE)
-                .await?;
-            if batch.is_empty() {
-                break;
-            }
-            total = total.saturating_add(self.delete_and_expire_media(&batch, true, now).await?);
-            if batch.len() < batch_usize {
-                break;
-            }
-            self.pause(self.options.media_batch_pause).await;
-        }
-        Ok(total)
-    }
-
-    async fn cleanup_expired_ttl_media(&self, now: DateTime<Utc>) -> Result<u64, AppError> {
-        let batch_usize = usize::try_from(MEDIA_GC_BATCH_SIZE).unwrap_or(500);
-        // S3/R2 Lifecycle handles physical deletion on `msg/`; LocalFs deletes physically here.
-        let delete_physical = self.storage.backend_kind() == StorageBackendKind::LocalFs;
-        let mut total: u64 = 0;
-        for _ in 0..MAX_BATCH_ITERATIONS_PER_CYCLE {
-            let batch = self
-                .store
-                .select_expired_message_media_batch(now, MEDIA_GC_BATCH_SIZE)
-                .await?;
-            if batch.is_empty() {
-                break;
-            }
-            total = total.saturating_add(
-                self.delete_and_expire_media(&batch, delete_physical, now)
-                    .await?,
-            );
-            if batch.len() < batch_usize {
-                break;
-            }
-            self.pause(self.options.media_batch_pause).await;
-        }
-        Ok(total)
-    }
-
-    async fn run_early_eviction(&self, now: DateTime<Utc>) -> Result<u64, AppError> {
-        let mut usage_pct = self.disk_probe.media_disk_usage_pct()?;
-        metrics::gauge!("media_disk_usage_pct").set(usage_pct);
-        if usage_pct <= self.options.early_eviction_high_pct {
-            return Ok(0);
-        }
-        let mut total: u64 = 0;
-        for _ in 0..MAX_BATCH_ITERATIONS_PER_CYCLE {
-            if usage_pct <= self.options.early_eviction_low_pct {
-                break;
-            }
-            let batch = self
-                .store
-                .select_early_eviction_media_batch(MEDIA_GC_BATCH_SIZE)
-                .await?;
-            if batch.is_empty() {
-                break;
-            }
-            let evicted = self.delete_and_expire_media(&batch, true, now).await?;
-            total = total.saturating_add(evicted);
-            metrics::counter!("early_eviction_total").increment(evicted);
-            usage_pct = self.disk_probe.media_disk_usage_pct()?;
-            metrics::gauge!("media_disk_usage_pct").set(usage_pct);
-            self.pause(self.options.media_batch_pause).await;
-        }
-        Ok(total)
-    }
-
-    async fn delete_and_expire_media(
-        &self,
-        batch: &[MediaGcCandidate],
-        delete_physical: bool,
-        now: DateTime<Utc>,
-    ) -> Result<u64, AppError> {
-        if delete_physical {
-            let keys: Vec<String> = batch
-                .iter()
-                .flat_map(MediaGcCandidate::all_object_keys)
-                .collect();
-            if !keys.is_empty() {
-                self.storage.delete_objects(&keys).await?;
-            }
-        }
-        let ids: Vec<Uuid> = batch.iter().map(|item| item.id).collect();
-        self.store.mark_media_expired_batch(&ids, now).await
-    }
-
-    async fn pause(&self, duration: Duration) {
-        if !duration.is_zero() {
-            tokio::time::sleep(duration).await;
-        }
     }
 }

@@ -32,7 +32,7 @@ where
     if !drain_http_headers(&mut reader).await {
         let (code, text, body) =
             json_error(400, "Bad Request", "INVALID_INPUT", "Header limit exceeded");
-        let _ = write_http_response(&mut writer_half, code, text, &body).await;
+        write_http_response_best_effort(&mut writer_half, code, text, &body).await;
         return;
     }
 
@@ -43,12 +43,28 @@ where
             "INVALID_INPUT",
             "Malformed request line",
         );
-        let _ = write_http_response(&mut writer_half, code, text, &body).await;
+        write_http_response_best_effort(&mut writer_half, code, text, &body).await;
         return;
     };
 
     let (code, text, body) = dispatch_admin_command(method, path, &state).await;
-    let _ = write_http_response(&mut writer_half, code, text, &body).await;
+    write_http_response_best_effort(&mut writer_half, code, text, &body).await;
+}
+
+async fn write_http_response_best_effort<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    status_code: u16,
+    status_text: &str,
+    body: &str,
+) {
+    if let Err(err) = write_http_response(writer, status_code, status_text, body).await {
+        tracing::debug!(
+            service = "gateway",
+            status_code,
+            error = %err,
+            "admin socket response write failed"
+        );
+    }
 }
 
 /// Starts the Unix Domain Socket listener (`/run/chat-server/admin.sock`, `chmod 0660`) on Unix.

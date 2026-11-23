@@ -4,7 +4,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use metrics::counter;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -20,70 +19,11 @@ use super::planner::{
     plan_message_alert_dispatches,
 };
 use super::repo::{BlockCheckPort, PushTargetLookup};
+use super::transport::{PushHttpTransport, ReqwestPushTransport};
 use super::types::{
-    CallCancelPushRequest, IncomingCallPushRequest, MessageAlertPushRequest, PushDispatchReport,
-    PushProvider, PushTransportRequest,
+    CallCancelPushRequest, IncomingCallPushRequest, MessageAlertPushRequest, PushDeviceTarget,
+    PushDispatchReport, PushProvider, PushTransportRequest,
 };
-
-/// HTTP transport boundary for `APNs` / `FCM` calls (mockable in unit tests without network).
-#[async_trait]
-pub trait PushHttpTransport: Send + Sync + fmt::Debug {
-    /// Sends one prepared Zero-PII push request over HTTP/2.
-    async fn send(&self, request: &PushTransportRequest) -> Result<(), AppError>;
-}
-
-/// Production `reqwest` HTTP/2 transport configured strictly from [`ExternalCircuitBreakers`]
-/// (`connect_timeout <= 5s`, `read_timeout <= 10s`).
-pub struct ReqwestPushTransport {
-    apns_client: reqwest::Client,
-    fcm_client: reqwest::Client,
-}
-
-impl fmt::Debug for ReqwestPushTransport {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReqwestPushTransport")
-            .finish_non_exhaustive()
-    }
-}
-
-impl ReqwestPushTransport {
-    /// Builds dedicated APNs and FCM HTTP clients inheriting explicit circuit-breaker timeouts.
-    pub fn from_breakers(breakers: &ExternalCircuitBreakers) -> Result<Self, AppError> {
-        let apns_client = breakers.push_apns.config().build_http_client()?;
-        let fcm_client = breakers.push_fcm.config().build_http_client()?;
-        Ok(Self {
-            apns_client,
-            fcm_client,
-        })
-    }
-}
-
-#[async_trait]
-impl PushHttpTransport for ReqwestPushTransport {
-    async fn send(&self, request: &PushTransportRequest) -> Result<(), AppError> {
-        let (client, service) = match request.provider {
-            PushProvider::ApnsVoip | PushProvider::ApnsAlert => (&self.apns_client, "push_apns"),
-            PushProvider::FcmData => (&self.fcm_client, "push_fcm"),
-        };
-
-        let mut builder = client.post(request.url.expose()).json(&request.body_json);
-        for (name, value) in &request.headers {
-            builder = builder.header(name, value);
-        }
-        if let Some(bearer) = request.auth_bearer.as_ref() {
-            builder = builder.bearer_auth(bearer.expose());
-        }
-
-        let response = builder
-            .send()
-            .await
-            .map_err(|_| AppError::ExternalUnavailable { service })?;
-        if !response.status().is_success() {
-            return Err(AppError::ExternalUnavailable { service });
-        }
-        Ok(())
-    }
-}
 
 /// Zero-PII Push Dispatcher with bidirectional `user_blocks` gating and circuit-breaker isolation.
 ///
@@ -220,7 +160,7 @@ impl PushDispatcher {
         &self,
         sender_id: Uuid,
         recipient_id: Uuid,
-    ) -> Option<Vec<super::types::PushDeviceTarget>> {
+    ) -> Option<Vec<PushDeviceTarget>> {
         match self.check_user_block(sender_id, recipient_id).await {
             BlockStatus::Blocked => None,
             BlockStatus::LookupFailed => Some(Vec::new()),
@@ -246,10 +186,7 @@ impl PushDispatcher {
         }
     }
 
-    async fn fetch_recipient_devices(
-        &self,
-        recipient_id: Uuid,
-    ) -> Vec<super::types::PushDeviceTarget> {
+    async fn fetch_recipient_devices(&self, recipient_id: Uuid) -> Vec<PushDeviceTarget> {
         match self.targets.list_active_push_devices(recipient_id).await {
             Ok(devices) => devices,
             Err(err) => {

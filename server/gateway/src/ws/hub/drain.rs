@@ -181,6 +181,7 @@ impl WsHub {
         if let Some(store) = self.config_store.as_ref() {
             store.set_draining(true);
         }
+        // Watch channel returns Err only when zero active drain subscribers exist.
         let _ = self.drain_tx.send(true);
 
         let payload = proto::WirePayload {
@@ -299,6 +300,7 @@ impl WsHub {
         let remaining = self.all_entries();
         let count = remaining.len();
         for entry in remaining {
+            // Receiver may already be dropped if the session exited just before force-close.
             let _ = entry
                 .force_close_tx
                 .send(Some(ForceCloseReason::ShutdownDeadlineElapsed));

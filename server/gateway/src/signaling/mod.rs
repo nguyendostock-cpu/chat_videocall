@@ -16,6 +16,7 @@ mod p2p_lifecycle;
 mod redacted;
 mod relay;
 mod repo;
+mod sfu_events;
 mod sfu_relay;
 mod sfu_repo;
 mod sfu_room_registry;
@@ -55,6 +56,9 @@ mod tests;
 
 #[cfg(test)]
 mod sfu_harness_tests;
+
+#[cfg(test)]
+mod sfu_upgrade_fixtures;
 
 #[cfg(test)]
 mod sfu_upgrade_tests;

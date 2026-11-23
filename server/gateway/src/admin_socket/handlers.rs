@@ -317,7 +317,7 @@ async fn handle_config_reload(state: &AdminSocketState) -> (u16, &'static str, S
 
 async fn broadcast_admin_revocation(state: &AdminSocketState, item: AdminRevokedDevice) {
     state.jwt.mark_revoked(item.device_id, item.session_ver);
-    let _ = state
+    if let Err(err) = state
         .broker
         .publish(
             BrokerTopic::SessionRevocations,
@@ -328,7 +328,15 @@ async fn broadcast_admin_revocation(state: &AdminSocketState, item: AdminRevoked
                 reason: "ADMIN_KICK".to_owned(),
             }),
         )
-        .await;
+        .await
+    {
+        tracing::warn!(
+            service = "gateway",
+            device_id = %item.device_id,
+            error_code = err.error_code().as_str(),
+            "failed to publish admin session revocation event"
+        );
+    }
 }
 
 async fn log_admin_audit(

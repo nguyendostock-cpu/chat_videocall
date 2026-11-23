@@ -10,6 +10,7 @@ use chat_common::error::AppError;
 
 mod disk_probe;
 mod domain;
+mod media_cleaner;
 mod repo;
 mod runner;
 

@@ -212,7 +212,7 @@ async fn stream_body_to_local_file(
         let chunk = match chunk_res {
             Ok(bytes) => bytes,
             Err(err) => {
-                let _ = fs::remove_file(&tmp_path).await;
+                remove_temp_file_best_effort(&tmp_path).await;
                 return Err(AppError::InvalidInput {
                     message: format!("upload stream interrupted: {err}"),
                 });
@@ -220,14 +220,14 @@ async fn stream_body_to_local_file(
         };
         let chunk_len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
         if written.saturating_add(chunk_len) > max_bytes {
-            let _ = fs::remove_file(&tmp_path).await;
+            remove_temp_file_best_effort(&tmp_path).await;
             return Err(AppError::PayloadTooLarge {
                 message: "Upload stream exceeded maximum size limit".to_owned(),
             });
         }
         for slice in chunk.chunks(LOCAL_STREAM_CHUNK_BYTES) {
             if let Err(err) = file.write_all(slice).await {
-                let _ = fs::remove_file(&tmp_path).await;
+                remove_temp_file_best_effort(&tmp_path).await;
                 return Err(AppError::Storage(Box::new(err)));
             }
         }
@@ -235,7 +235,7 @@ async fn stream_body_to_local_file(
     }
 
     if let Err(err) = file.flush().await {
-        let _ = fs::remove_file(&tmp_path).await;
+        remove_temp_file_best_effort(&tmp_path).await;
         return Err(AppError::Storage(Box::new(err)));
     }
     drop(file);
@@ -244,6 +244,16 @@ async fn stream_body_to_local_file(
         .await
         .map_err(|err| AppError::Storage(Box::new(err)))?;
     Ok(())
+}
+
+async fn remove_temp_file_best_effort(path: &std::path::Path) {
+    if let Err(err) = fs::remove_file(path).await {
+        tracing::debug!(
+            service = "gateway",
+            error = %err,
+            "failed to remove temporary upload staging file"
+        );
+    }
 }
 
 async fn build_local_file_stream_response(

@@ -2,7 +2,9 @@
 //! heartbeat `Ping`/`Pong`, `ForceLogout`, `ServerDraining`, and [`WsCommandDispatcher`] (`WP-03`).
 
 mod dispatch;
+mod frame_io;
 mod handshake;
+mod revocation;
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,14 +24,18 @@ use chat_common::clock::Clock;
 use chat_common::config::{DEFAULT_TTL_DAYS, RuntimeConfigStore};
 use chat_common::security::Ed25519JwtCodec;
 
+use dispatch::run_authenticated_loop;
 pub use dispatch::{NoopCommandDispatcher, WsCommandDispatcher};
-use dispatch::{run_authenticated_loop, send_close_frame};
+use frame_io::send_close_best_effort;
 use handshake::perform_client_hello_handshake;
 pub use handshake::{
-    AllowAllRevocationChecker, AuthenticatedSession, CLIENT_HELLO_TIMEOUT,
-    DEFAULT_HEARTBEAT_INTERVAL_SECS, MokaSessionRevocationCache, SessionRevocationChecker,
-    WS_CLOSE_GOING_AWAY, WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_NORMAL, WS_CLOSE_POLICY_VIOLATION,
+    CLIENT_HELLO_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL_SECS, WS_CLOSE_GOING_AWAY,
+    WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_NORMAL, WS_CLOSE_POLICY_VIOLATION,
     WS_CLOSE_UNSUPPORTED_DATA,
+};
+pub use revocation::{
+    AllowAllRevocationChecker, AuthenticatedSession, MokaSessionRevocationCache,
+    SessionRevocationChecker,
 };
 
 use crate::ws::codec::MAX_WS_FRAME_BYTES;
@@ -175,7 +181,7 @@ pub async fn serve_websocket_session<T: WsFrameTransport>(
     let conn_id = Uuid::now_v7();
 
     if deps.hub.is_draining() {
-        let _ = send_close_frame(transport, WS_CLOSE_GOING_AWAY, "server draining").await;
+        send_close_best_effort(transport, WS_CLOSE_GOING_AWAY, "server draining").await;
         return;
     }
 
