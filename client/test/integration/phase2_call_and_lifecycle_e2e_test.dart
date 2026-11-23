@@ -202,7 +202,8 @@ void main() {
 
         // Act 4: ICE Restart on Wi-Fi <-> Cellular handover
         await container.read(callControllerProvider.notifier).triggerIceRestart();
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
         expect(find.text(L10nKeys.resolve(L10nKeys.callReconnectingBanner)), findsWidgets);
         verify(
           () => callSdk.callSendIceRestart(
@@ -214,7 +215,8 @@ void main() {
 
         // Act 5: Hangup via UI button -> ends call and disposes WebRTC + CallKit + FGS
         await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionHangup)));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
 
         expect(container.read(callControllerProvider).phase, CallUiPhase.ended);
         verify(() => callSdk.callHangup(callId: 'call-e2e-1', reason: 'NORMAL')).called(1);
