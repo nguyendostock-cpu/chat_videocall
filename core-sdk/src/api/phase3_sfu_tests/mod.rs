@@ -5,6 +5,8 @@
 mod group_and_upgrade;
 /// flutter_rust_bridge:ignore
 mod viewport_and_reconnect;
+/// flutter_rust_bridge:ignore
+mod viewport_mock_ws;
 
 use std::sync::Arc;
 

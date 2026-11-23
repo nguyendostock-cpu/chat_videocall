@@ -7,11 +7,17 @@ use chat_proto::v1 as proto;
 use crate::sfu::{
     DEFAULT_VIEWPORT_DEBOUNCE_MS, RECONNECT_MEDIA_MAX_JITTER_MS, RemoteMediaStream,
     ScreenShareCloseReason, ScreenShareSource, ScreenShareState, ScreenShareStateMachine,
-    SfuViewportProfile, ViewportController, ViewportSubscriptionUpdate, ViewportTrackKind,
+    SfuSessionPhase, SfuViewportProfile, ViewportController, ViewportSubscriptionUpdate,
 };
 
 use super::error::{CoreError, CoreErrorCode};
+use super::sfu_media_sync::{ParsedProducerWire, SfuMediaTransportState, is_valid_uuid};
 use super::sfu_state::{SfuEventOutcome, SfuRuntimeState};
+
+pub(super) enum ReconnectMediaCompletion {
+    NotPending,
+    Completed { p2p_call_id: Option<String> },
+}
 
 impl SfuRuntimeState {
     pub(super) fn init_room_controllers(
@@ -32,6 +38,9 @@ impl SfuRuntimeState {
         if let Ok(mut known) = self.known_producers.lock() {
             known.clear();
         }
+        if let Ok(mut ms) = self.media_state.lock() {
+            *ms = SfuMediaTransportState::default();
+        }
     }
 
     pub(super) fn clear_room_controllers(&self) {
@@ -44,6 +53,9 @@ impl SfuRuntimeState {
         }
         if let Ok(mut known) = self.known_producers.lock() {
             known.clear();
+        }
+        if let Ok(mut ms) = self.media_state.lock() {
+            *ms = SfuMediaTransportState::default();
         }
     }
 
@@ -74,7 +86,6 @@ impl SfuRuntimeState {
                 .lock()
                 .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
             let vc = vp_guard.get_or_insert_with(|| ViewportController::new(room_id, profile));
-            self.register_missing_producers(vc, &visible_producer_ids, now_ms);
             vc.queue_subscription_update(
                 ViewportSubscriptionUpdate {
                     room_id: room_id.to_owned(),
@@ -107,6 +118,7 @@ impl SfuRuntimeState {
         };
         vc.flush_now()
             .into_iter()
+            .filter(|action| is_valid_uuid(action.consumer_id()))
             .map(|action| action.to_sfu_control_request(room_id))
             .collect()
     }
@@ -127,6 +139,7 @@ impl SfuRuntimeState {
         Some(
             vc.flush_now()
                 .into_iter()
+                .filter(|action| is_valid_uuid(action.consumer_id()))
                 .map(|action| action.to_sfu_control_request(&room_id))
                 .collect(),
         )
@@ -157,12 +170,92 @@ impl SfuRuntimeState {
         }
     }
 
+    pub(super) fn upsert_consumed_stream(
+        &self,
+        room_id: &str,
+        producer: &ParsedProducerWire,
+        consumer_id: &str,
+        now_ms: i64,
+    ) {
+        if !self.has_matching_room(room_id) || !is_valid_uuid(consumer_id) {
+            return;
+        }
+        if let Ok(mut known) = self.known_producers.lock() {
+            known.insert(producer.producer_id.clone());
+        }
+        if let Ok(mut vp_guard) = self.viewport.lock()
+            && let Some(vc) = vp_guard.as_mut()
+        {
+            vc.upsert_stream(
+                RemoteMediaStream {
+                    consumer_id: consumer_id.to_owned(),
+                    producer_id: producer.producer_id.clone(),
+                    peer_user_id: producer.peer_user_id.clone(),
+                    kind: producer.kind,
+                },
+                now_ms,
+            );
+        }
+    }
+
+    pub(super) fn prepare_media_state_for_reconnect(&self, room_id: &str) -> (bool, bool) {
+        if !self.has_matching_room(room_id) {
+            return (false, false);
+        }
+        let (had_send, had_screen) = if let Ok(mut ms) = self.media_state.lock() {
+            let had_send = ms.send_transport.is_some() || ms.had_send_transport;
+            let had_screen = ms.local_screen_producer_id.is_some();
+            ms.recv_transport = None;
+            ms.send_transport = None;
+            ms.local_screen_producer_id = None;
+            ms.consumers_by_producer.clear();
+            (had_send, had_screen)
+        } else {
+            (false, false)
+        };
+        if let Ok(mut known) = self.known_producers.lock() {
+            known.clear();
+        }
+        if let Ok(mut vp_guard) = self.viewport.lock()
+            && let Some(vc) = vp_guard.as_mut()
+        {
+            vc.clear_streams();
+        }
+        (had_send, had_screen)
+    }
+
+    pub(super) fn complete_reconnect_media_if_pending(
+        &self,
+        room_id: &str,
+        now_ms: i64,
+    ) -> ReconnectMediaCompletion {
+        let Ok(mut mgr) = self.manager.lock() else {
+            return ReconnectMediaCompletion::NotPending;
+        };
+        if mgr.phase() != SfuSessionPhase::ReconnectingMedia
+            || mgr.descriptor().map(|d| d.room_id.as_str()) != Some(room_id)
+        {
+            return ReconnectMediaCompletion::NotPending;
+        }
+        let synth_event = proto::SfuEvent {
+            room_id: room_id.to_owned(),
+            event_type: "MEDIA_READY".to_owned(),
+            peer_user_id: String::new(),
+            json_payload: Vec::new(),
+        };
+        if mgr.on_sfu_event(&synth_event, now_ms).is_err() {
+            return ReconnectMediaCompletion::NotPending;
+        }
+        drop(mgr);
+        let p2p_call_id = self.active_p2p_call_id.lock().ok().and_then(|g| g.clone());
+        ReconnectMediaCompletion::Completed { p2p_call_id }
+    }
+
     pub(super) fn apply_viewport_side_effects(
         &self,
         upper_event: &str,
-        peer_user_id: &str,
-        stream_info: Option<(String, String, ViewportTrackKind)>,
-        closed_producer_id: Option<String>,
+        stream_info: Option<&ParsedProducerWire>,
+        closed_producer_id: Option<&str>,
         active_speakers: Vec<String>,
         now_ms: i64,
     ) {
@@ -174,16 +267,19 @@ impl SfuRuntimeState {
         };
         match upper_event {
             "NEW_PRODUCER" => {
-                if let Some((pid, cid, kind)) = stream_info {
+                if let Some(info) = stream_info
+                    && let Some(cid) = info.consumer_id.as_deref()
+                    && is_valid_uuid(cid)
+                {
                     if let Ok(mut known) = self.known_producers.lock() {
-                        known.insert(pid.clone());
+                        known.insert(info.producer_id.clone());
                     }
                     vc.upsert_stream(
                         RemoteMediaStream {
-                            consumer_id: cid,
-                            producer_id: pid,
-                            peer_user_id: peer_user_id.to_owned(),
-                            kind,
+                            consumer_id: cid.to_owned(),
+                            producer_id: info.producer_id.clone(),
+                            peer_user_id: info.peer_user_id.clone(),
+                            kind: info.kind,
                         },
                         now_ms,
                     );
@@ -192,9 +288,12 @@ impl SfuRuntimeState {
             "PRODUCER_CLOSED" => {
                 if let Some(pid) = closed_producer_id {
                     if let Ok(mut known) = self.known_producers.lock() {
-                        known.remove(&pid);
+                        known.remove(pid);
                     }
-                    vc.remove_producer(&pid, now_ms);
+                    if let Ok(mut ms) = self.media_state.lock() {
+                        ms.consumers_by_producer.remove(pid);
+                    }
+                    vc.remove_producer(pid, now_ms);
                 }
             }
             "ACTIVE_SPEAKERS" => {
@@ -208,8 +307,8 @@ impl SfuRuntimeState {
         &self,
         event: &proto::SfuEvent,
         local_user_id: Option<&str>,
-        stream_info: Option<(String, String, ViewportTrackKind)>,
-        closed_producer_id: Option<String>,
+        stream_info: Option<&ParsedProducerWire>,
+        closed_producer_id: Option<&str>,
         now_ms: i64,
     ) -> SfuEventOutcome {
         let mut out = SfuEventOutcome::default();
@@ -240,7 +339,6 @@ impl SfuRuntimeState {
         }
         self.apply_viewport_side_effects(
             &upper,
-            &event.peer_user_id,
             stream_info,
             closed_producer_id,
             active_speakers,
@@ -260,31 +358,5 @@ impl SfuRuntimeState {
         let mut mgr = self.manager.lock().ok()?;
         let _ = mgr.on_reconnect_media(msg, now_ms).ok()?;
         Some(u64::from(msg.jitter_ms).min(RECONNECT_MEDIA_MAX_JITTER_MS))
-    }
-
-    fn register_missing_producers(
-        &self,
-        vc: &mut ViewportController,
-        visible_producer_ids: &[String],
-        now_ms: i64,
-    ) {
-        let Ok(mut known) = self.known_producers.lock() else {
-            return;
-        };
-        for raw_pid in visible_producer_ids {
-            let pid = raw_pid.trim();
-            if pid.is_empty() || !known.insert(pid.to_owned()) {
-                continue;
-            }
-            vc.upsert_stream(
-                RemoteMediaStream {
-                    consumer_id: format!("vc-{pid}"),
-                    producer_id: pid.to_owned(),
-                    peer_user_id: String::new(),
-                    kind: ViewportTrackKind::CameraVideo,
-                },
-                now_ms,
-            );
-        }
     }
 }

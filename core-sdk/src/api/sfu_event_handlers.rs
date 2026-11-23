@@ -6,11 +6,10 @@ use std::time::Duration;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use chrono::Utc;
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::call_fsm::CallCommand;
-use crate::sfu::{MAX_CALL_JOIN_TOKEN_TTL_SECS, SfuControlActionKind, ViewportTrackKind};
+use crate::sfu::{MAX_CALL_JOIN_TOKEN_TTL_SECS, SfuControlActionKind};
 use crate::transport::WsTransport as _;
 
 use super::dto::CoreEvent;
@@ -18,20 +17,13 @@ use super::error::{CoreError, CoreErrorCode};
 use super::event_bridge::publish_event;
 use super::runtime::CoreRuntime;
 use super::sfu_bridge::viewport_profile;
+use super::sfu_media_sync::{
+    consume_active_producers, ensure_producer_consumed, parse_producer_json,
+    restore_send_media_after_reconnect,
+};
 use super::sfu_state::UpgradeToSfuCtx;
+use super::sfu_viewport_state::ReconnectMediaCompletion;
 use super::ws_connector::sync_ws_lifecycle;
-
-#[derive(Debug, Default, Deserialize)]
-struct ProducerWireJson {
-    #[serde(default)]
-    producer_id: Option<String>,
-    #[serde(default)]
-    consumer_id: Option<String>,
-    #[serde(default)]
-    kind: Option<String>,
-    #[serde(default)]
-    track_kind: Option<String>,
-}
 
 pub(super) async fn handle_call_upgrade_to_sfu(
     rt: &Arc<CoreRuntime>,
@@ -87,12 +79,12 @@ pub(super) async fn handle_call_upgrade_to_sfu(
 }
 
 pub(super) async fn handle_sfu_event(rt: &Arc<CoreRuntime>, sfu: proto::SfuEvent, now_ms: i64) {
-    let stream_info = parse_producer_json(&sfu.json_payload);
-    let closed_id = stream_info.as_ref().map(|(pid, _, _)| pid.clone());
+    let stream_info = parse_producer_json(&sfu.json_payload, &sfu.peer_user_id);
+    let closed_id = stream_info.as_ref().map(|info| info.producer_id.as_str());
     let outcome = rt.call_state().sfu().apply_sfu_event(
         &sfu,
         rt.current_user_id().as_deref(),
-        stream_info,
+        stream_info.as_ref(),
         closed_id,
         now_ms,
     );
@@ -117,6 +109,15 @@ pub(super) async fn handle_sfu_event(rt: &Arc<CoreRuntime>, sfu: proto::SfuEvent
                 });
             }
             sync_ws_lifecycle(rt).await;
+        } else if upper == "NEW_PRODUCER"
+            && let Some(parsed) = stream_info
+            && parsed.consumer_id.is_none()
+        {
+            let rt_bg = Arc::clone(rt);
+            let room_id = sfu.room_id.clone();
+            tokio::spawn(async move {
+                ensure_producer_consumed(&rt_bg, &room_id, parsed).await;
+            });
         }
     }
     publish_event(CoreEvent::SfuEventReceived {
@@ -196,6 +197,11 @@ pub(super) fn try_handle_third_party_invite_terminal(
 }
 
 async fn renegotiate_join_after_reconnect(rt: &CoreRuntime, room_id: &str) {
+    if rt.call_state().sfu().is_kicked_room(room_id)
+        || !rt.call_state().sfu().is_reconnecting_room(room_id)
+    {
+        return;
+    }
     let now_ms = Utc::now().timestamp_millis();
     let device_id = rt.http().current_device_id().unwrap_or_default();
     let params = json!({ "device_id": device_id, "reconnect": true }).to_string();
@@ -210,35 +216,57 @@ async fn renegotiate_join_after_reconnect(rt: &CoreRuntime, room_id: &str) {
     let Some(ws) = rt.current_ws().await else {
         return;
     };
-    if !ws.is_closed() {
-        let _ = ws
-            .send_request(proto::WirePayload {
-                body: Some(wire_payload::Body::SfuControlRequest(req)),
-            })
-            .await;
+    if ws.is_closed() {
+        return;
     }
+    let (had_send, had_screen) = rt
+        .call_state()
+        .sfu()
+        .prepare_media_state_for_reconnect(room_id);
+    let Ok(resp) = ws
+        .send_request(proto::WirePayload {
+            body: Some(wire_payload::Body::SfuControlRequest(req)),
+        })
+        .await
+    else {
+        return;
+    };
+    let Some(wire_payload::Body::SfuControlResponse(ctrl)) = resp.body else {
+        return;
+    };
+    if !rt.call_state().sfu().has_matching_room(room_id)
+        || rt.call_state().sfu().is_kicked_room(room_id)
+    {
+        return;
+    }
+    consume_active_producers(rt, room_id, &ctrl.json_result).await;
+    restore_send_media_after_reconnect(rt, room_id, had_send, had_screen).await;
+    emit_reconnect_media_ready(rt, room_id).await;
 }
 
-fn parse_producer_json(raw: &[u8]) -> Option<(String, String, ViewportTrackKind)> {
-    let parsed: ProducerWireJson = serde_json::from_slice(raw).ok()?;
-    let pid = parsed.producer_id.filter(|s| !s.trim().is_empty())?;
-    let raw_kind = parsed
-        .kind
-        .or(parsed.track_kind)
-        .unwrap_or_else(|| "video".to_owned());
-    let kind = match raw_kind.trim().to_ascii_lowercase().as_str() {
-        "audio" | "opus" | "opus_audio" => ViewportTrackKind::OpusAudio,
-        "screen" | "screen_share" | "screenshare" => ViewportTrackKind::ScreenShare,
-        _ => ViewportTrackKind::CameraVideo,
+async fn emit_reconnect_media_ready(rt: &CoreRuntime, room_id: &str) {
+    let now_ms = Utc::now().timestamp_millis();
+    let ReconnectMediaCompletion::Completed {
+        p2p_call_id: maybe_p2p_id,
+    } = rt
+        .call_state()
+        .sfu()
+        .complete_reconnect_media_if_pending(room_id, now_ms)
+    else {
+        return;
     };
-    let default_prefix = if kind == ViewportTrackKind::OpusAudio {
-        "audio"
-    } else {
-        "vc"
-    };
-    let cid = parsed
-        .consumer_id
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| format!("{default_prefix}-{pid}"));
-    Some((pid, cid, kind))
+    if let Some(p2p_id) = maybe_p2p_id {
+        let _ = rt.call_state().handle_command(CallCommand::SfuMediaReady {
+            call_id: p2p_id,
+            room_id: room_id.to_owned(),
+            now_ms,
+        });
+        sync_ws_lifecycle(rt).await;
+    }
+    publish_event(CoreEvent::SfuEventReceived {
+        room_id: room_id.to_owned(),
+        event_type: "MEDIA_READY".to_owned(),
+        peer_user_id: String::new(),
+        json_payload: json!({ "room_id": room_id, "reconnect": true }).to_string(),
+    });
 }

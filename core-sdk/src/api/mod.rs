@@ -37,11 +37,15 @@ mod sfu_bridge;
 /// flutter_rust_bridge:ignore
 mod sfu_event_handlers;
 /// flutter_rust_bridge:ignore
+mod sfu_media_sync;
+/// flutter_rust_bridge:ignore
 mod sfu_state;
 /// flutter_rust_bridge:ignore
 mod sfu_upgrade_state;
 /// flutter_rust_bridge:ignore
 mod sfu_viewport_state;
+/// flutter_rust_bridge:ignore
+mod sfu_wire_parser;
 /// flutter_rust_bridge:ignore
 mod ws_connector;
 /// flutter_rust_bridge:ignore

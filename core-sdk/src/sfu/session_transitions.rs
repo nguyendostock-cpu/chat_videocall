@@ -92,9 +92,12 @@ impl SfuSessionManager {
                     room_id: room_id.to_owned(),
                     action: SfuControlActionKind::Join.as_wire_str().to_owned(),
                     call_join_token: call_join_token.expose().to_owned(),
-                    json_params: serde_json::json!({ "device_id": self.local_device_id })
-                        .to_string()
-                        .into_bytes(),
+                    json_params: serde_json::json!({
+                        "device_id": self.local_device_id,
+                        "call_join_token": call_join_token.expose(),
+                    })
+                    .to_string()
+                    .into_bytes(),
                 },
             )),
             SfuSessionEffect::StateChanged {
@@ -250,4 +253,33 @@ pub(super) fn dedupe_non_empty(items: Vec<String>) -> Vec<String> {
 
 pub(super) fn wrap_wire(body: wire_payload::Body) -> SfuSessionEffect {
     SfuSessionEffect::SendWireSignal(Box::new(proto::WirePayload { body: Some(body) }))
+}
+
+pub(super) fn inject_join_token_param(
+    json_params: &[u8],
+    token: &str,
+) -> Result<Vec<u8>, TransportError> {
+    let mut map = if json_params.iter().all(u8::is_ascii_whitespace) {
+        serde_json::Map::new()
+    } else {
+        match serde_json::from_slice::<serde_json::Value>(json_params) {
+            Ok(serde_json::Value::Object(obj)) => obj,
+            _ => {
+                return Err(TransportError::new(
+                    CoreErrorCode::InvalidInput,
+                    "JOIN json_params must be a valid JSON object",
+                ));
+            }
+        }
+    };
+    map.insert(
+        "call_join_token".to_owned(),
+        serde_json::Value::String(token.to_owned()),
+    );
+    serde_json::to_vec(&serde_json::Value::Object(map)).map_err(|_| {
+        TransportError::new(
+            CoreErrorCode::Internal,
+            "failed to serialize JOIN json_params",
+        )
+    })
 }

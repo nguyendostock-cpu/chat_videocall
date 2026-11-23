@@ -10,7 +10,7 @@ use super::super::session_types::{
     RECONNECT_MEDIA_MAX_JITTER_MS, SfuControlActionKind, SfuEndReason, SfuSessionEffect,
     SfuSessionPhase,
 };
-use super::session_transitions::{validate_token, wrap_wire};
+use super::session_transitions::{inject_join_token_param, validate_token, wrap_wire};
 use super::{ReconnectState, SfuSessionManager, TokenState};
 
 impl SfuSessionManager {
@@ -135,7 +135,7 @@ impl SfuSessionManager {
                 "no active SFU room descriptor",
             ));
         };
-        let call_join_token = if action == SfuControlActionKind::Join {
+        let (call_join_token, final_params) = if action == SfuControlActionKind::Join {
             let Some(ts) = self.token_state.as_ref() else {
                 return Err(TransportError::new(
                     CoreErrorCode::Unauthenticated,
@@ -148,15 +148,17 @@ impl SfuSessionManager {
                     "CallJoinToken expired before JOIN",
                 ));
             }
-            ts.token.expose().to_owned()
+            let tok = ts.token.expose().to_owned();
+            let enriched = inject_join_token_param(&json_params, &tok)?;
+            (tok, enriched)
         } else {
-            String::new()
+            (String::new(), json_params)
         };
         Ok(proto::SfuControlRequest {
             room_id: desc.room_id.clone(),
             action: action.as_wire_str().to_owned(),
             call_join_token,
-            json_params,
+            json_params: final_params,
         })
     }
 

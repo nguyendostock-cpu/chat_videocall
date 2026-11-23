@@ -1,5 +1,7 @@
 //! Direct SFU group call capacity, producer/speaker tracking, reconnect media, and kick tests.
 
+use serde_json::Value;
+
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 
@@ -9,7 +11,7 @@ use crate::sfu::{
 };
 use crate::transport::CoreErrorCode;
 
-use super::fixtures::{sample_group_input, sfu_event};
+use super::fixtures::{JWT_SECRET_TOKEN, sample_group_input, sfu_event};
 
 #[test]
 fn group_call_enforces_token_ttl_and_max_16_participants() {
@@ -62,18 +64,21 @@ fn group_call_tracks_producers_and_top4_active_speakers() {
         .on_sfu_event(&sfu_event("room-g", "MEDIA_READY", "", b""), 1_200)
         .expect("ready");
 
-    // Act
-    let _ = mgr
-        .on_sfu_event(
-            &sfu_event(
-                "room-g",
-                "NEW_PRODUCER",
-                "u-2",
-                br#"{"producer_id":"prod-scr-2","kind":"screen_share"}"#,
-            ),
-            1_300,
-        )
-        .expect("producer");
+    // Act: distinguish source_kind="screen_share" vs "camera" on kind="video"
+    let screen_evt = sfu_event(
+        "room-g",
+        "NEW_PRODUCER",
+        "u-2",
+        br#"{"producer_id":"prod-scr-2","kind":"video","source_kind":"screen_share"}"#,
+    );
+    let cam_evt = sfu_event(
+        "room-g",
+        "NEW_PRODUCER",
+        "u-3",
+        br#"{"producer_id":"prod-cam-3","kind":"video","source_kind":"camera"}"#,
+    );
+    let _ = mgr.on_sfu_event(&screen_evt, 1_300).expect("screen");
+    let _ = mgr.on_sfu_event(&cam_evt, 1_350).expect("camera");
     let _ = mgr
         .on_sfu_event(
             &sfu_event(
@@ -87,21 +92,55 @@ fn group_call_tracks_producers_and_top4_active_speakers() {
         .expect("speakers");
 
     // Assert
-    assert_eq!(mgr.remote_producers().len(), 1);
+    assert_eq!(mgr.remote_producers().len(), 2);
     assert_eq!(
         mgr.remote_producers()[0].kind,
         SfuMediaTrackKind::ScreenShare
     );
+    assert_eq!(mgr.remote_producers()[1].kind, SfuMediaTrackKind::Video);
     assert_eq!(mgr.active_speakers(), &["u-2", "u-3", "u-4", "u-5"]);
+
+    let closed_eff = mgr
+        .on_sfu_event(
+            &sfu_event(
+                "room-g",
+                "PRODUCER_CLOSED",
+                "u-2",
+                br#"{"producer_id":"prod-scr-2","kind":"video","source_kind":"screen_share"}"#,
+            ),
+            1_450,
+        )
+        .expect("close screen");
+    assert_eq!(mgr.remote_producers().len(), 1);
+    assert!(closed_eff.iter().any(|e| matches!(
+        e,
+        SfuSessionEffect::RemoteProducerUpdated { active: false, producer, .. }
+            if producer.kind == SfuMediaTrackKind::ScreenShare
+    )));
 }
 
 #[test]
-fn group_call_reconnect_media_renegotiates_without_closing_room() {
+fn group_call_join_and_reconnect_media_include_call_join_token_in_json_params() {
     // Arrange
     let mut mgr = SfuSessionManager::new("u-1", "dev-1");
-    let _ = mgr
+    let join_eff = mgr
         .join_group_call(sample_group_input("room-g", 4, 300), 1_000)
         .expect("join");
+    let init_params = parse_join_params(find_join_request(&join_eff));
+    assert_eq!(
+        init_params.get("call_join_token").and_then(Value::as_str),
+        Some(JWT_SECRET_TOKEN)
+    );
+
+    let built_join = mgr
+        .build_control_request(SfuControlActionKind::Join, b"{}".to_vec(), 1_100)
+        .expect("build JOIN request");
+    assert_eq!(
+        parse_join_params(&built_join)
+            .get("call_join_token")
+            .and_then(Value::as_str),
+        Some(JWT_SECRET_TOKEN)
+    );
     let _ = mgr
         .on_sfu_event(&sfu_event("room-g", "MEDIA_READY", "", b""), 1_200)
         .expect("ready");
@@ -126,11 +165,12 @@ fn group_call_reconnect_media_renegotiates_without_closing_room() {
 
     // Assert
     assert_eq!(mgr.phase(), SfuSessionPhase::Active);
-    assert!(rec_eff.iter().any(|e| matches!(
-        e,
-        SfuSessionEffect::SendWireSignal(p)
-            if matches!(p.body, Some(wire_payload::Body::SfuControlRequest(ref r)) if r.action == "JOIN")
-    )));
+    let rec_params = parse_join_params(find_join_request(&rec_eff));
+    assert_eq!(
+        rec_params.get("call_join_token").and_then(Value::as_str),
+        Some(JWT_SECRET_TOKEN)
+    );
+    assert_eq!(rec_params.get("reconnect"), Some(&Value::Bool(true)));
     assert!(rec_done.iter().any(|e| matches!(
         e,
         SfuSessionEffect::MediaReconnected {
@@ -138,6 +178,23 @@ fn group_call_reconnect_media_renegotiates_without_closing_room() {
             ..
         }
     )));
+}
+
+fn find_join_request(effects: &[SfuSessionEffect]) -> &proto::SfuControlRequest {
+    effects
+        .iter()
+        .find_map(|e| match e {
+            SfuSessionEffect::SendWireSignal(p) => match p.body.as_ref() {
+                Some(wire_payload::Body::SfuControlRequest(r)) if r.action == "JOIN" => Some(r),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("expected JOIN SfuControlRequest")
+}
+
+fn parse_join_params(req: &proto::SfuControlRequest) -> Value {
+    serde_json::from_slice(&req.json_params).expect("valid JOIN json_params")
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
+use serde_json::Value;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -187,9 +188,12 @@ async fn run_group_join_leave_ws_server(ws_listener: TcpListener) {
         _ => None,
     }
     .expect("expected JOIN SfuControlRequest");
-    assert_eq!(join_req.room_id, "sfu-conv-g1");
-    assert_eq!(join_req.action, "JOIN");
-    assert_eq!(join_req.call_join_token, "ed25519-join-jwt");
+    assert_join_req(
+        &join_req,
+        "sfu-conv-g1",
+        "ed25519-join-jwt",
+        Some("dev-sfu-1"),
+    );
     send_ws_body(
         &mut ws,
         join_corr,
@@ -296,10 +300,12 @@ where
         + Unpin,
 {
     let (ctrl_corr, ctrl_body) = recv_ws_envelope(ws).await;
-    assert!(matches!(
-        ctrl_body,
-        wire_payload::Body::SfuControlRequest(ref r) if r.action == "JOIN" && r.room_id == "sfu-mbb-1"
-    ));
+    let mbb_join = match ctrl_body {
+        wire_payload::Body::SfuControlRequest(r) => Some(r),
+        _ => None,
+    }
+    .expect("expected MBB JOIN SfuControlRequest");
+    assert_join_req(&mbb_join, "sfu-mbb-1", "mbb-join-jwt", None);
     send_ws_body(
         ws,
         ctrl_corr,
@@ -327,4 +333,23 @@ where
     }
     .expect("expected CallMediaStateUpdate");
     assert!(media.screen_share_active);
+}
+
+fn assert_join_req(
+    req: &proto::SfuControlRequest,
+    expected_room: &str,
+    expected_token: &str,
+    expected_device: Option<&str>,
+) {
+    assert_eq!(req.room_id, expected_room);
+    assert_eq!(req.action, "JOIN");
+    assert_eq!(req.call_join_token, expected_token);
+    let parsed: Value = serde_json::from_slice(&req.json_params).expect("join json_params");
+    assert_eq!(
+        parsed.get("call_join_token").and_then(Value::as_str),
+        Some(expected_token)
+    );
+    if let Some(dev) = expected_device {
+        assert_eq!(parsed.get("device_id").and_then(Value::as_str), Some(dev));
+    }
 }
