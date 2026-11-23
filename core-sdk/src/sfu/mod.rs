@@ -1,5 +1,30 @@
 //! Client-side SFU session, Make-Before-Break P2P-to-SFU, Viewport SVC, and Screen Share
-//! scaffold types (`ADR-009`, `US-025`..`US-029`, `WP-22` -> `WP-25`).
+//! modules (`ADR-009`, `US-025`..`US-029`, `WP-22` -> `WP-25`).
+
+pub mod screen_share;
+pub mod session;
+pub mod session_types;
+pub mod viewport;
+pub mod viewport_types;
+
+pub use screen_share::{
+    ScreenShareBlockReason, ScreenShareCloseReason, ScreenShareEffect, ScreenShareEncodingConfig,
+    ScreenShareSource, ScreenShareState, ScreenShareStateMachine,
+};
+pub use session::SfuSessionManager;
+pub use session_types::{
+    DirectSfuJoinInput, MAX_CALL_JOIN_TOKEN_TTL_SECS, MIN_SFU_PARTICIPANTS,
+    MakeBeforeBreakUpgradeInput, P2P_UPGRADE_INVITE_TIMEOUT_MS, RECONNECT_MEDIA_MAX_JITTER_MS,
+    SfuControlActionKind, SfuEndReason, SfuMediaTrackKind, SfuParticipant, SfuRemoteProducer,
+    SfuSessionEffect, SfuSessionPhase,
+};
+pub use viewport::ViewportController;
+pub use viewport_types::{
+    RemoteMediaStream, UplinkBandwidthPlan, ViewportControlAction, ViewportPlanSnapshot,
+    ViewportTrackKind,
+};
+
+const SCREEN_SHARE_DOWNLINK_KBPS_CAP: u32 = 750;
 
 /// Default viewport scroll/swipe debounce interval (`250 ms` within `200..=300 ms`, `US-027`).
 pub const DEFAULT_VIEWPORT_DEBOUNCE_MS: u64 = 250;

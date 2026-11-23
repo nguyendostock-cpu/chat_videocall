@@ -1,13 +1,14 @@
-//! Zero-PII [`CallCommand`] inputs and [`CallEffect`] outputs for the 1-1 P2P Call FSM.
+//! Zero-PII [`CallCommand`] inputs and [`CallEffect`] outputs for the 1-1 P2P & SFU Call FSM.
 
 use std::fmt;
 
 use chat_proto::v1 as proto;
 
+use super::command_fmt::{fmt_command_debug, fmt_effect_debug};
 use super::ice_cache::NetworkRouteKind;
 use super::types::{CallEndReason, CallMediaKind, CallMediaState, CallState};
 
-/// Input event / command applied to [`super::fsm::CallFsm`] (Zero-PII `Debug` masks SDP & ICE).
+/// Input event / command applied to [`super::fsm::CallFsm`] (Zero-PII `Debug` masks SDP, ICE & tokens).
 #[derive(Clone, PartialEq, Eq)]
 pub enum CallCommand {
     StartOutgoing {
@@ -117,6 +118,38 @@ pub enum CallCommand {
         camera_enabled: bool,
         screen_share_active: bool,
     },
+    BeginUpgradeToSfu {
+        call_id: String,
+        room_id: String,
+        sfu_signaling_endpoint: String,
+        call_join_token: String,
+        participant_user_ids: Vec<String>,
+        now_ms: i64,
+    },
+    SfuMediaReady {
+        call_id: String,
+        room_id: String,
+        now_ms: i64,
+    },
+    FailSfuUpgrade {
+        call_id: String,
+        room_id: String,
+        reason: String,
+        now_ms: i64,
+    },
+    ReconnectMedia {
+        call_id: String,
+        room_id: String,
+        jitter_ms: u32,
+        reason: String,
+        now_ms: i64,
+    },
+    PeerKicked {
+        call_id: String,
+        room_id: String,
+        peer_user_id: String,
+        now_ms: i64,
+    },
     Hangup {
         call_id: String,
         reason: CallEndReason,
@@ -133,7 +166,7 @@ pub enum CallCommand {
 }
 
 impl CallCommand {
-    const fn variant_name(&self) -> &'static str {
+    pub(super) const fn variant_name(&self) -> &'static str {
         match self {
             Self::StartOutgoing { .. } => "StartOutgoing",
             Self::ReceiveIncomingInvite { .. } => "ReceiveIncomingInvite",
@@ -154,13 +187,18 @@ impl CallCommand {
             Self::SendIceCandidate { .. } => "SendIceCandidate",
             Self::ReceiveIceCandidate { .. } => "ReceiveIceCandidate",
             Self::UpdateLocalMediaState { .. } => "UpdateLocalMediaState",
+            Self::BeginUpgradeToSfu { .. } => "BeginUpgradeToSfu",
+            Self::SfuMediaReady { .. } => "SfuMediaReady",
+            Self::FailSfuUpgrade { .. } => "FailSfuUpgrade",
+            Self::ReconnectMedia { .. } => "ReconnectMedia",
+            Self::PeerKicked { .. } => "PeerKicked",
             Self::Hangup { .. } => "Hangup",
             Self::ReceiveHangup { .. } => "ReceiveHangup",
             Self::Tick { .. } => "Tick",
         }
     }
 
-    fn call_id_opt(&self) -> Option<&str> {
+    pub(super) fn call_id_opt(&self) -> Option<&str> {
         match self {
             Self::StartOutgoing { call_id, .. }
             | Self::ReceiveIncomingInvite { call_id, .. }
@@ -181,6 +219,11 @@ impl CallCommand {
             | Self::SendIceCandidate { call_id, .. }
             | Self::ReceiveIceCandidate { call_id, .. }
             | Self::UpdateLocalMediaState { call_id, .. }
+            | Self::BeginUpgradeToSfu { call_id, .. }
+            | Self::SfuMediaReady { call_id, .. }
+            | Self::FailSfuUpgrade { call_id, .. }
+            | Self::ReconnectMedia { call_id, .. }
+            | Self::PeerKicked { call_id, .. }
             | Self::Hangup { call_id, .. }
             | Self::ReceiveHangup { call_id, .. } => Some(call_id.as_str()),
             Self::Tick { .. } => None,
@@ -190,32 +233,11 @@ impl CallCommand {
 
 impl fmt::Debug for CallCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut s = f.debug_struct(self.variant_name());
-        if let Some(call_id) = self.call_id_opt() {
-            s.field("call_id", &call_id);
-        }
-        if matches!(
-            self,
-            Self::StartOutgoing { .. }
-                | Self::ReceiveIncomingInvite { .. }
-                | Self::AcceptIncoming { .. }
-                | Self::ReceiveAnswer { .. }
-                | Self::NetworkChanged { .. }
-                | Self::ReceiveIceRestart { .. }
-        ) {
-            s.field("sdp", &"[REDACTED]");
-        }
-        if matches!(
-            self,
-            Self::SendIceCandidate { .. } | Self::ReceiveIceCandidate { .. }
-        ) {
-            s.field("candidate", &"[REDACTED]");
-        }
-        s.finish_non_exhaustive()
+        fmt_command_debug(self, f)
     }
 }
 
-/// Side effect emitted by the pure [`super::fsm::CallFsm`] (Zero-PII `Debug` masks SDP & ICE).
+/// Side effect emitted by [`super::fsm::CallFsm`] (Zero-PII `Debug` masks SDP, ICE & tokens).
 #[derive(Clone, PartialEq)]
 pub enum CallEffect {
     SendSignal(Box<proto::WirePayload>),
@@ -255,98 +277,44 @@ pub enum CallEffect {
         winning_call_id: String,
         local_wins: bool,
     },
+    StartSfuParallelTransport {
+        call_id: String,
+        room_id: String,
+        sfu_signaling_endpoint: String,
+        call_join_token: String,
+        participant_user_ids: Vec<String>,
+    },
+    CloseLegacyP2pConnection {
+        call_id: String,
+    },
+    AbortSfuUpgrade {
+        call_id: String,
+        room_id: String,
+        reason: String,
+    },
+    ReconnectSfuMedia {
+        call_id: String,
+        room_id: String,
+        jitter_ms: u32,
+        reason: String,
+    },
+    SfuMediaReconnected {
+        call_id: String,
+        room_id: String,
+    },
+    CloseSfuTransport {
+        call_id: String,
+        room_id: String,
+    },
+    SfuPeerKicked {
+        call_id: String,
+        room_id: String,
+        peer_user_id: String,
+    },
 }
 
 impl fmt::Debug for CallEffect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::SendSignal(p) => f
-                .debug_struct("SendSignal")
-                .field("kind", &signal_body_kind(p.body.as_ref()))
-                .finish(),
-            Self::ApplyRemoteSdp {
-                call_id, is_offer, ..
-            } => f
-                .debug_struct("ApplyRemoteSdp")
-                .field("call_id", call_id)
-                .field("sdp", &"[REDACTED]")
-                .field("is_offer", is_offer)
-                .finish(),
-            Self::AddRemoteIceCandidate {
-                call_id,
-                sdp_mid,
-                sdp_mline_index,
-                ..
-            } => f
-                .debug_struct("AddRemoteIceCandidate")
-                .field("call_id", call_id)
-                .field("candidate", &"[REDACTED]")
-                .field("sdp_mid", sdp_mid)
-                .field("sdp_mline_index", sdp_mline_index)
-                .finish(),
-            other => fmt_non_sensitive_effect(other, f),
-        }
-    }
-}
-
-fn fmt_non_sensitive_effect(eff: &CallEffect, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match eff {
-        CallEffect::StateChanged {
-            call_id,
-            from,
-            to,
-            reason,
-        } => f
-            .debug_struct("StateChanged")
-            .field("call_id", call_id)
-            .field("from", from)
-            .field("to", to)
-            .field("reason", reason)
-            .finish(),
-        CallEffect::TriggerIceRestart { call_id } => f
-            .debug_struct("TriggerIceRestart")
-            .field("call_id", call_id)
-            .finish(),
-        CallEffect::ApplyMediaState { call_id, state } => f
-            .debug_struct("ApplyMediaState")
-            .field("call_id", call_id)
-            .field("state", state)
-            .finish(),
-        CallEffect::CleanupCallKit { call_id, reason } => f
-            .debug_struct("CleanupCallKit")
-            .field("call_id", call_id)
-            .field("reason", reason)
-            .finish(),
-        CallEffect::StaleIncomingDropped { call_id, age_ms } => f
-            .debug_struct("StaleIncomingDropped")
-            .field("call_id", call_id)
-            .field("age_ms", age_ms)
-            .finish(),
-        CallEffect::GlareResolved {
-            winning_call_id,
-            local_wins,
-        } => f
-            .debug_struct("GlareResolved")
-            .field("winning_call_id", winning_call_id)
-            .field("local_wins", local_wins)
-            .finish(),
-        _ => f.write_str("CallEffect([REDACTED])"),
-    }
-}
-
-const fn signal_body_kind(body: Option<&proto::wire_payload::Body>) -> &'static str {
-    use proto::wire_payload::Body;
-    match body {
-        Some(Body::CallInvite(_)) => "CallInvite([SDP REDACTED])",
-        Some(Body::CallRinging(_)) => "CallRinging",
-        Some(Body::CallAnswer(_)) => "CallAnswer([SDP REDACTED])",
-        Some(Body::CallReject(_)) => "CallReject",
-        Some(Body::CallCancel(_)) => "CallCancel",
-        Some(Body::CallHangup(_)) => "CallHangup",
-        Some(Body::CallIceCandidate(_)) => "CallIceCandidate([CANDIDATE REDACTED])",
-        Some(Body::CallIceRestart(_)) => "CallIceRestart([SDP REDACTED])",
-        Some(Body::CallMediaStateUpdate(_)) => "CallMediaStateUpdate",
-        Some(_) => "OtherWirePayload([REDACTED])",
-        None => "EmptyWirePayload",
+        fmt_effect_debug(self, f)
     }
 }

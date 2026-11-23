@@ -6,7 +6,7 @@ use thiserror::Error;
 
 pub use super::commands::{CallCommand, CallEffect};
 
-/// Deterministic lifecycle states for a 1-1 P2P call (`US-017`, `US-020`).
+/// Deterministic lifecycle states for a 1-1 P2P and SFU-upgraded call (`US-017`, `US-020`, `US-026`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallState {
     Idle,
@@ -15,6 +15,8 @@ pub enum CallState {
     Connecting,
     Active,
     Reconnecting,
+    UpgradingToSfu,
+    ActiveSfu,
     Ended,
 }
 
@@ -58,6 +60,7 @@ pub enum CallEndReason {
     NetworkLost,
     MediaError,
     CallKitAcceptTimeout,
+    PeerKicked,
 }
 
 impl CallEndReason {
@@ -74,6 +77,7 @@ impl CallEndReason {
             Self::AnsweredElsewhere => "ANSWERED_ELSEWHERE",
             Self::NetworkLost | Self::CallKitAcceptTimeout => "NETWORK_LOST",
             Self::MediaError => "MEDIA_ERROR",
+            Self::PeerKicked => "PEER_KICKED",
         }
     }
 
@@ -89,6 +93,7 @@ impl CallEndReason {
             "ANSWERED_ELSEWHERE" => Self::AnsweredElsewhere,
             "NETWORK_LOST" => Self::NetworkLost,
             "MEDIA_ERROR" => Self::MediaError,
+            "PEER_KICKED" => Self::PeerKicked,
             _ => Self::Normal,
         }
     }

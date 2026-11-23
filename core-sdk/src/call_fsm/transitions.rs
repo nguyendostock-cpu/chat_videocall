@@ -167,6 +167,7 @@ impl CallFsm {
 
     fn init_session(&mut self, p: InviteFields, is_caller: bool, now_ms: i64, next: CallState) {
         self.ice_recovery.reset();
+        self.sfu.reset();
         self.media_state = CallMediaState::for_kind(p.media_kind);
         self.session = Some(CallSessionMeta {
             call_id: p.call_id,
