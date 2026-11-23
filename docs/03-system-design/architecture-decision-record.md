@@ -1,9 +1,9 @@
 # Sổ Quyết Định Kiến Trúc & Công Nghệ (`architecture-decision-record.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Chặng**: Chặng 2 — Tech Stack, Kiến trúc, Contracts & Kế hoạch Sprint
+- **Chặng**: Chặng 2–3 — Tech Stack, Kiến trúc, Contracts & Sprint Delta (GĐ1–GĐ3)
 - **Vai trò sở hữu**: `agile-tech-lead`
-- **Cập nhật lần cuối**: 2026-11-21
+- **Cập nhật lần cuối**: 2026-11-23
 - **Tham chiếu liên quan**: [tech-stack-decision.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/tech-stack-decision.md), [coding-standards.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/coding-standards.md), [agile-state.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/agile-state.md)
 
 ---
@@ -20,6 +20,7 @@
 | **`ADR-006`** | Kiến trúc Client 5 OS — Shared `core-sdk` Rust qua `flutter_rust_bridge` v2 (Control Plane), `flutter_riverpod` Duy nhất, `flutter_webrtc` Native Texture (Media Plane) & Native Swift/Kotlin Call Bridges | `ACCEPTED` | `A4`, `G1-D4`, `NFR-01`, `NFR-03`, `US-007`, `US-021`, `US-022`, `US-023` |
 | **`ADR-007`** | Mô hình Dữ liệu Server Tách Bảng Bền Vững khỏi Bảng Phân vùng TTL theo Ngày (`DROP PARTITION < 50 ms`), Khóa Điều kiện `SYNC_GAP_EXPIRED`, `timeline_epoch` & Revocation Tombstone (90–180 ngày) | `ACCEPTED` | `A2`, `G1-D2`, `NFR-02`, `US-011`, `US-013`, `US-014`, `US-038`, `US-042` |
 | **`ADR-008`** | Giám sát Siêu nhẹ Day-1 (`tracing` JSON Zero-PII + `metrics-exporter-prometheus` `/metrics` ≤ 80 MB RAM) & Nạp Cấu hình Động `SIGHUP` (`arc-swap`) + Admin CLI | `ACCEPTED` | `A1`, `NFR-05`, `US-036`, `US-041`, `US-042` |
+| **`ADR-009`** | `chat-sfu-node` Pure-Rust Zero-Decryption UDP RTP/SRTP Router (sau trait `SfuMediaBackend`), Cầu nối Screen Share 5 OS & Phân tách Giới hạn HTTP Body `64 KiB / 26 MiB` | `ACCEPTED` | `G3-P2-D2`, `UI-D1`, `NFR-03`, `NFR-04`, `NFR-05`, `US-025`..`US-029`, `SEC-G2-M01`, `SEC-G2-M02` |
 
 ---
 
@@ -185,3 +186,71 @@
 - **Hệ quả (Consequences)**:
   - *(Tích cực)* Toàn bộ tầng Observability & Ops giữ gọn ≤ 80 MB RAM trên VPS 2 GB, đảm bảo đầy đủ 4 nhóm metric (USE, RED, TTL GC/DB, WebRTC QoE) và cảnh báo Sev-1/Sev-2 ngay từ ngày đầu.
   - *(Đánh đổi)* Biểu đồ dashboard lịch sử dài hạn đặt ở máy chủ giám sát tách biệt hoặc máy quản trị viên (scrape ngoài) thay vì xem trực tiếp trên VPS chat.
+
+---
+
+## `ADR-009`: `chat-sfu-node` Pure-Rust Zero-Decryption UDP RTP/SRTP Router (sau trait `SfuMediaBackend`), Cầu nối Screen Share 5 OS & Phân tách Giới hạn HTTP Body `64 KiB / 26 MiB`
+
+- **Trạng thái**: `ACCEPTED` (2026-11-23 — Mở khóa có kiểm soát GĐ3 theo `G3-P2-D2`; cập nhật & tinh chỉnh thực thi GĐ3 cho `ADR-005` §3 và `ADR-006` §4)
+- **Truy vết & Liên kết**: `G3-P2-D2`, `UI-D1`, `US-025`, `US-026`, `US-027`, `US-028`, `US-029`, `SEC-G2-M01`, `SEC-G2-M02`, `NFR-03`, `NFR-04`, `NFR-05`
+- **Bối cảnh (Context)**:
+  Theo quyết định **`G3-P2-D2`**, Giai đoạn 3 kích hoạt gọi nhóm **3–16 người qua SFU**, nâng cấp **Make-Before-Break** từ 1-1 P2P sang SFU, **VP9/AV1 SVC & Viewport-Aware Subscription**, **chia sẻ màn hình trên 5 hệ điều hành**, **Platform-Adaptive UI (`UI-D1`)**, và đóng hai phát hiện AppSec mức Medium **`SEC-G2-M01`..`SEC-G2-M02`** trên ngân sách **1 VPS 4 GB RAM / 2–4 vCPU (`Peak RSS <= 3.000 MB / 73,2%`)**. Đồng thời `G3-P2-D2` khóa chặt yêu cầu giữ **`0` thay đổi** trên `proto/v1/*.proto`, `server/migrations/*.sql`, và `client/pubspec.yaml`.
+
+  Kiểm chứng thực nghiệm trên toolchain đa nền tảng và cây phụ thuộc chỉ ra ba ràng buộc thực tế khiến việc kéo trực tiếp crate `mediasoup` (`mediasoup-sys` C++) vào `[workspace.dependencies]` mặc định (như phác thảo ban đầu ở `ADR-005`) không khả thi trong Wave thực thi:
+  1. **Vi phạm chính sách cấm OpenSSL (`tech-stack-decision.md` §4.1)**: `mediasoup-sys` kéo `openssl`/`openssl-sys` hoặc buộc biên dịch OpenSSL/libuv C++20, vi phạm trực tiếp quy tắc cấm `openssl` và `openssl-sys` do `scripts/check-dependency-policy.{ps1,sh}` khóa cứng (ngoại lệ duy nhất `bundled-sqlcipher-vendored-openssl` chỉ áp dụng cho `rusqlite` ở GĐ4).
+  2. **Rào cản biên dịch chéo Windows MSVC & 5 OS**: Host Windows MSVC (`scripts/ci-cross-compile-5os.ps1`) và các runner CI 5 OS chuẩn không đòi hỏi cài đặt sẵn `C++20` compiler, `Meson`, `Ninja`, `Python` build harness hay header `OpenSSL` chỉ để biên dịch/kiểm thử `cargo check`, `cargo clippy` và `cargo test --workspace`.
+  3. **Mở rộng bề mặt 5 OS & AppSec GĐ2→GĐ3**: Screen Share 5 OS đòi hỏi chuẩn hóa cầu nối native + multi-stream GPU `Texture(textureId)` mà không kéo thêm package Flutter nào vào `client/pubspec.yaml`; đồng thời phải tách rạch ròi `DefaultBodyLimit` trong `server/gateway/src/app/router.rs` (`SEC-G2-M01`) và kiểm tra tư cách thành viên `conversation_members` trên `POST /api/v1/reports` (`SEC-G2-M02`).
+
+- **Các phương án xem xét (Options)**:
+  1. **Option A — `chat-sfu-node` Pure-Rust Zero-Decryption UDP RTP/SRTP Router (`SfuRouterBackend` sau trait `SfuMediaBackend`) + Cầu nối `chat.videocall/screen_share` 5 OS + Route-Scoped Body Limit `64 KiB / 26 MiB`**: 100% Safe Rust, `0` OpenSSL, `0` crate ngoài mới ngoài `[workspace.dependencies]`, giữ `SfuMediaBackend` sẵn sàng cắm adapter IPC `mediasoup-worker` C++ cho Linux bare-metal khi cần.
+  2. **Option B — Kéo trực tiếp `mediasoup` (`mediasoup-sys` C++) vào `Cargo.toml` workspace mặc định**: Vi phạm chính sách cấm `openssl`/`openssl-sys` (§4.1), làm gãy biên dịch trên Windows MSVC và runner CI không có `C++20`/`Meson`/`OpenSSL`, tăng chi phí bảo trì ABI C++.
+  3. **Option C — Triển khai `LiveKit` (Go) hoặc `mediasoup` Node.js làm tiến trình ngoài**: Đã bị loại từ `ADR-005` do tiêu tốn thêm 50–150 MB RAM runtime + phụ thuộc Go/Node/Redis trên VPS 4 GB (`<= 3.000 MB`).
+
+- **Quyết định (Decision)**:
+  Chọn **Option A** với 4 trụ cột kiến trúc bắt buộc trên toàn Wave 0B–Wave 4 (GĐ3):
+
+  1. **Khởi tạo crate workspace mới `server/sfu-node` (`chat-sfu-node`) 100% Safe Rust & Khớp 100% Wire Contract**:
+     - Thêm thành viên `"server/sfu-node"` vào root `Cargo.toml` (`[workspace] members` + `[profile.release.package.chat-sfu-node] opt-level = 3`), bật **`#![forbid(unsafe_code)]`**, kế thừa nghiêm ngặt `[workspace.lints]` (`unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"`, `cognitive_complexity <= 15`, `too_many_lines <= 60`), giữ **`<= 400` dòng/tệp production**, `100% LF`, tách riêng tệp unit/integration tests.
+     - **`0` OpenSSL & `0` crate ngoài mới**: Chỉ sử dụng các crate đã khóa sẵn trong `[workspace.dependencies]` của `Cargo.toml` (`tokio`, `async-trait`, `bytes`, `serde`, `serde_json`, `uuid`, `thiserror`, `tracing`, `metrics`, `jsonwebtoken`, `chat-common`, `chat-proto`, v.v.).
+     - **`0` thay đổi hợp đồng đóng băng**: Không sửa `proto/v1/*.proto`, `server/migrations/*.sql`, hay `client/pubspec.yaml`.
+     - **Khớp 100% hợp đồng báo hiệu `proto/v1/signaling.proto` & `proto/v1/wire.proto` (fields `62..67`)**:
+       - `CallInviteThirdParty` (62) → tạo phòng SFU và phát `CallUpgradeToSfu` (63) kèm `room_id`, `sfu_signaling_endpoint`, `call_join_token` (Ed25519 JWT `CallJoinTokenClaims` trong `server/common/src/security.rs`, TTL `<= 300s` = 5 phút, mang `can_publish` và `can_screen_share`), `participant_user_ids` để thực thi Make-Before-Break (`US-026`) giữ cuộc gọi P2P gốc nếu lời mời bị từ chối/timeout `45s` hoặc nâng cấp lỗi.
+       - `SfuControlRequest` (64) & `SfuControlResponse` (65): xử lý đầy đủ 9 action (`JOIN`, `CREATE_TRANSPORT`, `CONNECT_TRANSPORT`, `PRODUCE`, `CONSUME`, `PAUSE_CONSUMER`, `RESUME_CONSUMER`, `SET_LAYERS`, `LEAVE`) qua `json_params`/`json_result`.
+       - `SfuEvent` (66): phát đủ 7 loại sự kiện (`MEDIA_READY`, `PEER_JOINED`, `PEER_LEFT`, `NEW_PRODUCER`, `PRODUCER_CLOSED`, `ACTIVE_SPEAKERS`, `PEER_KICKED`).
+       - `ReconnectMedia` (67): phát kèm `jitter_ms` & `reason` (`SFU_WORKER_RESTART`, `SERVER_DRAINING`) khi worker SFU khởi động lại để client thương lượng lại trong **`<= 5s`** mà không đóng cửa sổ cuộc gọi.
+
+  2. **Kiến trúc Trait `SfuMediaBackend` & Bộ định tuyến `SfuRouterBackend` (Zero-Decryption UDP RTP/SRTP)**:
+     - Đóng gói toàn bộ tầng media SFU sau trait bất đồng bộ **`SfuMediaBackend`**; cài đặt mặc định của GĐ3 là **`SfuRouterBackend`** và giữ nguyên ranh giới trait sạch sẵn sàng gắn **adapter IPC `mediasoup-worker` C++ cho Linux bare-metal** khi có nhu cầu triển khai hạ tầng chuyên biệt.
+     - **UDP Socket thật & Zero-Decryption Forwarding**:
+       - `SfuRouterBackend` mở `tokio::net::UdpSocket` thật trên dải cổng cấu hình **`40000..=49999`** (hoặc ephemeral port `:0` trong môi trường kiểm thử tự động).
+       - Chỉ phân tích **RTP fixed header 12-byte (RFC 3550)**, phần mở rộng **Audio-Level header extension (RFC 8285 / RFC 6464)** để bầu chọn **top-4 `ACTIVE_SPEAKERS`**, và **Simulcast/SVC descriptor** (`spatial` `0..=2`, `temporal` `0..=2`).
+       - Định tuyến nguyên vẹn payload **SRTP với `0%` giải mã nội dung media** trên SFU — bảo toàn tính riêng tư đường truyền và **sẵn sàng trực tiếp cho SFrame E2EE ở GĐ4 (`US-033`)**.
+     - **Điều khiển lớp SVC, Sức chứa & Dọn dẹp**:
+       - Thực thi trực tiếp `PAUSE_CONSUMER`, `RESUME_CONSUMER`, và `SET_LAYERS` (`spatial 0..=2`, `temporal 0..=2`) độc lập cho từng consumer/BWE (người mạng yếu nhận lớp thấp hoặc Audio-first mà không kéo tụt chất lượng của các thành viên còn lại).
+       - Áp giới hạn cứng mặc định cho cấu hình VPS 4 GB: **`MAX_ROOMS = 10`** và **`MAX_PEERS_PER_ROOM = 16`**; từ chối thành viên thứ 17 (hoặc phòng vượt ngưỡng) bằng mã lỗi ổn định `ErrorCode::RoomCapacityReached` (`ROOM_CAPACITY_REACHED`).
+       - **Kick Mid-Call**: Khi thành viên bị `ADMIN`/`OWNER` xóa khỏi phòng chat giữa cuộc họp, ngắt transport SFU trong **`< 3s`**, phát `SfuEvent(PEER_KICKED)` và chặn mọi nỗ lực reconnect.
+       - **Auto-Cleanup & Restart Recovery**: Tự động đóng và thu hồi tài nguyên phòng SFU còn **`<= 1` người sau `60s`**; phát `ReconnectMedia` khi worker restart để khôi phục phiên trong **`<= 5s`**.
+
+  3. **Cầu nối Screen Share 5 OS (`chat.videocall/screen_share`), Multi-Stream GPU `Texture(textureId)` & `UI-D1` (`0` Package Flutter Mới)**:
+     - **Không thêm bất kỳ package Flutter/Dart nào vào `client/pubspec.yaml`**: Toàn bộ điều khiển media & chia sẻ màn hình 5 OS đi qua cầu nối native tự chủ dưới `client/lib/shared/platform/` và `client/{windows,macos,linux,android,ios}/`.
+     - Chuẩn hóa cặp kênh Flutter **`MethodChannel('chat.videocall/screen_share')`** + **`EventChannel('chat.videocall/screen_share_events')`** với các phương thức bắt buộc đồng nhất trên 5 OS:
+       - `preflightPermission`, `requestPermission`, `openSystemSettings`, `listSources`, `startScreenShare`, `stopScreenShare`, và sự kiện đẩy về Dart `screen_share_stopped` (khi người dùng dừng từ OS/Control Center hoặc cửa sổ đang chia sẻ bị đóng đột ngột, tự thu hồi stage mà không làm rớt cuộc gọi).
+     - Chuẩn hóa **Multi-Stream GPU `Texture(textureId)`** (hỗ trợ đồng thời camera cục bộ + lưới nhiều remote video tiles + stage chia sẻ màn hình sắc nét `contentHint="detail"` `5–15 fps` ở `200–800 kbps`, giữ kẹp biên kích thước texture `1..=4096` theo `SEC-G2-L03` và giải phóng `disposeRendererTexture` khi đóng tile):
+       - **Windows**: Windows Graphics Capture (WGC) + **Per-Monitor DPI Awareness v2** (`client/windows/runner/runner.exe.manifest` bật `PerMonitorV2`), trả kèm nhãn tỷ lệ DPI % cho từng màn hình/cửa sổ trong `listSources` để chống cắt góc/lệch tọa độ khi mixed DPI (`100%` / `150%`).
+       - **macOS**: Tiền kiểm quyền Screen Recording TCC qua **`CGPreflightScreenCaptureAccess()`** (tránh phát nền desktop trống); nếu chưa cấp quyền thì hướng dẫn mở System Settings (`Privacy_ScreenCapture`) kèm nút *"Khởi động lại ứng dụng để áp dụng"*, capture qua ScreenCaptureKit / CoreGraphics (`CVPixelBuffer` GPU texture).
+       - **Linux (Ubuntu/Debian)**: Gọi bất đồng bộ qua **GIO `GDBus`** giao tiếp **`org.freedesktop.portal.ScreenCast`** (Wayland PipeWire Portal — không chặn UI thread, xử lý Cancel mượt, báo lỗi rõ gói cần cài khi thiếu `xdg-desktop-portal`/PipeWire) + **X11 fallback** khi không chạy Wayland; tuân thủ tuyệt đối §4.1 **không bundle `libpipewire`/`libspa`/`xdg-desktop-portal`** vào `.AppImage`/`.deb`.
+       - **Android 14+ (API 34/35)**: Khai báo dịch vụ nền với `foregroundServiceType` hỗ trợ `mediaProjection` trong `AndroidManifest.xml` và tuân thủ tuyệt đối trình tự bắt buộc của Android 14+: **xin user consent qua `MediaProjectionManager.createScreenCaptureIntent()` (`RESULT_OK`) → gọi `startForeground(..., FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)` → mới nhận `MediaProjection`**, ghi nhận `0 SecurityException`.
+       - **iOS**: Tích hợp **ReplayKit** (`RPScreenRecorder` / Broadcast Extension bridge) đổ khung hình qua `CVPixelBuffer` GPU texture; bảo toàn tuyệt đối nguyên tắc không mở ghi chung SQLite WAL của Main App (`ADR-002`).
+     - **Platform-Adaptive UI (`UI-D1`)**: Tầng trình bày dùng thuần **`flutter/material.dart`** + **`flutter/cupertino.dart`** `.adaptive` (`Switch.adaptive`, `CircularProgressIndicator.adaptive`, `AlertDialog.adaptive`, bố cục Desktop `>= 720px` 2–3 cột Master-Detail + phím tắt/hover/context menu), giữ `flutter_riverpod` duy nhất.
+
+  4. **Hardening Bảo mật AppSec GĐ2 → GĐ3 (`SEC-G2-M01` & `SEC-G2-M02`)**:
+     - **`SEC-G2-M01` (`CWE-770` — Tách Giới hạn HTTP Body `64 KiB / 26 MiB`)**:
+       Cập nhật `server/gateway/src/app/router.rs` (hiện đang gắn `DefaultBodyLimit::max(26 MiB)` chung toàn router) để phân tách rõ:
+       - **`64 KiB` (`64 * 1024` bytes)** mặc định cho toàn bộ JSON REST API (`/api/v1/*`: auth, devices, users, blocks, invites, conversations, calls, reports, media metadata).
+       - **`26 MiB` (`26 * 1024 * 1024` bytes)** chỉ áp dụng riêng cho tuyến tải tệp dự phòng **`PUT /api/v1/media/{media_id}/upload-stream`** (`LocalFsStorage` 25 MiB + framing). Đồng bộ cấu hình `client_max_body_size` tương ứng trên Nginx (`deploy/nginx/nginx.conf` & `nginx.docker.conf`: `64k` cho `/api/` chung và `26m` riêng cho `upload-stream`).
+     - **`SEC-G2-M02` (`CWE-863` — Khóa Kiểm tra Thành viên `conversation_members` trên `POST /api/v1/reports`)**:
+       Khi `POST /api/v1/reports` đính kèm `conversation_id` và/hoặc `message_id`, tầng repository (`server/gateway/src/modules/reports/`) bắt buộc xác minh `reporter_id` có bản ghi thành viên hợp lệ trong **`conversation_members`** của hội thoại tương ứng (và khi có cả `message_id` thì kiểm chứng tin nhắn nằm đúng trong `conversation_id` đó nếu còn trong cửa sổ TTL; nếu chỉ truyền `message_id` thì đối chiếu qua `messages JOIN conversation_members`), trả lỗi đồng nhất (`403 FORBIDDEN` hoặc `404 NOT_FOUND`) để chống dò UUID phòng trước khi chèn `abuse_reports`.
+
+- **Hệ quả (Consequences)**:
+  - *(Tích cực)* Toàn bộ Rust workspace duy trì **100% Safe Rust (`#![forbid(unsafe_code)]`, trừ `fts_vi.rs`)**, **`0` OpenSSL**, **`0` crate Rust hay package Flutter mới**, biên dịch mượt trên Windows MSVC và cả 5 OS, vận hành gọn trong ngân sách **VPS 4 GB RAM (`Peak RSS <= 3.000 MB`, `SFU <= 650 MB`)**, định tuyến SRTP không giải mã sẵn sàng SFrame E2EE GĐ4, và đóng dứt điểm `SEC-G2-M01` + `SEC-G2-M02`.
+  - *(Đánh đổi)* `SfuRouterBackend` chuyển tiếp UDP RTP/SRTP dựa trên header/extension metadata mà không chạy vòng lập trình mã hóa/giải mã WebRTC C++ trên server; các kịch bản sản xuất Linux chuyên sâu cần RTCP/GCC C++ của `mediasoup` sẽ cắm adapter IPC `mediasoup-worker` qua trait `SfuMediaBackend` mà không thay đổi kiến trúc gateway hay giao thức client. Tương tự, việc giữ `0` plugin Flutter mới đòi hỏi bảo trì parity cho kênh `chat.videocall/screen_share` trên đủ 5 thư mục native của `client/`.
