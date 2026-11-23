@@ -1,6 +1,8 @@
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
+import 'package:chat_client/features/contacts/contacts_controller.dart';
 import 'package:chat_client/features/settings/settings_controller.dart';
 import 'package:chat_client/pages/auth/device_management_page.dart';
 import 'package:chat_client/pages/auth/login_page.dart';
@@ -192,9 +194,20 @@ class _AdaptiveCallRouteView extends ConsumerWidget {
             groupState.conversationId == callId);
     if (forceGroup || (groupState.roomId.isNotEmpty && groupState.isLiveSession) || matchesGroup) {
       final convId = groupState.conversationId.isNotEmpty ? groupState.conversationId : callId;
+      final localUserId = ref.watch(authSessionProvider)?.user.id ?? '';
+      final candidates = mergeInviteCandidates(
+        baseCandidates:
+            ref.watch(callInviteCandidatesProvider).asData?.value ?? const <InviteCandidateItem>[],
+        searchedContacts: ref.watch(userSearchProvider).results,
+        excludedUserIds: <String>{
+          if (localUserId.isNotEmpty) localUserId,
+          for (final p in groupState.participants) p.userId,
+        },
+      );
       return GroupCallPage(
         conversationId: convId,
         roomTitle: groupState.roomTitle,
+        inviteCandidates: candidates,
       );
     }
     return CallPage(callId: callId);

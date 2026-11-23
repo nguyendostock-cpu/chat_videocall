@@ -5,17 +5,19 @@ import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
 import 'package:chat_client/features/call/group_call_session_coordinator.dart';
 import 'package:chat_client/features/call/group_call_timers.dart';
+import 'package:chat_client/features/call/sfu_media_transport_session.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 
-/// Lifecycle & local media action delegate for [GroupCallController] keeping files `<= 400` lines.
+/// Lifecycle & local media action delegate for [GroupCallController] keeping files `<= 350` lines.
 class GroupCallRoomLifecycle {
   const GroupCallRoomLifecycle({
     required this.gateway,
     required this.webRtc,
     required this.coordinator,
     required this.timers,
+    required this.transportSession,
     required this.kickedRooms,
     required this.kickedConversations,
     required this.localUserId,
@@ -26,14 +28,15 @@ class GroupCallRoomLifecycle {
     required this.readMediaId,
     required this.onRoomActivated,
     required this.onRollback,
-    required this.onScheduleViewportSync,
     required this.cancelViewportSync,
+    required this.onMarkPendingP2pCutover,
   });
 
   final SfuCallGateway gateway;
   final WebRtcMediaBridge webRtc;
   final GroupCallSessionCoordinator coordinator;
   final GroupCallTimers timers;
+  final SfuMediaTransportSession transportSession;
   final Set<String> kickedRooms;
   final Set<String> kickedConversations;
   final String localUserId;
@@ -44,8 +47,8 @@ class GroupCallRoomLifecycle {
   final String Function() readMediaId;
   final void Function() onRoomActivated;
   final void Function(String notice) onRollback;
-  final void Function() onScheduleViewportSync;
   final void Function() cancelViewportSync;
+  final void Function(String? p2pCallId) onMarkPendingP2pCutover;
 
   /// Joins or starts an SFU group call (`3..=16`, enforcing `ROOM_CAPACITY_REACHED` & kick locks).
   Future<bool> joinOrStartGroupCall({
@@ -67,6 +70,8 @@ class GroupCallRoomLifecycle {
     }
     final current = readState();
     if (current.phase == GroupCallPhase.joining) return false;
+    onMarkPendingP2pCutover(null);
+    transportSession.reset();
     final profile = initialProfile ?? current.viewportProfile;
     writeState(
       GroupCallSessionState(
@@ -128,6 +133,11 @@ class GroupCallRoomLifecycle {
     required List<String> inviteUserIds,
     CallMediaControlsState? existingControls,
   }) async {
+    final current = readState();
+    if (current.phase == GroupCallPhase.active ||
+        current.phase == GroupCallPhase.reconnectingMedia) {
+      return false;
+    }
     final cleaned = <String>{
       for (final id in inviteUserIds)
         if (id.trim().isNotEmpty) id.trim(),
@@ -137,7 +147,7 @@ class GroupCallRoomLifecycle {
       onRollback(L10nKeys.resolve(L10nKeys.errorRoomCapacityReached));
       return false;
     }
-    final current = readState();
+    onMarkPendingP2pCutover(p2pCallId);
     writeState(
       current.copyWith(
         callId: p2pCallId,
@@ -157,14 +167,14 @@ class GroupCallRoomLifecycle {
       final joinInfo = await gateway.callUpgradeToSfu(callId: p2pCallId, inviteUserIds: cleaned);
       if (!isMounted()) return false;
       timers.cancelUpgradeTimeout();
-      final upgradingState = readState().copyWith(upgradeState: SfuUpgradeState.upgrading);
-      writeState(upgradingState);
+      final upgrading = readState().copyWith(upgradeState: SfuUpgradeState.upgrading);
+      writeState(upgrading);
       await activateSfuRoom(
         joinInfo: joinInfo,
         conversationId: conversationId,
         roomTitle: roomTitle,
-        videoEnabled: upgradingState.localControls.cameraEnabled,
-        profile: upgradingState.viewportProfile,
+        videoEnabled: upgrading.localControls.cameraEnabled,
+        profile: upgrading.viewportProfile,
       );
       await webRtc.rebindSession(fromCallId: p2pCallId, toCallId: joinInfo.roomId);
       return true;
@@ -214,6 +224,7 @@ class GroupCallRoomLifecycle {
         phase: GroupCallPhase.active,
         upgradeState: SfuUpgradeState.none,
         participants: activated.participants,
+        activeScreenShare: activated.activeScreenShare,
         currentPage: activated.plan.currentPage,
         totalPages: activated.plan.totalPages,
         connectedAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -230,6 +241,9 @@ class GroupCallRoomLifecycle {
     required String roomTitle,
   }) async {
     final current = readState();
+    if (joinInfo.callId.isNotEmpty && joinInfo.callId != joinInfo.roomId) {
+      onMarkPendingP2pCutover(joinInfo.callId);
+    }
     await activateSfuRoom(
       joinInfo: joinInfo,
       conversationId: conversationId,
@@ -242,66 +256,8 @@ class GroupCallRoomLifecycle {
     }
   }
 
-  Future<void> toggleMic() async {
-    final current = readState();
-    if (!current.isLiveSession) return;
-    final muted = !current.localControls.micMuted;
-    await webRtc.setMicMuted(callId: readMediaId(), muted: muted);
-    if (!isMounted()) return;
-    final latest = readState();
-    writeState(latest.copyWith(localControls: latest.localControls.copyWith(micMuted: muted)));
-  }
-
-  Future<void> toggleCamera() async {
-    final current = readState();
-    if (!current.isLiveSession) return;
-    final enabled = !current.localControls.cameraEnabled;
-    await webRtc.setCameraEnabled(callId: readMediaId(), enabled: enabled);
-    if (!isMounted()) return;
-    final latest = readState();
-    writeState(
-      latest.copyWith(
-        localControls: latest.localControls.copyWith(cameraEnabled: enabled),
-        participants: <SfuParticipantView>[
-          for (final p in latest.participants)
-            if (p.isLocal) p.copyWith(cameraEnabled: enabled) else p,
-        ],
-      ),
-    );
-  }
-
-  Future<void> flipCamera() async {
-    final current = readState();
-    if (!current.isLiveSession) return;
-    await webRtc.switchCamera(callId: readMediaId());
-    if (!isMounted()) return;
-    final latest = readState();
-    writeState(
-      latest.copyWith(
-        localControls: latest.localControls.copyWith(
-          isFrontCamera: !latest.localControls.isFrontCamera,
-        ),
-      ),
-    );
-  }
-
-  Future<void> cycleAudioRoute() async {
-    final current = readState();
-    if (!current.isLiveSession) return;
-    final next = switch (current.localControls.audioRoute) {
-      CallAudioRoute.earpiece => CallAudioRoute.speaker,
-      CallAudioRoute.speaker => CallAudioRoute.bluetooth,
-      CallAudioRoute.bluetooth => CallAudioRoute.earpiece,
-    };
-    await webRtc.setAudioRoute(callId: readMediaId(), route: next.name);
-    if (!isMounted()) return;
-    final latest = readState();
-    writeState(latest.copyWith(localControls: latest.localControls.copyWith(audioRoute: next)));
-  }
-
   Future<void> leaveCall() async {
-    timers.cancelAll();
-    cancelViewportSync();
+    _resetSessionTrackers();
     final current = readState();
     if (current.roomId.isNotEmpty) {
       try {
@@ -327,24 +283,19 @@ class GroupCallRoomLifecycle {
   }
 
   Future<void> forceKickExit({required String roomId, required String conversationId}) async {
-    timers.cancelAll();
-    cancelViewportSync();
+    _resetSessionTrackers();
     if (roomId.isNotEmpty) kickedRooms.add(roomId);
     if (conversationId.isNotEmpty) kickedConversations.add(conversationId);
-    final kickedState = readState().copyWith(
+    final kicked = readState().copyWith(
       phase: GroupCallPhase.kicked,
       kickedFromRoom: true,
       bannerNoticeKey: L10nKeys.callGroupPeerKickedNotice,
       errorMessage: L10nKeys.resolve(L10nKeys.callGroupPeerKickedNotice),
       clearActiveScreenShare: true,
     );
-    writeState(kickedState);
+    writeState(kicked);
     await coordinator
-        .disposeAllMediaResources(
-          current: kickedState,
-          mediaId: readMediaId(),
-          reason: 'PEER_KICKED',
-        )
+        .disposeAllMediaResources(current: kicked, mediaId: readMediaId(), reason: 'PEER_KICKED')
         .timeout(const Duration(milliseconds: 1800), onTimeout: () {});
     if (roomId.isNotEmpty) {
       unawaited(
@@ -354,5 +305,12 @@ class GroupCallRoomLifecycle {
             .catchError((Object _) {}),
       );
     }
+  }
+
+  void _resetSessionTrackers() {
+    timers.cancelAll();
+    cancelViewportSync();
+    transportSession.reset();
+    onMarkPendingP2pCutover(null);
   }
 }

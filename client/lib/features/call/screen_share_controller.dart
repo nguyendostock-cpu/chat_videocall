@@ -211,7 +211,7 @@ class ScreenShareController extends Notifier<ScreenShareUiState> {
       clearNotice: true,
       clearError: true,
     );
-    ref.read(groupCallControllerProvider.notifier).attachLocalScreenShare(activeShare);
+    await ref.read(groupCallControllerProvider.notifier).attachLocalScreenShare(activeShare);
     return true;
   }
 
@@ -223,7 +223,8 @@ class ScreenShareController extends Notifier<ScreenShareUiState> {
           textureId: active?.textureId,
         );
     if (!ref.mounted) return;
-    ref.read(groupCallControllerProvider.notifier).clearLocalScreenShare();
+    await ref.read(groupCallControllerProvider.notifier).clearLocalScreenShare();
+    if (!ref.mounted) return;
     state = state.copyWith(
       status: ScreenShareUiStatus.idle,
       clearActiveShare: true,
@@ -266,7 +267,7 @@ class ScreenShareController extends Notifier<ScreenShareUiState> {
           activeShare: activeShare,
           clearNotice: true,
         );
-        ref.read(groupCallControllerProvider.notifier).attachLocalScreenShare(activeShare);
+        await ref.read(groupCallControllerProvider.notifier).attachLocalScreenShare(activeShare);
       case ScreenShareNativeEventKind.stopped:
         final notice =
             event.reason == 'source_closed' ? L10nKeys.screenShareWindowClosedNotice : null;
@@ -275,7 +276,10 @@ class ScreenShareController extends Notifier<ScreenShareUiState> {
               textureId: event.textureId ?? state.activeShare?.textureId,
             );
         if (!ref.mounted) return;
-        ref.read(groupCallControllerProvider.notifier).clearLocalScreenShare(noticeKey: notice);
+        await ref
+            .read(groupCallControllerProvider.notifier)
+            .clearLocalScreenShare(noticeKey: notice);
+        if (!ref.mounted) return;
         state = state.copyWith(
           status: ScreenShareUiStatus.idle,
           clearActiveShare: true,

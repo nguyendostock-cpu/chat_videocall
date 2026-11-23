@@ -49,6 +49,21 @@ enum SfuUpgradeState {
   rolledBack,
 }
 
+/// Candidate contact/member selectable for inviting into a 1-1 P2P upgrade or SFU group call.
+class InviteCandidateItem {
+  const InviteCandidateItem({
+    required this.userId,
+    required this.displayName,
+    required this.username,
+    this.isOnline = true,
+  });
+
+  final String userId;
+  final String displayName;
+  final String username;
+  final bool isOnline;
+}
+
 /// Per-stream rendering & network health state (`US-027`).
 enum SfuTrackHealth {
   normal,
@@ -106,9 +121,13 @@ class SfuParticipantView {
   SfuParticipantView copyWith({
     String? displayName,
     String? producerId,
+    bool clearProducerId = false,
     String? audioConsumerId,
+    bool clearAudioConsumerId = false,
     String? videoConsumerId,
+    bool clearVideoConsumerId = false,
     String? screenShareProducerId,
+    bool clearScreenShareProducerId = false,
     int? textureId,
     bool clearTextureId = false,
     bool? isLocal,
@@ -124,10 +143,11 @@ class SfuParticipantView {
     return SfuParticipantView(
       userId: userId,
       displayName: displayName ?? this.displayName,
-      producerId: producerId ?? this.producerId,
-      audioConsumerId: audioConsumerId ?? this.audioConsumerId,
-      videoConsumerId: videoConsumerId ?? this.videoConsumerId,
-      screenShareProducerId: screenShareProducerId ?? this.screenShareProducerId,
+      producerId: clearProducerId ? null : (producerId ?? this.producerId),
+      audioConsumerId: clearAudioConsumerId ? null : (audioConsumerId ?? this.audioConsumerId),
+      videoConsumerId: clearVideoConsumerId ? null : (videoConsumerId ?? this.videoConsumerId),
+      screenShareProducerId:
+          clearScreenShareProducerId ? null : (screenShareProducerId ?? this.screenShareProducerId),
       textureId: clearTextureId ? null : (textureId ?? this.textureId),
       isLocal: isLocal ?? this.isLocal,
       isMuted: isMuted ?? this.isMuted,

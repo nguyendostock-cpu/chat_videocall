@@ -98,6 +98,7 @@ class Phase3FakeRustLibApi extends Fake implements frb_gen.RustLibApi {
   bool failJoin = false;
   bool failUpgrade = false;
   final List<String> controls = <String>[];
+  List<String> lastUpgradeInviteUserIds = const <String>[];
   final List<({String roomId, List<String> producers, bool minimized})> vpCalls =
       <({String roomId, List<String> producers, bool minimized})>[];
 
@@ -123,11 +124,68 @@ class Phase3FakeRustLibApi extends Fake implements frb_gen.RustLibApi {
   @override
   Future<frb_chat.ConversationDetailDto> crateApiConversationsGetConversationDetails({
     required String convId,
-  }) async =>
-      frb_chat.ConversationDetailDto(
-        summary: _phase3Conv(convId, true, 'Nhóm SFU 3-16'),
-        members: const <frb_chat.ConversationMemberDto>[],
-      );
+  }) async {
+    return switch (convId) {
+      'conv-p2p' => frb_chat.ConversationDetailDto(
+          summary: _phase3Conv('conv-p2p', false, 'Alice Trần'),
+          members: const <frb_chat.ConversationMemberDto>[
+            frb_chat.ConversationMemberDto(
+              userId: 'u-me',
+              username: 'minh',
+              displayName: 'Minh Nguyễn',
+              role: frb_chat.MemberRoleDto.member,
+            ),
+            frb_chat.ConversationMemberDto(
+              userId: 'u-alice',
+              username: 'alice',
+              displayName: 'Alice Trần',
+              role: frb_chat.MemberRoleDto.member,
+            ),
+          ],
+        ),
+      'conv-3' => frb_chat.ConversationDetailDto(
+          summary: _phase3Conv('conv-3', false, 'Charlie Lê'),
+          members: const <frb_chat.ConversationMemberDto>[
+            frb_chat.ConversationMemberDto(
+              userId: 'u-me',
+              username: 'minh',
+              displayName: 'Minh Nguyễn',
+              role: frb_chat.MemberRoleDto.member,
+            ),
+            frb_chat.ConversationMemberDto(
+              userId: 'u-charlie',
+              username: 'charlie',
+              displayName: 'Charlie Lê',
+              role: frb_chat.MemberRoleDto.member,
+            ),
+          ],
+        ),
+      _ => frb_chat.ConversationDetailDto(
+          summary: _phase3Conv(convId, true, 'Nhóm SFU 3-16'),
+          members: const <frb_chat.ConversationMemberDto>[
+            frb_chat.ConversationMemberDto(
+              userId: 'u-me',
+              username: 'minh',
+              displayName: 'Minh Nguyễn',
+              role: frb_chat.MemberRoleDto.owner,
+            ),
+            frb_chat.ConversationMemberDto(
+              userId: 'u-bob',
+              username: 'bob',
+              displayName: 'Bob Phạm',
+              role: frb_chat.MemberRoleDto.member,
+            ),
+          ],
+        ),
+    };
+  }
+
+  @override
+  Future<frb_chat.ConversationDetailDto> crateApiConversationsAddConversationMembers({
+    required String convId,
+    required List<String> userIds,
+  }) =>
+      crateApiConversationsGetConversationDetails(convId: convId);
 
   @override
   Future<List<frb_chat.MessageDto>> crateApiMessagesGetMessagesPage({
@@ -177,16 +235,18 @@ class Phase3FakeRustLibApi extends Fake implements frb_gen.RustLibApi {
   Future<frb_calls.SfuJoinInfoDto> crateApiCallsCallUpgradeToSfu({
     required String callId,
     required List<String> inviteUserIds,
-  }) =>
-      failUpgrade
-          ? _phase3Err(frb_err.CoreErrorCode.conflict, 'error.common.conflict')
-          : Future<frb_calls.SfuJoinInfoDto>.value(
-              _phase3Join(
-                'call-p2p-1',
-                'sfu-mbb-1',
-                const <String>['u-me', 'conv-p2p', 'conv-3'],
-              ),
-            );
+  }) {
+    lastUpgradeInviteUserIds = List<String>.of(inviteUserIds);
+    return failUpgrade
+        ? _phase3Err(frb_err.CoreErrorCode.conflict, 'error.common.conflict')
+        : Future<frb_calls.SfuJoinInfoDto>.value(
+            _phase3Join(
+              'call-p2p-1',
+              'sfu-mbb-1',
+              <String>['u-me', 'u-alice', ...inviteUserIds],
+            ),
+          );
+  }
 
   @override
   Future<String> crateApiCallsSfuSendControl({

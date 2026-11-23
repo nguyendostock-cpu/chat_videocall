@@ -77,13 +77,12 @@ class SfuViewportDebouncer {
     final pausedIds = <String>[];
     final audioIds = <String>[];
 
-    if (activeScreenShare != null &&
-        !activeScreenShare.isLocal &&
-        activeScreenShare.sourceId.isNotEmpty) {
+    final shareProducerId = activeScreenShare?.producerId ?? activeScreenShare?.sourceId ?? '';
+    if (activeScreenShare != null && !activeScreenShare.isLocal && shareProducerId.isNotEmpty) {
       if (isAppMinimized) {
-        pausedIds.add(activeScreenShare.sourceId);
+        pausedIds.add(shareProducerId);
       } else {
-        visibleIds.add(activeScreenShare.sourceId);
+        visibleIds.add(shareProducerId);
       }
     }
 

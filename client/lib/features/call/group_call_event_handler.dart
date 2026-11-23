@@ -2,6 +2,7 @@ import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
 import 'package:chat_client/features/call/group_call_media_events.dart';
 import 'package:chat_client/features/call/group_call_session_coordinator.dart';
+import 'package:chat_client/features/call/sfu_media_transport_session.dart';
 import 'package:chat_client/features/call/sfu_participant_sorter.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
@@ -19,12 +20,20 @@ class GroupCallEventHandler {
   const GroupCallEventHandler({
     required this.webRtc,
     required this.sorter,
+    required this.gateway,
+    required this.transportSession,
   });
 
   final WebRtcMediaBridge webRtc;
   final SfuParticipantSorter sorter;
+  final SfuCallGateway gateway;
+  final SfuMediaTransportSession transportSession;
 
-  GroupCallMediaEvents get _mediaEvents => GroupCallMediaEvents(webRtc: webRtc);
+  GroupCallMediaEvents get _mediaEvents => GroupCallMediaEvents(
+        webRtc: webRtc,
+        gateway: gateway,
+        transportSession: transportSession,
+      );
 
   /// Applies an incoming [SfuEventEnvelope] and returns the next state plus side-effect flags.
   Future<SfuEventTransition> applyEvent({
@@ -45,7 +54,7 @@ class GroupCallEventHandler {
         return _onPeerLeft(current, event);
       case 'NEW_PRODUCER':
         return _transition(
-          await _mediaEvents.onNewProducer(current, event),
+          await _mediaEvents.onNewProducer(current, event, localUserId: localUserId),
           scheduleViewport: true,
         );
       case 'PRODUCER_CLOSED':
@@ -105,10 +114,19 @@ class GroupCallEventHandler {
           const <String>['camera_enabled', 'cameraEnabled'],
         ) ??
         true;
-    final producerId = SfuPayloadReader.readString(
+    final rawProducerId = SfuPayloadReader.readString(
       event.payload,
       const <String>['producer_id', 'producerId'],
     );
+    final validProducerId = isValidSfuUuid(rawProducerId) ? rawProducerId : null;
+    final videoConsumerId = validProducerId != null
+        ? await transportSession.consumeProducer(
+            gateway: gateway,
+            roomId: current.roomId,
+            producerId: validProducerId,
+            source: SfuTrackSource.camera,
+          )
+        : null;
     final texId =
         cameraEnabled ? await webRtc.createRendererTexture(width: 320, height: 180) : null;
     final updated = <SfuParticipantView>[
@@ -116,9 +134,8 @@ class GroupCallEventHandler {
       SfuParticipantView(
         userId: userId,
         displayName: displayName,
-        producerId: producerId ?? 'video-$userId',
-        audioConsumerId: 'audio-$userId',
-        videoConsumerId: 'vc-$userId',
+        producerId: validProducerId,
+        videoConsumerId: videoConsumerId,
         textureId: texId,
         cameraEnabled: cameraEnabled,
       ),

@@ -1,15 +1,23 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
+import 'package:chat_client/features/call/sfu_media_transport_session.dart';
 import 'package:chat_client/features/call/sfu_participant_sorter.dart';
 import 'package:chat_client/features/call/sfu_viewport_debouncer.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
 import 'package:chat_client/shared/platform/callkit_bridge.dart';
 import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
 
-/// Helper coordinator handling SFU room setup, pin/pause media updates, viewport projection,
-/// and `< 3s` media/OS teardown so [GroupCallController] stays compact (`<= 400` lines).
+typedef ActivatedSfuRoom = ({
+  List<SfuParticipantView> participants,
+  SfuViewportPlan plan,
+  ActiveScreenShareView? activeScreenShare,
+});
+
+/// Coordinator handling SFU room setup, real UUID `CONSUME`, pin/pause media updates,
+/// viewport projection, and `< 3s` media/OS teardown (`<= 350` lines).
 class GroupCallSessionCoordinator {
   const GroupCallSessionCoordinator({
     required this.gateway,
@@ -17,6 +25,7 @@ class GroupCallSessionCoordinator {
     required this.callKit,
     required this.androidCall,
     required this.sorter,
+    required this.transportSession,
   });
 
   final SfuCallGateway gateway;
@@ -24,9 +33,10 @@ class GroupCallSessionCoordinator {
   final CallKitBridge callKit;
   final AndroidCallBridge androidCall;
   final SfuParticipantSorter sorter;
+  final SfuMediaTransportSession transportSession;
 
-  /// Joins SFU transport (`JOIN`), allocates initial visible textures, and computes initial viewport.
-  Future<({List<SfuParticipantView> participants, SfuViewportPlan plan})> activateRoom({
+  /// Joins SFU (`JOIN`), consumes real UUID `active_producers`, allocates textures, and plans viewport.
+  Future<ActivatedSfuRoom> activateRoom({
     required SfuJoinInfo joinInfo,
     required String localUserId,
     required String localDisplayName,
@@ -37,12 +47,13 @@ class GroupCallSessionCoordinator {
     required String? pinnedUserId,
     List<SfuParticipantView> seedParticipants = const <SfuParticipantView>[],
   }) async {
-    await gateway.sfuSendControl(
+    transportSession.bindRoom(joinInfo.roomId);
+    final joinRaw = await gateway.sfuSendControl(
       roomId: joinInfo.roomId,
       action: 'JOIN',
       params: <String, Object?>{'call_join_token': joinInfo.callJoinToken},
     );
-    final participants = await buildInitialParticipants(
+    final initial = await buildInitialParticipants(
       joinInfo: joinInfo,
       seedParticipants: seedParticipants,
       localUserId: localUserId,
@@ -52,14 +63,30 @@ class GroupCallSessionCoordinator {
       activeSpeakerIds: activeSpeakerIds,
       pinnedUserId: pinnedUserId,
     );
+    final hydrated = await _hydrateActiveProducers(
+      roomId: joinInfo.roomId,
+      localUserId: localUserId,
+      participants: initial,
+      activeProducers: parseActiveProducersFromJoin(joinRaw),
+    );
+    final sorted = sorter.sort(
+      participants: hydrated.participants,
+      activeSpeakerIds: activeSpeakerIds,
+      pinnedUserId: pinnedUserId,
+    );
     final plan = SfuViewportDebouncer.computePlan(
       roomId: joinInfo.roomId,
       profile: profile,
       requestedPage: 0,
-      orderedParticipants: participants,
+      orderedParticipants: sorted,
       isAppMinimized: isAppMinimized,
+      activeScreenShare: hydrated.activeScreenShare,
     );
-    return (participants: applyViewportPlan(participants, plan), plan: plan);
+    return (
+      participants: applyViewportPlan(sorted, plan),
+      plan: plan,
+      activeScreenShare: hydrated.activeScreenShare,
+    );
   }
 
   Future<List<SfuParticipantView>> buildInitialParticipants({
@@ -91,9 +118,6 @@ class GroupCallSessionCoordinator {
         SfuParticipantView(
           userId: uid,
           displayName: isLocal ? localDisplayName : uid,
-          producerId: isLocal ? null : 'video-$uid',
-          audioConsumerId: isLocal ? null : 'audio-$uid',
-          videoConsumerId: isLocal ? null : 'vc-$uid',
           textureId: texId,
           isLocal: isLocal,
           cameraEnabled: !isLocal || localVideoEnabled,
@@ -105,6 +129,61 @@ class GroupCallSessionCoordinator {
       activeSpeakerIds: activeSpeakerIds,
       pinnedUserId: pinnedUserId,
     );
+  }
+
+  Future<({List<SfuParticipantView> participants, ActiveScreenShareView? activeScreenShare})>
+      _hydrateActiveProducers({
+    required String roomId,
+    required String localUserId,
+    required List<SfuParticipantView> participants,
+    required List<SfuActiveProducerDescriptor> activeProducers,
+  }) async {
+    if (activeProducers.isEmpty) {
+      return (participants: participants, activeScreenShare: null);
+    }
+    final next = List<SfuParticipantView>.of(participants);
+    ActiveScreenShareView? activeShare;
+    for (final entry in activeProducers) {
+      if (entry.userId == localUserId) continue;
+      final consumerId = await transportSession.consumeProducer(
+        gateway: gateway,
+        roomId: roomId,
+        producerId: entry.producerId,
+        source: entry.source,
+      );
+      var idx = next.indexWhere((p) => p.userId == entry.userId);
+      if (idx < 0 && next.length < kMaxSfuParticipants) {
+        next.add(SfuParticipantView(userId: entry.userId, displayName: entry.userId));
+        idx = next.length - 1;
+      }
+      if (idx < 0) continue;
+      final cur = next[idx];
+      if (entry.source == SfuTrackSource.audio) {
+        next[idx] = cur.copyWith(audioConsumerId: consumerId);
+      } else if (entry.source == SfuTrackSource.camera) {
+        final texId = cur.textureId ?? await webRtc.createRendererTexture(width: 320, height: 180);
+        next[idx] = cur.copyWith(
+          producerId: entry.producerId,
+          videoConsumerId: consumerId,
+          cameraEnabled: true,
+          textureId: texId,
+          trackHealth: SfuTrackHealth.normal,
+        );
+      } else {
+        next[idx] = cur.copyWith(screenShareProducerId: entry.producerId, isScreenSharing: true);
+        final shareTex = await webRtc.createRendererTexture(width: 1280, height: 720);
+        activeShare = ActiveScreenShareView(
+          sharerUserId: entry.userId,
+          sharerDisplayName: cur.displayName,
+          sourceId: entry.producerId,
+          producerId: entry.producerId,
+          consumerId: consumerId,
+          sourceTitle: entry.sourceTitle ?? 'Shared screen',
+          textureId: shareTex,
+        );
+      }
+    }
+    return (participants: next, activeScreenShare: activeShare);
   }
 
   /// Toggles pin priority (`SET_LAYERS` spatial=2 for pinned tile, spatial=0 when unpinned).
@@ -124,13 +203,12 @@ class GroupCallSessionCoordinator {
       pinnedUserId: nextPinned,
     );
     final target = sorted.where((p) => p.userId == userId).firstOrNull;
-    if (current.roomId.isNotEmpty && target?.videoConsumerId != null) {
+    if (current.roomId.isNotEmpty && isValidSfuUuid(target?.videoConsumerId)) {
       await sendControlBestEffort(
         roomId: current.roomId,
         action: 'SET_LAYERS',
         params: <String, Object?>{
           'consumer_id': target!.videoConsumerId,
-          'producer_id': target.producerId,
           'spatial': unpinning ? 0 : 2,
           'temporal': unpinning ? 1 : 2,
         },
@@ -144,7 +222,7 @@ class GroupCallSessionCoordinator {
     );
   }
 
-  /// Pauses or resumes an individual remote participant's video stream (`PAUSE_CONSUMER`/`RESUME_CONSUMER`).
+  /// Pauses or resumes a remote participant's video stream (`PAUSE_CONSUMER`/`RESUME_CONSUMER`).
   Future<GroupCallSessionState?> applyRemoteVideoPauseToggle({
     required GroupCallSessionState current,
     required String userId,
@@ -158,14 +236,11 @@ class GroupCallSessionCoordinator {
     final nextTex = !nextPaused && target.cameraEnabled
         ? await webRtc.createRendererTexture(width: 320, height: 180)
         : null;
-    if (current.roomId.isNotEmpty && target.videoConsumerId != null) {
+    if (current.roomId.isNotEmpty && isValidSfuUuid(target.videoConsumerId)) {
       await sendControlBestEffort(
         roomId: current.roomId,
         action: nextPaused ? 'PAUSE_CONSUMER' : 'RESUME_CONSUMER',
-        params: <String, Object?>{
-          'consumer_id': target.videoConsumerId,
-          'producer_id': target.producerId,
-        },
+        params: <String, Object?>{'consumer_id': target.videoConsumerId},
       );
     }
     return current.copyWith(
@@ -214,8 +289,7 @@ class GroupCallSessionCoordinator {
     if (isAppMinimized || participants.isEmpty) return participants;
     final pageSize = profile.maxVisibleTiles;
     final totalPages = (participants.length + pageSize - 1) ~/ pageSize;
-    final safePage = currentPage.clamp(0, totalPages - 1);
-    final start = safePage * pageSize;
+    final start = currentPage.clamp(0, totalPages - 1) * pageSize;
     final end = (start + pageSize).clamp(start, participants.length);
     var changed = false;
     final next = List<SfuParticipantView>.of(participants);

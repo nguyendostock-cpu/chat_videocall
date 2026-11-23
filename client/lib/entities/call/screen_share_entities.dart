@@ -39,6 +39,8 @@ class ActiveScreenShareView {
     required this.sharerDisplayName,
     required this.sourceId,
     required this.sourceTitle,
+    this.producerId,
+    this.consumerId,
     this.dpiScalePercent = 100,
     this.textureId,
     this.isLocal = false,
@@ -51,6 +53,8 @@ class ActiveScreenShareView {
   final String sharerDisplayName;
   final String sourceId;
   final String sourceTitle;
+  final String? producerId;
+  final String? consumerId;
   final int dpiScalePercent;
   final int? textureId;
   final bool isLocal;
@@ -63,6 +67,10 @@ class ActiveScreenShareView {
   ActiveScreenShareView copyWith({
     String? sharerDisplayName,
     String? sourceTitle,
+    String? producerId,
+    bool clearProducerId = false,
+    String? consumerId,
+    bool clearConsumerId = false,
     int? dpiScalePercent,
     int? textureId,
     bool clearTextureId = false,
@@ -75,6 +83,8 @@ class ActiveScreenShareView {
       sharerDisplayName: sharerDisplayName ?? this.sharerDisplayName,
       sourceId: sourceId,
       sourceTitle: sourceTitle ?? this.sourceTitle,
+      producerId: clearProducerId ? null : (producerId ?? this.producerId),
+      consumerId: clearConsumerId ? null : (consumerId ?? this.consumerId),
       dpiScalePercent: dpiScalePercent ?? this.dpiScalePercent,
       textureId: clearTextureId ? null : (textureId ?? this.textureId),
       isLocal: isLocal ?? this.isLocal,

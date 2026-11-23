@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
-import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
+import 'package:chat_client/features/contacts/contacts_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/widgets/call/call_banners.dart';
 import 'package:chat_client/widgets/call/call_controls_bar.dart';
@@ -154,16 +156,21 @@ class CallPage extends ConsumerWidget {
     WidgetRef ref,
     CallSessionView session,
   ) async {
-    final convs = ref.read(conversationListProvider).asData?.value ?? const [];
-    final candidates = <InviteCandidateItem>[
-      for (final item in convs)
-        if (!item.isGroup && item.id != session.conversationId)
-          InviteCandidateItem(
-            userId: item.id,
-            displayName: item.title,
-            username: item.id,
-          ),
-    ];
+    final baseCandidates = await ref
+        .read(callInviteCandidatesProvider.future)
+        .catchError((Object _) => const <InviteCandidateItem>[]);
+    if (!context.mounted) return;
+    final searchedContacts = ref.read(userSearchProvider).results;
+    final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
+    final candidates = mergeInviteCandidates(
+      baseCandidates: baseCandidates,
+      searchedContacts: searchedContacts,
+      excludedUserIds: <String>{
+        if (localUserId.isNotEmpty) localUserId,
+        if (session.peerUserId.isNotEmpty) session.peerUserId,
+        if (session.conversationId.isNotEmpty) session.conversationId,
+      },
+    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,

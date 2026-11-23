@@ -2,20 +2,7 @@ import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:flutter/material.dart';
 
-/// Candidate contact/member displayed inside [InviteThirdPartySheet].
-class InviteCandidateItem {
-  const InviteCandidateItem({
-    required this.userId,
-    required this.displayName,
-    required this.username,
-    this.isOnline = true,
-  });
-
-  final String userId;
-  final String displayName;
-  final String username;
-  final bool isOnline;
-}
+export 'package:chat_client/entities/call/sfu_call_entities.dart' show InviteCandidateItem;
 
 /// Sheet for inviting 3rd+ members into an active 1-1 P2P or SFU group call (`US-026`).
 class InviteThirdPartySheet extends StatefulWidget {
@@ -23,6 +10,7 @@ class InviteThirdPartySheet extends StatefulWidget {
     required this.candidates,
     required this.onConfirmInvite,
     this.currentParticipantCount = 2,
+    this.isActiveGroupCall = false,
     this.isSubmitting = false,
     this.errorMessage,
     this.locale = L10nKeys.localeVi,
@@ -32,6 +20,7 @@ class InviteThirdPartySheet extends StatefulWidget {
   final List<InviteCandidateItem> candidates;
   final ValueChanged<List<String>> onConfirmInvite;
   final int currentParticipantCount;
+  final bool isActiveGroupCall;
   final bool isSubmitting;
   final String? errorMessage;
   final String locale;
@@ -73,7 +62,12 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    L10nKeys.resolve(L10nKeys.callGroupInviteSheetTitle, locale: widget.locale),
+                    L10nKeys.resolve(
+                      widget.isActiveGroupCall
+                          ? L10nKeys.callGroupInviteMore
+                          : L10nKeys.callGroupInviteSheetTitle,
+                      locale: widget.locale,
+                    ),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
@@ -83,23 +77,25 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.secondaryContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Text(
-                  L10nKeys.resolve(L10nKeys.callGroupInviteKeepP2pNote, locale: widget.locale),
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: colors.onSecondaryContainer),
+            if (!widget.isActiveGroupCall) ...<Widget>[
+              const SizedBox(height: 6),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.secondaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Text(
+                    L10nKeys.resolve(L10nKeys.callGroupInviteKeepP2pNote, locale: widget.locale),
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: colors.onSecondaryContainer),
+                  ),
                 ),
               ),
-            ),
+            ],
             const SizedBox(height: 10),
             TextField(
               controller: _searchController,
@@ -177,7 +173,9 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
                         )
                       : Text(
                           L10nKeys.resolve(
-                            L10nKeys.callGroupInviteSendAndUpgrade,
+                            widget.isActiveGroupCall
+                                ? L10nKeys.callGroupInviteMore
+                                : L10nKeys.callGroupInviteSendAndUpgrade,
                             locale: widget.locale,
                           ),
                         ),
