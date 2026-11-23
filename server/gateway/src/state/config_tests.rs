@@ -236,3 +236,32 @@ fn gateway_config_from_lookup_redacts_sfu_secret_and_rejects_bad_ports() {
     assert!(debug_str.contains("[REDACTED]"));
     assert_eq!(err.error_code(), ErrorCode::InvalidInput);
 }
+
+#[test]
+fn gateway_config_build_sfu_token_signer_supports_secret_and_jwt_seed_fallback() {
+    // Arrange 1: explicit SFU_SIGNING_SECRET takes precedence
+    let with_secret = env_lookup(&[
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("SFU_SIGNING_SECRET", "SFU_STATIC_SECRET_XYZ"),
+    ]);
+    let cfg_secret = GatewayConfig::from_lookup(&with_secret).expect("cfg with secret");
+    let signer_secret = cfg_secret.build_sfu_token_signer().expect("signer secret");
+    assert!(signer_secret.to_verifier().is_ok());
+
+    // Arrange 2: empty SFU_SIGNING_SECRET falls back to gateway Ed25519 JWT_ED25519_SEED_HEX
+    let seed_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let seed_pairs = [
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("JWT_ED25519_SEED_HEX", seed_hex),
+    ];
+    let with_jwt_seed = env_lookup(&seed_pairs);
+    let cfg_seed = GatewayConfig::from_lookup(&with_jwt_seed).expect("cfg with seed");
+    let signer_seed = cfg_seed.build_sfu_token_signer().expect("signer seed");
+    assert!(signer_seed.to_verifier().is_ok());
+}

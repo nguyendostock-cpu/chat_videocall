@@ -285,3 +285,50 @@ fn gateway_config_from_lookup_rejects_invalid_max_calls_per_min() {
     // Assert
     assert!(result.is_err());
 }
+
+#[tokio::test]
+async fn app_state_wires_sfu_backend_calls_signaling_probes_conversations_and_admin() {
+    // Arrange
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://chat_app:pass@127.0.0.1:15432/chat_videocall")
+        .expect("lazy pool");
+    let mut cfg = GatewayConfig::for_testing(
+        "postgres://chat_app:pass@127.0.0.1:15432/chat_videocall",
+        PathBuf::from("./target/test-media-sfu-wiring"),
+    );
+    cfg.sfu.enabled = true;
+    cfg.sfu.udp_port_min = 0;
+    cfg.sfu.udp_port_max = 0;
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).unwrap(),
+    ));
+
+    // Act
+    let state = AppState::build_with_clock(
+        pool,
+        &cfg,
+        Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
+        false,
+    )
+    .await
+    .expect("build AppState with SFU enabled");
+
+    // Assert
+    assert!(state.sfu_config.enabled);
+    assert!(state.calls.sfu_config.enabled);
+    assert!(state.calls.sfu_backend.is_some());
+    assert!(state.calls.join_token_signer.is_some());
+    assert!(state.conversations.sfu_kick_hook.is_some());
+    assert!(state.probes.sfu_enabled);
+    assert!(state.probes.sfu_probe.is_some());
+    assert!(state.admin_socket.sfu_enabled);
+    assert!(state.admin_socket.sfu_backend.is_some());
+
+    let (st, _, stats_json) =
+        crate::admin_socket::dispatch_admin_command("GET", "/admin/v1/stats", &state.admin_socket)
+            .await;
+    assert_eq!(st, 200);
+    let parsed: serde_json::Value = serde_json::from_str(&stats_json).unwrap();
+    assert_eq!(parsed["sfu_enabled"], serde_json::json!(true));
+    assert_eq!(parsed["sfu_active_workers"], serde_json::json!(2));
+}

@@ -26,6 +26,18 @@ pub use crud_handlers::{
 };
 pub use member_handlers::{add_members, remove_member, update_member_role};
 
+/// Post-commit hook invoked after evicting a member so active SFU call rooms tear
+/// down the removed user's media transport within `< 3s` (`US-025` AC#3).
+#[async_trait::async_trait]
+pub trait ConversationSfuKickHook: Send + Sync + std::fmt::Debug {
+    /// Evicts `user_id` from active SFU call rooms belonging to `conversation_id`.
+    async fn kick_participant_from_conversation(
+        &self,
+        conversation_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+    ) -> Result<usize, chat_common::error::AppError>;
+}
+
 /// Shared state for `/api/v1/conversations*` routes ready for `WP-09` wiring.
 #[derive(Debug, Clone)]
 pub struct ConversationsState {
@@ -33,6 +45,7 @@ pub struct ConversationsState {
     pub rate_limiter: Arc<RateLimitState>,
     pub broker: Arc<dyn MessageBroker>,
     pub clock: Arc<dyn Clock>,
+    pub sfu_kick_hook: Option<Arc<dyn ConversationSfuKickHook>>,
 }
 
 impl ConversationsState {
@@ -49,7 +62,15 @@ impl ConversationsState {
             rate_limiter,
             broker,
             clock,
+            sfu_kick_hook: None,
         }
+    }
+
+    /// Attaches an SFU transport eviction hook invoked when a member is removed.
+    #[must_use]
+    pub fn with_sfu_kick_hook(mut self, hook: Arc<dyn ConversationSfuKickHook>) -> Self {
+        self.sfu_kick_hook = Some(hook);
+        self
     }
 }
 

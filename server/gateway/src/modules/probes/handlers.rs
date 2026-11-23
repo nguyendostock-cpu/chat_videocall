@@ -13,8 +13,10 @@ use sqlx::PgPool;
 
 use chat_common::config::RuntimeConfigStore;
 
-use super::domain::{build_healthz_response, evaluate_readiness};
-use super::repo::{MetricsRenderer, PgReadinessProbe, PrometheusMetricsRenderer, ReadinessProbe};
+use super::domain::{SfuReadiness, build_healthz_response, evaluate_readiness};
+use super::repo::{
+    MetricsRenderer, PgReadinessProbe, PrometheusMetricsRenderer, ReadinessProbe, SfuProbe,
+};
 use super::types::PROMETHEUS_CONTENT_TYPE;
 
 /// Shared state for `/healthz`, `/readyz` and `/metrics` probe handlers.
@@ -23,6 +25,8 @@ pub struct ProbesState {
     pub config_store: Arc<RuntimeConfigStore>,
     pub db_probe: Arc<dyn ReadinessProbe>,
     pub metrics_renderer: Arc<dyn MetricsRenderer>,
+    pub sfu_enabled: bool,
+    pub sfu_probe: Option<Arc<dyn SfuProbe>>,
 }
 
 impl ProbesState {
@@ -37,6 +41,8 @@ impl ProbesState {
             config_store,
             db_probe: Arc::new(PgReadinessProbe::new(pool)),
             metrics_renderer: Arc::new(PrometheusMetricsRenderer::new(handle)),
+            sfu_enabled: false,
+            sfu_probe: None,
         }
     }
 
@@ -51,7 +57,17 @@ impl ProbesState {
             config_store,
             db_probe,
             metrics_renderer,
+            sfu_enabled: false,
+            sfu_probe: None,
         }
+    }
+
+    /// Attaches optional SFU readiness checking and gauge exposition (`WP-28a`).
+    #[must_use]
+    pub fn with_sfu(mut self, sfu_enabled: bool, sfu_probe: Option<Arc<dyn SfuProbe>>) -> Self {
+        self.sfu_enabled = sfu_enabled;
+        self.sfu_probe = sfu_probe;
+        self
     }
 }
 
@@ -60,7 +76,7 @@ pub async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, Json(build_healthz_response()))
 }
 
-/// `GET /readyz` — readiness check verifying `!is_draining` and `PostgreSQL` connectivity.
+/// `GET /readyz` — readiness check verifying `!is_draining`, `PostgreSQL`, and optional SFU health.
 pub async fn readyz(State(state): State<ProbesState>) -> impl IntoResponse {
     let is_draining = state.config_store.load().is_draining;
     let db_ok = if is_draining {
@@ -68,7 +84,16 @@ pub async fn readyz(State(state): State<ProbesState>) -> impl IntoResponse {
     } else {
         state.db_probe.check_database().await.is_ok()
     };
-    let eval = evaluate_readiness(is_draining, db_ok);
+    let sfu = if !state.sfu_enabled || is_draining || !db_ok {
+        SfuReadiness::Disabled
+    } else if let Some(ref probe) = state.sfu_probe
+        && probe.check_sfu_health().await.unwrap_or(false)
+    {
+        SfuReadiness::Healthy
+    } else {
+        SfuReadiness::Unhealthy
+    };
+    let eval = evaluate_readiness(is_draining, db_ok, sfu);
     let status = if eval.is_ready {
         StatusCode::OK
     } else {
@@ -79,6 +104,11 @@ pub async fn readyz(State(state): State<ProbesState>) -> impl IntoResponse {
 
 /// `GET /metrics` — Prometheus `OpenMetrics` exposition (mounted exclusively on `127.0.0.1:9091`).
 pub async fn metrics_handler(State(state): State<ProbesState>) -> Response {
+    if state.sfu_enabled
+        && let Some(ref sfu_probe) = state.sfu_probe
+    {
+        sfu_probe.refresh_sfu_metrics();
+    }
     let body = state.metrics_renderer.render();
     let mut response = (StatusCode::OK, body).into_response();
     response.headers_mut().insert(

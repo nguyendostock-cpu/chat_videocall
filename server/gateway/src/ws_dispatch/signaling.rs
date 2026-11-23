@@ -29,21 +29,19 @@ pub(super) async fn dispatch_call_signal(
         | wire_payload::Body::CallHangup(_)
         | wire_payload::Body::CallIceCandidate(_)
         | wire_payload::Body::CallIceRestart(_)
-        | wire_payload::Body::CallMediaStateUpdate(_) => {
+        | wire_payload::Body::CallMediaStateUpdate(_)
+        | wire_payload::Body::CallInviteThirdParty(_)
+        | wire_payload::Body::SfuControlRequest(_) => {
             call_signaling.handle_signal(session, body).await
         }
         wire_payload::Body::CallAnsweredElsewhere(_)
         | wire_payload::Body::CallBusy(_)
-        | wire_payload::Body::CallTimeout(_) => Err(AppError::InvalidInput {
-            message: "server-originated call signaling frame is not accepted from clients"
-                .to_owned(),
-        }),
-        wire_payload::Body::CallInviteThirdParty(_)
+        | wire_payload::Body::CallTimeout(_)
         | wire_payload::Body::CallUpgradeToSfu(_)
-        | wire_payload::Body::SfuControlRequest(_)
         | wire_payload::Body::SfuControlResponse(_)
-        | wire_payload::Body::SfuEvent(_) => Err(AppError::InvalidInput {
-            message: "phase_unimplemented: SFU group call signaling is scheduled for Phase 3"
+        | wire_payload::Body::SfuEvent(_)
+        | wire_payload::Body::ReconnectMedia(_) => Err(AppError::InvalidInput {
+            message: "server-originated call signaling frame is not accepted from clients"
                 .to_owned(),
         }),
         _ => Err(AppError::InvalidInput {

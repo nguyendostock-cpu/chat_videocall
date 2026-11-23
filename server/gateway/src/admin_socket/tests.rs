@@ -118,6 +118,18 @@ fn seed_admin_repo() -> (Arc<MockAdminRepo>, Uuid, Uuid, Uuid) {
     (repo, user_id, dev_1, dev_2)
 }
 
+fn build_test_audit(
+    clock: &Arc<dyn chat_common::clock::Clock>,
+) -> (Arc<InMemoryAuditSink>, Arc<AuditLogger>) {
+    let audit_sink = Arc::new(InMemoryAuditSink::default());
+    let audit = Arc::new(AuditLogger::new(
+        Arc::clone(&audit_sink) as Arc<_>,
+        Arc::clone(clock),
+        [7_u8; 32],
+    ));
+    (audit_sink, audit)
+}
+
 async fn build_admin_harness() -> AdminHarness {
     let start = Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap();
     let clock: Arc<dyn chat_common::clock::Clock> = Arc::new(FixedClock::new(start));
@@ -141,18 +153,13 @@ async fn build_admin_harness() -> AdminHarness {
         .subscribe(BrokerTopic::SessionRevocations)
         .await
         .unwrap();
-    let audit_sink = Arc::new(InMemoryAuditSink::default());
-    let audit = Arc::new(AuditLogger::new(
-        Arc::clone(&audit_sink) as Arc<_>,
-        Arc::clone(&clock),
-        [7_u8; 32],
-    ));
+    let (audit_sink, audit) = build_test_audit(&clock);
     let (repo, user_id, dev_1, dev_2) = seed_admin_repo();
-    let updated_cfg = RuntimeConfig {
+    let reload_provider = Arc::new(StaticReloadProvider(RuntimeConfig {
         server_ttl_days: 21,
         allow_public_signup: true,
         ..RuntimeConfig::default()
-    };
+    }));
     let state = Arc::new(AdminSocketState {
         repo: Arc::clone(&repo) as Arc<dyn AdminRepository>,
         ws_hub,
@@ -161,9 +168,11 @@ async fn build_admin_harness() -> AdminHarness {
         rate_limiter: Arc::new(RateLimitState::new()),
         broker: Arc::clone(&broker) as Arc<dyn MessageBroker>,
         audit,
-        reload_provider: Arc::new(StaticReloadProvider(updated_cfg)),
+        reload_provider,
         clock,
         started_at_secs: start.timestamp() - 10,
+        sfu_enabled: false,
+        sfu_backend: None,
     });
     AdminHarness {
         state,
@@ -306,4 +315,47 @@ ARGON2_MAX_CONCURRENCY=4
     // Negative case: invalid TTL outside 7..=30 is rejected
     std::fs::write(&env_file, "SERVER_TTL_DAYS=99\n").unwrap();
     assert!(provider.load_updated_config(&initial).is_err());
+}
+
+#[tokio::test]
+async fn admin_stats_reports_sfu_rooms_participants_and_workers_when_enabled() {
+    use chat_sfu_node::{SfuMediaBackend as _, SfuRoomSpec};
+    // Arrange
+    let h = build_admin_harness().await;
+    let sfu_cfg = chat_common::config::SfuConfig {
+        enabled: true,
+        worker_count: 2,
+        udp_port_min: 0,
+        udp_port_max: 0,
+        ..chat_common::config::SfuConfig::default()
+    };
+    let verifier = crate::modules::calls::CallJoinTokenSigner::from_seed([9_u8; 32], "iss", "aud")
+        .to_verifier()
+        .unwrap();
+    let clock = Arc::new(chat_common::clock::SystemClock) as Arc<dyn chat_common::clock::Clock>;
+    let backend = Arc::new(
+        chat_sfu_node::SfuRouterBackend::from_sfu_config(&sfu_cfg, verifier, clock).unwrap(),
+    );
+    backend
+        .allocate_room(SfuRoomSpec {
+            room_id: "admin-room-1".to_owned(),
+            conversation_id: Uuid::now_v7(),
+            max_participants: 8,
+            created_at_unix_secs: 1_760_000_000,
+        })
+        .await
+        .unwrap();
+    let sfu_state = (*h.state).clone().with_sfu(true, Some(backend));
+
+    // Act
+    let (status, _, body) =
+        super::dispatch_admin_command("GET", "/admin/v1/stats", &sfu_state).await;
+
+    // Assert
+    assert_eq!(status, 200);
+    let parsed_stats: super::types::AdminStatsResponse = serde_json::from_str(&body).unwrap();
+    assert!(parsed_stats.sfu_enabled);
+    assert_eq!(parsed_stats.sfu_active_rooms, 1);
+    assert_eq!(parsed_stats.sfu_active_participants, 0);
+    assert_eq!(parsed_stats.sfu_active_workers, 2);
 }

@@ -9,6 +9,7 @@ use chat_common::clock::Clock;
 use chat_common::config::RuntimeConfigStore;
 use chat_common::error::AppError;
 use chat_common::storage::{LocalFsStorage, ObjectStorage, S3PresignedStorage};
+use chat_sfu_node::SfuMediaBackend;
 use chat_sync_engine::broker::{DEFAULT_TOPIC_CAPACITY, InProcessBroker, MessageBroker};
 use chat_sync_engine::group_fanout::{GroupFanoutService, PgGroupFanoutStore};
 use chat_sync_engine::seq_allocator::{PgSeqStore, SeqAllocator};
@@ -20,13 +21,12 @@ use chat_sync_engine::ttl_gc::{
 };
 use chat_sync_engine::watermark::{PgWatermarkStore, WatermarkSyncService};
 
-use crate::admin_socket::AdminSocketState;
 use crate::audit::AuditLogger;
 use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::{AuthJwtState, RateLimitState};
 use crate::modules::auth::AuthState;
 use crate::modules::blocks::BlocksState;
-use crate::modules::calls::CallsState;
+use crate::modules::calls::{CallsState, PgCallMembershipChecker};
 use crate::modules::conversations::ConversationsState;
 use crate::modules::devices::DevicesState;
 use crate::modules::invites::InvitesState;
@@ -39,6 +39,10 @@ use crate::ws::{MokaSessionRevocationCache, WsHub, WsSessionDeps};
 use crate::ws_dispatch::{GatewayWsDeps, GatewayWsDispatcher};
 
 use super::calls_wiring::{SignalingWiringInputs, build_push_and_signaling};
+use super::sfu_wiring::{
+    SfuWiringBundle, attach_conversations_kick_hook, build_admin_socket_state, build_probes_state,
+    build_sfu_bundle,
+};
 use super::{AppState, GatewayConfig, install_or_get_prometheus_handle};
 
 pub(super) struct CoreInfra {
@@ -124,8 +128,9 @@ pub(super) fn assemble_app_state(
     clock: Arc<dyn Clock>,
     core: CoreInfra,
 ) -> Result<AppState, AppError> {
+    let sfu = build_sfu_bundle(cfg, &clock)?;
     let sync = build_sync_services(&pool, &core, &clock);
-    let modules = build_vsa_modules(&pool, cfg, &core, &clock);
+    let mut modules = build_vsa_modules(&pool, cfg, &core, &clock, &sfu);
     let (push, call_signaling) = build_push_and_signaling(SignalingWiringInputs {
         pool: &pool,
         cfg,
@@ -136,18 +141,17 @@ pub(super) fn assemble_app_state(
         conversations: &modules.conversations.repo,
         block_checker: modules.blocks.block_checker(),
         clock: &clock,
+        sfu: &sfu,
     })?;
+    modules.conversations = attach_conversations_kick_hook(
+        modules.conversations,
+        cfg.sfu.enabled,
+        &call_signaling,
+        &sfu.tracked_backend,
+    );
     let ws_deps = build_ws_session_deps(&core, &sync, &modules, &call_signaling, &clock);
-    let admin_socket = Arc::new(AdminSocketState::from_pg(
-        pool.clone(),
-        Arc::clone(&core.ws_hub),
-        core.jwt.clone(),
-        Arc::clone(&core.config_store),
-        Arc::clone(&core.rate_limiter),
-        Arc::clone(&core.broker),
-        Arc::clone(&core.audit),
-        Arc::clone(&clock),
-    ));
+    let admin_socket =
+        build_admin_socket_state(&pool, &core, cfg.sfu.enabled, &sfu.tracked_backend, &clock);
 
     Ok(AppState {
         pool,
@@ -162,6 +166,10 @@ pub(super) fn assemble_app_state(
         storage: core.storage,
         push,
         call_signaling,
+        sfu_config: sfu.config,
+        sfu_backend: sfu.router_backend,
+        sfu_tracked_backend: sfu.tracked_backend,
+        sfu_token_signer: sfu.join_token_signer,
         ws_hub: core.ws_hub,
         ws_deps,
         admin_socket,
@@ -219,6 +227,7 @@ fn build_vsa_modules(
     cfg: &GatewayConfig,
     core: &CoreInfra,
     clock: &Arc<dyn Clock>,
+    sfu: &SfuWiringBundle,
 ) -> VsaModules {
     let auth = AuthState::from_pg(
         pool.clone(),
@@ -230,7 +239,7 @@ fn build_vsa_modules(
         Arc::clone(clock),
     );
     let users = build_users_state(pool, &auth, core, clock);
-    let (calls, reports) = build_phase2_vsa_states(pool, cfg, core, clock);
+    let (calls, reports) = build_phase2_vsa_states(pool, cfg, core, clock, sfu);
 
     VsaModules {
         auth,
@@ -273,11 +282,7 @@ fn build_vsa_modules(
             Arc::clone(clock),
             cfg.public_base_url.clone(),
         ),
-        probes: ProbesState::from_pg(
-            Arc::clone(&core.config_store),
-            pool.clone(),
-            core.prometheus.clone(),
-        ),
+        probes: build_probes_state(pool, core, cfg.sfu.enabled, &sfu.router_backend),
         reports,
         users,
     }
@@ -306,11 +311,18 @@ fn build_phase2_vsa_states(
     cfg: &GatewayConfig,
     core: &CoreInfra,
     clock: &Arc<dyn Clock>,
+    sfu: &SfuWiringBundle,
 ) -> (CallsState, ReportsState) {
     let calls = CallsState::new(
         Arc::new(cfg.turn.clone()),
         Arc::clone(&core.rate_limiter),
         Arc::clone(clock),
+    )
+    .with_sfu(
+        Arc::clone(&sfu.config),
+        Arc::new(PgCallMembershipChecker::new(pool.clone())),
+        Some(Arc::clone(&sfu.tracked_backend) as Arc<dyn SfuMediaBackend>),
+        Arc::clone(&sfu.join_token_signer),
     );
     let reports = ReportsState::from_pg(
         pool.clone(),

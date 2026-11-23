@@ -18,7 +18,7 @@ use chat_sync_engine::ttl_gc::{PgTtlGcStore, TtlGcRunner};
 use crate::admin_socket::{serve_admin_socket, spawn_sighup_reloader};
 use crate::middleware::rate_limit::DEFAULT_CLEANUP_INTERVAL;
 use crate::middleware::spawn_rate_limit_cleanup;
-use crate::signaling::DEFAULT_TIMEOUT_SWEEP_INTERVAL;
+use crate::signaling::{CallSignalingManager, DEFAULT_TIMEOUT_SWEEP_INTERVAL};
 use crate::state::{AppState, GatewayConfig};
 use crate::ws::ShutdownSummary;
 
@@ -185,6 +185,8 @@ async fn run_optional_startup_gc(state: &AppState, run_startup_ttl_gc: bool) {
     }
 }
 
+const DEFAULT_SFU_REAP_INTERVAL: Duration = Duration::from_secs(15);
+
 fn spawn_background_workers(
     state: &AppState,
     cfg: &GatewayConfig,
@@ -210,6 +212,14 @@ fn spawn_background_workers(
             .spawn_timeout_sweeper(drain_rx.clone(), DEFAULT_TIMEOUT_SWEEP_INTERVAL),
         spawn_sighup_reloader(Arc::clone(&state.admin_socket), drain_rx.clone()),
     ];
+
+    if cfg.sfu.enabled {
+        handles.push(spawn_sfu_reaper_worker(
+            Arc::clone(&state.call_signaling),
+            drain_rx.clone(),
+            DEFAULT_SFU_REAP_INTERVAL,
+        ));
+    }
 
     if enable_admin_listener {
         let admin_addr = cfg.admin_socket_addr.clone();
@@ -281,6 +291,37 @@ fn spawn_ttl_gc_worker(
                             service = "gateway",
                             error_code = err.error_code().as_str(),
                             "scheduled TTL GC cycle failed"
+                        );
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn spawn_sfu_reaper_worker(
+    call_signaling: Arc<CallSignalingManager>,
+    mut drain_rx: watch::Receiver<bool>,
+    interval: Duration,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                biased;
+                changed = drain_rx.changed() => {
+                    if changed.is_err() || *drain_rx.borrow() {
+                        break;
+                    }
+                }
+                _ = ticker.tick() => {
+                    if let Err(err) = call_signaling.reap_empty_sfu_rooms().await {
+                        warn!(
+                            service = "gateway",
+                            error_code = err.error_code().as_str(),
+                            "scheduled SFU empty-room reaper cycle failed"
                         );
                     }
                 }

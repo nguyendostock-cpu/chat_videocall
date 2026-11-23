@@ -936,24 +936,32 @@ async fn send_media_populates_complete_media_metadata_on_live_fanout() {
 }
 
 #[tokio::test]
-async fn dispatch_rejects_phase3_sfu_and_server_only_call_frames() {
+async fn dispatch_rejects_server_only_call_and_sfu_frames() {
     // Arrange
     let h = build_harness();
     let alice = make_session(Uuid::now_v7());
 
-    // Act & Assert: Phase 3 SFU frames return InvalidInput(phase_unimplemented)
-    let sfu_frames = [
-        wire_payload::Body::CallInviteThirdParty(proto::CallInviteThirdParty {
-            call_id: "c-sfu".to_owned(),
-            invite_user_ids: vec![Uuid::now_v7().to_string()],
-        }),
+    // Act & Assert: every server-originated frame sent by a client is rejected cleanly
+    let server_only_frames = [
         wire_payload::Body::CallUpgradeToSfu(proto::CallUpgradeToSfu {
             call_id: "c-sfu".to_owned(),
             ..proto::CallUpgradeToSfu::default()
         }),
-        wire_payload::Body::SfuControlRequest(proto::SfuControlRequest::default()),
+        wire_payload::Body::SfuControlResponse(proto::SfuControlResponse::default()),
+        wire_payload::Body::SfuEvent(proto::SfuEvent::default()),
+        wire_payload::Body::ReconnectMedia(proto::ReconnectMedia::default()),
+        wire_payload::Body::CallAnsweredElsewhere(proto::CallAnsweredElsewhere {
+            call_id: "c-ans".to_owned(),
+            winning_device_id: Uuid::now_v7().to_string(),
+        }),
+        wire_payload::Body::CallBusy(proto::CallBusy {
+            call_id: "c-busy".to_owned(),
+        }),
+        wire_payload::Body::CallTimeout(proto::CallTimeout {
+            call_id: "c-to".to_owned(),
+        }),
     ];
-    for (idx, body) in sfu_frames.into_iter().enumerate() {
+    for (idx, body) in server_only_frames.into_iter().enumerate() {
         let err = h
             .dispatcher
             .dispatch(
@@ -964,23 +972,304 @@ async fn dispatch_rejects_phase3_sfu_and_server_only_call_frames() {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, AppError::InvalidInput { ref message } if message.contains("phase_unimplemented"))
+            matches!(err, AppError::InvalidInput { ref message } if message.contains("server-originated")),
+            "expected server-originated rejection, got: {err:?}"
         );
     }
+}
 
-    // Server-originated CallBusy / CallTimeout / CallAnsweredElsewhere are rejected from clients
-    let busy_err = h
-        .dispatcher
+fn build_test_sfu_deps(
+    clock: &Arc<dyn chat_common::clock::Clock>,
+) -> (
+    crate::signaling::SfuUpgradeDeps,
+    Arc<crate::signaling::InMemorySfuInviteChecker>,
+) {
+    let sfu_cfg = Arc::new(chat_common::config::SfuConfig {
+        enabled: true,
+        signaling_endpoint: "wss://chat.example.com/v1/ws".to_owned(),
+        udp_port_min: 0,
+        udp_port_max: 0,
+        ..chat_common::config::SfuConfig::default()
+    });
+    let signer = Arc::new(crate::modules::calls::CallJoinTokenSigner::from_seed(
+        [12_u8; 32],
+        crate::modules::calls::DEFAULT_SFU_TOKEN_ISSUER,
+        crate::modules::calls::DEFAULT_SFU_TOKEN_AUDIENCE,
+    ));
+    let verifier = Arc::new(signer.to_verifier().unwrap());
+    let backend = Arc::new(
+        chat_sfu_node::SfuRouterBackend::from_sfu_config(
+            &sfu_cfg,
+            (*verifier).clone(),
+            Arc::clone(clock),
+        )
+        .unwrap(),
+    ) as Arc<dyn chat_sfu_node::SfuMediaBackend>;
+    let invites = Arc::new(crate::signaling::InMemorySfuInviteChecker::new());
+    let deps = crate::signaling::SfuUpgradeDeps::new(
+        sfu_cfg,
+        backend,
+        signer,
+        verifier,
+        Arc::clone(&invites) as Arc<dyn crate::signaling::SfuInviteChecker>,
+    );
+    (deps, invites)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_sfu_call_signaling(
+    conversations: Arc<InMemoryConversationsRepository>,
+    blocks: Arc<InMemoryBlocksRepository>,
+    rate_limiter: Arc<RateLimitState>,
+    hub: &Arc<WsHub>,
+    seq_allocator: Arc<SeqAllocator<MockSeqStore>>,
+    clock: &Arc<dyn chat_common::clock::Clock>,
+) -> (
+    Arc<CallSignalingManager>,
+    Arc<crate::signaling::InMemorySfuInviteChecker>,
+) {
+    let (sfu_deps, invites) = build_test_sfu_deps(clock);
+    let push_repo = Arc::new(InMemoryPushRepository::new());
+    let breakers = ExternalCircuitBreakers::with_defaults(Arc::clone(clock)).unwrap();
+    let push = Arc::new(PushDispatcher::with_transport(
+        PushDispatchConfig::default(),
+        Arc::clone(&push_repo) as Arc<dyn PushTargetLookup>,
+        push_repo as Arc<dyn BlockCheckPort>,
+        breakers,
+        Arc::new(NoopPushTransport),
+        Arc::clone(clock),
+    ));
+    let deps = CallSignalingDeps::with_default_timeout(
+        Arc::new(FacadeDirectRoomChecker::new(conversations, blocks)) as Arc<dyn DirectRoomChecker>,
+        rate_limiter as Arc<dyn CallRateLimiter>,
+        Arc::new(WsHubDeliverer::new(Arc::clone(hub))) as Arc<dyn WsDeliverer>,
+        push as Arc<dyn PushPort>,
+        Arc::new(SyncEngineCallEventRecorder::new(seq_allocator)) as Arc<dyn CallEventRecorder>,
+        Arc::clone(clock),
+    );
+    let mgr = Arc::new(CallSignalingManager::new(deps).with_sfu(sfu_deps));
+    (mgr, invites)
+}
+
+type TestDispatcher =
+    GatewayWsDispatcher<MockSeqStore, MockWatermarkStore, SharedTombstoneStore, SharedFanoutStore>;
+
+async fn build_sfu_dispatch_harness() -> (Arc<WsHub>, TestDispatcher, Uuid, Uuid, Uuid, Uuid) {
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).unwrap(),
+    ));
+    let clock_dyn: Arc<dyn chat_common::clock::Clock> = clock.clone();
+    let hub = Arc::new(WsHub::new(None, Arc::clone(&clock_dyn)));
+    let broker = Arc::new(InProcessBroker::new(DEFAULT_TOPIC_CAPACITY));
+    let blocks = Arc::new(InMemoryBlocksRepository::new());
+    let conversations = Arc::new(InMemoryConversationsRepository::with_block_checker(
+        Arc::clone(&blocks) as Arc<dyn crate::modules::blocks::UserBlockChecker>,
+    ));
+    let tombstones = Arc::new(InMemoryTombstoneStore::new());
+    let fanout_store = Arc::new(InMemoryGroupFanoutStore::new());
+    let media = Arc::new(InMemoryMediaRepository::new());
+    let rate_limiter = Arc::new(RateLimitState::new());
+    let seq_allocator = Arc::new(SeqAllocator::new(
+        MockSeqStore::default(),
+        Arc::clone(&clock_dyn),
+    ));
+    let (call_signaling, invites) = build_sfu_call_signaling(
+        Arc::clone(&conversations),
+        Arc::clone(&blocks),
+        Arc::clone(&rate_limiter),
+        &hub,
+        Arc::clone(&seq_allocator),
+        &clock_dyn,
+    );
+    let (alice, bob, charlie) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    for (uid, label) in [(alice, "Alice"), (bob, "Bob"), (charlie, "Charlie")] {
+        conversations.register_user(uid, label, label).await;
+        blocks.register_user(uid, label, label).await;
+        invites.register_user(uid, label).await;
+    }
+    let dm = conversations
+        .create_direct(alice, bob, clock_dyn.now_utc())
+        .await
+        .unwrap();
+    let dispatcher = build_dispatcher(
+        &hub,
+        &broker,
+        &conversations,
+        &media,
+        &blocks,
+        rate_limiter,
+        seq_allocator,
+        &tombstones,
+        &fanout_store,
+        call_signaling,
+        clock_dyn,
+    );
+    (hub, dispatcher, dm.conversation.id, alice, bob, charlie)
+}
+
+async fn establish_p2p_call(
+    dispatcher: &TestDispatcher,
+    alice_sess: &AuthenticatedSession,
+    bob_sess: &AuthenticatedSession,
+    alice_reg: &mut crate::ws::ConnectionRegistration,
+    bob_reg: &mut crate::ws::ConnectionRegistration,
+    conv_id: Uuid,
+) -> String {
+    let call_id = Uuid::now_v7().to_string();
+    let inv = proto::CallInvite {
+        call_id: call_id.clone(),
+        conversation_id: conv_id.to_string(),
+        media_kind: proto::CallMediaKind::Video as i32,
+        sdp_offer: "v=0".to_owned(),
+        ..proto::CallInvite::default()
+    };
+    dispatcher
         .dispatch(
-            &alice,
-            50,
+            alice_sess,
+            1,
             proto::WirePayload {
-                body: Some(wire_payload::Body::CallBusy(proto::CallBusy {
-                    call_id: "c-busy".to_owned(),
+                body: Some(wire_payload::Body::CallInvite(inv)),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = bob_reg.receiver.recv().await.unwrap();
+    let ans = proto::CallAnswer {
+        call_id: call_id.clone(),
+        callee_device_id: bob_sess.device_id.to_string(),
+        sdp_answer: "v=0".to_owned(),
+    };
+    dispatcher
+        .dispatch(
+            bob_sess,
+            2,
+            proto::WirePayload {
+                body: Some(wire_payload::Body::CallAnswer(ans)),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = alice_reg.receiver.recv().await.unwrap();
+    call_id
+}
+
+async fn upgrade_third_party_to_sfu(
+    dispatcher: &TestDispatcher,
+    alice_sess: &AuthenticatedSession,
+    charlie_sess: &AuthenticatedSession,
+    alice_reg: &mut crate::ws::ConnectionRegistration,
+    charlie_reg: &mut crate::ws::ConnectionRegistration,
+    call_id: String,
+    charlie_id: Uuid,
+) -> proto::CallUpgradeToSfu {
+    dispatcher
+        .dispatch(
+            alice_sess,
+            3,
+            proto::WirePayload {
+                body: Some(wire_payload::Body::CallInviteThirdParty(
+                    proto::CallInviteThirdParty {
+                        call_id,
+                        invite_user_ids: vec![charlie_id.to_string()],
+                    },
+                )),
+            },
+        )
+        .await
+        .unwrap();
+    let charlie_inv = charlie_reg.receiver.recv().await.unwrap();
+    let inv_payload = codec::decode_envelope(&charlie_inv.bytes).unwrap();
+    let upgrade_call_id = match inv_payload.payload.body {
+        Some(wire_payload::Body::CallInvite(inv)) => Some(inv.call_id),
+        _ => None,
+    }
+    .unwrap();
+    dispatcher
+        .dispatch(
+            charlie_sess,
+            4,
+            proto::WirePayload {
+                body: Some(wire_payload::Body::CallAnswer(proto::CallAnswer {
+                    call_id: upgrade_call_id,
+                    callee_device_id: charlie_sess.device_id.to_string(),
+                    sdp_answer: "v=0".to_owned(),
                 })),
             },
         )
         .await
-        .unwrap_err();
-    assert!(matches!(busy_err, AppError::InvalidInput { .. }));
+        .unwrap();
+    let alice_up_env =
+        codec::decode_envelope(&alice_reg.receiver.recv().await.unwrap().bytes).unwrap();
+    match alice_up_env.payload.body {
+        Some(wire_payload::Body::CallUpgradeToSfu(up)) => Some(up),
+        _ => None,
+    }
+    .unwrap()
+}
+
+#[tokio::test]
+async fn dispatch_routes_call_invite_third_party_and_sfu_control_request() {
+    // Arrange
+    let (hub, dispatcher, conv_id, alice, bob, charlie) = build_sfu_dispatch_harness().await;
+    let (alice_sess, bob_sess, charlie_sess) = (
+        make_session(alice),
+        make_session(bob),
+        make_session(charlie),
+    );
+    let mut alice_reg = register_hub_session(&hub, &alice_sess);
+    let mut bob_reg = register_hub_session(&hub, &bob_sess);
+    let mut charlie_reg = register_hub_session(&hub, &charlie_sess);
+
+    // Act 1 & 2: establish P2P call, invite third party, upgrade to SFU
+    let call_id = establish_p2p_call(
+        &dispatcher,
+        &alice_sess,
+        &bob_sess,
+        &mut alice_reg,
+        &mut bob_reg,
+        conv_id,
+    )
+    .await;
+    let upgrade = upgrade_third_party_to_sfu(
+        &dispatcher,
+        &alice_sess,
+        &charlie_sess,
+        &mut alice_reg,
+        &mut charlie_reg,
+        call_id,
+        charlie,
+    )
+    .await;
+    assert_eq!(
+        upgrade.sfu_signaling_endpoint,
+        "wss://chat.example.com/v1/ws"
+    );
+
+    // Act 3: unlock SfuControlRequest (64) JOIN -> returns SfuControlResponse (65)
+    let params = serde_json::to_vec(&serde_json::json!({
+        "call_join_token": upgrade.call_join_token
+    }))
+    .unwrap();
+    let join_ack = dispatcher
+        .dispatch(
+            &alice_sess,
+            5,
+            proto::WirePayload {
+                body: Some(wire_payload::Body::SfuControlRequest(
+                    proto::SfuControlRequest {
+                        room_id: upgrade.room_id.clone(),
+                        action: "JOIN".to_owned(),
+                        call_join_token: upgrade.call_join_token,
+                        json_params: params,
+                    },
+                )),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        join_ack.body,
+        Some(wire_payload::Body::SfuControlResponse(ref r)) if r.room_id == upgrade.room_id && r.action == "JOIN"
+    ));
 }
