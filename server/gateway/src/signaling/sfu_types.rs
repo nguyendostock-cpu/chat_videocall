@@ -148,26 +148,74 @@ impl ValidatedSfuControl {
         }
         let action: SfuControlAction = raw.action.parse().map_err(AppError::from)?;
         let token_trimmed = raw.call_join_token.trim();
-        let call_join_token = if action == SfuControlAction::Join {
+        let (call_join_token, json_params) = if action == SfuControlAction::Join {
             if token_trimmed.is_empty() {
                 return Err(AppError::Auth {
                     code: ErrorCode::Unauthenticated,
                 });
             }
-            Some(Redacted::new(token_trimmed.to_owned()))
+            let normalized = normalize_join_json_params(raw.json_params, token_trimmed)?;
+            (Some(Redacted::new(token_trimmed.to_owned())), normalized)
         } else if token_trimmed.is_empty() {
-            None
+            (None, raw.json_params)
         } else {
-            Some(Redacted::new(token_trimmed.to_owned()))
+            (
+                Some(Redacted::new(token_trimmed.to_owned())),
+                raw.json_params,
+            )
         };
 
         Ok(Self {
             room_id: room_id.to_owned(),
             action,
             call_join_token,
-            json_params: raw.json_params,
+            json_params,
         })
     }
+}
+
+/// Ensures `JOIN` `json_params` is a JSON object containing `"call_join_token"` (auto-injecting
+/// the Protobuf `call_join_token` when missing or empty) while enforcing `<= 16 KiB` (`BLK-G3-P3-01`).
+fn normalize_join_json_params(raw: Vec<u8>, token: &str) -> Result<Vec<u8>, AppError> {
+    let mut val = if raw.is_empty() || raw.iter().all(u8::is_ascii_whitespace) {
+        serde_json::json!({})
+    } else {
+        serde_json::from_slice::<serde_json::Value>(&raw).map_err(|_| AppError::InvalidInput {
+            message: "JOIN json_params must be a valid JSON object".to_owned(),
+        })?
+    };
+    let Some(obj) = val.as_object_mut() else {
+        return Err(AppError::InvalidInput {
+            message: "JOIN json_params must be a JSON object".to_owned(),
+        });
+    };
+    let has_call_join_token = obj
+        .get("call_join_token")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_token_alias = obj
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if has_call_join_token || has_token_alias {
+        return Ok(raw);
+    }
+    obj.remove("token");
+    obj.insert(
+        "call_join_token".to_owned(),
+        serde_json::Value::String(token.to_owned()),
+    );
+    let encoded = serde_json::to_vec(&val).map_err(|_| AppError::InvalidInput {
+        message: "failed to encode normalized JOIN json_params".to_owned(),
+    })?;
+    if encoded.len() > MAX_SFU_JSON_PARAMS_BYTES {
+        return Err(AppError::InvalidInput {
+            message: format!(
+                "SFU json_params exceeds max size ({MAX_SFU_JSON_PARAMS_BYTES} bytes)"
+            ),
+        });
+    }
+    Ok(encoded)
 }
 
 /// Snapshot of an in-flight Make-Before-Break P2P -> SFU upgrade invitation.
@@ -212,6 +260,7 @@ pub struct SfuRoomRecord {
     pub room_id: String,
     pub conversation_id: Uuid,
     pub linked_p2p_call_id: Option<String>,
+    pub linked_p2p_peers: Option<(Uuid, Uuid)>,
     pub participants: HashMap<Uuid, Uuid>,
     pub kicked_users: HashSet<Uuid>,
     pub created_at_ms: i64,

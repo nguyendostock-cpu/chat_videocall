@@ -115,8 +115,6 @@ impl SfuProbe for RouterSfuProbe {
     }
 
     fn refresh_sfu_metrics(&self) {
-        if let Ok(snapshot) = self.backend.metrics_snapshot() {
-            snapshot.record_gauges();
-        }
+        let _ = self.backend.metrics_snapshot();
     }
 }

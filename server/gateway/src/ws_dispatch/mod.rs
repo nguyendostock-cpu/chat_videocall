@@ -7,6 +7,7 @@ mod signaling;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use metrics::gauge;
@@ -68,6 +69,9 @@ struct UserBrokerBridge {
 
 /// Bounds concurrent background post-commit fanout DB lookups to protect `PgPool(20)`.
 const MAX_CONCURRENT_ASYNC_FANOUTS: usize = 8;
+/// Grace delay before evicting an abruptly disconnected device from active SFU/P2P calls
+/// so brief WebSocket reconnects on the same `(user_id, device_id)` are not disrupted (`HRK-G3-P3-01`).
+pub const DEFAULT_DISCONNECT_CALL_GRACE_DELAY: Duration = Duration::from_secs(3);
 
 /// Concrete [`WsCommandDispatcher`] handling messaging, watermark sync, edit/revoke tombstones,
 /// read receipts, typing indicators, P2P call signaling, and per-user broker fanout presence.
@@ -82,6 +86,7 @@ where
     deps: Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
     fanout_semaphore: Arc<Semaphore>,
     user_bridges: Mutex<HashMap<Uuid, UserBrokerBridge>>,
+    disconnect_call_grace_delay: Duration,
 }
 
 impl<Sq, Wm, Tb, F> GatewayWsDispatcher<Sq, Wm, Tb, F>
@@ -98,7 +103,15 @@ where
             deps: Arc::new(deps),
             fanout_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ASYNC_FANOUTS)),
             user_bridges: Mutex::new(HashMap::new()),
+            disconnect_call_grace_delay: DEFAULT_DISCONNECT_CALL_GRACE_DELAY,
         }
+    }
+
+    /// Overrides the abrupt WS disconnect call/SFU eviction grace delay (e.g. for fast tests).
+    #[must_use]
+    pub const fn with_disconnect_call_grace_delay(mut self, grace_delay: Duration) -> Self {
+        self.disconnect_call_grace_delay = grace_delay;
+        self
     }
 
     /// Number of online users currently holding an active broker fanout bridge.
@@ -199,24 +212,76 @@ where
     }
 
     async fn on_disconnected(&self, session: &AuthenticatedSession) {
-        let mut map = self.lock_bridges();
-        let should_remove = if let Some(entry) = map.get_mut(&session.user_id) {
-            entry.active_sessions = entry.active_sessions.saturating_sub(1);
-            if entry.active_sessions == 0 {
-                // Watch receiver may already be dropped if bridge exited during drain.
-                let _ = entry.stop_tx.send(true);
-                true
+        {
+            let mut map = self.lock_bridges();
+            let should_remove = if let Some(entry) = map.get_mut(&session.user_id) {
+                entry.active_sessions = entry.active_sessions.saturating_sub(1);
+                if entry.active_sessions == 0 {
+                    // Watch receiver may already be dropped if bridge exited during drain.
+                    let _ = entry.stop_tx.send(true);
+                    true
+                } else {
+                    false
+                }
             } else {
                 false
+            };
+            if should_remove {
+                map.remove(&session.user_id);
+                record_online_users_gauge(map.len());
             }
-        } else {
-            false
-        };
-        if should_remove {
-            map.remove(&session.user_id);
-            record_online_users_gauge(map.len());
         }
+        schedule_call_disconnect_cleanup(
+            &self.deps.hub,
+            &self.deps.call_signaling,
+            session.user_id,
+            session.device_id,
+            self.disconnect_call_grace_delay,
+        );
     }
+}
+
+fn schedule_call_disconnect_cleanup(
+    hub: &Arc<WsHub>,
+    call_signaling: &Arc<CallSignalingManager>,
+    user_id: Uuid,
+    device_id: Uuid,
+    grace_delay: Duration,
+) {
+    if !call_signaling.has_device_call_activity(user_id, device_id) {
+        return;
+    }
+    let hub = Arc::clone(hub);
+    let call_signaling = Arc::clone(call_signaling);
+    tokio::spawn(async move {
+        if !grace_delay.is_zero() {
+            let mut drain_rx = hub.subscribe_drain();
+            tokio::select! {
+                biased;
+                changed = drain_rx.changed() => {
+                    if changed.is_err() || *drain_rx.borrow() {
+                        return;
+                    }
+                }
+                () = tokio::time::sleep(grace_delay) => {}
+            }
+        }
+        if hub.is_draining() || hub.is_device_online(user_id, device_id) {
+            return;
+        }
+        if let Err(err) = call_signaling
+            .evict_device_session(user_id, device_id)
+            .await
+        {
+            warn!(
+                service = "gateway",
+                user_id = %user_id,
+                device_id = %device_id,
+                error_code = err.error_code().as_str(),
+                "failed to evict disconnected device from active call/SFU session"
+            );
+        }
+    });
 }
 
 async fn dispatch_body<Sq, Wm, Tb, F>(

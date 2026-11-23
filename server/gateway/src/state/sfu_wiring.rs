@@ -204,6 +204,16 @@ impl SfuMediaBackend for TrackedSfuBackend {
     ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
         self.inner.evict_device_session(user_id, device_id).await
     }
+
+    async fn disconnect_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        self.inner
+            .disconnect_device_session(user_id, device_id)
+            .await
+    }
 }
 
 /// Bridge connecting `conversations::remove_member` post-commit eviction to `CallSignalingManager`

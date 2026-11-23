@@ -71,19 +71,28 @@ impl SfuRouterBackend {
         })
     }
 
-    /// Snapshots and emits live room/participant/paused/worker Prometheus gauges.
+    /// Snapshots and emits live room/participant/paused/worker Prometheus gauges under the
+    /// registry lock so `sfu_active_rooms` stays strictly linearizable under high churn (`OBS-P3-001`).
     pub fn metrics_snapshot(&self) -> Result<SfuMetricsSnapshot, SfuError> {
+        let guard = self.lock_registry()?;
+        Ok(self.record_gauges_locked(&guard))
+    }
+
+    /// Returns the exact count of currently allocated active SFU rooms (`OBS-P3-001`).
+    pub fn active_room_count(&self) -> Result<usize, SfuError> {
+        let guard = self.lock_registry()?;
+        Ok(guard.active_room_count())
+    }
+
+    fn record_gauges_locked(&self, guard: &SfuRoomRegistry) -> SfuMetricsSnapshot {
         let counters = self.udp_pool.counters();
-        let snap = {
-            let guard = self.lock_registry()?;
-            guard.metrics_snapshot(
-                counters.paused_consumers,
-                counters.forwarded_packets,
-                counters.dropped_packets,
-            )
-        };
+        let snap = guard.metrics_snapshot(
+            counters.paused_consumers,
+            counters.forwarded_packets,
+            counters.dropped_packets,
+        );
         snap.record_gauges();
-        Ok(snap)
+        snap
     }
 
     /// Returns atomic packet forwarding/drop/pause counters from the UDP pool.
@@ -225,20 +234,19 @@ impl SfuRouterBackend {
 #[async_trait]
 impl SfuMediaBackend for SfuRouterBackend {
     async fn health_check(&self) -> Result<SfuHealthStatus, SfuError> {
-        let status = {
-            let guard = self.lock_registry()?;
-            guard.health_status()
-        };
-        let _ = self.metrics_snapshot()?;
+        let guard = self.lock_registry()?;
+        let status = guard.health_status();
+        let _ = self.record_gauges_locked(&guard);
         Ok(status)
     }
 
     async fn allocate_room(&self, spec: SfuRoomSpec) -> Result<SfuRoomSummary, SfuError> {
         let summary = {
             let mut guard = self.lock_registry()?;
-            guard.allocate_room(spec)?
+            let summary = guard.allocate_room(spec)?;
+            let _ = self.record_gauges_locked(&guard);
+            summary
         };
-        let _ = self.metrics_snapshot()?;
         info!(
             target: "chat_sfu_node::backend",
             room_id = %summary.room_id,
@@ -277,9 +285,9 @@ impl SfuMediaBackend for SfuRouterBackend {
         {
             let mut guard = self.lock_registry()?;
             guard.close_room(room_id)?;
+            self.udp_pool.remove_room_routes(room_id);
+            let _ = self.record_gauges_locked(&guard);
         }
-        self.udp_pool.remove_room_routes(room_id);
-        let _ = self.metrics_snapshot()?;
         Ok(())
     }
 
@@ -288,14 +296,12 @@ impl SfuMediaBackend for SfuRouterBackend {
         now_unix_secs: i64,
         empty_timeout_secs: u64,
     ) -> Result<Vec<String>, SfuError> {
-        let reaped = {
-            let mut guard = self.lock_registry()?;
-            guard.reap_empty_rooms(now_unix_secs, empty_timeout_secs)
-        };
+        let mut guard = self.lock_registry()?;
+        let reaped = guard.reap_empty_rooms(now_unix_secs, empty_timeout_secs);
         for room_id in &reaped {
             self.udp_pool.remove_room_routes(room_id);
         }
-        let _ = self.metrics_snapshot()?;
+        let _ = self.record_gauges_locked(&guard);
         Ok(reaped)
     }
 
@@ -319,6 +325,23 @@ impl SfuMediaBackend for SfuRouterBackend {
         let (drops, events) = {
             let mut guard = self.lock_registry()?;
             guard.evict_device_session(user_id, device_id)?
+        };
+        for drop_item in &drops {
+            self.udp_pool
+                .remove_peer_routes(&drop_item.room_id, drop_item.user_id);
+        }
+        let _ = self.metrics_snapshot()?;
+        Ok(events)
+    }
+
+    async fn disconnect_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<Vec<SfuEmittedEvent>, SfuError> {
+        let (drops, events) = {
+            let mut guard = self.lock_registry()?;
+            guard.disconnect_device_session(user_id, device_id)?
         };
         for drop_item in &drops {
             self.udp_pool

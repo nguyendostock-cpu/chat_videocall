@@ -178,6 +178,47 @@ pub(crate) async fn ctrl(ws: &mut WsConn, id: u64, rm: &str, act: &str, body: Va
     out
 }
 
+pub(crate) async fn join_with_header_token(
+    ws: &mut WsConn,
+    id: u64,
+    rm: &str,
+    tok: &str,
+    body: Value,
+) -> Value {
+    let req = B::SfuControlRequest(proto::SfuControlRequest {
+        room_id: rm.into(),
+        action: "JOIN".into(),
+        call_join_token: tok.into(),
+        json_params: serde_json::to_vec(&body).unwrap(),
+    });
+    ws.send(id, req).await;
+    let mut out = Value::Null;
+    ws.wait(|c, b| matches!(b, B::SfuControlResponse(r) if c == id && r.action == "JOIN" && { out = serde_json::from_slice(&r.json_result).unwrap(); true })).await;
+    out
+}
+
+pub(crate) async fn bind_udp_transport(
+    ws: &mut WsConn,
+    id: u64,
+    rm: &str,
+    dir: &str,
+) -> (String, SocketAddr, UdpSocket) {
+    bind_tr(ws, id, rm, dir).await
+}
+
+pub(crate) async fn send_recv_srtp(
+    s: (&UdpSocket, &UdpSocket),
+    to: SocketAddr,
+    seq: u16,
+    tag: &[u8],
+) -> Option<Vec<u8>> {
+    udp(s, to, seq, tag).await
+}
+
+pub(crate) fn srtp_frame(seq: u16, tag: &[u8]) -> Vec<u8> {
+    pkt(seq, tag)
+}
+
 pub(crate) async fn verify_udp_and_controls(w0: &mut WsConn, w1: &mut WsConn, rm: &str) {
     let (ta, addr, sa) = bind_tr(w0, 101, rm, "send").await;
     let (tb, _, sb) = bind_tr(w1, 103, rm, "recv").await;

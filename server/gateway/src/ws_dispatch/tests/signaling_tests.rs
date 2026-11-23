@@ -1,5 +1,7 @@
 //! Unit tests for `ws_dispatch` P2P call signaling, ringing replay, server-only guards, and SFU routing.
 
+use std::time::Duration;
+
 use uuid::Uuid;
 
 use chat_common::error::AppError;
@@ -251,5 +253,90 @@ async fn dispatch_routes_call_invite_third_party_and_sfu_control_request() {
     assert!(matches!(
         join_ack.body,
         Some(wire_payload::Body::SfuControlResponse(ref r)) if r.room_id == upgrade.room_id && r.action == "JOIN"
+    ));
+}
+
+async fn recv_upgrade_frame(
+    reg: &mut crate::ws::ConnectionRegistration,
+) -> proto::CallUpgradeToSfu {
+    let raw = reg.receiver.recv().await.unwrap();
+    let decoded = codec::decode_envelope(&raw.bytes).unwrap();
+    match decoded.payload.body {
+        Some(wire_payload::Body::CallUpgradeToSfu(up)) => Some(up),
+        _ => None,
+    }
+    .expect("expected CallUpgradeToSfu")
+}
+
+async fn dispatch_empty_join(
+    dispatcher: &super::fixtures::TestDispatcher,
+    sess: &crate::ws::AuthenticatedSession,
+    room_id: &str,
+    token: String,
+) {
+    let req = proto::SfuControlRequest {
+        room_id: room_id.to_owned(),
+        action: "JOIN".to_owned(),
+        call_join_token: token,
+        json_params: b"{}".to_vec(),
+    };
+    let payload = proto::WirePayload {
+        body: Some(wire_payload::Body::SfuControlRequest(req)),
+    };
+    dispatcher.dispatch(sess, 10, payload).await.unwrap();
+}
+
+#[tokio::test]
+async fn on_disconnected_evicts_dropped_sfu_peer_and_skips_reconnected_device() {
+    let (hub, dispatcher, conv_id, alice, bob, charlie) = build_sfu_dispatch_harness().await;
+    let dispatcher = dispatcher.with_disconnect_call_grace_delay(Duration::from_millis(40));
+    let (a_s, b_s, c_s) = (
+        make_session(alice),
+        make_session(bob),
+        make_session(charlie),
+    );
+    let mut a_reg = register_hub_session(&hub, &a_s);
+    let mut b_reg = register_hub_session(&hub, &b_s);
+    let mut c_reg = register_hub_session(&hub, &c_s);
+
+    let call_id =
+        establish_p2p_call(&dispatcher, &a_s, &b_s, &mut a_reg, &mut b_reg, conv_id).await;
+    let a_up = upgrade_third_party_to_sfu(
+        &dispatcher,
+        &a_s,
+        &c_s,
+        &mut a_reg,
+        &mut c_reg,
+        call_id,
+        charlie,
+    )
+    .await;
+    let b_up = recv_upgrade_frame(&mut b_reg).await;
+    let c_up = recv_upgrade_frame(&mut c_reg).await;
+
+    dispatch_empty_join(&dispatcher, &a_s, &a_up.room_id, a_up.call_join_token).await;
+    dispatch_empty_join(&dispatcher, &b_s, &a_up.room_id, b_up.call_join_token).await;
+    dispatch_empty_join(&dispatcher, &c_s, &a_up.room_id, c_up.call_join_token).await;
+    while a_reg.receiver.try_recv().is_some() {}
+
+    // Act 1: Bob disconnects and reconnects before grace delay expires -> must NOT be evicted.
+    hub.unregister_connection(b_reg.conn_id);
+    dispatcher.on_disconnected(&b_s).await;
+    let _b_reconnected = register_hub_session(&hub, &b_s);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(a_reg.receiver.try_recv().is_none());
+
+    // Act 2: Charlie disconnects abruptly and stays offline -> evicted & PEER_LEFT emitted.
+    hub.unregister_connection(c_reg.conn_id);
+    dispatcher.on_disconnected(&c_s).await;
+    let frame = tokio::time::timeout(Duration::from_millis(300), a_reg.receiver.recv())
+        .await
+        .expect("PEER_LEFT within grace window")
+        .expect("alice queue open");
+    let decoded = codec::decode_envelope(&frame.bytes).unwrap();
+    assert!(matches!(
+        decoded.payload.body,
+        Some(wire_payload::Body::SfuEvent(ref ev))
+            if ev.event_type == "PEER_LEFT" && ev.peer_user_id == charlie.to_string()
     ));
 }

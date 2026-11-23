@@ -54,7 +54,8 @@ impl CallSignalingManager {
         self.lock_sfu_registry().active_room_count()
     }
 
-    /// Reaps SFU rooms that stayed `<= 1` participant past `empty_room_timeout_secs` (`60s`).
+    /// Reaps SFU rooms that stayed `<= 1` participant past `empty_room_timeout_secs` (`60s`),
+    /// releasing any linked P2P sessions that did not finish cutover (`BLK-G3-P3-03`).
     pub async fn reap_empty_sfu_rooms(&self) -> Result<Vec<String>, AppError> {
         let backend = self.require_sfu_backend()?;
         let now_unix_secs = self.deps.clock.now_unix_secs();
@@ -63,12 +64,32 @@ impl CallSignalingManager {
             .reap_empty_rooms(now_unix_secs, timeout_secs)
             .await
             .map_err(AppError::from)?;
-        let mut sfu_reg = self.lock_sfu_registry();
-        sfu_reg.prune_expired_revocations(now_unix_secs);
-        for room_id in &reaped {
-            sfu_reg.remove_room(room_id);
+        let released_p2p_ids: Vec<String> = {
+            let mut sfu_reg = self.lock_sfu_registry();
+            sfu_reg.prune_expired_revocations(now_unix_secs);
+            reaped
+                .iter()
+                .filter_map(|room_id| sfu_reg.remove_room(room_id))
+                .collect()
+        };
+        if !released_p2p_ids.is_empty() {
+            let mut reg = self.lock_registry();
+            for p2p_call_id in &released_p2p_ids {
+                let _ = reg.release_upgraded_call(p2p_call_id);
+            }
         }
         Ok(reaped)
+    }
+
+    /// Closes an SFU room cleanly and releases any linked P2P session (`BLK-G3-P3-03`).
+    pub async fn close_sfu_room(&self, room_id: &str) -> Result<(), AppError> {
+        let backend = self.require_sfu_backend()?;
+        backend.close_room(room_id).await.map_err(AppError::from)?;
+        let linked_p2p = self.lock_sfu_registry().remove_room(room_id);
+        if let Some(p2p_call_id) = linked_p2p {
+            let _ = self.lock_registry().release_upgraded_call(&p2p_call_id);
+        }
+        Ok(())
     }
 
     pub(super) async fn handle_sfu_control(
@@ -214,21 +235,28 @@ impl CallSignalingManager {
         action: SfuControlAction,
     ) {
         let now_ms = self.deps.clock.now_unix_millis();
-        let mut sfu_reg = self.lock_sfu_registry();
-        match action {
-            SfuControlAction::Join => {
-                sfu_reg.record_join(
-                    room_id,
-                    Uuid::nil(),
-                    session.user_id,
-                    session.device_id,
-                    now_ms,
-                );
+        let completed_p2p_call_id = {
+            let mut sfu_reg = self.lock_sfu_registry();
+            match action {
+                SfuControlAction::Join => {
+                    sfu_reg.record_join(
+                        room_id,
+                        Uuid::nil(),
+                        session.user_id,
+                        session.device_id,
+                        now_ms,
+                    );
+                    sfu_reg.take_completed_cutover_p2p_call_id(room_id)
+                }
+                SfuControlAction::Leave => {
+                    sfu_reg.record_leave(room_id, session.user_id);
+                    None
+                }
+                _ => None,
             }
-            SfuControlAction::Leave => {
-                sfu_reg.record_leave(room_id, session.user_id);
-            }
-            _ => {}
+        };
+        if let Some(p2p_call_id) = completed_p2p_call_id {
+            let _ = self.lock_registry().release_upgraded_call(&p2p_call_id);
         }
     }
 

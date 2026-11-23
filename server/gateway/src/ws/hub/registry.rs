@@ -77,6 +77,19 @@ impl WsHub {
             .map_or(0, HashSet::len)
     }
 
+    /// Returns `true` when `(user_id, device_id)` has at least one active WebSocket session.
+    #[must_use]
+    pub fn is_device_online(&self, user_id: Uuid, device_id: Uuid) -> bool {
+        let reg = self.read_registry();
+        reg.by_user.get(&user_id).is_some_and(|conn_ids| {
+            conn_ids.iter().any(|cid| {
+                reg.by_conn
+                    .get(cid)
+                    .is_some_and(|entry| entry.info.device_id == device_id)
+            })
+        })
+    }
+
     /// Registers an authenticated WebSocket session and creates its bounded byte-budgeted queue.
     #[must_use]
     pub fn register_connection(&self, info: RegisteredSessionInfo) -> ConnectionRegistration {

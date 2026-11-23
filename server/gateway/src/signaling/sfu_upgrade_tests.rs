@@ -204,3 +204,86 @@ async fn make_before_break_blocks_invite_when_blocked_with_existing_participant(
     // Assert
     assert_eq!(blk_err.error_code(), ErrorCode::Forbidden);
 }
+
+async fn send_sfu_join(
+    h: &SfuHarness,
+    sess: &crate::ws::AuthenticatedSession,
+    room_id: &str,
+    tok: String,
+) {
+    let req = proto::SfuControlRequest {
+        room_id: room_id.to_owned(),
+        action: "JOIN".to_owned(),
+        call_join_token: tok,
+        json_params: b"{}".to_vec(),
+    };
+    h.manager
+        .handle_signal(sess, wire_payload::Body::SfuControlRequest(req))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn make_before_break_cutover_releases_p2p_session_so_future_calls_are_not_busy() {
+    let h = new_sfu_harness(300_000);
+    let conv = Uuid::new_v4();
+    let alice = session_for(Uuid::from_u128(31), Uuid::new_v4());
+    let bob = session_for(Uuid::from_u128(32), Uuid::new_v4());
+    let charlie = session_for(Uuid::from_u128(33), Uuid::new_v4());
+    let mut tokens =
+        upgrade_to_sfu_and_collect_tokens(&h, "call-cutover-1", conv, &alice, &bob, &charlie).await;
+    let (room_id, alice_tok) = tokens.remove(&alice.user_id).unwrap();
+    let (_, bob_tok) = tokens.remove(&bob.user_id).unwrap();
+
+    // P2P session remains active while only Alice has joined SFU (Make-Before-Break).
+    send_sfu_join(&h, &alice, &room_id, alice_tok).await;
+    let _ = h.ws.take();
+    assert!(h.manager.is_user_in_call(alice.user_id) && h.manager.is_user_in_call(bob.user_id));
+    assert_p2p_ice_still_relays(&h, "call-cutover-1", &alice, bob.user_id).await;
+
+    // Act: Bob joins SFU -> cutover completes -> old P2P session is released from CallRegistry.
+    send_sfu_join(&h, &bob, &room_id, bob_tok).await;
+    let _ = h.ws.take();
+
+    // Assert: neither Alice nor Bob is stuck Busy; a new 1-1 P2P CallInvite succeeds.
+    assert!(!h.manager.is_user_in_call(alice.user_id) && !h.manager.is_user_in_call(bob.user_id));
+    assert_eq!(h.manager.active_call_count(), 0);
+    let inv2 = proto::CallInvite {
+        call_id: "call-after-cutover-2".to_owned(),
+        conversation_id: conv.to_string(),
+        media_kind: proto::CallMediaKind::Audio as i32,
+        sdp_offer: "v=0".to_owned(),
+        ..proto::CallInvite::default()
+    };
+    h.manager
+        .handle_signal(&alice, wire_payload::Body::CallInvite(inv2))
+        .await
+        .unwrap();
+    let frames = h.ws.take();
+    assert!(frames.iter().any(|f| matches!(
+        &f.payload.body,
+        Some(wire_payload::Body::CallInvite(inv)) if inv.call_id == "call-after-cutover-2"
+    )));
+    assert!(
+        !frames
+            .iter()
+            .any(|f| matches!(f.payload.body, Some(wire_payload::Body::CallBusy(_))))
+    );
+}
+
+#[tokio::test]
+async fn closing_upgraded_sfu_room_before_cutover_releases_linked_p2p_session() {
+    let h = new_sfu_harness(350_000);
+    let conv = Uuid::new_v4();
+    let alice = session_for(Uuid::from_u128(41), Uuid::new_v4());
+    let bob = session_for(Uuid::from_u128(42), Uuid::new_v4());
+    let charlie = session_for(Uuid::from_u128(43), Uuid::new_v4());
+    let mut tokens =
+        upgrade_to_sfu_and_collect_tokens(&h, "call-close-1", conv, &alice, &bob, &charlie).await;
+    let (room_id, _) = tokens.remove(&alice.user_id).unwrap();
+    assert!(h.manager.is_user_in_call(alice.user_id));
+
+    h.manager.close_sfu_room(&room_id).await.unwrap();
+    assert!(!h.manager.is_user_in_call(alice.user_id));
+    assert!(!h.manager.is_user_in_call(bob.user_id));
+}
