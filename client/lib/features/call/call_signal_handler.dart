@@ -20,6 +20,51 @@ class CallSignalCoordinator {
   final AndroidCallBridge androidCall;
   final DesktopNotificationBridge desktopNotify;
 
+  Future<void> notifyOutgoingBridges({
+    required String callId,
+    required String calleeName,
+    required bool hasVideo,
+  }) async {
+    await callKit.reportOutgoingCall(
+      callId: callId,
+      calleeName: calleeName,
+      hasVideo: hasVideo,
+    );
+    await androidCall.registerTelecomConnection(
+      callId: callId,
+      callerName: calleeName,
+      isOutgoing: true,
+    );
+    await androidCall.startCallForegroundService(
+      callId: callId,
+      hasVideo: hasVideo,
+    );
+  }
+
+  Future<void> notifyCallAccepted({
+    required String callId,
+    required bool hasVideo,
+  }) async {
+    await androidCall.dismissIncomingCallNotification(callId: callId);
+    await androidCall.startCallForegroundService(callId: callId, hasVideo: hasVideo);
+  }
+
+  Future<void> setMicMuted({
+    required String callId,
+    required bool muted,
+  }) async {
+    await webRtc.setMicMuted(callId: callId, muted: muted);
+    await callKit.setMuted(callId: callId, muted: muted);
+  }
+
+  Future<void> setAudioRoute({
+    required String callId,
+    required String route,
+  }) async {
+    await webRtc.setAudioRoute(callId: callId, route: route);
+    await callKit.setAudioRoute(callId: callId, route: route);
+  }
+
   Future<void> notifyIncomingBridges({
     required String callId,
     required String conversationId,
@@ -28,12 +73,31 @@ class CallSignalCoordinator {
     required String? activeConversationId,
     required bool isAppForeground,
     required bool isDndEnabled,
+    int? createdAtMs,
+    bool notifyCallKitIncoming = true,
+    bool notifyAndroidIncoming = true,
   }) async {
-    await callKit.reportIncomingCall(
+    if (notifyCallKitIncoming) {
+      await callKit.reportIncomingCall(
+        callId: callId,
+        callerName: callerDisplayName,
+        hasVideo: hasVideo,
+      );
+    }
+    await androidCall.registerTelecomConnection(
       callId: callId,
       callerName: callerDisplayName,
-      hasVideo: hasVideo,
+      isOutgoing: false,
     );
+    if (notifyAndroidIncoming && !isDndEnabled) {
+      await androidCall.showIncomingCallNotification(
+        callId: callId,
+        conversationId: conversationId,
+        callerName: callerDisplayName,
+        hasVideo: hasVideo,
+        createdAtMs: createdAtMs,
+      );
+    }
     await desktopNotify.notifyIncomingCall(
       callId: callId,
       conversationId: conversationId,
@@ -51,6 +115,8 @@ class CallSignalCoordinator {
   }) async {
     await webRtc.disposeSession(callId: callId);
     await callKit.endCall(callId: callId, reason: reason);
+    await androidCall.dismissIncomingCallNotification(callId: callId);
+    await androidCall.endTelecomConnection(callId: callId, reason: reason);
     await androidCall.stopCallForegroundService(callId: callId);
   }
 

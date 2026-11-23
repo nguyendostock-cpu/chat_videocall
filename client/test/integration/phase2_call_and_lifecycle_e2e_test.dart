@@ -61,13 +61,25 @@ void main() {
         final webRtc = _MockWebRtcMediaBridge();
         final callEvents = StreamController<CallSignalEventDto>.broadcast();
         final callKitActions = StreamController<CallKitActionEvent>.broadcast();
+        final androidEvents = StreamController<AndroidCallEvent>.broadcast();
+        final desktopEvents = StreamController<DesktopNotificationEvent>.broadcast();
         addTearDown(() async {
           await callEvents.close();
           await callKitActions.close();
+          await androidEvents.close();
+          await desktopEvents.close();
         });
 
         when(callSdk.watchCallEvents).thenAnswer((_) => callEvents.stream);
+        when(
+          () => callSdk.updatePushTokens(
+            pushToken: any(named: 'pushToken'),
+            voipPushToken: any(named: 'voipPushToken'),
+          ),
+        ).thenAnswer((_) async {});
         when(() => callKit.actions).thenAnswer((_) => callKitActions.stream);
+        when(() => androidCall.events).thenAnswer((_) => androidEvents.stream);
+        when(() => desktopNotify.events).thenAnswer((_) => desktopEvents.stream);
         when(callSdk.getIceServers).thenAnswer(
           (_) async => const IceServersConfigDto(
             ttlSecs: 43200,
@@ -95,6 +107,12 @@ void main() {
           ),
         );
         when(
+          () => webRtc.rebindSession(
+            fromCallId: any(named: 'fromCallId'),
+            toCallId: 'call-e2e-1',
+          ),
+        ).thenAnswer((_) async => true);
+        when(
           () => callSdk.callStart1to1(
             conversationId: 'conv-e2e-call',
             mediaKind: CallMediaKindDto.video,
@@ -108,6 +126,19 @@ void main() {
             hasVideo: true,
           ),
         ).thenAnswer((_) async {});
+        when(
+          () => callKit.setMuted(
+            callId: 'call-e2e-1',
+            muted: any(named: 'muted'),
+          ),
+        ).thenAnswer((_) async {});
+        when(
+          () => androidCall.registerTelecomConnection(
+            callId: 'call-e2e-1',
+            callerName: 'Bob Nguyễn',
+            isOutgoing: true,
+          ),
+        ).thenAnswer((_) async => true);
         when(
           () => androidCall.startCallForegroundService(
             callId: 'call-e2e-1',
@@ -136,6 +167,14 @@ void main() {
         when(() => webRtc.disposeSession(callId: 'call-e2e-1')).thenAnswer((_) async {});
         when(() => callKit.endCall(callId: 'call-e2e-1', reason: any(named: 'reason')))
             .thenAnswer((_) async {});
+        when(() => androidCall.dismissIncomingCallNotification(callId: 'call-e2e-1'))
+            .thenAnswer((_) async => true);
+        when(
+          () => androidCall.endTelecomConnection(
+            callId: 'call-e2e-1',
+            reason: any(named: 'reason'),
+          ),
+        ).thenAnswer((_) async => true);
         when(() => androidCall.stopCallForegroundService(callId: 'call-e2e-1'))
             .thenAnswer((_) async {});
 
@@ -169,6 +208,19 @@ void main() {
 
         expect(startedId, 'call-e2e-1');
         expect(find.byType(Texture), findsNWidgets(2));
+        verify(
+          () => webRtc.rebindSession(
+            fromCallId: any(named: 'fromCallId'),
+            toCallId: 'call-e2e-1',
+          ),
+        ).called(1);
+        verify(
+          () => androidCall.registerTelecomConnection(
+            callId: 'call-e2e-1',
+            callerName: 'Bob Nguyễn',
+            isOutgoing: true,
+          ),
+        ).called(1);
 
         // Act 2: Remote Answer + Media Connected
         callEvents.add(
@@ -213,7 +265,7 @@ void main() {
           ),
         ).called(1);
 
-        // Act 5: Hangup via UI button -> ends call and disposes WebRTC + CallKit + FGS
+        // Act 5: Hangup via UI button -> ends call and disposes WebRTC + CallKit + Telecom + FGS
         await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionHangup)));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
@@ -221,6 +273,9 @@ void main() {
         expect(container.read(callControllerProvider).phase, CallUiPhase.ended);
         verify(() => callSdk.callHangup(callId: 'call-e2e-1', reason: 'NORMAL')).called(1);
         verify(() => webRtc.disposeSession(callId: 'call-e2e-1')).called(1);
+        verify(() => androidCall.dismissIncomingCallNotification(callId: 'call-e2e-1')).called(1);
+        verify(() => androidCall.endTelecomConnection(callId: 'call-e2e-1', reason: 'NORMAL'))
+            .called(1);
         verify(() => androidCall.stopCallForegroundService(callId: 'call-e2e-1')).called(1);
       },
     );
@@ -344,7 +399,7 @@ void main() {
         messenger.setMockMethodCallHandler(androidChannel, (call) async {
           androidInvoked.add(call.method);
           return switch (call.method) {
-            'hasPostNotificationsPermission' => true,
+            'hasNotificationPermission' => true,
             'canUseFullScreenIntent' => false,
             'isIgnoringBatteryOptimizations' => false,
             _ => null,
@@ -369,6 +424,7 @@ void main() {
 
         // Act 2: Query Android 14+ permission health & drive PermissionHealthWizardCard
         final androidBridge = AndroidCallBridge(isAndroidOverride: true);
+        addTearDown(androidBridge.dispose);
         final health = await androidBridge.checkPermissionHealth();
         await tester.pumpWidget(
           MaterialApp(
@@ -396,11 +452,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           androidInvoked,
-          containsAll(<String>['openFullScreenIntentSettings', 'openBatterySettings']),
+          containsAll(<String>[
+            'hasNotificationPermission',
+            'openFullScreenIntentSettings',
+            'openBatterySettings',
+          ]),
         );
 
         // Act 3: Desktop incoming call notification respects DND & fires when allowed
         final desktopBridge = DesktopNotificationBridge();
+        addTearDown(desktopBridge.dispose);
         final suppressed = await desktopBridge.notifyIncomingCall(
           callId: 'call-desk-1',
           conversationId: 'conv-1',

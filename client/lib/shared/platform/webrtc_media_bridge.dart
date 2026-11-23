@@ -4,6 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+const String _kFallbackDtlsFingerprint = '00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:'
+    '00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF';
+
+const String _kFallbackOpusFmtp =
+    'minptime=10;ptime=20;useinbandfec=1;usedtx=1;stereo=0;sprop-stereo=0;maxaveragebitrate=24000';
+
 /// Result returned by native WebRTC session setup containing SDP and 0-copy native Texture IDs.
 class WebRtcSessionResult {
   const WebRtcSessionResult({
@@ -25,6 +31,34 @@ class WebRtcMediaBridge {
 
   final MethodChannel _channel;
 
+  Future<int?> createRendererTexture({
+    int width = 640,
+    int height = 360,
+  }) {
+    return _invokeInt('createRendererTexture', <String, Object?>{
+      'width': width,
+      'height': height,
+    });
+  }
+
+  Future<bool> disposeRendererTexture({required int textureId}) async {
+    final raw = await _invokeBool('disposeRendererTexture', <String, Object?>{
+      'textureId': textureId,
+    });
+    return raw ?? false;
+  }
+
+  Future<bool> rebindSession({
+    required String fromCallId,
+    required String toCallId,
+  }) async {
+    final raw = await _invokeBool('rebindSession', <String, Object?>{
+      'fromCallId': fromCallId,
+      'toCallId': toCallId,
+    });
+    return raw ?? false;
+  }
+
   Future<WebRtcSessionResult> createOffer({
     required String callId,
     required bool videoEnabled,
@@ -35,7 +69,10 @@ class WebRtcMediaBridge {
       'videoEnabled': videoEnabled,
       'iceServers': iceServers,
     });
-    return _parseSessionResult(raw, fallbackSdp: 'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\n');
+    return _parseSessionResult(
+      raw,
+      fallbackSdp: _buildFallbackSdp(isAnswer: false, videoEnabled: videoEnabled),
+    );
   }
 
   Future<WebRtcSessionResult> createAnswer({
@@ -50,7 +87,10 @@ class WebRtcMediaBridge {
       'videoEnabled': videoEnabled,
       'iceServers': iceServers,
     });
-    return _parseSessionResult(raw, fallbackSdp: 'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\n');
+    return _parseSessionResult(
+      raw,
+      fallbackSdp: _buildFallbackSdp(isAnswer: true, videoEnabled: videoEnabled),
+    );
   }
 
   Future<void> setRemoteDescription({
@@ -124,6 +164,34 @@ class WebRtcMediaBridge {
     await _invokeVoid('disposeSession', <String, Object?>{'callId': callId});
   }
 
+  String _buildFallbackSdp({
+    required bool isAnswer,
+    required bool videoEnabled,
+  }) {
+    final setup = isAnswer ? 'active' : 'actpass';
+    final buffer = StringBuffer()
+      ..write('v=0\r\n')
+      ..write('o=- 0 2 IN IP4 127.0.0.1\r\n')
+      ..write('s=-\r\n')
+      ..write('t=0 0\r\n')
+      ..write('a=ice-ufrag:chatfallback\r\n')
+      ..write('a=ice-pwd:chatfallbackpassword0123456789\r\n')
+      ..write('a=fingerprint:sha-256 $_kFallbackDtlsFingerprint\r\n')
+      ..write('a=setup:$setup\r\n')
+      ..write('m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n')
+      ..write('c=IN IP4 0.0.0.0\r\n')
+      ..write('a=rtpmap:111 opus/48000/2\r\n')
+      ..write('a=fmtp:111 $_kFallbackOpusFmtp\r\n');
+    if (videoEnabled) {
+      buffer
+        ..write('m=video 9 UDP/TLS/RTP/SAVPF 96 98\r\n')
+        ..write('c=IN IP4 0.0.0.0\r\n')
+        ..write('a=rtpmap:96 VP9/90000\r\n')
+        ..write('a=rtpmap:98 H264/90000\r\n');
+    }
+    return buffer.toString();
+  }
+
   WebRtcSessionResult _parseSessionResult(
     Map<Object?, Object?>? raw, {
     required String fallbackSdp,
@@ -136,14 +204,43 @@ class WebRtcMediaBridge {
     final remoteTex = raw['remoteTextureId'];
     return WebRtcSessionResult(
       sdp: rawSdp is String && rawSdp.isNotEmpty ? rawSdp : fallbackSdp,
-      localTextureId: localTex is int ? localTex : null,
-      remoteTextureId: remoteTex is int ? remoteTex : null,
+      localTextureId: _asInt(localTex),
+      remoteTextureId: _asInt(remoteTex),
     );
+  }
+
+  int? _asInt(Object? value) {
+    if (value is int) {
+      return value;
+    }
+    if (value is num) {
+      return value.toInt();
+    }
+    return null;
   }
 
   Future<Map<Object?, Object?>?> _invokeMap(String method, Map<String, Object?> args) async {
     try {
       return await _channel.invokeMethod<Map<Object?, Object?>>(method, args);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error, stackTrace) {
+      developer.log(
+        'WebRtcMediaBridge.$method failed.',
+        name: 'chat_client.webrtc_media_bridge',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return null;
+    } on FlutterError {
+      return null;
+    }
+  }
+
+  Future<int?> _invokeInt(String method, Map<String, Object?> args) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>(method, args);
+      return _asInt(raw);
     } on MissingPluginException {
       return null;
     } on PlatformException catch (error, stackTrace) {
