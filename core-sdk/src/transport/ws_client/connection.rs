@@ -17,6 +17,10 @@ use tracing::info;
 use crate::secrets::SecretString;
 use crate::transport::{CoreErrorCode, TransportError};
 
+use super::adaptive_heartbeat::{
+    ADAPTIVE_FOREGROUND_MAX_SECS, ADAPTIVE_FOREGROUND_MIN_SECS, AdaptiveHeartbeatConfig,
+    AdaptiveHeartbeatTracker, WsLifecycleState,
+};
 use super::codec::encode_envelope_async;
 use super::handshake::{
     await_server_hello, ensure_rustls_crypto_provider, normalize_heartbeat_interval,
@@ -43,6 +47,8 @@ pub struct WsClientConfig {
     pub request_timeout: Duration,
     pub outbound_queue_capacity: usize,
     pub event_channel_capacity: usize,
+    pub adaptive_heartbeat: Option<AdaptiveHeartbeatConfig>,
+    pub heartbeat_tracker: Option<Arc<AdaptiveHeartbeatTracker>>,
 }
 
 impl fmt::Debug for WsClientConfig {
@@ -83,6 +89,8 @@ impl WsClientConfig {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             outbound_queue_capacity: DEFAULT_OUTBOUND_QUEUE_CAP,
             event_channel_capacity: DEFAULT_PUSH_CHANNEL_CAP,
+            adaptive_heartbeat: None,
+            heartbeat_tracker: None,
         }
     }
 }
@@ -127,6 +135,10 @@ pub trait WsTransport: Send + Sync + fmt::Debug {
 
 pub(super) enum OutboundCmd {
     Frame(Bytes),
+    SetLifecycle {
+        state: WsLifecycleState,
+        has_active_call: bool,
+    },
     Close,
 }
 
@@ -142,6 +154,7 @@ pub struct WsClientHandle {
     server_hello: proto::ServerHello,
     supports_zstd: bool,
     request_timeout: Duration,
+    heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
 }
 
 impl fmt::Debug for WsClientHandle {
@@ -182,13 +195,32 @@ impl WsClientHandle {
         let (push_tx, push_rx) = mpsc::channel(config.event_channel_capacity.max(16));
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
 
-        let heartbeat_interval = normalize_heartbeat_interval(server_hello.heartbeat_interval_secs);
+        let heartbeat_config = if let Some(cfg) = config.adaptive_heartbeat {
+            cfg
+        } else {
+            let server_dur = normalize_heartbeat_interval(server_hello.heartbeat_interval_secs);
+            AdaptiveHeartbeatConfig {
+                foreground_interval: server_dur.clamp(
+                    Duration::from_secs(ADAPTIVE_FOREGROUND_MIN_SECS),
+                    Duration::from_secs(ADAPTIVE_FOREGROUND_MAX_SECS),
+                ),
+                ..AdaptiveHeartbeatConfig::default()
+            }
+        };
+        let heartbeat_tracker = config.heartbeat_tracker.unwrap_or_else(|| {
+            Arc::new(AdaptiveHeartbeatTracker::new(
+                heartbeat_config.foreground_interval,
+                heartbeat_config.min_step_down_interval,
+            ))
+        });
+
         let loop_ctx = WsIoLoopCtx {
             self_outbound_tx: outbound_tx.clone(),
             push_tx,
             pending: Arc::clone(&pending),
             supports_zstd: config.supports_zstd,
-            heartbeat_interval,
+            heartbeat_config,
+            heartbeat_tracker: Arc::clone(&heartbeat_tracker),
         };
         tokio::spawn(run_ws_io_loop(ws_stream, outbound_rx, loop_ctx));
 
@@ -200,6 +232,7 @@ impl WsClientHandle {
                 server_hello,
                 supports_zstd: config.supports_zstd,
                 request_timeout: config.request_timeout,
+                heartbeat_tracker,
             },
             push_rx,
         ))
@@ -209,6 +242,35 @@ impl WsClientHandle {
     #[must_use]
     pub const fn server_hello(&self) -> &proto::ServerHello {
         &self.server_hello
+    }
+
+    /// Updates app foreground/background lifecycle state for Adaptive Heartbeat (`US-024`).
+    pub async fn set_lifecycle_state(&self, state: WsLifecycleState, has_active_call: bool) {
+        let _ = self
+            .outbound_tx
+            .send(OutboundCmd::SetLifecycle {
+                state,
+                has_active_call,
+            })
+            .await;
+    }
+
+    /// Returns the current Adaptive Heartbeat interval (reflecting any early NAT cut step-down).
+    #[must_use]
+    pub fn current_heartbeat_interval(&self) -> Duration {
+        self.heartbeat_tracker.current_interval()
+    }
+
+    /// Returns the shared [`AdaptiveHeartbeatTracker`] for cross-reconnect cadence continuity.
+    #[must_use]
+    pub fn heartbeat_tracker(&self) -> Arc<AdaptiveHeartbeatTracker> {
+        Arc::clone(&self.heartbeat_tracker)
+    }
+
+    /// Returns `true` once the background WS I/O loop has exited (0 active timers/sockets).
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.outbound_tx.is_closed()
     }
 
     /// Gracefully requests closure of the underlying WebSocket session.

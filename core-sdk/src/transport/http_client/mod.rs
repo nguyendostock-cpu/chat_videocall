@@ -3,6 +3,7 @@
 //! including all 9 `HRK-G2-03` endpoints (`WP-07`, `api-design.md` §3.2).
 
 mod auth;
+mod calls_safety;
 mod contacts;
 mod conversations;
 mod media;
@@ -23,6 +24,10 @@ pub use auth::{
     AuthConfigResponse, AuthSessionResponse, ChangePasswordRequest, DeviceInfoResponse,
     DeviceListResponse, ForgotPasswordRequest, LoginRequest, RefreshTokenRequest,
     RefreshTokenResponse, RegisterRequest, ResetPasswordRequest, UpdatePushTokensRequest,
+};
+pub use calls_safety::{
+    DeleteAccountRequest, IceServerResponse, IceServersResponse, ReportAbuseRequest,
+    ReportAbuseResponse,
 };
 pub use contacts::{
     BlockUserRequest, BlockedUserResponse, BlockedUsersResponse, CreateInviteRequest,
