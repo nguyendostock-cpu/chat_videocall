@@ -1,10 +1,10 @@
 //! Global singleton `CoreRuntime` wiring `storage`, `secrets`, `transport`, `sync`, and `media`.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 use tokio::sync::{RwLock as AsyncRwLock, watch};
-use tracing::{info, warn};
+use tracing::warn;
 
 use crate::media::MediaTransferService;
 use crate::secrets::{
@@ -15,11 +15,13 @@ use crate::sync::{OutboxDispatcher, WatermarkSyncEngine};
 use crate::transport::{AdaptiveHeartbeatTracker, AsyncReadAckBatcher, HttpClient, WsClientHandle};
 
 use super::call_state::CallRuntimeState;
-use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfig, NetworkStatus};
-use super::error::{CoreError, CoreErrorCode};
+use super::dto::{AppLifecyclePhase, CoreInitConfig, NetworkStatus};
+use super::error::CoreError;
 pub(super) use super::event_bridge::{publish_event, subscribe_event_bus};
-use super::runtime_bootstrap::{
-    build_and_start_runtime, open_storage_blocking, validate_init_config,
+#[cfg(test)]
+pub(super) use super::runtime_bootstrap::init_runtime_with_volatile_secrets;
+pub(super) use super::runtime_bootstrap::{
+    get_runtime, init_runtime, read_non_empty_meta, shutdown_runtime,
 };
 use super::ws_connector::{
     WsSupervisorState, notify_lifecycle_foreground, notify_network_online,
@@ -28,8 +30,6 @@ use super::ws_connector::{
 
 pub(super) const META_CURRENT_USER_ID: &str = "current_user_id";
 pub(super) const META_DEVICE_ID: &str = "device_id";
-
-static RUNTIME_SLOT: OnceLock<RwLock<Option<Arc<CoreRuntime>>>> = OnceLock::new();
 
 pub(super) struct CoreRuntimeParts {
     pub(super) config: CoreInitConfig,
@@ -299,10 +299,11 @@ impl CoreRuntime {
         self.ws_supervisor.wake();
     }
 
-    async fn shutdown(&self) {
+    pub(super) async fn shutdown(&self) {
+        // Watch channel returns Err only when no background receivers remain.
         let _ = self.shutdown_tx.send(true);
         self.ws_supervisor.wake();
-        let _ = self.ack_batcher.flush_now().await;
+        let _flushed = self.ack_batcher.flush_now().await;
         self.clear_ws().await;
         if let Err(err) = self.storage.writer().shutdown().await {
             warn!(
@@ -312,82 +313,4 @@ impl CoreRuntime {
             );
         }
     }
-}
-
-/// Reads a `local_meta` entry, treating whitespace-only strings as absent (`BLK-G3-02`).
-pub(super) async fn read_non_empty_meta(
-    storage: &LocalStorage,
-    key: &str,
-) -> Result<Option<String>, CoreError> {
-    let raw = storage.reader().get_local_meta(key).await?;
-    Ok(raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))
-}
-
-/// Returns a cloned handle to the active [`CoreRuntime`], or [`CoreError::not_initialized`].
-pub(super) fn get_runtime() -> Result<Arc<CoreRuntime>, CoreError> {
-    let slot = runtime_slot();
-    let guard = slot
-        .read()
-        .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
-    guard.clone().ok_or_else(CoreError::not_initialized)
-}
-
-/// Initializes (or re-initializes) the singleton [`CoreRuntime`] from `config`.
-pub(super) async fn init_runtime(config: CoreInitConfig) -> Result<(), CoreError> {
-    init_runtime_internal(config, false).await
-}
-
-#[cfg(test)]
-pub(super) async fn init_runtime_with_volatile_secrets(
-    config: CoreInitConfig,
-) -> Result<(), CoreError> {
-    init_runtime_internal(config, true).await
-}
-
-async fn init_runtime_internal(
-    config: CoreInitConfig,
-    force_volatile_desktop_secrets: bool,
-) -> Result<(), CoreError> {
-    validate_init_config(&config)?;
-    let storage = open_storage_blocking(&config).await?;
-    let runtime = build_and_start_runtime(config, storage, force_volatile_desktop_secrets).await?;
-
-    let previous = swap_runtime(Some(Arc::clone(&runtime)))?;
-    if let Some(old_rt) = previous {
-        old_rt.shutdown().await;
-    }
-
-    info!(
-        target: "core_sdk::api::runtime",
-        platform = runtime.config().platform.as_wire_str(),
-        app_version = %runtime.config().app_version,
-        "core-sdk runtime initialized"
-    );
-    publish_event(CoreEvent::ConnectionStateChanged {
-        state: ConnectionStateDto::Offline,
-    });
-    Ok(())
-}
-
-/// Gracefully shuts down the active [`CoreRuntime`] and flushes `SQLite` WAL.
-pub(super) async fn shutdown_runtime() -> Result<(), CoreError> {
-    let previous = swap_runtime(None)?;
-    if let Some(rt) = previous {
-        rt.shutdown().await;
-    }
-    publish_event(CoreEvent::ConnectionStateChanged {
-        state: ConnectionStateDto::Offline,
-    });
-    Ok(())
-}
-
-fn runtime_slot() -> &'static RwLock<Option<Arc<CoreRuntime>>> {
-    RUNTIME_SLOT.get_or_init(|| RwLock::new(None))
-}
-
-fn swap_runtime(next: Option<Arc<CoreRuntime>>) -> Result<Option<Arc<CoreRuntime>>, CoreError> {
-    let mut guard = runtime_slot()
-        .write()
-        .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
-    Ok(std::mem::replace(&mut *guard, next))
 }

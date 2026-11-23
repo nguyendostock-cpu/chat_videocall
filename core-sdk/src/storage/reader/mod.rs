@@ -2,6 +2,7 @@
 //! and query layer (`WP-04`, `ADR-002`, `BLK-G2-01`, `MED-G2-04`).
 
 mod mappers;
+mod message_queries;
 mod queries;
 mod search;
 

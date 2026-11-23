@@ -325,5 +325,5 @@ impl SfuSessionManager {
 }
 
 #[cfg(test)]
-#[path = "session_tests.rs"]
+#[path = "session_tests/mod.rs"]
 mod tests;

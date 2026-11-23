@@ -15,6 +15,8 @@ pub mod messages;
 pub mod system;
 
 /// flutter_rust_bridge:ignore
+mod call_event_handlers;
+/// flutter_rust_bridge:ignore
 mod call_events;
 /// flutter_rust_bridge:ignore
 mod call_state;
@@ -24,6 +26,8 @@ mod event_bridge;
 mod event_queries;
 /// flutter_rust_bridge:ignore
 mod mappers;
+/// flutter_rust_bridge:ignore
+mod mappers_chat;
 /// flutter_rust_bridge:ignore
 mod runtime;
 /// flutter_rust_bridge:ignore
@@ -35,9 +39,13 @@ mod sfu_event_handlers;
 /// flutter_rust_bridge:ignore
 mod sfu_state;
 /// flutter_rust_bridge:ignore
+mod sfu_upgrade_state;
+/// flutter_rust_bridge:ignore
 mod sfu_viewport_state;
 /// flutter_rust_bridge:ignore
 mod ws_connector;
+/// flutter_rust_bridge:ignore
+mod ws_supervisor;
 
 pub use dto::{
     AppLifecyclePhase, ClientPlatform, ConnectionStateDto, CoreInitConfig, MaintenanceReportDto,

@@ -5,6 +5,7 @@
 pub mod adaptive_heartbeat;
 mod codec;
 mod connection;
+mod dispatch;
 mod handshake;
 mod heartbeat;
 mod io_loop;

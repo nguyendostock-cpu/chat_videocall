@@ -5,24 +5,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use chat_proto::v1 as proto;
-use chat_proto::v1::wire_payload;
 use futures_util::{SinkExt as _, StreamExt as _};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tracing::{info, warn};
-
-use crate::transport::backoff::compute_drain_reconnect_delay_ms;
-use crate::transport::{CoreErrorCode, TransportError};
 
 use super::adaptive_heartbeat::{
     AdaptiveHeartbeatConfig, AdaptiveHeartbeatEngine, AdaptiveHeartbeatTracker, HeartbeatAction,
     duration_to_u64_ms,
 };
-use super::codec::{DecodedEnvelope, decode_envelope_async};
+use super::codec::decode_envelope_async;
 use super::connection::{OutboundCmd, PendingMap, WsPushEvent};
-use super::heartbeat::respond_to_inbound_ping;
+use super::dispatch::{dispatch_inbound_envelope, fail_all_pending};
 
 pub(super) struct WsIoLoopCtx {
     pub(super) self_outbound_tx: mpsc::Sender<OutboundCmd>,
@@ -84,6 +79,7 @@ pub(super) async fn run_ws_io_loop<S>(
     };
 
     fail_all_pending(&ctx.pending, &disconnect_reason);
+    // Consumer may already have exited on shutdown.
     let _ = ctx
         .push_tx
         .send(WsPushEvent::Disconnected {
@@ -155,6 +151,7 @@ async fn close_ws_reason<K>(sink: &mut K, reason: &str) -> Option<String>
 where
     K: futures_util::Sink<WsMessage, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
+    // Best-effort close handshake before tearing down the socket.
     let _ = sink.send(WsMessage::Close(None)).await;
     Some(reason.to_owned())
 }
@@ -201,10 +198,7 @@ where
                 .set_lifecycle(state, has_active_call, now_ms);
             None
         }
-        Some(OutboundCmd::Close) | None => {
-            let _ = sink.send(WsMessage::Close(None)).await;
-            Some("closed by client".to_owned())
-        }
+        Some(OutboundCmd::Close) | None => close_ws_reason(sink, "closed by client").await,
     }
 }
 
@@ -236,8 +230,7 @@ where
         }
         Some(Ok(WsMessage::Frame(_))) => None,
         Some(Ok(WsMessage::Text(_))) => {
-            let _ = sink.send(WsMessage::Close(None)).await;
-            Some("unexpected text frame on binary websocket".to_owned())
+            close_ws_reason(sink, "unexpected text frame on binary websocket").await
         }
         Some(Ok(WsMessage::Close(frame))) => Some(frame.map_or_else(
             || "server closed websocket".to_owned(),
@@ -260,131 +253,11 @@ where
                 error_code = err.code().as_str(),
                 "closing websocket after invalid/oversized inbound frame"
             );
-            let _ = sink.send(WsMessage::Close(None)).await;
-            return Some(err.to_string());
+            return close_ws_reason(sink, &err.to_string()).await;
         }
     };
     if dispatch_inbound_envelope(decoded, ctx).await {
-        let _ = sink.send(WsMessage::Close(None)).await;
-        return Some("force logout received".to_owned());
+        return close_ws_reason(sink, "force logout received").await;
     }
     None
-}
-
-async fn dispatch_inbound_envelope(decoded: DecodedEnvelope, ctx: &WsIoLoopCtx) -> bool {
-    match decoded.payload.body {
-        Some(wire_payload::Body::Ping(ping)) => {
-            respond_to_inbound_ping(
-                decoded.correlation_id,
-                ping,
-                &ctx.self_outbound_tx,
-                ctx.supports_zstd,
-            )
-            .await;
-            false
-        }
-        Some(wire_payload::Body::ServerDraining(draining)) => {
-            emit_server_draining(draining, &ctx.push_tx).await;
-            false
-        }
-        Some(wire_payload::Body::ForceLogout(logout)) => {
-            emit_force_logout(logout, &ctx.push_tx).await;
-            true
-        }
-        Some(wire_payload::Body::ErrorFrame(err)) if decoded.correlation_id > 0 => {
-            dispatch_correlated_error(decoded.correlation_id, err, ctx).await;
-            false
-        }
-        _ => {
-            dispatch_payload_or_push(decoded, ctx).await;
-            false
-        }
-    }
-}
-
-async fn emit_server_draining(
-    draining: proto::ServerDraining,
-    push_tx: &mpsc::Sender<WsPushEvent>,
-) {
-    let delay_ms = compute_drain_reconnect_delay_ms(
-        draining.reconnect_jitter_min_ms,
-        draining.reconnect_jitter_max_ms,
-    );
-    info!(
-        target: "core_sdk::transport::ws_client",
-        reconnect_delay_ms = delay_ms,
-        shutdown_deadline_ms = draining.shutdown_deadline_ms,
-        "received ServerDraining notice"
-    );
-    let _ = push_tx
-        .send(WsPushEvent::ServerDraining {
-            reconnect_delay_ms: delay_ms,
-            shutdown_deadline_ms: draining.shutdown_deadline_ms,
-            reason: draining.reason,
-        })
-        .await;
-}
-
-async fn emit_force_logout(logout: proto::ForceLogout, push_tx: &mpsc::Sender<WsPushEvent>) {
-    let code = CoreErrorCode::from_proto_i32(logout.code);
-    warn!(
-        target: "core_sdk::transport::ws_client",
-        error_code = code.as_str(),
-        revoked_session_ver = logout.revoked_session_ver,
-        "received ForceLogout from server"
-    );
-    let _ = push_tx
-        .send(WsPushEvent::ForceLogout {
-            code,
-            revoked_session_ver: logout.revoked_session_ver,
-            reason: logout.reason,
-        })
-        .await;
-}
-
-async fn dispatch_correlated_error(corr_id: u64, err: proto::ErrorFrame, ctx: &WsIoLoopCtx) {
-    if let Some(waiter) = take_pending(&ctx.pending, corr_id) {
-        let _ = waiter.send(Err(TransportError::from_error_frame(&err)));
-    } else {
-        let _ = ctx
-            .push_tx
-            .send(WsPushEvent::ServerPush(Box::new(proto::WirePayload {
-                body: Some(wire_payload::Body::ErrorFrame(err)),
-            })))
-            .await;
-    }
-}
-
-async fn dispatch_payload_or_push(decoded: DecodedEnvelope, ctx: &WsIoLoopCtx) {
-    if decoded.correlation_id > 0
-        && let Some(waiter) = take_pending(&ctx.pending, decoded.correlation_id)
-    {
-        let _ = waiter.send(Ok(decoded.payload));
-        return;
-    }
-    let _ = ctx
-        .push_tx
-        .send(WsPushEvent::ServerPush(Box::new(decoded.payload)))
-        .await;
-}
-
-fn take_pending(
-    pending: &Arc<Mutex<PendingMap>>,
-    corr_id: u64,
-) -> Option<oneshot::Sender<Result<proto::WirePayload, TransportError>>> {
-    pending
-        .lock()
-        .ok()
-        .and_then(|mut guard| guard.remove(&corr_id))
-}
-
-fn fail_all_pending(pending: &Arc<Mutex<PendingMap>>, reason: &str) {
-    if let Ok(mut guard) = pending.lock() {
-        for (_, waiter) in guard.drain() {
-            let _ = waiter.send(Err(TransportError::new(
-                CoreErrorCode::ServiceUnavailable,
-                reason.to_owned(),
-            )));
-        }
-    }
 }
