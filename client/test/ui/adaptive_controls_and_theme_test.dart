@@ -1,0 +1,213 @@
+import 'dart:async';
+
+import 'package:chat_client/pages/contacts/contacts_page.dart';
+import 'package:chat_client/pages/settings/settings_page.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/ui/adaptive_controls.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
+import 'package:chat_client/shared/ui/app_theme.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MockChatCoreSdk extends Mock implements ChatCoreSdk {}
+
+void main() {
+  group('Theme, Semantic Colors & Breakpoints', () {
+    test('should attach AppSemanticColors and Vietnamese TextTheme metrics in Light/Dark', () {
+      final light = AppTheme.light();
+      final dark = AppTheme.dark();
+
+      final lightExt = light.extension<AppSemanticColors>();
+      final darkExt = dark.extension<AppSemanticColors>();
+
+      expect(lightExt, isNotNull);
+      expect(darkExt, isNotNull);
+      expect(lightExt!.activeSpeakerRing, const Color(0xFF22C55E));
+      expect(darkExt!.activeSpeakerRing, const Color(0xFF4ADE80));
+      expect(light.textTheme.bodyLarge?.height, greaterThanOrEqualTo(1.35));
+      expect(light.textTheme.headlineSmall?.height, greaterThanOrEqualTo(1.35));
+    });
+
+    test('should classify Compact (<720), Medium (720..1099), Expanded (>=1100)', () {
+      expect(AppBreakpoints.fromWidth(390), WindowSizeClass.compact);
+      expect(AppBreakpoints.fromWidth(719), WindowSizeClass.compact);
+      expect(AppBreakpoints.fromWidth(720), WindowSizeClass.medium);
+      expect(AppBreakpoints.fromWidth(900), WindowSizeClass.medium);
+      expect(AppBreakpoints.fromWidth(1099), WindowSizeClass.medium);
+      expect(AppBreakpoints.fromWidth(1100), WindowSizeClass.expanded);
+      expect(AppBreakpoints.fromWidth(1280), WindowSizeClass.expanded);
+    });
+  });
+
+  group('.adaptive Controls (Cupertino iOS vs Material Android/Desktop)', () {
+    late _MockChatCoreSdk sdk;
+    late StreamController<CoreEvent> events;
+
+    setUp(() {
+      sdk = _MockChatCoreSdk();
+      events = StreamController<CoreEvent>.broadcast();
+      when(() => sdk.events).thenAnswer((_) => events.stream);
+      when(() => sdk.getMyProfile()).thenAnswer(
+        (_) async => const UserProfileDto(id: 'u1', username: 'alice', displayName: 'Alice'),
+      );
+      when(() => sdk.listBlockedUsers()).thenAnswer((_) async => const <BlockedUserDto>[]);
+    });
+
+    tearDown(() async {
+      await events.close();
+    });
+
+    testWidgets('(b1) SettingsPage uses adaptive SwitchListTile on iOS and Android',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+          child: MaterialApp(
+            key: const ValueKey<String>('ios-settings'),
+            theme: AppTheme.light().copyWith(platform: TargetPlatform.iOS),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SwitchListTile), findsOneWidget);
+      final iosSwitch = tester.widget<Switch>(find.byType(Switch));
+      expect(iosSwitch.value, isFalse);
+      await tester.ensureVisible(find.byType(Switch));
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+          child: MaterialApp(
+            key: const ValueKey<String>('android-settings'),
+            theme: AppTheme.light().copyWith(platform: TargetPlatform.android),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SwitchListTile), findsOneWidget);
+      expect(find.byType(Switch), findsOneWidget);
+    });
+
+    testWidgets('(b2) AdaptiveLoadingIndicator & showAdaptiveConfirmDialog adapt to iOS vs Android',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey<String>('ios-adaptive'),
+          theme: AppTheme.light().copyWith(platform: TargetPlatform.iOS),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Column(
+                children: <Widget>[
+                  const AdaptiveLoadingIndicator(),
+                  ElevatedButton(
+                    onPressed: () {
+                      unawaited(
+                        showAdaptiveConfirmDialog(
+                          context: context,
+                          title: 'Rời nhóm',
+                          message: 'Xác nhận rời nhóm?',
+                          confirmLabel: 'Rời nhóm',
+                          isDestructive: true,
+                        ),
+                      );
+                    },
+                    child: const Text('Mở dialog'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+      await tester.tap(find.text('Mở dialog'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+      expect(find.byType(CupertinoDialogAction), findsNWidgets(2));
+      await tester.tap(find.text('Hủy'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Switch to Android Material 3.
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey<String>('android-adaptive'),
+          theme: AppTheme.light().copyWith(platform: TargetPlatform.android),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Column(
+                children: <Widget>[
+                  const AdaptiveLoadingIndicator(),
+                  ElevatedButton(
+                    onPressed: () {
+                      unawaited(
+                        showAdaptiveConfirmDialog(
+                          context: context,
+                          title: 'Rời nhóm',
+                          message: 'Xác nhận rời nhóm?',
+                          confirmLabel: 'Rời nhóm',
+                          isDestructive: true,
+                        ),
+                      );
+                    },
+                    child: const Text('Mở dialog'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(CupertinoActivityIndicator), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(find.text('Mở dialog'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CupertinoAlertDialog), findsNothing);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.text('Xác nhận rời nhóm?'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Rời nhóm'), findsOneWidget);
+    });
+
+    testWidgets('(b3) ContactsPage & SettingsPage render cleanly at 390x844 and 1280x800',
+        (tester) async {
+      for (final size in const <Size>[Size(390, 844), Size(1280, 800)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+            child: MaterialApp(theme: AppTheme.light(), home: const ContactsPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+            child: MaterialApp(theme: AppTheme.light(), home: const SettingsPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+  });
+}

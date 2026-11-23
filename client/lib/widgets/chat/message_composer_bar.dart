@@ -1,12 +1,16 @@
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// Bottom message composer bar with attachment picker and send trigger.
-class MessageComposerBar extends StatelessWidget {
+/// Bottom message composer bar with attachment picker and desktop `Enter` / `Shift+Enter` handling.
+class MessageComposerBar extends StatefulWidget {
   const MessageComposerBar({
     required this.controller,
     required this.enabled,
     required this.onAttachMedia,
     required this.onSendText,
+    this.focusNode,
     super.key,
   });
 
@@ -14,36 +18,91 @@ class MessageComposerBar extends StatelessWidget {
   final bool enabled;
   final VoidCallback onAttachMedia;
   final VoidCallback onSendText;
+  final FocusNode? focusNode;
+
+  @override
+  State<MessageComposerBar> createState() => _MessageComposerBarState();
+}
+
+class _MessageComposerBarState extends State<MessageComposerBar> {
+  FocusNode? _ownedFocusNode;
+
+  FocusNode get _effectiveFocusNode {
+    return widget.focusNode ?? (_ownedFocusNode ??= FocusNode());
+  }
+
+  @override
+  void dispose() {
+    _ownedFocusNode?.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleDesktopKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final isEnter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    if (!isEnter) return KeyEventResult.ignored;
+
+    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+    final hasShift =
+        keys.contains(LogicalKeyboardKey.shiftLeft) || keys.contains(LogicalKeyboardKey.shiftRight);
+    if (hasShift) {
+      return KeyEventResult.ignored;
+    }
+
+    if (widget.enabled) {
+      widget.onSendText();
+      _effectiveFocusNode.requestFocus();
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = AppBreakpoints.isDesktopContext(context);
+
+    final textField = TextField(
+      controller: widget.controller,
+      focusNode: _effectiveFocusNode,
+      enabled: widget.enabled,
+      minLines: 1,
+      maxLines: isDesktop ? 5 : 4,
+      keyboardType: isDesktop ? TextInputType.multiline : TextInputType.text,
+      textInputAction: isDesktop ? TextInputAction.newline : TextInputAction.send,
+      decoration: InputDecoration(
+        hintText:
+            isDesktop ? 'Nhập tin nhắn... (Enter gửi, Shift+Enter xuống dòng)' : 'Nhập tin nhắn...',
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadii.sm),
+        ),
+        isDense: true,
+      ),
+      onSubmitted: isDesktop ? null : (_) => widget.onSendText(),
+    );
+
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.all(AppSpacing.sm),
         child: Row(
           children: <Widget>[
             IconButton(
               tooltip: 'Đính kèm tệp',
-              onPressed: enabled ? onAttachMedia : null,
+              onPressed: widget.enabled ? widget.onAttachMedia : null,
               icon: const Icon(Icons.attach_file),
             ),
             Expanded(
-              child: TextField(
-                controller: controller,
-                enabled: enabled,
-                decoration: const InputDecoration(
-                  hintText: 'Nhập tin nhắn...',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                onSubmitted: (_) => onSendText(),
-              ),
+              child: isDesktop
+                  ? Focus(
+                      onKeyEvent: _handleDesktopKeyEvent,
+                      child: textField,
+                    )
+                  : textField,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: AppSpacing.sm),
             IconButton(
               tooltip: 'Gửi',
-              onPressed: enabled ? onSendText : null,
+              onPressed: widget.enabled ? widget.onSendText : null,
               icon: const Icon(Icons.send),
             ),
           ],
