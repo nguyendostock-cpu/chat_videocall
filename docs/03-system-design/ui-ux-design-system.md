@@ -1,0 +1,243 @@
+# Hệ Thống Thiết Kế Giao Diện & Quy Chuẩn Đa Nền Tảng (`ui-ux-design-system.md`)
+
+- **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Ubuntu/Debian Linux, Android, iOS)
+- **Giai đoạn**: Giai đoạn 3 (`GĐ3` — Wave 0A: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**)
+- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`)
+- **Cập nhật lần cuối**: `2026-11-23`
+- **Tài liệu & Mã nguồn Tham chiếu Bắt buộc**:
+  - [agile-state.md](../04-sprint-management/agile-state.md) (`UI-D1`, `G3-P2-D2`)
+  - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node` Pure-Rust `SfuRouterBackend`, `chat.videocall/screen_share` & `screen_share_events`, `UI-D1`)
+  - [product-backlog.md](../02-product-planning/product-backlog.md) (`US-025`..`US-029`)
+  - [user-personas.md](../02-product-planning/user-personas.md) (`P-01`..`P-05`)
+  - [system-architecture.md](./system-architecture.md) (FSD 6 tầng + `core-sdk` + `flutter_webrtc` Native `Texture`)
+  - [coding-standards.md](./coding-standards.md) (§3.3 Flutter FSD, `<= 400` dòng/tệp, `<= 60` dòng/hàm, `ref.select()`, `.autoDispose`)
+  - [tech-stack-decision.md](./tech-stack-decision.md) (Khóa cứng `client/pubspec.yaml`, không thêm package ngoài)
+  - Hiện trạng Client: [app_theme.dart](../../client/lib/shared/ui/app_theme.dart), [l10n_keys.dart](../../client/lib/shared/l10n/l10n_keys.dart), [conversation_list_page.dart](../../client/lib/pages/chat/conversation_list_page.dart), [chat_room_page.dart](../../client/lib/pages/chat/chat_room_page.dart), [call_page.dart](../../client/lib/pages/call/call_page.dart), [call_banners.dart](../../client/lib/widgets/call/call_banners.dart), [call_controls_bar.dart](../../client/lib/widgets/call/call_controls_bar.dart), [call_video_surface.dart](../../client/lib/widgets/call/call_video_surface.dart)
+
+---
+
+## 1. Định Hướng Thẩm Mỹ, Mật Độ Thông Tin & Ràng Buộc Tài Nguyên
+
+### 1.1. Triết Lý Thiết Kế *Signal-First, Zero-Bloat*
+Hệ thống phục vụ đồng thời **5 hệ điều hành** trên một codebase Flutter duy nhất (`UI-D1`, `A4`) cho các nhóm người dùng kỹ thuật, quản lý di động, vận hành đa màn hình và vùng sóng yếu (`P-01`..`P-05`):
+1. **Tối ưu GPU & Ngân sách RAM (`NFR-04`)**: Tuyệt đối không dùng hiệu ứng đắt đỏ như `BackdropFilter` blur đa tầng hay đổ bóng phức tạp (`BoxShadow` lớn) trên lưới video SFU 9–16 ô để giữ **RAM Idle ≤ 120 MB (Desktop) / ≤ 90 MB (Mobile)** và **Group Call ≤ 320 MB (Desktop) / ≤ 220 MB (Mobile)** cùng 60fps trên Android cấu hình thấp (`P-04`). Phân tầng thị giác thực hiện bằng **Material 3 Tonal Surface** (`surfaceContainerLowest` → `surfaceContainerHighest`) và viền sắc nét `1dp`–`3dp`.
+2. **Mật độ Thông tin Thích ứng (*Adaptive Information Density*)**:
+   - **Mobile (`< 720px`)**: Ưu tiên thao tác một tay, khoảng đệm rộng thoáng, vùng chạm tối thiểu `>= 48x48dp`, lưới video tối đa **4 ô/trang**.
+   - **Desktop (`>= 720px` & `>= 1100px`)**: Mật độ thông tin cao kiểu *workspace* chuyên nghiệp (Navigation Rail `72dp` + Danh sách hội thoại `320dp` + Phòng chat mở rộng + Ngăn ngữ cảnh `300dp`), giảm số lần chuyển trang nhờ phím tắt `Ctrl/Cmd+K`, `Escape`, hover toolbar và menu chuột phải.
+3. **Chính xác Dấu Tiếng Việt & Đa Nền Tảng**: Thiết kế chiều cao dòng (`line-height >= 1.35x`) và font fallback bản địa bảo đảm không cắt ngọn/chân các ký tự tiếng Việt ghép dấu nặng như `ậ`, `ệ`, `ộ`, `ử`, `Đ/đ`.
+4. **Ràng Buộc Phụ Thuộc Cứng (`client/pubspec.yaml`)**: **Không thêm bất kỳ package UI bên thứ 3 nào** (cấm `fluent_ui`, `macos_ui`, `yaru`, `libadwaita`, `context_menus`). 100% hành vi thích ứng nền tảng sử dụng `package:flutter/material.dart`, `package:flutter/cupertino.dart` và `package:flutter/services.dart` sẵn có trong Flutter SDK `3.50.0`.
+
+---
+
+## 2. Semantic Design Tokens (`client/lib/shared/ui/`)
+
+### 2.1. Tổ Chức Mô-đun `client/lib/shared/ui/` (Tuân thủ `<= 400` dòng/tệp & Anti-Junk-Drawer)
+Hiện tại `client/lib/shared/ui/` mới có duy nhất [app_theme.dart](../../client/lib/shared/ui/app_theme.dart) (`23` dòng). Để triển khai `UI-D1` sạch sẽ mà không phình vượt trần `400` dòng và tuyệt đối không tạo tệp rác (`utils.dart`/`helpers.dart`), tầng `shared/ui/` được tổ chức thành các mô-đun trách nhiệm đơn nhất:
+
+| Tệp trong `client/lib/shared/ui/` | Trách nhiệm duy nhất | Trần dòng mục tiêu |
+| :--- | :--- | :---: |
+| `app_theme.dart` *(hiện hữu)* | Giữ `_seedColor = Color(0xFF1A73E8)`, cấu hình `ThemeData.light()` / `ThemeData.dark()`, gắn `ThemeExtension` tokens, `TextTheme` & `ScrollbarThemeData`. | `120–180` |
+| `app_semantic_colors.dart` *(mới)* | Định nghĩa `AppSemanticColors extends ThemeExtension<AppSemanticColors>` cho màu SFU Active Speaker, Stage, Scrim, Success, Warning, ScreenShare, Hover & Focus Ring (Light/Dark). | `120–180` |
+| `app_spacing.dart` *(mới)* | Hằng số `AppSpacing` (lưới `4dp`/`8dp`), `AppRadii`, `AppElevation`, `AppDurations` (tôn trọng `disableAnimations`). | `80–120` |
+| `app_breakpoints.dart` *(mới)* | Enum `WindowSizeClass` (`compact < 720`, `medium 720..1099`, `expanded >= 1100`), hằng số độ rộng pane (`72dp`, `320dp`, `300dp`), helper `isDesktopPointerPlatform(TargetPlatform)`. | `80–120` |
+| `adaptive_controls.dart` *(mới)* | Wrapper mỏng dùng chuẩn `.adaptive` (`Switch.adaptive`, `CircularProgressIndicator.adaptive`, `showAdaptiveDialog`, action sheet di động vs popup menu desktop, focus ring container). | `150–250` |
+
+### 2.2. Bảng Màu Ngữ Nghĩa (Color Roles — Material 3 Light & Dark)
+
+#### A. Bảng Màu Material 3 Cốt Lõi (Khớp `ColorScheme.fromSeed(seedColor: Color(0xFF1A73E8))`)
+Giữ nguyên hạt giống thương hiệu `Color(0xFF1A73E8)` trong [app_theme.dart](../../client/lib/shared/ui/app_theme.dart) và bảo toàn toàn bộ vai trò màu đã dùng ở GĐ1–GĐ2 để không phá vỡ test/widget hiện tại:
+
+> [!IMPORTANT]
+> **Quy tắc Tương phản Seed `#1A73E8`**: Giá trị seed thô `#1A73E8` chỉ đạt `4.27:1` trên nền `#F8F9FA` (không đạt `4.5:1` cho chữ nhỏ). Do đó, mã UI **tuyệt đối không** hardcode `Color(0xFF1A73E8)` cho văn bản; luôn dùng `Theme.of(context).colorScheme.primary` (Material 3 Tone-40 trong Light đạt ~`#0B57D0` với `6.06:1`, Tone-80 trong Dark đạt ~`#A8C7FA` với `10.81:1`).
+
+| Token Material 3 (`ColorScheme`) | Light Hex Tham Chiếu | Dark Hex Tham Chiếu | Vai trò Áp dụng Thực tế (GĐ1–GĐ3) |
+| :--- | :--- | :--- | :--- |
+| `primary` / `onPrimary` | `#0B57D0` / `#FFFFFF` | `#A8C7FA` / `#062E6F` | Nút CTA chính (`FilledButton`), badge unread, icon trạng thái kết nối, tiêu điểm điều hướng đang chọn. |
+| `primaryContainer` / `onPrimaryContainer` | `#D3E4FF` / `#001D36` | `#004A77` / `#D3E4FF` | Bong bóng tin nhắn của tôi (`isMine` trong `message_bubble_list.dart`), avatar mặc định (`call_video_surface.dart`), pill `"Họp nhóm SFU"` đang hoạt động. |
+| `secondaryContainer` / `onSecondaryContainer` | `#DAE2F9` / `#131C2B` | `#3B475E` / `#DAE2F9` | Banner `CallReconnectingBanner` (`call_banners.dart`), thẻ `PermissionHealthWizardCard` khi thiếu quyền (`permission_health_wizard_card.dart`), mục được chọn trong danh sách hội thoại Desktop Master Pane. |
+| `tertiaryContainer` / `onTertiaryContainer` | `#EADDFF` / `#1F1635` | `#4F378B` / `#EADDFF` | Highlight tin nhắn nhảy từ FTS5 (`isHighlighted` trong `message_bubble_list.dart`), highlight từ khóa FTS5 (`fts_search_page.dart`), `CallAudioFirstBanner` (`call_banners.dart`). |
+| `surface` / `surfaceContainerLow` / `surfaceContainerHigh` / `surfaceContainerHighest` | `#F8F9FA` / `#F1F3F6` / `#E6E8EE` / `#E1E2E9` | `#111318` / `#191B20` / `#24262C` / `#33353A` | Phân tầng 3 cột `AdaptiveWorkspaceShell`: Nav Rail (`surfaceContainerLow`), Master List (`surface`), Chat Canvas (`surfaceContainerLowest`), Inspector (`surfaceContainerLow`), bong bóng tin nhắn đối phương (`surfaceContainerHighest`). |
+| `onSurface` / `onSurfaceVariant` | `#1A1C1E` / `#44474E` | `#E2E2E9` / `#C4C6D0` | Văn bản chính (`text-primary`) & phụ đề/timestamp/username (`text-secondary`). |
+| `outline` / `outlineVariant` | `#74777F` / `#C4C6D0` | `#8E9099` / `#44474E` | Đường chia cột `1dp` giữa các pane Desktop, viền ô nhập liệu, viền Local PiP (`call_video_surface.dart`). |
+| `error` / `errorContainer` / `onErrorContainer` | `#BA1A1A` / `#FFDAD6` / `#410002` | `#FFB4AB` / `#93000A` / `#FFDAD6` | Nút gác máy/từ chối (`call_controls_bar.dart`), `CallEventBubble` cuộc gọi nhỡ, cảnh báo `DeleteAccountDialog`, cảnh báo thiếu Linux Keyring (`settings_page.dart`), lỗi `conversationRemoved` / `PEER_KICKED`. |
+
+#### B. Extended Semantic Tokens (`AppSemanticColors` — Bổ sung cho GĐ3 SFU, Screen Share & Desktop Affordances)
+| Token (`AppSemanticColors`) | Light Value | Dark Value | Mục đích & Ngưỡng Tương phản |
+| :--- | :--- | :--- | :--- |
+| `callStageSurface` | `#0F1419` | `#0B0E14` | Nền sân khấu cuộc gọi nhóm & `ScreenShareStage` (luôn tối trên cả Light/Dark để chống chói mắt khi xem video/màn hình chia sẻ). |
+| `callTileSurface` | `#1B222C` | `#171C24` | Nền mỗi ô thành viên khi tắt camera hoặc đang tạm dừng ngoài viewport (`Viewport Pause`). |
+| `callTileScrim` / `onCallScrim` | `#B80B0E14` *(72% alpha)* / `#FFFFFF` | `#B80B0E14` / `#FFFFFF` | Nền bán trong suốt cho nhãn tên thành viên, badge mic tắt, chỉ báo `Audio-First` đè lên `Texture` video (`19.32:1` khi nén trên nền tối). |
+| `activeSpeakerRing` | `#22C55E` | `#4ADE80` | Viền `3.0dp` quanh ô `SfuParticipantTile` đang nói (`ACTIVE_SPEAKERS`). Trên nền stage `#0F1419`: Light `#22C55E` đạt `8.12:1`, Dark `#4ADE80` đạt `10.62:1` (`>> 3.0:1`). |
+| `activeSpeakerText` | `#15803D` | `#4ADE80` | Nhãn chữ/icon trạng thái nói trên nền sáng (`#F8F9FA` -> `4.76:1`) hoặc nền tối (`10.62:1`). |
+| `successContainer` / `onSuccessContainer` | `#DCFCE7` / `#14532D` | `#14532D` / `#DCFCE7` | Badge trạng thái `"Trực tuyến"`, `"SFU Sẵn sàng"`, quyền đã cấp. |
+| `warningContainer` / `onWarningContainer` | `#FFDEA6` / `#4A2800` | `#613900` / `#FFDEA6` | Badge `Audio-First` trên **riêng luồng mạng yếu** (`US-027` AC#3), cảnh báo `RECONNECT_MEDIA` (`10.19:1` Light / `7.76:1` Dark). |
+| `screenShareAccent` / `onScreenShareAccent` | `#6D28D9` / `#FFFFFF` | `#5B21B6` / `#EDE9FE` | Badge & viền `2.0dp` chỉ thị người đang trình chiếu trên `ScreenShareStage` (`7.10:1` Light / `7.57:1` Dark). |
+| `hoverSurface` | `#0F1A1C1E` *(6% alpha)* | `#14E2E2E9` *(8% alpha)* | Nền phản hồi hover chuột trên Desktop cho hàng hội thoại, thanh công cụ nổi trên tin nhắn, và nút điều hướng. |
+| `focusRing` | `#1A56C4` | `#9ECAFF` | Viền `2.0dp` (`offset 2.0dp`) khi điều hướng bàn phím `Tab`/Arrow (`6.28:1` Light / `10.92:1` Dark). |
+
+---
+
+### 2.3. Typography Scale & Hỗ Trợ Tiếng Việt (`TextTheme`)
+Không nhúng tệp font bên ngoài để bảo toàn dung lượng bộ cài (`<= 20–35 MB` Mobile, `<= 45 MB` Desktop). Dùng font hệ thống bản địa có hỗ trợ đầy đủ Unicode tiếng Việt dựng sẵn (`Segoe UI` trên Windows, `.SF Pro Text`/`.SF Pro Display` trên macOS/iOS, `Roboto` trên Android, `Noto Sans`/`Ubuntu` trên Linux) kèm tỷ lệ `height` rộng hơn chuẩn mặc định để không chạm dấu mũ tiếng Việt.
+
+| Role (`TextTheme`) | Cỡ chữ (`sp/dp`) | Độ cao dòng (`height`) | Trọng lượng (`FontWeight`) | Letter Spacing | Ứng dụng Cụ thể |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `headlineSmall` | `22` | `1.36` (`30dp`) | `w600` | `0.0` | Tên đối phương khi không có video (`call_video_surface.dart`), tiêu đề phòng trong `GroupInspector` (`group_details_page.dart`). |
+| `titleMedium` | `16` | `1.38` (`22dp`) | `w600` | `0.1` | Tiêu đề `AppBar` phòng chat / cuộc gọi nhóm, tiêu đề mục trong `ContactsPage` & `SettingsPage`. |
+| `titleSmall` | `14` | `1.43` (`20dp`) | `w600` | `0.1` | Tên hội thoại trong Master List, tên tác giả trong nhóm, tiêu đề card `PermissionHealthWizardCard`. |
+| `bodyLarge` | `15` | `1.47` (`22dp`) | `w400` | `0.15` | Nội dung tin nhắn chính trong `MessageBubbleList`, ô nhập `MessageComposerBar`. |
+| `bodyMedium` | `14` | `1.43` (`20dp`) | `w400` | `0.2` | Đoạn trích FTS5 (`fts_search_page.dart`), nội dung hộp thoại TCC/Portal/Report, phụ đề danh sách. |
+| `bodySmall` | `12` | `1.42` (`17dp`) | `w400` | `0.25` | Xem trước tin nhắn cuối (`lastMessagePreview`), trạng thái phụ (`@username • OWNER`). |
+| `labelMedium` | `12` | `1.33` (`16dp`) | `w600` | `0.3` | Nhãn nút điều khiển cuộc gọi, badge **DPI `%`** (`150% DPI`), phím tắt (`Ctrl+K`), chip trạng thái. |
+| `labelSmall` | `11` | `1.36` (`15dp`) | `w500` | `0.3` | Trạng thái kết nối (`Trực tuyến` / `Ngoại tuyến`), nhãn `(đã chỉnh sửa)`, `Đang gửi...`, tên trên ô video SFU. |
+
+> **Quy tắc `FontFeature.tabularFigures()`**: Bắt buộc bật `fontFeatures: [FontFeature.tabularFigures()]` cho đồng hồ cuộc gọi (`04:12`), bộ đếm người tham gia (`12/16`), chỉ số trang lưới SFU (`1/2`), huy hiệu chưa đọc (`99+`), tiến độ upload (`12.4 / 25.0 MB`), và nhãn DPI (`100% DPI`, `150% DPI`) để chữ số không giật ngang khi cập nhật theo giây.
+
+---
+
+### 2.4. Lưới Khoảng Cách (`4dp`/`8dp` Grid), Bo Góc, Độ Nổi & Chuyển Động
+
+| Nhóm Token | Tên Token | Giá trị (`dp` / `ms`) | Ánh xạ & Quy tắc Sử dụng |
+| :--- | :--- | :---: | :--- |
+| **Spacing (`AppSpacing`)** | `xs` / `sm` / `md` | `4` / `8` / `12` | `4dp`: khoảng cách icon-label nội bộ, khe giữa các ô `SfuVideoGrid`; `8dp`: padding `MessageComposerBar` & khoảng hở giữa avatar-text; `12dp`: padding timeline `MessageBubbleList`, khoảng cách card. |
+| **Spacing (`AppSpacing`)** | `lg` / `xl` / `xxl` | `16` / `20` / `24` | `16dp`: padding chuẩn trang (`GroupDetailsPage`, `ContactsPage`, `SettingsPage`, `CallPage` controls); `20dp`–`24dp`: khoảng tách section & padding nội dung `AlertDialog`. |
+| **Layout Sizing** | `navRailWidth` / `masterPaneWidth` / `inspectorPaneWidth` | `72` / `320` / `300` | Rộng cố định của thanh điều hướng trái (`72dp`), danh sách hội thoại (`320dp`), ngăn ngữ cảnh phải (`300dp`). |
+| **Radius (`AppRadii`)** | `xs` / `sm` / `md` / `lg` / `pill` | `4` / `8` / `12` / `16` / `999` | `4dp`: badge DPI/shortcut; `8dp`: hover toolbar, menu ngữ cảnh, input; `12dp`: Local PiP (`call_video_surface.dart`), ô video SFU, card thông báo; `16dp`: bong bóng chat, dialog; `999dp`: chip, nút pill gọi điện. |
+| **Elevation (`AppElevation`)** | `flat` / `raised` / `overlay` | `0` / `1` / `3` | Dùng tonal surface (`elevation: 0–1`) cho các pane cố định và `elevation: 3` chỉ cho hover toolbar, context menu, dialog/sheet nổi. **Cấm** blur nền nặng. |
+| **Motion (`AppDurations`)** | `instant` / `fast` / `standard` | `100ms` / `180ms` / `260ms` | Curve: `Curves.easeOutCubic`. `100ms`: hover/focus; `180ms`: đổi viền Active Speaker, bật/tắt hover toolbar; `260ms`: đóng/mở `GroupInspector` pane. **Bắt buộc** kiểm tra `MediaQuery.disableAnimationsOf(context)`: nếu `true`, đặt toàn bộ duration về `Duration.zero`. |
+
+---
+
+## 3. Responsive Breakpoints Cho `UI-D1` (Desktop vs Mobile)
+
+Hệ thống chia bố cục theo **chiều rộng khung nhìn thực tế (`MediaQuery.sizeOf(context).width`)** để một cửa sổ Desktop thu hẹp tự nhiên chuyển về bố cục Mobile 1 cột mà không bị tràn chữ hay cắt nút, đồng thời giữ nguyên cấu trúc đường dẫn `AppRoutes`:
+
+| Lớp Kích thước (`WindowSizeClass`) | Ngưỡng Rộng | Đối tượng Chính | Cấu trúc Bố cục (`AdaptiveWorkspaceShell`) | Ngăn Phải (`GroupInspector`) | Lưới Video SFU (`SfuVideoGrid`) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`Compact`** | **`< 720px`** | Android, iOS, cửa sổ Desktop thu hẹp | **Điều hướng Stack 1 cột**: `ConversationListPage` → đẩy sang `ChatRoomPage` → đẩy sang `GroupDetailsPage` (giữ nguyên hành vi hiện tại). | Là route riêng `/conversations/:id/details` hoặc `ModalBottomSheet` cuộn dọc. | **4 ô / trang** (`2×2`), vuốt ngang `PageView` kèm chỉ báo chấm trang; khi có Screen Share hiển thị Stage trên + dải mini speaker dưới. |
+| **`Medium`** | **`720..1099px`** | Desktop cửa sổ vừa, Tablet ngang | **2-Pane Master-Detail**: Thanh điều hướng hẹp trái (`72dp`) + Danh sách hội thoại (`320dp`) + Phòng chat hoạt động (`Expanded`, còn `>= 328dp`). | Mở dạng **Overlay Side Sheet (`300dp`)** trượt từ cạnh phải khi bấm nút `info_outline`; đóng ngay bằng phím `Escape` hoặc bấm ra ngoài. | **9 ô / trang** (`3×3` khi tỉ lệ ngang `>= 720px`, tự co về `2×2` nếu chiều cao `< 480px`), có nút `<` `>` chuyển trang rõ ràng. |
+| **`Expanded`** | **`>= 1100px`** | Desktop Windows/macOS/Linux toàn màn hình (`P-01`, `P-02`, `P-03`) | **3-Pane Master-Detail-Context**: Thanh điều hướng hẹp trái (`72dp`) + Danh sách hội thoại (`320dp`) + Phòng chat hoạt động (`Expanded`, `>= 408dp`) + Ngăn Thông tin/Thành viên/Media bên phải (`300dp`). | Mở **cố định bên phải (`300dp`)** mặc định khi vào phòng nhóm (hoặc theo trạng thái toggle người dùng lưu trong phiên); ẩn/hiện tức thì bằng nút `info_outline` hoặc phím `Escape`. | **9 ô / trang** (`3×3`) + thanh danh sách thành viên/chat nhanh bên phải (`300dp`, ẩn/hiện qua `Escape`); khi có Screen Share dành `~75%` diện tích cho `ScreenShareStage` + dải 3–4 Active Speakers. |
+
+### 3.1. Quy Tắc Chống Tràn Văn Bản & Đa DPI (`truncation`, `wrapping`, `Mixed DPI`)
+- **Tên phòng / Tên người dùng / Tên cửa sổ chia sẻ dài**: Luôn bọc trong `Expanded` / `Flexible` với `maxLines: 1`, `overflow: TextOverflow.ellipsis` trong thanh tiêu đề, thẻ nguồn chia sẻ và nhãn ô video; trên Desktop bọc thêm `Tooltip(message: fullText)` để di chuột thấy tên đầy đủ.
+- **Chuỗi tiếng Việt & Đa ngôn ngữ (`VI` / `EN`)**: Mọi nhãn nút trong `ActiveCallControlsBar` (`Wrap`) và dialog (`SingleChildScrollView`) cho phép xuống dòng tự nhiên, không khóa chiều rộng tĩnh gây `RenderFlex overflowed` khi chữ tiếng Việt dài hơn tiếng Anh.
+- **Đa DPI Windows (`100%` / `150%` — `P-03`)**: Toàn bộ kích thước thiết kế dùng đơn vị logic `dp` của Flutter; cửa sổ Flutter trên Windows tự nhận tỷ lệ từ **Per-Monitor DPI Awareness v2** (`runner.exe.manifest`), còn trong `ScreenShareSourceDialog` hiển thị thêm huy hiệu tỷ lệ DPI thực tế của từng màn hình nguồn (`150% DPI`, `100% DPI`) bằng `tabularFigures`.
+
+---
+
+## 4. Quy Tắc Platform-Adaptive Native Feel (0 Package Ngoài `pubspec.yaml`)
+
+Toàn bộ cảm giác bản địa trên **5 OS** đạt được bằng SDK Flutter chuẩn (`Theme.of(context).platform` / `defaultTargetPlatform`), không cài thêm package nào ngoài `client/pubspec.yaml`.
+
+### 4.1. Bảng Điều Khiển `.adaptive` (Apple Cupertino vs Material 3)
+Nhóm **Apple (`TargetPlatform.iOS`, `TargetPlatform.macOS`)** dùng biến thể Cupertino qua API `.adaptive` của Material; nhóm **Material 3 (`TargetPlatform.android`, `TargetPlatform.windows`, `TargetPlatform.linux`)** dùng Material 3 chuẩn:
+
+| Thành phần UI | Hiện trạng Codebase | Chuẩn `UI-D1` Bắt buộc (`.adaptive`) | Hành vi iOS / macOS | Hành vi Windows / Linux / Android |
+| :--- | :--- | :--- | :--- | :--- |
+| **Công tắc gạt** | `SwitchListTile` (`conversation_list_page.dart`, `settings_page.dart`) | `SwitchListTile.adaptive` / `Switch.adaptive` | Kiểu `CupertinoSwitch` mượt, màu `colorScheme.primary`. | Material 3 `Switch` có icon/thumb chuẩn M3. |
+| **Vòng xoay tải** | `CircularProgressIndicator` (`conversation_list_page.dart`, `chat_room_page.dart`, `call_banners.dart`) | `CircularProgressIndicator.adaptive` | `CupertinoActivityIndicator` khi không cần vòng đo tiến độ xác định; riêng `CallReconnectingBanner` trên nền tối đặt `valueColor` tương phản cao. | Material 3 `CircularProgressIndicator` (giữ `strokeWidth: 2` cho badge/button nhỏ). |
+| **Hộp thoại xác nhận** | `showDialog` + `AlertDialog` (`delete_account_dialog.dart`, `group_details_dialogs.dart`, v.v.) | `showAdaptiveDialog` + `AlertDialog.adaptive` cho xác nhận ngắn/nhạy cảm (Xóa tài khoản, Rời nhóm, Hỏi quyền macOS TCC, Báo cáo đầy phòng). | Render hộp thoại kiểu macOS/iOS với hành động phá hủy (`isDestructiveAction: true`) màu đỏ, hành động mặc định đậm (`isDefaultAction: true`). | Render Material 3 `AlertDialog` với `FilledButton` / `TextButton` đặt bên phải. |
+| **Thanh cuộn & Vật lý cuộn** | Mặc định theo nền tảng | Bọc `Scrollbar` tường minh cho danh sách dài trên Desktop (`thumbVisibility: isDesktop`); giữ `BouncingScrollPhysics` trên iOS/macOS và `ClampingScrollPhysics` trên Android/Desktop. | Cuộn nảy mượt tự nhiên trên trackpad/touch. | Thanh cuộn mảnh `8dp` có hover track rõ ràng cho chuột trên Windows/Linux. |
+| **Thanh tiêu đề & Nút quay lại** | `AppBar` | `AppBar` với căn giữa tiêu đề trên iOS (`centerTitle: true` khi ở Compact Mobile iOS), căn trái trên Android & Desktop (`centerTitle: false`). | Nút quay lại chevron chuẩn Apple (`Icons.arrow_back_ios_new` / mặc định Flutter iOS). | Nút quay lại Material (`Icons.arrow_back`), ẩn nút back khi phòng chat hiển thị ở cột Detail `>= 720px`. |
+
+### 4.2. Desktop Affordances (Windows / macOS / Linux)
+Áp dụng khi `defaultTargetPlatform` là `windows`, `macos`, `linux` (hoặc thiết bị có chuột `PointerDeviceKind.mouse`):
+
+1. **Hover Toolbar trên Tin nhắn (`MessageHoverToolbar`)**:
+   - Khi di chuột vào một `_MessageBubbleCard` (chưa bị thu hồi và không phải `markerKind` / `systemGroup`), hiện một thanh pill nổi gọn (`elevation: 3`, `radiusSm: 8dp`, padding `4dp`) ở góc trên đối diện cạnh tin nhắn chứa tối đa 4 nút icon `32x32dp` kèm `Tooltip`:
+     - **Chỉnh sửa (`Icons.edit_outlined`)**: Chỉ hiện khi `isMine && message.msgType == text && within24h && message.serverMsgId != null`.
+     - **Thu hồi (`Icons.undo` / `Icons.delete_outline`)**: Chỉ hiện khi `(isMine || myRole == owner || myRole == admin) && message.serverMsgId != null`.
+     - **Sao chép (`Icons.copy_outlined`)**: Luôn hiện cho tin nhắn văn bản có `bodyText` (`Clipboard.setData`).
+     - **Báo cáo (`Icons.flag_outlined`)**: Hiện cho tin nhắn của người khác (`!isMine`) để mở `ReportAbuseDialog` gắn sẵn `messageId`.
+   - **An toàn Accessibility**: Mọi hành động trên Hover Toolbar đều **phải kích hoạt được bằng Menu chuột phải và phím `Tab`/nút "Tùy chọn tin nhắn"** để người dùng bàn phím/cảm ứng không bao giờ bị mất chức năng.
+
+2. **Context Menu Chuột phải (`onSecondaryTapUp` + `showMenu`)**:
+   - **Trên bong bóng tin nhắn**: Nhấn chuột phải mở menu ngữ cảnh tại tọa độ con trỏ với danh sách hành động nhất quán:
+     `Chỉnh sửa` *(nếu hợp lệ)* | `Thu hồi` *(nếu hợp lệ)* | `Sao chép` | `---` | `Báo cáo` *(nếu `!isMine`)*.
+   - **Trên dòng danh sách hội thoại (`ConversationList`)**: `Mở hội thoại` | `Họp nhóm SFU` *(nếu `isGroup`)* hoặc `Gọi video 1-1` *(nếu `!isGroup`)* | `Xem thông tin phòng`.
+   - **Trên ô video `SfuParticipantTile` trong `GroupCallPage`**: `Ghim / Bỏ ghim ô này` | `Tắt/Bật âm cục bộ` *(nếu hỗ trợ)* | `Tạm dừng/Tiếp tục video luồng này` *(trừ chính mình)* | `Báo cáo thành viên`.
+   - Trên Mobile (`< 720px` cảm ứng), nhấn giữ (`onLongPress`) mở `showModalBottomSheet` với danh sách hành động tương đương (`>= 48dp`/hàng).
+
+3. **Focus Ring Tường minh & Tổ hợp Phím tắt Toàn cục**:
+   - Bật `FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTraditional` trên Desktop (hoặc mặc định tự động khi bấm phím) và cấu hình `focusColor` / viền `2.0dp` màu `AppSemanticColors.focusRing` cho toàn bộ nút, `ListTile`, tin nhắn, ô video `SfuParticipantTile` và nguồn màn hình `ScreenShareSourceDialog`.
+   - **Bảng Phím tắt Bắt buộc (`CallbackShortcuts` / `Shortcuts` + `Actions`)**:
+
+| Tổ hợp Phím tắt (Win/Linux / macOS) | Ngữ cảnh Hoạt động | Hành vi Chính xác |
+| :--- | :--- | :--- |
+| **`Ctrl + K`** / **`Cmd + K`** | Toàn bộ `AdaptiveWorkspaceShell` | Mở hoặc đưa focus ngay vào thanh tìm kiếm FTS5 (`FtsSearchPage` / ô tìm kiếm nhanh đầu Master Pane) để gõ từ khóa tiếng Việt không dấu/có dấu. |
+| **`Escape`** | Toàn cục theo tầng ưu tiên (LIFO) | Đóng theo thứ tự từ trên xuống: (1) Context Menu / Popup đang mở → (2) Dialog / Bottom Sheet (nếu có quyền hủy) → (3) Thanh tìm kiếm đang mở → (4) Thu gọn ngăn phải `GroupInspector` (`>= 720px`). |
+| **`Enter`** / **`Shift + Enter`** | Trong `MessageComposerBar` | `Enter` gửi tin nhắn (giữ `TextField` sẵn sàng gõ tiếp); `Shift + Enter` xuống dòng trong khung soạn. |
+| **`ArrowUp` / `ArrowDown`** | Danh sách hội thoại / Kết quả FTS5 | Di chuyển focus giữa các phòng hoặc kết quả tìm kiếm; `Enter` để mở ngay. |
+| **`M`** / **`V`** / **`S`** | Trong `GroupCallPage` / `CallPage` *(khi không focus ô nhập text)* | `M`: Bật/tắt Mic; `V`: Bật/tắt Camera; `S`: Mở `ScreenShareSourceDialog` / Dừng chia sẻ màn hình (Desktop). |
+| **`PageUp` / `PageDown`** *(hoặc `Alt+Left/Right`)* | Trong `SfuVideoGrid` nhiều trang | Chuyển trang lưới video SFU (`9` ô/trang Desktop) trước/sau. |
+
+---
+
+## 5. Chuẩn Accessibility (WCAG 2.2 AA) & UX Phòng Vệ
+
+### 5.1. Ma Trận Kiểm Chứng Độ Tương Phản Màu (Đã tính theo công thức Luminance WCAG 2.2)
+
+| Cặp Màu Kiểm Chứng | Chế độ | Foreground | Background | Tỷ lệ Đo Thực tế | Ngưỡng WCAG 2.2 AA | Kết luận |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Văn bản chính trên nền ứng dụng | Light | `#1A1C1E` | `#F8F9FA` | **`16.21 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản phụ (thời gian, preview) | Light | `#44474E` | `#F8F9FA` | **`8.83 : 1`** | `>= 4.5 : 1` | Đạt |
+| Nút chính / Link (`primary`) trên nền | Light | `#0B57D0` | `#F8F9FA` | **`6.06 : 1`** | `>= 4.5 : 1` | Đạt |
+| Chữ trắng trên nút chính (`onPrimary`) | Light | `#FFFFFF` | `#0B57D0` | **`6.39 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản chính trên nền Dark | Dark | `#E2E2E9` | `#111318` | **`14.41 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản phụ trên nền Dark | Dark | `#C4C6D0` | `#111318` | **`10.91 : 1`** | `>= 4.5 : 1` | Đạt |
+| Nút chính (`primary`) trên nền Dark | Dark | `#A8C7FA` | `#111318` | **`10.81 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản trên `tertiaryContainer` (Highlight / Audio-First) | Light / Dark | `#1F1635` / `#EADDFF` | `#EADDFF` / `#4F378B` | **`13.30 : 1` / `7.23 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản trên `errorContainer` | Light / Dark | `#410002` / `#FFDAD6` | `#FFDAD6` / `#93000A` | **`13.26 : 1` / `7.24 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản trắng trên scrim ô video | Cả hai | `#FFFFFF` | `#0B0E14` | **`19.32 : 1`** | `>= 4.5 : 1` | Đạt |
+| Viền Active Speaker trên nền Call Stage | Light / Dark | `#22C55E` / `#4ADE80` | `#0F1419` | **`8.12 : 1` / `10.62 : 1`** | `>= 3.0 : 1` *(UI Component)* | Đạt |
+| Cảnh báo `Audio-First` trên `warningContainer` | Light / Dark | `#4A2800` / `#FFDEA6` | `#FFDEA6` / `#613900` | **`10.19 : 1` / `7.76 : 1`** | `>= 4.5 : 1` | Đạt |
+| Huy hiệu Screen Share (`screenShareAccent`) | Light / Dark | `#FFFFFF` / `#EDE9FE` | `#6D28D9` / `#5B21B6` | **`7.10 : 1` / `7.57 : 1`** | `>= 4.5 : 1` | Đạt |
+| Focus Ring điều hướng bàn phím | Light / Dark | `#1A56C4` / `#9ECAFF` | `#F8F9FA` / `#111318` | **`6.28 : 1` / `10.92 : 1`** | `>= 3.0 : 1` *(WCAG 2.4.11)* | Đạt |
+| Viền ô nhập liệu / Đường phân cách (`outline`) | Light / Dark | `#74777F` / `#8E9099` | `#F8F9FA` / `#111318` | **`4.25 : 1` / `5.84 : 1`** | `>= 3.0 : 1` | Đạt |
+
+### 5.2. Kích Thước Vùng Tương Tác (Hit Targets) & Quy Tắc Không Chỉ Dùng Màu Sắc
+- **Touch Target Mobile (`< 720px` / Android / iOS)**: Mọi nút hành động, icon thanh công cụ, nút trang lưới video, nút đóng/hủy dialog và hàng danh sách bắt buộc đạt tối thiểu **`>= 48×48dp`** (`ConstrainedBox(minWidth: 48, minHeight: 48)` + `MaterialTapTargetSize.padded`).
+- **Desktop Click Target (`Windows` / `macOS` / `Linux`)**: Mọi nút trong hover toolbar, thanh điều khiển video, nút phóng to/thu nhỏ `ScreenShareStage` và nút chuyển trang lưới đạt tối thiểu **`>= 32×32dp`** (vượt chuẩn WCAG 2.2 `2.5.8` `24×24 CSS px`), khoảng cách giữa hai nút kề nhau tối thiểu `4dp`–`8dp`.
+- **Không dùng màu sắc làm tín hiệu duy nhất (WCAG 1.4.1)**:
+  - *Active Speaker*: Viền xanh `3.0dp` **+** biểu tượng sóng âm `Icons.graphic_eq` **+** chữ/tooltip `"Đang nói"`.
+  - *Audio-First (Mạng yếu)*: Màu hổ phách `warningContainer` **+** biểu tượng `Icons.network_check` **+** nhãn `"Mạng yếu — Chỉ âm thanh"`.
+  - *Viewport Pause*: Lớp phủ tối trung tính **+** biểu tượng `Icons.pause_circle_outline` **+** chữ `"Video tạm dừng ngoài trang"`.
+  - *Mất kết nối / Cưỡng bức rời*: Màu đỏ `error` **+** biểu tượng `Icons.error_outline` / `Icons.wifi_off` **+** thông điệp hành động rõ ràng.
+
+### 5.3. Đặc Tả `Semantics` Labels & `liveRegion` Bắt Buộc (Screen Reader VI + EN)
+Mọi thành phần tương tác mới ở GĐ3 bắt buộc gắn widget `Semantics(...)` tường minh:
+
+| Thành phần Giao diện | Thuộc tính `Semantics` Bắt buộc | Mẫu Giá trị `label` (VI / EN) |
+| :--- | :--- | :--- |
+| **Nút Họp nhóm SFU** *(trên header phòng Group)* | `button: true`, `enabled: !conversationRemoved` | VI: `"Bắt đầu họp nhóm video SFU"` *(hoặc `"Tham gia họp nhóm SFU, đang có N người"`)*<br>EN: `"Start SFU group video call"` / `"Join active SFU group call (N participants)"` |
+| **Nút Chia sẻ Màn hình** *(thanh điều khiển cuộc gọi)* | `button: true`, `toggled: screenShareActive` | VI: `"Chia sẻ màn hình"` *(khi tắt)* / `"Dừng chia sẻ màn hình"` *(khi bật)*<br>EN: `"Share screen"` / `"Stop sharing screen"` |
+| **Ô thành viên trong `SfuVideoGrid` (`SfuParticipantTile`)** | `button: true` *(chạm/Enter để ghim)*, `selected: isPinned`, `liveRegion: false` | VI: `"<Tên>, đang nói, mic bật, camera bật"` / `"<Tên>, mic đang tắt, video tạm dừng ngoài trang"` / `"<Tên>, mạng yếu chỉ âm thanh"`<br>EN: `"<Name>, active speaker, microphone on, camera on"` / `"<Name>, muted, video paused off-page"` |
+| **Thẻ người trình chiếu (`ScreenShareStage`)** | `label`, `image: false`, `liveRegion: true` *(khi mới bắt đầu/kết thúc)* | VI: `"<Tên> đang chia sẻ màn hình: <Tiêu đề nguồn>. Nhấn đúp hoặc dùng nút thu phóng để phóng to."`<br>EN: `"<Name> is sharing screen: <Source title>. Use zoom controls to inspect text."` |
+| **Biểu ngữ `RECONNECT_MEDIA` & `Audio-First`** | `liveRegion: true`, `header: false` | VI: `"Cảnh báo mạng: Đang khôi phục kết nối media SFU"` / `"Mạng yếu: Luồng của <Tên> đã chuyển sang chỉ âm thanh"`<br>EN: `"Network notice: Reconnecting SFU media"` / `"Weak network: <Name> switched to audio-only"` |
+| **Nút chuyển trang `SfuVideoGrid`** | `button: true`, `enabled: hasPrev/hasNext` | VI: `"Trang trước, đang ở trang 1 trên 2"` / `"Trang sau, đang ở trang 1 trên 2"`<br>EN: `"Previous video page, page 1 of 2"` / `"Next video page, page 1 of 2"` |
+| **Thẻ chọn nguồn trong `ScreenShareSourceDialog`** | `button: true`, `selected: isSelected`, `radio: true` | VI: `"Màn hình 1, độ phân giải 2560 nhân 1440, tỷ lệ 150 phần trăm DPI"`<br>EN: `"Display 1, 2560 by 1440, 150 percent DPI scaling"` |
+| **Cảnh báo cưỡng bức (`ROOM_CAPACITY_REACHED`, `PEER_KICKED`)** | `liveRegion: true` *(trên SnackBar/Banner)* | Thông báo tức thì nguyên nhân và bước tiếp theo mà không cướp focus đột ngột khi đang gõ trừ trường hợp modal lỗi bắt buộc đóng. |
+
+---
+
+## 6. Ánh Xạ Thành Phần Vào Kiến Trúc FSD 6 Tầng (`client/lib/`)
+
+Tuân thủ 100% kiểm tra tự động của [check-dependency-policy.ps1](../../scripts/check-dependency-policy.ps1) (`shared (1) < entities (2) < features (3) < widgets (4) < pages (5) < app (6)`), không import ngược tầng, không import chéo giữa các slice trong `features/`, chỉ `shared/sdk/**` được import `src/rust/**`, và mọi tệp production `<= 400` dòng:
+
+| Tầng FSD | Thư mục / Tệp Đề xuất cho GĐ3 (`WP-27a` & `WP-27b`) | Thành phần Design System & Trách nhiệm |
+| :--- | :--- | :--- |
+| **`1. shared/`** | `shared/ui/{app_theme,app_semantic_colors,app_spacing,app_breakpoints,adaptive_controls}.dart`<br>`shared/platform/screen_share_bridge.dart`<br>`shared/l10n/{l10n_keys,l10n_phase3_messages}.dart` | Design tokens Light/Dark, `.adaptive` primitives, breakpoints `<720` / `720..1099` / `>=1100`, MethodChannel/EventChannel `chat.videocall/screen_share` & `chat.videocall/screen_share_events` chia sẻ màn hình 5 OS (liệt kê nguồn + Windows DPI % + macOS TCC preflight + Linux GIO `GDBus` Portal), bộ từ khóa i18n GĐ3. |
+| **`2. entities/`** | `entities/call/{sfu_call_entities,screen_share_entities}.dart` | Mô hình bất biến UI cho `SfuParticipantView` (Active Speaker, Viewport Pause, Audio-First per-stream, `textureId`) và `ScreenShareSourceInfo` (`dpiScalePercent`). *(Trạng thái UI shell 1/2/3 cột giữ tại `shared/ui/` & `pages/chat/` để không chồng lấn `WP-27a`)*. |
+| **`3. features/`** | `features/call/{group_call_controller,sfu_viewport_debouncer,screen_share_controller}.dart` | Quản lý trạng thái SFU 3–16 người (`SfuRouterBackend` — `ADR-009`), Make-Before-Break `call_upgrade_to_sfu`, debounce `200–300ms` gọi `sfu_update_viewport`, xử lý `RECONNECT_MEDIA`, `ROOM_CAPACITY_REACHED`, `PEER_KICKED`, và thu hồi khi cửa sổ chia sẻ bị đóng. *(Giữ `features/chat` & `features/call` độc lập tuyệt đối)*. |
+| **`4. widgets/`** | `widgets/chat/{conversation_master_pane,group_inspector_panel,message_hover_toolbar,message_context_menu}.dart`<br>`widgets/call/{sfu_video_grid,sfu_participant_tile,screen_share_stage,screen_share_source_dialog,macos_tcc_preflight_dialog,linux_portal_error_dialog,invite_third_party_sheet}.dart` | Tổ hợp UI tái sử dụng; nơi hợp nhất dữ liệu từ nhiều feature (`chat` + `call` + `contacts` + `safety`) mà vẫn giữ `features/` độc lập hoàn toàn. |
+| **`5. pages/`** | `pages/chat/{adaptive_workspace_shell,conversation_list_page,chat_room_page,group_details_page}.dart`, `pages/{contacts,settings}/**`<br>`pages/call/{call_page,group_call_page}.dart` | Lắp ghép shell 1/2/3 cột thích ứng, gắn `CallbackShortcuts` (`Ctrl/Cmd+K`, `Escape`, `M`/`V`/`S`), điều phối nút `"Họp nhóm SFU"` và điều hướng mượt giữa P2P `CallPage` ↔ SFU `GroupCallPage`. |
+| **`6. app/`** | `app/{app,router,app_call_coordinator}.dart` | Gắn `AppTheme.light()` / `AppTheme.dark()` với `AppSemanticColors`, cấu hình `ShellRoute` hỗ trợ `AdaptiveWorkspaceShell`, và giữ `AppCallCoordinator` điều hướng liền mạch khi nhận `CallUpgradeToSfu` / `PEER_KICKED`. |
+
+---
+
+## 7. Đề Xuất Hạng Mục Nền Tảng UI Cho Wave 2 (`WP-27a` vs `WP-27b`)
+
+Để tránh 100% xung đột tệp khi 2 worker Flutter chạy song song ở Wave 2:
+- **Phạm vi `WP-27a` (`UI-D1` Adaptive Shell & Desktop Affordances)**: Sở hữu `client/lib/shared/ui/**`, `client/lib/widgets/chat/**`, `client/lib/pages/{chat,contacts,settings}/**` (cài đặt toàn bộ Design Tokens, Breakpoints `<720 / 720..1099 / >=1100`, `.adaptive` controls, Hover Toolbar, Context Menu chuột phải, `Ctrl/Cmd+K`, `Escape`, và nút `"Họp nhóm SFU"`).
+- **Phạm vi `WP-27b` (Group Call SFU 3–16, Make-Before-Break & Screen Share 5 OS)**: Sở hữu `client/lib/shared/platform/**`, `client/lib/shared/l10n/**`, `client/lib/entities/call/**`, `client/lib/features/call/**`, `client/lib/widgets/call/**`, `client/lib/pages/call/**` (tiêu thụ các Design Tokens từ `shared/ui/` do `WP-27a` chuẩn hóa hoặc khớp đúng chữ ký token đã khóa trong tài liệu này).
+- **Phạm vi `WP-28b` (Tích hợp Wave 3)**: Nối FRB v2 `client/lib/shared/sdk/**` (`call_upgrade_to_sfu`, `sfu_send_control`, `sfu_update_viewport`, `SfuEventReceived`) với `app/router.dart` & `app/app_call_coordinator.dart`.
