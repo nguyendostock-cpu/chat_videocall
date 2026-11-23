@@ -1,0 +1,75 @@
+//! Phase 2 dependency wiring for [`PushDispatcher`] and [`CallSignalingManager`] (`WP-19a`).
+
+use std::sync::Arc;
+
+use sqlx::PgPool;
+
+use chat_common::clock::Clock;
+use chat_common::error::AppError;
+use chat_sync_engine::seq_allocator::{PgSeqStore, SeqAllocator};
+
+use crate::circuit_breaker::ExternalCircuitBreakers;
+use crate::middleware::RateLimitState;
+use crate::modules::blocks::UserBlockChecker;
+use crate::modules::conversations::ConversationsRepository;
+use crate::push::{BlockCheckPort, PgPushRepository, PushDispatcher, PushTargetLookup};
+use crate::signaling::{
+    CallEventRecorder, CallRateLimiter, CallSignalingDeps, CallSignalingManager, DirectRoomChecker,
+    FacadeDirectRoomChecker, PushPort, SyncEngineCallEventRecorder, WsDeliverer, WsHubDeliverer,
+};
+use crate::ws::WsHub;
+
+use super::GatewayConfig;
+
+/// Borrowed infrastructure inputs required to assemble [`PushDispatcher`] and [`CallSignalingManager`].
+pub(super) struct SignalingWiringInputs<'a> {
+    pub(super) pool: &'a PgPool,
+    pub(super) cfg: &'a GatewayConfig,
+    pub(super) breakers: &'a ExternalCircuitBreakers,
+    pub(super) rate_limiter: &'a Arc<RateLimitState>,
+    pub(super) ws_hub: &'a Arc<WsHub>,
+    pub(super) seq_allocator: &'a Arc<SeqAllocator<PgSeqStore>>,
+    pub(super) conversations: &'a Arc<dyn ConversationsRepository>,
+    pub(super) block_checker: Arc<dyn UserBlockChecker>,
+    pub(super) clock: &'a Arc<dyn Clock>,
+}
+
+/// Builds the production [`PushDispatcher`] and 1-1 [`CallSignalingManager`] sharing
+/// `ExternalCircuitBreakers`, `PgPushRepository`, `RateLimitState`, `WsHub`, and `SeqAllocator`.
+pub(super) fn build_push_and_signaling(
+    inputs: SignalingWiringInputs<'_>,
+) -> Result<(Arc<PushDispatcher>, Arc<CallSignalingManager>), AppError> {
+    let push_repo = Arc::new(PgPushRepository::new(inputs.pool.clone()));
+    let push = Arc::new(PushDispatcher::new(
+        inputs.cfg.push.clone(),
+        Arc::clone(&push_repo) as Arc<dyn PushTargetLookup>,
+        push_repo as Arc<dyn BlockCheckPort>,
+        inputs.breakers.clone(),
+        Arc::clone(inputs.clock),
+    )?);
+
+    let room_checker: Arc<dyn DirectRoomChecker> = Arc::new(FacadeDirectRoomChecker::new(
+        Arc::clone(inputs.conversations),
+        inputs.block_checker,
+    ));
+    let rate_limiter: Arc<dyn CallRateLimiter> =
+        Arc::clone(inputs.rate_limiter) as Arc<dyn CallRateLimiter>;
+    let ws: Arc<dyn WsDeliverer> = Arc::new(WsHubDeliverer::new(Arc::clone(inputs.ws_hub)));
+    let push_port: Arc<dyn PushPort> = Arc::clone(&push) as Arc<dyn PushPort>;
+    let recorder: Arc<dyn CallEventRecorder> = Arc::new(SyncEngineCallEventRecorder::new(
+        Arc::clone(inputs.seq_allocator),
+    ));
+
+    let call_signaling = Arc::new(CallSignalingManager::new(
+        CallSignalingDeps::with_default_timeout(
+            room_checker,
+            rate_limiter,
+            ws,
+            push_port,
+            recorder,
+            Arc::clone(inputs.clock),
+        ),
+    ));
+
+    Ok((push, call_signaling))
+}

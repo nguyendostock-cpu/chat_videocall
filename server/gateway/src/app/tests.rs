@@ -130,3 +130,45 @@ async fn protected_v1_route_rejects_missing_bearer_token_with_401() {
     // Assert
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn phase2_protected_routes_are_mounted_and_require_jwt() {
+    // Arrange
+    let state = make_unit_app_state().await;
+    let public_app = build_http_router(state);
+
+    // Act
+    let ice_resp = public_app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/calls/ice-servers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let report_resp = public_app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/reports")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let delete_resp = public_app
+        .oneshot(
+            Request::delete("/api/v1/users/me")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Assert: mounted (401 Unauthorized, never 404/405)
+    assert_eq!(ice_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(report_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(delete_resp.status(), StatusCode::UNAUTHORIZED);
+}

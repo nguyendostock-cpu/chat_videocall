@@ -17,7 +17,7 @@ pub mod probes;
 pub mod reports;
 pub mod users;
 
-/// Merges all `/api/v1/*` domain routers from the 7 REST VSA slices (`WP-09`).
+/// Merges all `/api/v1/*` domain routers from the 9 REST VSA slices (`WP-09`, `WP-19a`).
 pub fn v1_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -25,10 +25,12 @@ where
     TrustedProxies: FromRef<S>,
     auth::AuthState: FromRef<S>,
     blocks::BlocksState: FromRef<S>,
+    calls::CallsState: FromRef<S>,
     conversations::ConversationsState: FromRef<S>,
     devices::DevicesState: FromRef<S>,
     invites::InvitesState: FromRef<S>,
     media::MediaState: FromRef<S>,
+    reports::ReportsState: FromRef<S>,
     users::UsersState: FromRef<S>,
 {
     Router::new()
@@ -39,6 +41,8 @@ where
         .merge(invites::router::<S>())
         .merge(conversations::router::<S>())
         .merge(media::router::<S>())
+        .merge(calls::router::<S>())
+        .merge(reports::router::<S>())
 }
 
 /// Public liveness & readiness router (`/healthz`, `/readyz`).

@@ -18,6 +18,7 @@ use chat_sync_engine::ttl_gc::{PgTtlGcStore, TtlGcRunner};
 use crate::admin_socket::{serve_admin_socket, spawn_sighup_reloader};
 use crate::middleware::rate_limit::DEFAULT_CLEANUP_INTERVAL;
 use crate::middleware::spawn_rate_limit_cleanup;
+use crate::signaling::DEFAULT_TIMEOUT_SWEEP_INTERVAL;
 use crate::state::{AppState, GatewayConfig};
 use crate::ws::ShutdownSummary;
 
@@ -204,6 +205,9 @@ fn spawn_background_workers(
             drain_rx.clone(),
             cfg.ttl_gc_interval,
         ),
+        state
+            .call_signaling
+            .spawn_timeout_sweeper(drain_rx.clone(), DEFAULT_TIMEOUT_SWEEP_INTERVAL),
         spawn_sighup_reloader(Arc::clone(&state.admin_socket), drain_rx.clone()),
     ];
 

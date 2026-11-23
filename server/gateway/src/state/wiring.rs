@@ -26,15 +26,19 @@ use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::{AuthJwtState, RateLimitState};
 use crate::modules::auth::AuthState;
 use crate::modules::blocks::BlocksState;
+use crate::modules::calls::CallsState;
 use crate::modules::conversations::ConversationsState;
 use crate::modules::devices::DevicesState;
 use crate::modules::invites::InvitesState;
 use crate::modules::media::MediaState;
 use crate::modules::probes::ProbesState;
-use crate::modules::users::UsersState;
+use crate::modules::reports::ReportsState;
+use crate::modules::users::{AccountDeletionDeps, UsersState};
+use crate::signaling::CallSignalingManager;
 use crate::ws::{MokaSessionRevocationCache, WsHub, WsSessionDeps};
 use crate::ws_dispatch::{GatewayWsDeps, GatewayWsDispatcher};
 
+use super::calls_wiring::{SignalingWiringInputs, build_push_and_signaling};
 use super::{AppState, GatewayConfig, install_or_get_prometheus_handle};
 
 pub(super) struct CoreInfra {
@@ -62,11 +66,13 @@ struct SyncServices {
 struct VsaModules {
     auth: AuthState,
     blocks: BlocksState,
+    calls: CallsState,
     conversations: ConversationsState,
     devices: DevicesState,
     invites: InvitesState,
     media: MediaState,
     probes: ProbesState,
+    reports: ReportsState,
     users: UsersState,
 }
 
@@ -117,10 +123,21 @@ pub(super) fn assemble_app_state(
     cfg: &GatewayConfig,
     clock: Arc<dyn Clock>,
     core: CoreInfra,
-) -> AppState {
+) -> Result<AppState, AppError> {
     let sync = build_sync_services(&pool, &core, &clock);
     let modules = build_vsa_modules(&pool, cfg, &core, &clock);
-    let ws_deps = build_ws_session_deps(&core, &sync, &modules, &clock);
+    let (push, call_signaling) = build_push_and_signaling(SignalingWiringInputs {
+        pool: &pool,
+        cfg,
+        breakers: &core.breakers,
+        rate_limiter: &core.rate_limiter,
+        ws_hub: &core.ws_hub,
+        seq_allocator: &sync.seq_allocator,
+        conversations: &modules.conversations.repo,
+        block_checker: modules.blocks.block_checker(),
+        clock: &clock,
+    })?;
+    let ws_deps = build_ws_session_deps(&core, &sync, &modules, &call_signaling, &clock);
     let admin_socket = Arc::new(AdminSocketState::from_pg(
         pool.clone(),
         Arc::clone(&core.ws_hub),
@@ -132,7 +149,7 @@ pub(super) fn assemble_app_state(
         Arc::clone(&clock),
     ));
 
-    AppState {
+    Ok(AppState {
         pool,
         config_store: core.config_store,
         clock,
@@ -143,6 +160,8 @@ pub(super) fn assemble_app_state(
         audit: core.audit,
         breakers: core.breakers,
         storage: core.storage,
+        push,
+        call_signaling,
         ws_hub: core.ws_hub,
         ws_deps,
         admin_socket,
@@ -153,13 +172,15 @@ pub(super) fn assemble_app_state(
         group_fanout: sync.group_fanout,
         auth: modules.auth,
         blocks: modules.blocks,
+        calls: modules.calls,
         conversations: modules.conversations,
         devices: modules.devices,
         invites: modules.invites,
         media: modules.media,
         probes: modules.probes,
+        reports: modules.reports,
         users: modules.users,
-    }
+    })
 }
 
 fn build_sync_services(pool: &PgPool, core: &CoreInfra, clock: &Arc<dyn Clock>) -> SyncServices {
@@ -199,16 +220,20 @@ fn build_vsa_modules(
     core: &CoreInfra,
     clock: &Arc<dyn Clock>,
 ) -> VsaModules {
+    let auth = AuthState::from_pg(
+        pool.clone(),
+        core.jwt.clone(),
+        Arc::clone(&core.config_store),
+        Arc::clone(&core.rate_limiter),
+        Arc::clone(&core.broker),
+        Arc::clone(&core.audit),
+        Arc::clone(clock),
+    );
+    let users = build_users_state(pool, &auth, core, clock);
+    let (calls, reports) = build_phase2_vsa_states(pool, cfg, core, clock);
+
     VsaModules {
-        auth: AuthState::from_pg(
-            pool.clone(),
-            core.jwt.clone(),
-            Arc::clone(&core.config_store),
-            Arc::clone(&core.rate_limiter),
-            Arc::clone(&core.broker),
-            Arc::clone(&core.audit),
-            Arc::clone(clock),
-        ),
+        auth,
         blocks: BlocksState::from_pg(
             pool.clone(),
             Arc::clone(&core.rate_limiter),
@@ -216,6 +241,7 @@ fn build_vsa_modules(
             Arc::clone(&core.audit),
             Arc::clone(clock),
         ),
+        calls,
         conversations: ConversationsState::from_pg(
             pool.clone(),
             Arc::clone(&core.rate_limiter),
@@ -252,14 +278,54 @@ fn build_vsa_modules(
             pool.clone(),
             core.prometheus.clone(),
         ),
-        users: UsersState::from_pg(pool.clone(), Arc::clone(&core.rate_limiter)),
+        reports,
+        users,
     }
+}
+
+fn build_users_state(
+    pool: &PgPool,
+    auth: &AuthState,
+    core: &CoreInfra,
+    clock: &Arc<dyn Clock>,
+) -> UsersState {
+    UsersState::from_pg(pool.clone(), Arc::clone(&core.rate_limiter)).with_account_deletion(
+        AccountDeletionDeps::new(
+            Arc::clone(&auth.argon2_semaphore),
+            auth.argon2_acquire_timeout,
+            core.jwt.clone(),
+            Arc::clone(&core.broker),
+            Arc::clone(&core.audit),
+            Arc::clone(clock),
+        ),
+    )
+}
+
+fn build_phase2_vsa_states(
+    pool: &PgPool,
+    cfg: &GatewayConfig,
+    core: &CoreInfra,
+    clock: &Arc<dyn Clock>,
+) -> (CallsState, ReportsState) {
+    let calls = CallsState::new(
+        Arc::new(cfg.turn.clone()),
+        Arc::clone(&core.rate_limiter),
+        Arc::clone(clock),
+    );
+    let reports = ReportsState::from_pg(
+        pool.clone(),
+        Arc::clone(&core.rate_limiter),
+        Arc::clone(&core.audit),
+        Arc::clone(clock),
+    );
+    (calls, reports)
 }
 
 fn build_ws_session_deps(
     core: &CoreInfra,
     sync: &SyncServices,
     modules: &VsaModules,
+    call_signaling: &Arc<CallSignalingManager>,
     clock: &Arc<dyn Clock>,
 ) -> Arc<WsSessionDeps> {
     let dispatcher = Arc::new(GatewayWsDispatcher::new(GatewayWsDeps {
@@ -273,6 +339,7 @@ fn build_ws_session_deps(
         watermark: Arc::clone(&sync.watermark),
         tombstone: Arc::clone(&sync.tombstone),
         group_fanout: Arc::clone(&sync.group_fanout),
+        call_signaling: Arc::clone(call_signaling),
         clock: Arc::clone(clock),
     }));
     Arc::new(WsSessionDeps::new(

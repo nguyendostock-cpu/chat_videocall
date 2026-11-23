@@ -10,8 +10,9 @@ use axum::routing::get;
 
 use crate::middleware::{AuthJwtState, TrustedProxies};
 use crate::modules::{
-    auth::AuthState, blocks::BlocksState, conversations::ConversationsState, devices::DevicesState,
-    invites::InvitesState, media::MediaState, users::UsersState, v1_router,
+    auth::AuthState, blocks::BlocksState, calls::CallsState, conversations::ConversationsState,
+    devices::DevicesState, invites::InvitesState, media::MediaState, reports::ReportsState,
+    users::UsersState, v1_router,
 };
 use crate::ws::{WsSessionDeps, upgrade_ws_connection};
 
@@ -23,10 +24,12 @@ where
     TrustedProxies: FromRef<S>,
     AuthState: FromRef<S>,
     BlocksState: FromRef<S>,
+    CallsState: FromRef<S>,
     ConversationsState: FromRef<S>,
     DevicesState: FromRef<S>,
     InvitesState: FromRef<S>,
     MediaState: FromRef<S>,
+    ReportsState: FromRef<S>,
     UsersState: FromRef<S>,
     Arc<WsSessionDeps>: FromRef<S>,
 {

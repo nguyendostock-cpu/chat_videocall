@@ -86,6 +86,52 @@ async fn app_state_shares_single_revocation_cache_across_all_consumers() {
 }
 
 #[tokio::test]
+async fn app_state_wires_phase2_account_deletion_calls_reports_and_signaling() {
+    // Arrange
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://chat_app:pass@127.0.0.1:15432/chat_videocall")
+        .expect("lazy pool");
+    let cfg = GatewayConfig::for_testing(
+        "postgres://chat_app:pass@127.0.0.1:15432/chat_videocall",
+        PathBuf::from("./target/test-media-phase2"),
+    );
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap(),
+    ));
+
+    // Act
+    let state = AppState::build_with_clock(
+        pool,
+        &cfg,
+        Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
+        false,
+    )
+    .await
+    .expect("build AppState");
+
+    // Assert: shared argon2 semaphore & revocation cache on UsersState::with_account_deletion
+    let deletion_deps = state
+        .users
+        .account_deletion
+        .as_ref()
+        .expect("UsersState::with_account_deletion wired");
+    assert!(Arc::ptr_eq(
+        &state.jwt.revoked_sessions,
+        &deletion_deps.jwt.revoked_sessions
+    ));
+    assert!(Arc::ptr_eq(
+        &state.auth.argon2_semaphore,
+        &deletion_deps.argon2_semaphore
+    ));
+    assert!(Arc::ptr_eq(&state.rate_limiter, &state.calls.rate_limiter));
+    assert!(Arc::ptr_eq(
+        &state.rate_limiter,
+        &state.reports.rate_limiter
+    ));
+    assert_eq!(state.call_signaling.active_call_count(), 0);
+}
+
+#[tokio::test]
 async fn app_state_wires_live_local_path_disk_usage_probe() {
     // Arrange
     let pool = PgPoolOptions::new()

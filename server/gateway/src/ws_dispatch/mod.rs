@@ -27,13 +27,14 @@ use crate::middleware::RateLimitState;
 use crate::modules::blocks::UserBlockChecker;
 use crate::modules::conversations::ConversationsRepository;
 use crate::modules::media::MediaRepository;
+use crate::signaling::CallSignalingManager;
 use crate::ws::{AuthenticatedSession, WsCommandDispatcher, WsHub};
 
 use handlers::{
     handle_batch_read_ack, handle_edit_message, handle_fetch_delta_range, handle_revoke_message,
     handle_send_message, handle_sync_watermarks, handle_typing_indicator,
 };
-use signaling::{CallSignalingTable, handle_active_call_signal, handle_call_invite};
+use signaling::dispatch_call_signal;
 
 /// Shared dependencies injected into [`GatewayWsDispatcher`].
 #[derive(Debug)]
@@ -54,6 +55,7 @@ where
     pub watermark: Arc<WatermarkSyncService<Wm>>,
     pub tombstone: Arc<TombstoneService<Tb>>,
     pub group_fanout: Arc<GroupFanoutService<F>>,
+    pub call_signaling: Arc<CallSignalingManager>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -79,7 +81,6 @@ where
     deps: Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
     fanout_semaphore: Arc<Semaphore>,
     user_bridges: Mutex<HashMap<Uuid, UserBrokerBridge>>,
-    calls: CallSignalingTable,
 }
 
 impl<Sq, Wm, Tb, F> GatewayWsDispatcher<Sq, Wm, Tb, F>
@@ -96,7 +97,6 @@ where
             deps: Arc::new(deps),
             fanout_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ASYNC_FANOUTS)),
             user_bridges: Mutex::new(HashMap::new()),
-            calls: CallSignalingTable::default(),
         }
     }
 
@@ -139,14 +139,7 @@ where
                 message: "WirePayload missing body".to_owned(),
             });
         };
-        dispatch_body(
-            &self.deps,
-            &self.fanout_semaphore,
-            &self.calls,
-            session,
-            body,
-        )
-        .await
+        dispatch_body(&self.deps, &self.fanout_semaphore, session, body).await
     }
 
     async fn on_connected(&self, session: &AuthenticatedSession) {
@@ -213,7 +206,6 @@ where
 async fn dispatch_body<Sq, Wm, Tb, F>(
     deps: &Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
     fanout_semaphore: &Arc<Semaphore>,
-    calls: &CallSignalingTable,
     session: &AuthenticatedSession,
     body: wire_payload::Body,
 ) -> Result<Option<proto::WirePayload>, AppError>
@@ -250,19 +242,7 @@ where
         wire_payload::Body::TypingIndicator(req) => {
             handle_typing_indicator(deps, session, req).await
         }
-        wire_payload::Body::CallInvite(invite) => {
-            handle_call_invite(
-                session,
-                invite,
-                deps.conversations.as_ref(),
-                deps.block_checker.as_ref(),
-                calls,
-                &deps.hub,
-                deps.clock.now_unix_millis(),
-            )
-            .await
-        }
-        other => handle_active_call_signal(session, other, calls, &deps.hub),
+        other => dispatch_call_signal(session, other, &deps.call_signaling).await,
     }
 }
 

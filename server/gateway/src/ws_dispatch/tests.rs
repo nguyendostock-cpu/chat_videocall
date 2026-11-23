@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use chat_common::clock::{Clock as _, FixedClock};
-use chat_common::config::{RuntimeConfig, RuntimeConfigStore};
+use chat_common::config::{PushDispatchConfig, RuntimeConfig, RuntimeConfigStore};
 use chat_common::error::AppError;
 use chat_common::storage::{LocalFsStorage, StorageBackendKind};
 use chat_proto::v1 as proto;
@@ -29,6 +29,7 @@ use chat_sync_engine::watermark::{
     UserConversationState, WatermarkStore, WatermarkSyncService,
 };
 
+use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::RateLimitState;
 use crate::modules::blocks::{BlocksRepository as _, InMemoryBlocksRepository};
 use crate::modules::conversations::{
@@ -36,6 +37,14 @@ use crate::modules::conversations::{
 };
 use crate::modules::media::{
     InMemoryMediaRepository, MediaKindDto, MediaRepository as _, MediaUsageScope, NewMediaObject,
+};
+use crate::push::{
+    BlockCheckPort, InMemoryPushRepository, PushDispatcher, PushHttpTransport, PushTargetLookup,
+    PushTransportRequest,
+};
+use crate::signaling::{
+    CallEventRecorder, CallRateLimiter, CallSignalingDeps, CallSignalingManager, DirectRoomChecker,
+    FacadeDirectRoomChecker, PushPort, SyncEngineCallEventRecorder, WsDeliverer, WsHubDeliverer,
 };
 use crate::ws::{
     AuthenticatedSession, RegisteredSessionInfo, WsCommandDispatcher as _, WsHub, codec,
@@ -240,9 +249,55 @@ struct TestHarness {
     clock: Arc<FixedClock>,
 }
 
+#[derive(Debug, Default)]
+struct NoopPushTransport;
+
+#[async_trait]
+impl PushHttpTransport for NoopPushTransport {
+    async fn send(&self, _request: &PushTransportRequest) -> Result<(), AppError> {
+        Ok(())
+    }
+}
+
+fn build_test_call_signaling(
+    conversations: &Arc<InMemoryConversationsRepository>,
+    blocks: &Arc<InMemoryBlocksRepository>,
+    rate_limiter: &Arc<RateLimitState>,
+    hub: &Arc<WsHub>,
+    seq_allocator: &Arc<SeqAllocator<MockSeqStore>>,
+    clock: &Arc<dyn chat_common::clock::Clock>,
+) -> Arc<CallSignalingManager> {
+    let push_repo = Arc::new(InMemoryPushRepository::new());
+    let breakers = ExternalCircuitBreakers::with_defaults(Arc::clone(clock)).unwrap();
+    let push = Arc::new(PushDispatcher::with_transport(
+        PushDispatchConfig::default(),
+        Arc::clone(&push_repo) as Arc<dyn PushTargetLookup>,
+        push_repo as Arc<dyn BlockCheckPort>,
+        breakers,
+        Arc::new(NoopPushTransport),
+        Arc::clone(clock),
+    ));
+    Arc::new(CallSignalingManager::new(
+        CallSignalingDeps::with_default_timeout(
+            Arc::new(FacadeDirectRoomChecker::new(
+                Arc::clone(conversations)
+                    as Arc<dyn crate::modules::conversations::ConversationsRepository>,
+                Arc::clone(blocks) as Arc<dyn crate::modules::blocks::UserBlockChecker>,
+            )) as Arc<dyn DirectRoomChecker>,
+            Arc::clone(rate_limiter) as Arc<dyn CallRateLimiter>,
+            Arc::new(WsHubDeliverer::new(Arc::clone(hub))) as Arc<dyn WsDeliverer>,
+            push as Arc<dyn PushPort>,
+            Arc::new(SyncEngineCallEventRecorder::new(Arc::clone(seq_allocator)))
+                as Arc<dyn CallEventRecorder>,
+            Arc::clone(clock),
+        ),
+    ))
+}
+
 fn build_harness() -> TestHarness {
-    let start = Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap();
-    let clock = Arc::new(FixedClock::new(start));
+    let clock = Arc::new(FixedClock::new(
+        Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap(),
+    ));
     let clock_dyn: Arc<dyn chat_common::clock::Clock> = clock.clone();
     let hub = Arc::new(WsHub::new(None, Arc::clone(&clock_dyn)));
     let broker = Arc::new(InProcessBroker::new(DEFAULT_TOPIC_CAPACITY));
@@ -250,47 +305,35 @@ fn build_harness() -> TestHarness {
     let conversations = Arc::new(InMemoryConversationsRepository::with_block_checker(
         Arc::clone(&blocks) as Arc<dyn crate::modules::blocks::UserBlockChecker>,
     ));
-    let config_store = Arc::new(RuntimeConfigStore::new(RuntimeConfig::default()).unwrap());
-    let storage = Arc::new(LocalFsStorage::new(
-        std::env::temp_dir().join("chat-gw-ws-dispatch-unit"),
-        "http://127.0.0.1:0",
-    ));
     let tombstones = Arc::new(InMemoryTombstoneStore::new());
     let fanout_store = Arc::new(InMemoryGroupFanoutStore::new());
     let media = Arc::new(InMemoryMediaRepository::new());
-
-    let dispatcher = GatewayWsDispatcher::new(GatewayWsDeps {
-        hub: Arc::clone(&hub),
-        broker: Arc::clone(&broker) as Arc<dyn chat_sync_engine::broker::MessageBroker>,
-        conversations: Arc::clone(&conversations)
-            as Arc<dyn crate::modules::conversations::ConversationsRepository>,
-        media: Arc::clone(&media) as Arc<dyn crate::modules::media::MediaRepository>,
-        block_checker: Arc::clone(&blocks) as Arc<dyn crate::modules::blocks::UserBlockChecker>,
-        rate_limiter: Arc::new(RateLimitState::new()),
-        seq_allocator: Arc::new(SeqAllocator::new(
-            MockSeqStore::default(),
-            Arc::clone(&clock_dyn),
-        )),
-        watermark: Arc::new(WatermarkSyncService::new(
-            MockWatermarkStore::default(),
-            Arc::clone(&clock_dyn),
-        )),
-        tombstone: Arc::new(TombstoneService::new(
-            SharedTombstoneStore(Arc::clone(&tombstones)),
-            storage,
-            Arc::clone(&broker) as Arc<dyn chat_sync_engine::broker::MessageBroker>,
-            config_store,
-            Arc::clone(&clock_dyn),
-            DEFAULT_TOMBSTONE_RETENTION_DAYS,
-        )),
-        group_fanout: Arc::new(GroupFanoutService::new(
-            SharedFanoutStore(Arc::clone(&fanout_store)),
-            broker,
-            50,
-        )),
-        clock: clock_dyn,
-    });
-
+    let rate_limiter = Arc::new(RateLimitState::new());
+    let seq_allocator = Arc::new(SeqAllocator::new(
+        MockSeqStore::default(),
+        Arc::clone(&clock_dyn),
+    ));
+    let call_signaling = build_test_call_signaling(
+        &conversations,
+        &blocks,
+        &rate_limiter,
+        &hub,
+        &seq_allocator,
+        &clock_dyn,
+    );
+    let dispatcher = build_dispatcher(
+        &hub,
+        &broker,
+        &conversations,
+        &media,
+        &blocks,
+        rate_limiter,
+        seq_allocator,
+        &tombstones,
+        &fanout_store,
+        call_signaling,
+        clock_dyn,
+    );
     TestHarness {
         dispatcher,
         hub,
@@ -301,6 +344,57 @@ fn build_harness() -> TestHarness {
         fanout_store,
         clock,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_dispatcher(
+    hub: &Arc<WsHub>,
+    broker: &Arc<InProcessBroker>,
+    conversations: &Arc<InMemoryConversationsRepository>,
+    media: &Arc<InMemoryMediaRepository>,
+    blocks: &Arc<InMemoryBlocksRepository>,
+    rate_limiter: Arc<RateLimitState>,
+    seq_allocator: Arc<SeqAllocator<MockSeqStore>>,
+    tombstones: &Arc<InMemoryTombstoneStore>,
+    fanout_store: &Arc<InMemoryGroupFanoutStore>,
+    call_signaling: Arc<CallSignalingManager>,
+    clock_dyn: Arc<dyn chat_common::clock::Clock>,
+) -> GatewayWsDispatcher<MockSeqStore, MockWatermarkStore, SharedTombstoneStore, SharedFanoutStore>
+{
+    let config_store = Arc::new(RuntimeConfigStore::new(RuntimeConfig::default()).unwrap());
+    let storage = Arc::new(LocalFsStorage::new(
+        std::env::temp_dir().join("chat-gw-ws-dispatch-unit"),
+        "http://127.0.0.1:0",
+    ));
+    GatewayWsDispatcher::new(GatewayWsDeps {
+        hub: Arc::clone(hub),
+        broker: Arc::clone(broker) as Arc<dyn chat_sync_engine::broker::MessageBroker>,
+        conversations: Arc::clone(conversations)
+            as Arc<dyn crate::modules::conversations::ConversationsRepository>,
+        media: Arc::clone(media) as Arc<dyn crate::modules::media::MediaRepository>,
+        block_checker: Arc::clone(blocks) as Arc<dyn crate::modules::blocks::UserBlockChecker>,
+        rate_limiter,
+        seq_allocator,
+        watermark: Arc::new(WatermarkSyncService::new(
+            MockWatermarkStore::default(),
+            Arc::clone(&clock_dyn),
+        )),
+        tombstone: Arc::new(TombstoneService::new(
+            SharedTombstoneStore(Arc::clone(tombstones)),
+            storage,
+            Arc::clone(broker) as Arc<dyn chat_sync_engine::broker::MessageBroker>,
+            config_store,
+            Arc::clone(&clock_dyn),
+            DEFAULT_TOMBSTONE_RETENTION_DAYS,
+        )),
+        group_fanout: Arc::new(GroupFanoutService::new(
+            SharedFanoutStore(Arc::clone(fanout_store)),
+            Arc::clone(broker) as Arc<dyn chat_sync_engine::broker::MessageBroker>,
+            50,
+        )),
+        call_signaling,
+        clock: clock_dyn,
+    })
 }
 
 fn make_session(user_id: Uuid) -> AuthenticatedSession {
@@ -795,4 +889,54 @@ async fn send_media_populates_complete_media_metadata_on_live_fanout() {
     assert_eq!(meta.width, 1280);
     assert_eq!(meta.height, 720);
     assert!(meta.has_thumbnail);
+}
+
+#[tokio::test]
+async fn dispatch_rejects_phase3_sfu_and_server_only_call_frames() {
+    // Arrange
+    let h = build_harness();
+    let alice = make_session(Uuid::now_v7());
+
+    // Act & Assert: Phase 3 SFU frames return InvalidInput(phase_unimplemented)
+    let sfu_frames = [
+        wire_payload::Body::CallInviteThirdParty(proto::CallInviteThirdParty {
+            call_id: "c-sfu".to_owned(),
+            invite_user_ids: vec![Uuid::now_v7().to_string()],
+        }),
+        wire_payload::Body::CallUpgradeToSfu(proto::CallUpgradeToSfu {
+            call_id: "c-sfu".to_owned(),
+            ..proto::CallUpgradeToSfu::default()
+        }),
+        wire_payload::Body::SfuControlRequest(proto::SfuControlRequest::default()),
+    ];
+    for (idx, body) in sfu_frames.into_iter().enumerate() {
+        let err = h
+            .dispatcher
+            .dispatch(
+                &alice,
+                40 + idx as u64,
+                proto::WirePayload { body: Some(body) },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AppError::InvalidInput { ref message } if message.contains("phase_unimplemented"))
+        );
+    }
+
+    // Server-originated CallBusy / CallTimeout / CallAnsweredElsewhere are rejected from clients
+    let busy_err = h
+        .dispatcher
+        .dispatch(
+            &alice,
+            50,
+            proto::WirePayload {
+                body: Some(wire_payload::Body::CallBusy(proto::CallBusy {
+                    call_id: "c-busy".to_owned(),
+                })),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(busy_err, AppError::InvalidInput { .. }));
 }

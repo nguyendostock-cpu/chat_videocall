@@ -1,6 +1,7 @@
 //! Application state shared across Axum HTTP/2 routes, Binary WebSocket hub, sync-engine,
 //! probes, and local admin socket (`WP-09`, `MED-W25-03`).
 
+mod calls_wiring;
 mod config;
 mod wiring;
 
@@ -28,12 +29,16 @@ use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::{AuthJwtState, RateLimitState, TrustedProxies};
 use crate::modules::auth::AuthState;
 use crate::modules::blocks::BlocksState;
+use crate::modules::calls::CallsState;
 use crate::modules::conversations::ConversationsState;
 use crate::modules::devices::DevicesState;
 use crate::modules::invites::InvitesState;
 use crate::modules::media::MediaState;
 use crate::modules::probes::ProbesState;
+use crate::modules::reports::ReportsState;
 use crate::modules::users::UsersState;
+use crate::push::PushDispatcher;
+use crate::signaling::CallSignalingManager;
 use crate::ws::{WsHub, WsSessionDeps};
 
 use wiring::{assemble_app_state, build_core_infra};
@@ -59,6 +64,8 @@ pub struct AppState {
     pub audit: Arc<AuditLogger>,
     pub breakers: ExternalCircuitBreakers,
     pub storage: Arc<dyn ObjectStorage>,
+    pub push: Arc<PushDispatcher>,
+    pub call_signaling: Arc<CallSignalingManager>,
     pub ws_hub: Arc<WsHub>,
     pub ws_deps: Arc<WsSessionDeps>,
     pub admin_socket: Arc<AdminSocketState>,
@@ -69,11 +76,13 @@ pub struct AppState {
     pub group_fanout: Arc<GroupFanoutService<PgGroupFanoutStore>>,
     pub auth: AuthState,
     pub blocks: BlocksState,
+    pub calls: CallsState,
     pub conversations: ConversationsState,
     pub devices: DevicesState,
     pub invites: InvitesState,
     pub media: MediaState,
     pub probes: ProbesState,
+    pub reports: ReportsState,
     pub users: UsersState,
 }
 
@@ -100,7 +109,7 @@ impl AppState {
                 "shared revocation cache initialized across HTTP, WS and AdminSocket"
             );
         }
-        Ok(assemble_app_state(pool, cfg, clock, core))
+        assemble_app_state(pool, cfg, clock, core)
     }
 }
 
@@ -133,11 +142,13 @@ impl_from_app_state!(
     TrustedProxies => trusted_proxies,
     AuthState => auth,
     BlocksState => blocks,
+    CallsState => calls,
     ConversationsState => conversations,
     DevicesState => devices,
     InvitesState => invites,
     MediaState => media,
     ProbesState => probes,
+    ReportsState => reports,
     UsersState => users,
     Arc<WsSessionDeps> => ws_deps,
 );
