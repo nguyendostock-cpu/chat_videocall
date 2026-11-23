@@ -322,6 +322,14 @@ impl HttpClient {
         .await
     }
 
+    /// Alias for [`Self::update_push_tokens`] (`PUT /api/v1/devices/current/push-token`).
+    pub async fn update_push_token(
+        &self,
+        req: &UpdatePushTokensRequest,
+    ) -> Result<(), TransportError> {
+        self.update_push_tokens(req).await
+    }
+
     /// `DELETE /api/v1/devices/{device_id}`.
     pub async fn revoke_device(&self, device_id: &str) -> Result<(), TransportError> {
         let path = format!("/api/v1/devices/{device_id}");

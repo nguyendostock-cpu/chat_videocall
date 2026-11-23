@@ -10,8 +10,8 @@ use crate::secrets::{KEY_REFRESH_TOKEN, KeyringSecretStore, SecretStore as _, Se
 use crate::transport::CoreErrorCode;
 
 use super::{
-    CreateInviteRequest, HttpClient, HttpClientConfig, UpdateConversationRequest,
-    UpdateMyProfileRequest,
+    CreateInviteRequest, DeleteAccountRequest, HttpClient, HttpClientConfig, ReportAbuseRequest,
+    UpdateConversationRequest, UpdateMyProfileRequest, UpdatePushTokensRequest,
 };
 
 async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -347,4 +347,116 @@ async fn ensure_valid_access_token_refreshes_on_cold_start_and_expiry_single_fli
     assert_eq!(tok_b.expose(), "jwt-1");
     assert_eq!(tok_c.expose(), "jwt-2");
     assert_eq!(refresh_calls.load(Ordering::Relaxed), 2);
+}
+
+async fn write_empty_response(socket: &mut tokio::net::TcpStream, status_line: &str) {
+    let resp = format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    socket.write_all(resp.as_bytes()).await.expect("write resp");
+}
+
+fn route_phase2_mock(step: usize, req: &str) -> (&'static str, Option<&'static str>) {
+    let expected = [
+        "GET /api/v1/calls/ice-servers ",
+        "PUT /api/v1/devices/current/push-token ",
+        "POST /api/v1/reports ",
+        "DELETE /api/v1/users/me ",
+        "DELETE /api/v1/users/me ",
+    ];
+    assert!(
+        req.starts_with(expected[step]),
+        "unexpected step {step}: {req}"
+    );
+    match step {
+        0 => (
+            "200 OK",
+            Some(
+                r#"{"ttl_secs":43200,"ice_servers":[{"urls":["stun:turn.example.com:3478"]},{"urls":["turns:turn.example.com:443?transport=tcp"],"username":"1700043200:u1","credential":"hmac-secret-val"}]}"#,
+            ),
+        ),
+        1 | 4 => ("204 No Content", None),
+        2 => (
+            "201 Created",
+            Some(r#"{"report_id":"rep-001","status":"OPEN"}"#),
+        ),
+        _ => (
+            "403 Forbidden",
+            Some(r#"{"error_code":"FORBIDDEN","message":"wrong password"}"#),
+        ),
+    }
+}
+
+async fn serve_phase2_endpoints_mock(listener: TcpListener) {
+    for step in 0..5_usize {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let req = read_http_request(&mut sock).await;
+        match route_phase2_mock(step, &req) {
+            (status, Some(body)) => write_json_response(&mut sock, status, body).await,
+            (status, None) => write_empty_response(&mut sock, status).await,
+        }
+    }
+}
+
+#[tokio::test]
+async fn http_client_supports_phase2_ice_push_report_and_delete_account() {
+    // Arrange
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(serve_phase2_endpoints_mock(listener));
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback("http-phase2"));
+    secrets
+        .set_secret(KEY_REFRESH_TOKEN, &SecretString::new("rt-p2"))
+        .expect("seed refresh");
+    let client = HttpClient::new(
+        &HttpClientConfig::new(format!("http://{addr}")),
+        secrets.clone(),
+    )
+    .expect("http");
+    client.set_session_credentials(Some(SecretString::new("jwt-p2")), Some("dev-p2".to_owned()));
+
+    let push_req = UpdatePushTokensRequest {
+        push_token: Some("fcm-tok-1".to_owned()),
+        voip_push_token: Some("voip-tok-1".to_owned()),
+    };
+    let report_req = ReportAbuseRequest {
+        target_user_id: Some("u-bad".to_owned()),
+        conversation_id: Some("c-1".to_owned()),
+        message_id: None,
+        reason_code: "HARASSMENT".to_owned(),
+        details: Some("private-user-details".to_owned()),
+    };
+    let ok_del = DeleteAccountRequest {
+        current_password: "real-pw-123".to_owned(),
+    };
+
+    // Act
+    let ice = client.get_ice_servers().await.expect("get_ice_servers");
+    client.update_push_token(&push_req).await.expect("push");
+    let rep = client.report_abuse(&report_req).await.expect("report");
+    let del_err = client
+        .delete_account(&DeleteAccountRequest {
+            current_password: "wrong-pw".to_owned(),
+        })
+        .await
+        .expect_err("wrong password must fail");
+    let still_logged_in = client.current_access_token().is_some();
+    client.delete_account(&ok_del).await.expect("delete ok");
+    srv.await.expect("srv join");
+
+    // Assert
+    assert_eq!((ice.ttl_secs, ice.ice_servers.len()), (43_200, 2));
+    assert_eq!(
+        (rep.report_id.as_str(), rep.status.as_str()),
+        ("rep-001", "OPEN")
+    );
+    assert_eq!(del_err.code(), CoreErrorCode::Forbidden);
+    assert!(still_logged_in && client.current_access_token().is_none());
+    assert!(
+        secrets
+            .get_secret(KEY_REFRESH_TOKEN)
+            .expect("secret")
+            .is_none()
+    );
+    assert!(!format!("{ice:?}").contains("hmac-secret-val"));
+    assert!(!format!("{report_req:?}").contains("private-user-details"));
+    assert!(!format!("{ok_del:?}").contains("real-pw-123"));
 }
