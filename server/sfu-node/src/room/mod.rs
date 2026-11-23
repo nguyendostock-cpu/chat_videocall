@@ -1,8 +1,27 @@
-//! SFU room capacity, lifecycle states, and empty-room reaper policy skeleton (`ADR-009`).
+//! SFU room capacity, lifecycle states, worker pool, and empty-room reaper (`ADR-009`, `WP-23`).
+
+mod control;
+mod lifecycle;
+mod media_actions;
+mod registry;
+mod types;
+mod workers;
 
 use uuid::Uuid;
 
 use crate::backend::SfuError;
+
+pub use control::{
+    ConnectTransportParams, ConsumeParams, ConsumerTargetParams, CreateTransportParams,
+    JoinRequestParams, MediaKindParam, ProduceParams, SetLayersParams, encode_json,
+    parse_json_or_default, parse_json_required,
+};
+pub use registry::SfuRoomRegistry;
+pub use types::{PeerRoutesToDrop, PreparedTransportRequest};
+pub use workers::{
+    DEFAULT_SFU_WORKERS, MAX_SFU_WORKERS, MIN_SFU_WORKERS, RECONNECT_REASON_WORKER_RESTART,
+    ReconnectMediaNotice, WorkerPool, WorkerSlot,
+};
 
 /// Default maximum concurrent rooms per 4 GB VPS SFU node (`ADR-009`).
 pub const DEFAULT_MAX_ROOMS: usize = 10;
@@ -73,3 +92,6 @@ impl RoomCapacityPolicy {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

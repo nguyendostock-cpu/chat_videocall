@@ -5,10 +5,15 @@ use std::fmt;
 use async_trait::async_trait;
 use uuid::Uuid;
 
+mod control_dispatch;
 mod error;
+mod router_backend;
+mod router_options;
 mod types;
 
 pub use error::SfuError;
+pub use router_backend::SfuRouterBackend;
+pub use router_options::SfuRouterOptions;
 pub use types::{
     SfuControlAction, SfuControlEnvelope, SfuControlOutcome, SfuEmittedEvent, SfuEventKind,
     SfuHealthStatus, SfuLayerSelection, SfuRoomSpec, SfuRoomSummary,
