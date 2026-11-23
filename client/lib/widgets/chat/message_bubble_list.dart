@@ -1,6 +1,7 @@
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/widgets/call/call_event_bubble.dart';
 import 'package:flutter/material.dart';
 
 /// Renders the scrollable chat timeline including system events, gap markers, and bubbles.
@@ -70,6 +71,10 @@ class MessageBubbleList extends StatelessWidget {
           ? _formatSystemEvent(msg.systemEvent!)
           : (msg.bodyText ?? 'Sự kiện nhóm');
       return _TimelineChip(text: text, verticalPadding: 6);
+    }
+
+    if (msg.msgType == MessageTypeDto.callEvent) {
+      return CallEventBubble(rawBody: msg.bodyText);
     }
 
     final mediaId = msg.mediaId ?? msg.media?.mediaId;

@@ -1,13 +1,18 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/call/call_entities.dart';
+import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
+import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
 import 'package:chat_client/widgets/chat/message_composer_bar.dart';
+import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,11 +21,13 @@ class ChatRoomPage extends ConsumerStatefulWidget {
   const ChatRoomPage({
     required this.conversationId,
     this.anchorRowId,
+    this.isGroup = false,
     super.key,
   });
 
   final String conversationId;
   final int? anchorRowId;
+  final bool isGroup;
 
   @override
   ConsumerState<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -35,9 +42,46 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       );
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(activeConversationIdProvider.notifier).setActive(widget.conversationId);
+    });
+  }
+
+  @override
   void dispose() {
     _messageController.dispose();
     super.dispose();
+  }
+
+  Future<void> _startCall(CallMediaKind kind) async {
+    final callId = await ref.read(callControllerProvider.notifier).startOutgoingCall(
+          conversationId: widget.conversationId,
+          peerUserId: widget.conversationId,
+          peerDisplayName: 'Phòng ${widget.conversationId}',
+          mediaKind: kind,
+        );
+    if (!mounted || callId == null) return;
+    await context.push(AppRoutes.callPath(callId));
+  }
+
+  Future<void> _openReportDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ReportAbuseDialog(
+        onSubmitReport: (reason, details) async {
+          final reportId = await ref.read(safetyControllerProvider.notifier).submitReport(
+                reason: reason,
+                conversationId: widget.conversationId,
+                details: details,
+              );
+          if (reportId != null) return null;
+          return ref.read(safetyControllerProvider).errorMessage ?? 'Không thể gửi báo cáo.';
+        },
+      ),
+    );
   }
 
   Future<void> _sendText() async {
@@ -98,6 +142,18 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       appBar: AppBar(
         title: Text('Phòng ${widget.conversationId}'),
         actions: <Widget>[
+          if (!widget.isGroup) ...<Widget>[
+            IconButton(
+              tooltip: 'Gọi thoại 1-1',
+              onPressed: () => unawaited(_startCall(CallMediaKind.audio)),
+              icon: const Icon(Icons.call),
+            ),
+            IconButton(
+              tooltip: 'Gọi video 1-1',
+              onPressed: () => unawaited(_startCall(CallMediaKind.video)),
+              icon: const Icon(Icons.videocam),
+            ),
+          ],
           IconButton(
             tooltip: 'Tìm trong phòng',
             onPressed: () {
@@ -106,6 +162,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
               );
             },
             icon: const Icon(Icons.search),
+          ),
+          IconButton(
+            tooltip: 'Báo cáo vi phạm',
+            onPressed: () => unawaited(_openReportDialog()),
+            icon: const Icon(Icons.flag_outlined),
           ),
           IconButton(
             tooltip: 'Chi tiết nhóm',

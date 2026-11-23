@@ -4,6 +4,7 @@ import 'package:chat_client/pages/auth/device_management_page.dart';
 import 'package:chat_client/pages/auth/login_page.dart';
 import 'package:chat_client/pages/auth/password_pages.dart';
 import 'package:chat_client/pages/auth/register_page.dart';
+import 'package:chat_client/pages/call/call_page.dart';
 import 'package:chat_client/pages/chat/chat_room_page.dart';
 import 'package:chat_client/pages/chat/conversation_list_page.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
@@ -85,9 +86,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               final convId = state.pathParameters['conversationId'] ?? '';
               final anchorRaw = state.uri.queryParameters['anchorRowId'];
               final anchorRowId = anchorRaw != null ? int.tryParse(anchorRaw) : null;
+              final isGroup = state.uri.queryParameters['isGroup'] == 'true';
               return ChatRoomPage(
                 conversationId: convId,
                 anchorRowId: anchorRowId,
+                isGroup: isGroup,
               );
             },
           ),
@@ -126,6 +129,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: AppRoutes.devices,
             name: 'devices',
             builder: (context, state) => const DeviceManagementPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.call,
+            name: 'call',
+            builder: (context, state) {
+              final callId = state.pathParameters['callId'] ?? '';
+              return CallPage(callId: callId);
+            },
           ),
         ],
       ),

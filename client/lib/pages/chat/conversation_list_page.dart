@@ -28,7 +28,7 @@ class ConversationListPage extends ConsumerWidget {
           title: result.title,
         );
     if (created != null && context.mounted) {
-      unawaited(context.push(AppRoutes.chatRoomPath(created.id)));
+      unawaited(context.push(AppRoutes.chatRoomPath(created.id, isGroup: created.isGroup)));
     }
   }
 
@@ -119,7 +119,9 @@ class ConversationListPage extends ConsumerWidget {
                               ),
                             )
                           : null,
-                      onTap: () => context.push(AppRoutes.chatRoomPath(conv.id)),
+                      onTap: () => context.push(
+                        AppRoutes.chatRoomPath(conv.id, isGroup: conv.isGroup),
+                      ),
                     );
                   },
                 ),
