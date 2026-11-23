@@ -228,7 +228,10 @@ async fn handle_server_payload(runtime: &Arc<CoreRuntime>, payload: proto::WireP
                 json_payload: String::from_utf8_lossy(&sfu.json_payload).into_owned(),
             });
         }
-        _ => {}
+        Some(other) => {
+            let _ = super::call_events::handle_call_server_payload(runtime, other, now_ms).await;
+        }
+        None => {}
     }
 }
 

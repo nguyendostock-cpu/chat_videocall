@@ -1,0 +1,187 @@
+//! Thread-safe runtime holder for `CallFsm` and `IceServerCache` (`WP-19b`).
+
+use std::sync::Mutex;
+
+use crate::call_fsm::{
+    CallCommand, CallEffect, CallFsm, CallFsmError, CallMediaKind, CallState, IceServerCache,
+    IceServerEntry,
+};
+use crate::transport::{IceServerResponse, IceServersResponse};
+
+use super::dto_calls::{CallMediaKindDto, CallMediaStateDto, IceServerDto, IceServersConfigDto};
+use super::error::{CoreError, CoreErrorCode};
+
+/// Holds the active 1-1 P2P [`CallFsm`] and [`IceServerCache`] inside `CoreRuntime`.
+#[derive(Debug, Default)]
+pub(super) struct CallRuntimeState {
+    fsm: Mutex<CallFsm>,
+    ice_cache: Mutex<IceServerCache>,
+}
+
+impl CallRuntimeState {
+    #[must_use]
+    pub(super) const fn new() -> Self {
+        Self {
+            fsm: Mutex::new(CallFsm::new()),
+            ice_cache: Mutex::new(IceServerCache::new()),
+        }
+    }
+
+    #[must_use]
+    pub(super) fn has_active_call(&self) -> bool {
+        self.fsm.lock().is_ok_and(|g| g.has_active_call())
+    }
+
+    #[must_use]
+    pub(super) fn current_state(&self) -> CallState {
+        self.fsm.lock().map_or(CallState::Idle, |g| g.state())
+    }
+
+    #[must_use]
+    pub(super) fn is_incoming_ringing_for(&self, call_id: &str) -> bool {
+        self.fsm.lock().is_ok_and(|g| {
+            g.state() == CallState::IncomingRinging
+                && g.session().is_some_and(|s| s.call_id == call_id)
+        })
+    }
+
+    pub(super) fn handle_command(&self, cmd: CallCommand) -> Result<Vec<CallEffect>, CoreError> {
+        let mut guard = self
+            .fsm
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        guard.handle(cmd).map_err(|e| map_fsm_error(&e))
+    }
+
+    pub(super) fn apply_media_state_with_fallback(
+        &self,
+        call_id: String,
+        state: CallMediaStateDto,
+    ) -> Result<Vec<CallEffect>, CoreError> {
+        let mut guard = self
+            .fsm
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        let mut effects = guard
+            .handle(CallCommand::UpdateLocalMediaState {
+                call_id,
+                mic_muted: state.mic_muted,
+                camera_enabled: state.camera_enabled,
+                screen_share_active: state.screen_share_active,
+            })
+            .map_err(|e| map_fsm_error(&e))?;
+        if guard.media_state().audio_first_fallback_active != state.audio_first_fallback_active {
+            effects = guard.apply_audio_first_fallback(state.audio_first_fallback_active);
+        }
+        Ok(effects)
+    }
+
+    pub(super) fn ensure_live_call(&self, call_id: &str) -> Result<(), CoreError> {
+        let guard = self
+            .fsm
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        if !guard.has_active_call() {
+            return Err(CoreError::from_code(CoreErrorCode::Conflict));
+        }
+        match guard.session() {
+            Some(s) if s.call_id == call_id => Ok(()),
+            _ => Err(CoreError::from_code(CoreErrorCode::Conflict)),
+        }
+    }
+
+    /// Returns `(valid_cached_dto, needs_proactive_refresh)` at `now_ms`.
+    pub(super) fn inspect_ice_cache(
+        &self,
+        now_ms: i64,
+    ) -> Result<(Option<IceServersConfigDto>, bool), CoreError> {
+        let guard = self
+            .ice_cache
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        let needs_refresh = guard.needs_refresh(now_ms);
+        let valid = guard.get_valid(now_ms).and_then(|servers| {
+            let snap = guard.snapshot()?;
+            let remaining_ms = snap.expires_at_ms.saturating_sub(now_ms).max(0);
+            let remaining_secs = u64::try_from(remaining_ms / 1_000).unwrap_or(0);
+            Some(IceServersConfigDto {
+                ttl_secs: remaining_secs.max(1).min(snap.ttl_secs),
+                ice_servers: servers.iter().map(entry_to_dto).collect(),
+            })
+        });
+        Ok((valid, needs_refresh))
+    }
+
+    pub(super) fn store_ice_servers(
+        &self,
+        resp: IceServersResponse,
+        now_ms: i64,
+    ) -> Result<IceServersConfigDto, CoreError> {
+        let entries: Vec<IceServerEntry> = resp
+            .ice_servers
+            .into_iter()
+            .map(response_to_entry)
+            .collect();
+        let dto = IceServersConfigDto {
+            ttl_secs: resp.ttl_secs,
+            ice_servers: entries.iter().map(entry_to_dto).collect(),
+        };
+        let mut guard = self
+            .ice_cache
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        guard.store(entries, resp.ttl_secs, now_ms);
+        Ok(dto)
+    }
+
+    pub(super) fn reset_all(&self) {
+        if let Ok(mut guard) = self.fsm.lock() {
+            guard.reset();
+        }
+        if let Ok(mut guard) = self.ice_cache.lock() {
+            guard.clear();
+        }
+    }
+}
+
+#[must_use]
+pub(super) const fn to_fsm_media_kind(kind: CallMediaKindDto) -> CallMediaKind {
+    match kind {
+        CallMediaKindDto::Audio => CallMediaKind::Audio,
+        CallMediaKindDto::Video => CallMediaKind::Video,
+    }
+}
+
+#[must_use]
+pub(super) const fn media_kind_wire_str(kind: CallMediaKind) -> &'static str {
+    match kind {
+        CallMediaKind::Audio => "AUDIO",
+        CallMediaKind::Video => "VIDEO",
+    }
+}
+
+#[must_use]
+fn map_fsm_error(err: &CallFsmError) -> CoreError {
+    match err {
+        CallFsmError::InvalidInput(_) => CoreError::invalid_input("error.common.invalid_input"),
+        CallFsmError::InvalidTransition { .. } | CallFsmError::CallIdMismatch => {
+            CoreError::from_code(CoreErrorCode::Conflict)
+        }
+    }
+}
+
+fn response_to_entry(resp: IceServerResponse) -> IceServerEntry {
+    IceServerEntry {
+        urls: resp.urls,
+        username: resp.username,
+        credential: resp.credential,
+    }
+}
+
+fn entry_to_dto(entry: &IceServerEntry) -> IceServerDto {
+    IceServerDto {
+        urls: entry.urls.clone(),
+        username: entry.username.clone(),
+        credential: entry.credential.clone(),
+    }
+}

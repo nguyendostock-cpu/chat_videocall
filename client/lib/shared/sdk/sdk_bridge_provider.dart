@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:chat_client/shared/sdk/sdk_bridge_calls_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_chat_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_events.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_mappers.dart';
@@ -13,11 +14,13 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 export 'package:chat_client/shared/sdk/sdk_bridge_events.dart'
     show CallSignalNotification, SfuEventNotification;
 
-/// Production [ChatCoreSdk] implementation backed by `flutter_rust_bridge` v2 (`core-sdk`).
+/// Production [ChatCoreSdk] & [ChatCallSdk] implementation backed by FRB v2 (`core-sdk`).
 ///
 /// Accepts an optional [frb_gen.RustLibApi] so unit tests can inject a mock API directly without
 /// loading the native dynamic library (or initialize via `RustLib.initMock(api: ...)`).
-class FrbChatCoreSdk with FrbChatOperationsMixin implements ChatCoreSdk {
+class FrbChatCoreSdk
+    with FrbChatOperationsMixin, FrbCallOperationsMixin
+    implements ChatCoreSdk, ChatCallSdk {
   FrbChatCoreSdk({
     frb_gen.RustLibApi? api,
     void Function(String? refreshToken)? onSecretStoreSaveRequested,
@@ -33,6 +36,7 @@ class FrbChatCoreSdk with FrbChatOperationsMixin implements ChatCoreSdk {
   final void Function(CallSignalNotification event)? _onCallSignalReceived;
   final void Function(SfuEventNotification event)? _onSfuEventReceived;
 
+  Stream<frb_events.CoreEventEnvelope>? _rawEventsBroadcast;
   Stream<CoreEvent>? _eventsBroadcast;
 
   @override
@@ -51,9 +55,13 @@ class FrbChatCoreSdk with FrbChatOperationsMixin implements ChatCoreSdk {
   }
 
   @override
+  Stream<frb_events.CoreEventEnvelope> get rawFrbEvents {
+    return _rawEventsBroadcast ??= frbApi.crateApiSystemSubscribeEvents().asBroadcastStream();
+  }
+
+  @override
   Stream<CoreEvent> get events {
-    return _eventsBroadcast ??= frbApi
-        .crateApiSystemSubscribeEvents()
+    return _eventsBroadcast ??= rawFrbEvents
         .transform<CoreEvent>(
           StreamTransformer<frb_events.CoreEventEnvelope, CoreEvent>.fromHandlers(
             handleData: (envelope, sink) {
@@ -216,6 +224,7 @@ class FrbChatCoreSdk with FrbChatOperationsMixin implements ChatCoreSdk {
   }
 
   /// Registers or updates APNs / PushKit VoIP / FCM push notification tokens.
+  @override
   Future<void> updatePushTokens({String? pushToken, String? voipPushToken}) {
     return guardFrbCall(
       () => frbApi.crateApiAuthUpdatePushTokens(
@@ -347,7 +356,8 @@ Future<void> ensureFrbInitialized() => frb_gen.RustLib.init();
 /// Riverpod provider exposing the FRB v2-backed [FrbChatCoreSdk] instance.
 final frbChatCoreSdkProvider = Provider<FrbChatCoreSdk>((ref) => FrbChatCoreSdk());
 
-/// Builds the root [ProviderScope] override wiring [chatCoreSdkProvider] to [FrbChatCoreSdk].
+/// Builds the root [ProviderScope] override wiring [chatCoreSdkProvider] and
+/// [chatCallSdkProvider] to [FrbChatCoreSdk].
 Override buildFrbChatCoreSdkOverride({
   frb_gen.RustLibApi? api,
   void Function(String? refreshToken)? onSecretStoreSaveRequested,
@@ -355,7 +365,7 @@ Override buildFrbChatCoreSdkOverride({
   void Function(SfuEventNotification event)? onSfuEventReceived,
 }) {
   return chatCoreSdkProvider.overrideWithValue(
-    FrbChatCoreSdk(
+    createBootstrapSdk(
       api: api,
       onSecretStoreSaveRequested: onSecretStoreSaveRequested,
       onCallSignalReceived: onCallSignalReceived,

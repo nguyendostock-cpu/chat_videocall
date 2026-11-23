@@ -18,8 +18,8 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::secrets::SecretString;
 use crate::storage::{ConversationRow, SyncStateRow, UserCacheRecord};
-use crate::transport::BackoffConfig;
 use crate::transport::ws_client::{decode_envelope_async, encode_envelope_async};
+use crate::transport::{AdaptiveHeartbeatConfig, BackoffConfig};
 
 use super::auth::{auth_logout, auth_restore_session};
 use super::dto::{
@@ -674,6 +674,15 @@ async fn run_mobile_bg_and_force_logout_mock_ws(listener: TcpListener) {
     .await;
 }
 
+fn fast_bg_heartbeat() -> AdaptiveHeartbeatConfig {
+    AdaptiveHeartbeatConfig::with_custom_durations(
+        Duration::from_secs(45),
+        Duration::from_secs(15),
+        Duration::from_secs(5),
+        Duration::from_millis(60),
+    )
+}
+
 #[tokio::test]
 async fn ws_force_logout_clears_local_meta_and_mobile_background_closes_ws() {
     // Arrange
@@ -691,6 +700,8 @@ async fn ws_force_logout_clears_local_meta_and_mobile_background_closes_ws() {
     let mut rx = subscribe_event_bus();
     init_core_sdk(cfg).await.expect("init android");
     let rt = get_runtime().expect("rt");
+    rt.ws_supervisor()
+        .set_heartbeat_override(fast_bg_heartbeat());
     rt.persist_session_identity("u-mobile-1", "dev-android-1")
         .await
         .expect("persist");

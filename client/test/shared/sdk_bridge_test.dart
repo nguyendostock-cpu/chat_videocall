@@ -129,6 +129,19 @@ void main() {
     registerFallbackValue(frb_chat.MemberRoleDto.member);
     registerFallbackValue(frb_chat.PageDirectionDto.before);
     registerFallbackValue(BigInt.zero);
+    registerFallbackValue(frb_calls.CallMediaKindDto.audio);
+    registerFallbackValue(
+      const frb_calls.CallMediaStateDto(
+        micMuted: false,
+        cameraEnabled: false,
+        screenShareActive: false,
+        audioFirstFallbackActive: false,
+      ),
+    );
+    registerFallbackValue(
+      const frb_calls.IceCandidateDto(candidate: 'c', sdpMid: '0', sdpMlineIndex: 0),
+    );
+    registerFallbackValue(const frb_auth.AbuseReportInput(reasonCode: 'SPAM'));
   });
 
   group('FrbChatCoreSdk lifecycle, auth, contacts & Riverpod override', () {
@@ -884,6 +897,158 @@ void main() {
         userHintKey: L10nKeys.errorMediaExpired,
       );
       expect(mapFrbError(existing), same(existing));
+    });
+  });
+
+  group('FrbChatCoreSdk Phase 2 ChatCallSdk wiring (WP-19b)', () {
+    test('should map all Phase 2 call signaling, safety APIs, watchCallEvents & provider',
+        () async {
+      // Arrange
+      final mockApi = _MockRustLibApi();
+      final eventsCtrl = StreamController<frb_events.CoreEventEnvelope>();
+      addTearDown(eventsCtrl.close);
+      when(mockApi.crateApiSystemSubscribeEvents).thenAnswer((_) => eventsCtrl.stream);
+      when(mockApi.crateApiCallsGetIceServers).thenAnswer(
+        (_) async => frb_calls.IceServersConfigDto(
+          ttlSecs: BigInt.from(43200),
+          iceServers: const <frb_calls.IceServerDto>[
+            frb_calls.IceServerDto(
+              urls: <String>['turns:turn.example:443?transport=tcp'],
+              username: '1700000:u1',
+              credential: 'cred',
+            ),
+          ],
+        ),
+      );
+      when(
+        () => mockApi.crateApiCallsCallStart1To1(
+          convId: any(named: 'convId'),
+          mediaKind: any(named: 'mediaKind'),
+          sdpOffer: any(named: 'sdpOffer'),
+        ),
+      ).thenAnswer((_) async => 'call-42');
+      when(
+        () => mockApi.crateApiCallsCallAnswer(
+          callId: any(named: 'callId'),
+          sdpAnswer: any(named: 'sdpAnswer'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsCallReject(
+          callId: any(named: 'callId'),
+          reason: any(named: 'reason'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsCallHangup(
+          callId: any(named: 'callId'),
+          reason: any(named: 'reason'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsCallSendIceCandidate(
+          callId: any(named: 'callId'),
+          candidate: any(named: 'candidate'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsCallSendIceRestart(
+          callId: any(named: 'callId'),
+          sdp: any(named: 'sdp'),
+          isAnswer: any(named: 'isAnswer'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsCallUpdateMediaState(
+          callId: any(named: 'callId'),
+          state: any(named: 'state'),
+        ),
+      ).thenAnswer((_) async {});
+      when(
+        () => mockApi.crateApiCallsHandleIncomingCallPush(
+          callId: any(named: 'callId'),
+          conversationId: any(named: 'conversationId'),
+          callerUserId: any(named: 'callerUserId'),
+          callerDisplayName: any(named: 'callerDisplayName'),
+          mediaKind: any(named: 'mediaKind'),
+          createdAtMs: any(named: 'createdAtMs'),
+          sdpOffer: any(named: 'sdpOffer'),
+        ),
+      ).thenAnswer((_) async {});
+      when(() => mockApi.crateApiContactsReportAbuse(req: any(named: 'req')))
+          .thenAnswer((_) async => 'rep-99');
+      when(
+        () => mockApi.crateApiAuthDeleteAccount(currentPassword: any(named: 'currentPassword')),
+      ).thenAnswer((_) async {});
+
+      final container = ProviderContainer(
+        overrides: <Override>[buildFrbChatCoreSdkOverride(api: mockApi)],
+      );
+      addTearDown(container.dispose);
+
+      // Act
+      final coreSdk = container.read(chatCoreSdkProvider);
+      final callSdk = container.read(chatCallSdkProvider);
+      final callSignals = <CallSignalEventDto>[];
+      final sub = callSdk.watchCallEvents().listen(callSignals.add);
+      addTearDown(sub.cancel);
+
+      final ice = await callSdk.getIceServers();
+      final callId = await callSdk.callStart1to1(
+        conversationId: 'conv-1',
+        mediaKind: CallMediaKindDto.video,
+        sdpOffer: 'v=0-offer',
+      );
+      await callSdk.callAnswer(callId: callId, sdpAnswer: 'v=0-ans');
+      await callSdk.callSendIceCandidate(
+        callId: callId,
+        candidate: const IceCandidateDto(candidate: 'cand:1', sdpMid: '0', sdpMlineIndex: 0),
+      );
+      await callSdk.callSendIceRestart(callId: callId, sdp: 'v=0-restart', isAnswer: false);
+      await callSdk.callUpdateMediaState(
+        callId: callId,
+        state: const CallMediaStateDto(
+          micMuted: true,
+          cameraEnabled: false,
+          screenShareActive: false,
+          audioFirstFallbackActive: true,
+        ),
+      );
+      await callSdk.handleIncomingCallPush(
+        callId: 'call-push-1',
+        conversationId: 'conv-1',
+        callerUserId: 'u-caller',
+        callerDisplayName: 'Alice',
+        mediaKind: CallMediaKindDto.audio,
+        createdAtMs: 1700000500,
+      );
+      await callSdk.callReject(callId: 'call-push-1', reason: 'DECLINED');
+      await callSdk.callHangup(callId: callId, reason: 'NORMAL');
+      final reportId = await callSdk.reportAbuse(
+        const AbuseReportInputDto(targetUserId: 'u-bad', reasonCode: 'SPAM'),
+      );
+      await callSdk.deleteAccount(currentPassword: 'pw-ok');
+
+      eventsCtrl.add(
+        const frb_events.CoreEventEnvelope(
+          kind: frb_events.CoreEventKind.callSignalReceived,
+          callEvent: frb_calls.CallSignalEventDto(
+            callId: 'call-42',
+            eventType: 'ANSWER',
+            payloadJson: '{"sdp_answer":"v=0-ans"}',
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert
+      expect(identical(coreSdk, callSdk), isTrue);
+      expect(ice.ttlSecs, 43200);
+      expect(ice.iceServers.single.urls.single, contains('turns:'));
+      expect(callId, 'call-42');
+      expect(reportId, 'rep-99');
+      expect(callSignals.single.eventType, 'ANSWER');
+      expect(callSignals.single.callId, 'call-42');
     });
   });
 }

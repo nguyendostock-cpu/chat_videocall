@@ -16,7 +16,7 @@ use super::auth::{
 use super::calls::{
     call_answer, call_hangup, call_reject, call_send_ice_candidate, call_send_ice_restart,
     call_start_1to1, call_update_media_state, call_upgrade_to_sfu, get_ice_servers,
-    sfu_send_control, sfu_update_viewport,
+    handle_incoming_call_push, sfu_send_control, sfu_update_viewport,
 };
 use super::contacts::{block_user, create_invite, redeem_invite, report_abuse, unblock_user};
 use super::conversations::{
@@ -378,19 +378,23 @@ async fn phase2_call_stubs_and_mobile_hydration_return_expected_results() {
     set_mobile_secret_tokens(Some("refresh-token-initial".to_owned())).expect("hydrate");
     set_mobile_secret_tokens(None).expect("clear");
 
-    // Act
+    // Act: without active WS or reachable HTTP server, Phase 2 APIs return ServiceUnavailable
     let codes = [
-        get_ice_servers().expect_err("ice").code,
+        get_ice_servers().await.expect_err("ice").code,
         call_start_1to1("c1".to_owned(), CallMediaKindDto::Video, "v=0".to_owned())
+            .await
             .expect_err("start")
             .code,
         call_answer("call1".to_owned(), "v=0".to_owned())
+            .await
             .expect_err("answer")
             .code,
         call_reject("call1".to_owned(), "DECLINED".to_owned())
+            .await
             .expect_err("reject")
             .code,
         call_hangup("call1".to_owned(), "NORMAL".to_owned())
+            .await
             .expect_err("hangup")
             .code,
         call_send_ice_candidate(
@@ -401,11 +405,25 @@ async fn phase2_call_stubs_and_mobile_hydration_return_expected_results() {
                 sdp_mline_index: 0,
             },
         )
+        .await
         .expect_err("cand")
         .code,
         call_send_ice_restart("call1".to_owned(), "v=0".to_owned(), false)
+            .await
             .expect_err("restart")
             .code,
+        call_update_media_state(
+            "call1".to_owned(),
+            CallMediaStateDto {
+                mic_muted: false,
+                camera_enabled: true,
+                screen_share_active: false,
+                audio_first_fallback_active: false,
+            },
+        )
+        .await
+        .expect_err("state")
+        .code,
     ];
 
     // Assert
@@ -426,19 +444,8 @@ async fn phase3_sfu_and_safety_stubs_return_typed_errors() {
         .await
         .expect("init android");
 
-    // Act
+    // Act: 3 Phase 3 SFU stubs remain unimplemented; Phase 2 safety APIs return ServiceUnavailable offline
     let codes = [
-        call_update_media_state(
-            "call1".to_owned(),
-            CallMediaStateDto {
-                mic_muted: false,
-                camera_enabled: true,
-                screen_share_active: false,
-                audio_first_fallback_active: false,
-            },
-        )
-        .expect_err("state")
-        .code,
         call_upgrade_to_sfu("call1".to_owned(), vec!["u3".to_owned()])
             .expect_err("upgrade")
             .code,
@@ -448,7 +455,10 @@ async fn phase3_sfu_and_safety_stubs_return_typed_errors() {
         sfu_update_viewport("r1".to_owned(), vec![], false)
             .expect_err("viewport")
             .code,
-        delete_account("pw".to_owned()).expect_err("delete").code,
+        delete_account("pw".to_owned())
+            .await
+            .expect_err("delete")
+            .code,
         report_abuse(AbuseReportInput {
             target_user_id: Some("u2".to_owned()),
             conversation_id: None,
@@ -456,6 +466,7 @@ async fn phase3_sfu_and_safety_stubs_return_typed_errors() {
             reason_code: "SPAM".to_owned(),
             details: None,
         })
+        .await
         .expect_err("report")
         .code,
     ];
@@ -466,6 +477,69 @@ async fn phase3_sfu_and_safety_stubs_return_typed_errors() {
             .iter()
             .all(|c| *c == CoreErrorCode::ServiceUnavailable)
     );
+    shutdown_core_sdk().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn handle_incoming_call_push_filters_stale_and_emits_fresh_event() {
+    // Arrange
+    let _guard = runtime_test_lock().lock().await;
+    let temp = TempDir::new().expect("tempdir");
+    let mut rx = subscribe_event_bus();
+    init_core_sdk(sample_config(&temp, ClientPlatform::Android))
+        .await
+        .expect("init");
+    let now_ms = Utc::now().timestamp_millis();
+
+    // Act 1: stale push (> 45_000 ms old) must be dropped without activating CallFsm
+    handle_incoming_call_push(
+        "call-stale-1".to_owned(),
+        "conv-1".to_owned(),
+        "u-caller".to_owned(),
+        "Alice".to_owned(),
+        CallMediaKindDto::Audio,
+        now_ms - 50_000,
+        None,
+    )
+    .await
+    .expect("stale push ok");
+    let has_active_after_stale = get_runtime().expect("rt").call_state().has_active_call();
+
+    // Act 2: fresh push hydrates CallFsm and emits INCOMING_INVITE
+    handle_incoming_call_push(
+        "call-fresh-1".to_owned(),
+        "conv-1".to_owned(),
+        "u-caller".to_owned(),
+        "Alice".to_owned(),
+        CallMediaKindDto::Video,
+        now_ms - 1_000,
+        Some("v=0-offer".to_owned()),
+    )
+    .await
+    .expect("fresh push ok");
+    let has_active_after_fresh = get_runtime().expect("rt").call_state().has_active_call();
+
+    let mut saw_stale = false;
+    let mut saw_invite = false;
+    while let Ok(evt) = rx.try_recv() {
+        if let CoreEvent::CallSignalReceived { event } = evt {
+            if event.call_id == "call-stale-1" && event.event_type == "STALE_DROPPED" {
+                saw_stale = true;
+            }
+            if event.call_id == "call-fresh-1"
+                && event.event_type == "INCOMING_INVITE"
+                && event.payload_json.contains("v=0-offer")
+            {
+                saw_invite = true;
+            }
+        }
+    }
+
+    // Assert
+    assert!(!has_active_after_stale);
+    assert!(has_active_after_fresh);
+    assert!(saw_stale);
+    assert!(saw_invite);
     shutdown_core_sdk().await.expect("shutdown");
 }
 

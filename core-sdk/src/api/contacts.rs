@@ -6,7 +6,9 @@ use chrono::Utc;
 
 use crate::media::UploadMediaParams;
 use crate::storage::ConversationRow;
-use crate::transport::{CreateInviteRequest, MediaUsageScope, UpdateMyProfileRequest};
+use crate::transport::{
+    CreateInviteRequest, MediaUsageScope, ReportAbuseRequest, UpdateMyProfileRequest,
+};
 
 use super::dto::CoreEvent;
 use super::dto_auth::{
@@ -160,12 +162,19 @@ pub async fn redeem_invite(code: String) -> Result<ConversationSummaryDto, CoreE
     Ok(dto)
 }
 
-/// Submits an abuse/harassment report (Phase 2 Store Safety stub, `US-006`).
-#[allow(clippy::needless_pass_by_value)]
-pub fn report_abuse(req: AbuseReportInput) -> Result<String, CoreError> {
+/// Submits an abuse/harassment report (`POST /api/v1/reports`, Store Safety `US-006`).
+pub async fn report_abuse(req: AbuseReportInput) -> Result<String, CoreError> {
     if req.reason_code.trim().is_empty() {
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
-    let _rt = get_runtime()?;
-    Err(CoreError::phase_unimplemented())
+    let rt = get_runtime()?;
+    let http_req = ReportAbuseRequest {
+        target_user_id: req.target_user_id,
+        conversation_id: req.conversation_id,
+        message_id: req.message_id,
+        reason_code: req.reason_code,
+        details: req.details,
+    };
+    let resp = rt.http().report_abuse(&http_req).await?;
+    Ok(resp.report_id)
 }

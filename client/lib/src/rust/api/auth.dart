@@ -53,6 +53,9 @@ Future<void> revokeDevice({required String deviceId}) =>
 Future<void> updatePushTokens({String? pushToken, String? voipPushToken}) => RustLib.instance.api
     .crateApiAuthUpdatePushTokens(pushToken: pushToken, voipPushToken: voipPushToken);
 
-/// Permanently deletes the authenticated user's account (Phase 2 Store Safety stub, `US-006`).
+/// Permanently deletes the authenticated user's account (`DELETE /api/v1/users/me`, `US-006`).
+///
+/// Only clears local `SQLite` metadata, `SecretStore` keychain, and WebSocket session once the
+/// server confirms `204 No Content`.
 Future<void> deleteAccount({required String currentPassword}) =>
     RustLib.instance.api.crateApiAuthDeleteAccount(currentPassword: currentPassword);

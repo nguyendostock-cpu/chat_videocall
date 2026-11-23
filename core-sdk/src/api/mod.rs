@@ -15,6 +15,10 @@ pub mod messages;
 pub mod system;
 
 /// flutter_rust_bridge:ignore
+mod call_events;
+/// flutter_rust_bridge:ignore
+mod call_state;
+/// flutter_rust_bridge:ignore
 mod event_bridge;
 /// flutter_rust_bridge:ignore
 mod event_queries;
@@ -47,6 +51,9 @@ pub use dto_chat::{
 pub use dto_events::{CoreEventEnvelope, CoreEventKind};
 pub use error::{CoreError, CoreErrorCode};
 
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod phase2_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod resilience_tests;
