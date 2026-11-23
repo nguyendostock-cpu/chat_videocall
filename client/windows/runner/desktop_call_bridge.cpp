@@ -2,9 +2,7 @@
 
 #include <flutter/event_stream_handler_functions.h>
 #include <flutter/standard_method_codec.h>
-#include <knownfolders.h>
 #include <shellapi.h>
-#include <shlobj.h>
 
 #include <algorithm>
 #include <cstring>
@@ -25,22 +23,6 @@ std::wstring Utf8ToWide(const std::string& input) {
   std::wstring output(static_cast<size_t>(required), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, input.data(), static_cast<int>(input.size()),
                       output.data(), required);
-  return output;
-}
-
-std::string WideToUtf8(const std::wstring& input) {
-  if (input.empty()) {
-    return "";
-  }
-  const int required = WideCharToMultiByte(
-      CP_UTF8, 0, input.data(), static_cast<int>(input.size()), nullptr, 0,
-      nullptr, nullptr);
-  if (required <= 0) {
-    return "";
-  }
-  std::string output(static_cast<size_t>(required), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, input.data(), static_cast<int>(input.size()),
-                      output.data(), required, nullptr, nullptr);
   return output;
 }
 
@@ -74,23 +56,6 @@ bool GetBoolArg(const flutter::EncodableMap* args, const char* key, bool fallbac
   return fallback;
 }
 
-int64_t GetIntArg(const flutter::EncodableMap* args, const char* key, int64_t fallback) {
-  if (args == nullptr) {
-    return fallback;
-  }
-  auto it = args->find(flutter::EncodableValue(key));
-  if (it == args->end()) {
-    return fallback;
-  }
-  if (const auto* val64 = std::get_if<int64_t>(&it->second)) {
-    return *val64;
-  }
-  if (const auto* val32 = std::get_if<int32_t>(&it->second)) {
-    return static_cast<int64_t>(*val32);
-  }
-  return fallback;
-}
-
 void CopyTruncatedWide(wchar_t* dest, size_t dest_count, const std::wstring& src) {
   if (dest_count == 0) {
     return;
@@ -105,9 +70,10 @@ void CopyTruncatedWide(wchar_t* dest, size_t dest_count, const std::wstring& src
 DesktopCallBridge::DesktopCallBridge(flutter::BinaryMessenger* messenger,
                                      flutter::TextureRegistrar* texture_registrar,
                                      HWND window_handle)
-    : hwnd_(window_handle), texture_registrar_(texture_registrar) {
-  const auto& codec = flutter::StandardMethodCodec::GetInstance();
+    : hwnd_(window_handle) {
+  media_channels_ = std::make_unique<PlatformMediaChannels>(messenger, texture_registrar);
 
+  const auto& codec = flutter::StandardMethodCodec::GetInstance();
   notify_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "chat.videocall/desktop_notify", &codec);
   notify_channel_->SetMethodCallHandler(
@@ -131,20 +97,6 @@ DesktopCallBridge::DesktopCallBridge(flutter::BinaryMessenger* messenger,
         return nullptr;
       });
   notify_event_channel_->SetStreamHandler(std::move(stream_handler));
-
-  storage_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "chat.videocall/platform_storage", &codec);
-  storage_channel_->SetMethodCallHandler(
-      [this](const auto& call, auto result) {
-        HandleStorageMethod(call, std::move(result));
-      });
-
-  media_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "chat.videocall/webrtc_media", &codec);
-  media_channel_->SetMethodCallHandler(
-      [this](const auto& call, auto result) {
-        HandleMediaMethod(call, std::move(result));
-      });
 }
 
 DesktopCallBridge::~DesktopCallBridge() {
@@ -154,18 +106,7 @@ DesktopCallBridge::~DesktopCallBridge() {
   if (notify_event_channel_) {
     notify_event_channel_->SetStreamHandler(nullptr);
   }
-  if (storage_channel_) {
-    storage_channel_->SetMethodCallHandler(nullptr);
-  }
-  if (media_channel_) {
-    media_channel_->SetMethodCallHandler(nullptr);
-  }
-  for (const auto& kv : textures_) {
-    if (texture_registrar_ != nullptr) {
-      texture_registrar_->UnregisterTexture(kv.first);
-    }
-  }
-  textures_.clear();
+  media_channels_.reset();
   FlashTaskbar(false);
   RemoveTrayIcon();
 }
@@ -176,10 +117,15 @@ void DesktopCallBridge::NotifyCallAction(const std::string& call_id, bool accept
   } else {
     FlashTaskbar(false);
   }
+  const std::string effective_call_id = call_id.empty() ? last_call_id_ : call_id;
   flutter::EncodableMap event;
   event[flutter::EncodableValue("type")] =
       flutter::EncodableValue(accepted ? "call_accepted" : "call_declined");
-  event[flutter::EncodableValue("callId")] = flutter::EncodableValue(call_id);
+  event[flutter::EncodableValue("callId")] = flutter::EncodableValue(effective_call_id);
+  if (!last_conversation_id_.empty()) {
+    event[flutter::EncodableValue("conversationId")] =
+        flutter::EncodableValue(last_conversation_id_);
+  }
   EmitEvent(event);
 }
 
@@ -190,6 +136,8 @@ void DesktopCallBridge::HandleNotifyMethod(
   const std::string& method = call.method_name();
 
   if (method == "showIncomingCallNotification") {
+    last_call_id_ = GetStringArg(args, "callId", "");
+    last_conversation_id_ = GetStringArg(args, "conversationId", "");
     const std::string caller = GetStringArg(args, "callerName", "Incoming Call");
     const std::string title = GetStringArg(args, "title", caller);
     const bool has_video = GetBoolArg(args, "hasVideo", false);
@@ -200,6 +148,7 @@ void DesktopCallBridge::HandleNotifyMethod(
     MessageBeep(MB_ICONASTERISK);
     result->Success(flutter::EncodableValue(shown));
   } else if (method == "showMessageNotification") {
+    last_conversation_id_ = GetStringArg(args, "conversationId", "");
     const std::string title = GetStringArg(args, "title", "New Message");
     const std::string body = GetStringArg(args, "body", "");
     const bool shown = ShowTrayBalloon(Utf8ToWide(title), Utf8ToWide(body), false);
@@ -216,64 +165,6 @@ void DesktopCallBridge::HandleNotifyMethod(
     result->Success(flutter::EncodableValue(true));
   } else if (method == "requestNotificationPermission") {
     result->Success(flutter::EncodableValue(true));
-  } else {
-    result->NotImplemented();
-  }
-}
-
-void DesktopCallBridge::HandleStorageMethod(
-    const flutter::MethodCall<flutter::EncodableValue>& call,
-    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-  if (call.method_name() != "getAppFilesDir") {
-    result->NotImplemented();
-    return;
-  }
-  const std::string path = ResolveAppFilesDir();
-  if (path.empty()) {
-    result->Error("STORAGE_UNAVAILABLE", "Unable to resolve LocalAppData directory");
-    return;
-  }
-  result->Success(flutter::EncodableValue(path));
-}
-
-void DesktopCallBridge::HandleMediaMethod(
-    const flutter::MethodCall<flutter::EncodableValue>& call,
-    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-  const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
-  const std::string& method = call.method_name();
-
-  if (method == "createRendererTexture" && texture_registrar_ != nullptr) {
-    const uint32_t width = static_cast<uint32_t>(std::max<int64_t>(1, GetIntArg(args, "width", 640)));
-    const uint32_t height = static_cast<uint32_t>(std::max<int64_t>(1, GetIntArg(args, "height", 360)));
-
-    auto holder = std::make_unique<PixelTextureHolder>();
-    holder->width = width;
-    holder->height = height;
-    holder->pixels.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0);
-    holder->descriptor.buffer = holder->pixels.data();
-    holder->descriptor.width = width;
-    holder->descriptor.height = height;
-
-    PixelTextureHolder* raw_holder = holder.get();
-    holder->variant = std::make_unique<flutter::TextureVariant>(
-        flutter::PixelBufferTexture(
-            [raw_holder](size_t /*w*/, size_t /*h*/) -> const FlutterDesktopPixelBuffer* {
-              return &raw_holder->descriptor;
-            }));
-
-    const int64_t texture_id = texture_registrar_->RegisterTexture(holder->variant.get());
-    textures_[texture_id] = std::move(holder);
-    result->Success(flutter::EncodableValue(texture_id));
-  } else if (method == "disposeRendererTexture" && texture_registrar_ != nullptr) {
-    const int64_t texture_id = GetIntArg(args, "textureId", -1);
-    auto it = textures_.find(texture_id);
-    if (it != textures_.end()) {
-      texture_registrar_->UnregisterTexture(texture_id);
-      textures_.erase(it);
-      result->Success(flutter::EncodableValue(true));
-    } else {
-      result->Success(flutter::EncodableValue(false));
-    }
   } else {
     result->NotImplemented();
   }
@@ -343,17 +234,4 @@ void DesktopCallBridge::EmitEvent(const flutter::EncodableMap& event) {
   if (event_sink_) {
     event_sink_->Success(flutter::EncodableValue(event));
   }
-}
-
-std::string DesktopCallBridge::ResolveAppFilesDir() {
-  PWSTR raw_path = nullptr;
-  const HRESULT hr = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw_path);
-  if (FAILED(hr) || raw_path == nullptr) {
-    return "";
-  }
-  std::wstring full_path(raw_path);
-  CoTaskMemFree(raw_path);
-  full_path += L"\\chat_videocall";
-  CreateDirectoryW(full_path.c_str(), nullptr);
-  return WideToUtf8(full_path);
 }

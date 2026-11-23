@@ -51,7 +51,7 @@ class AndroidCallChannel(
         result.success(openBatterySettings())
       }
 
-      "hasNotificationPermission" -> {
+      "hasNotificationPermission", "hasPostNotificationsPermission" -> {
         val manager = context.getSystemService(NotificationManager::class.java)
         val granted = CallForegroundService.hasNotificationRuntimePermission(context) &&
           (manager?.areNotificationsEnabled() ?: false)

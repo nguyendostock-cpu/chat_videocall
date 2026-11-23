@@ -80,7 +80,7 @@ final class PushKitCallBridge: NSObject {
         completion: { result(NSNumber(value: true)) }
       )
 
-    case "startOutgoingCall":
+    case "startOutgoingCall", "reportOutgoingCall":
       guard let callId = args["callId"] as? String, !callId.isEmpty else {
         result(FlutterError(code: "INVALID_ARGS", message: "callId is required", details: nil))
         return
@@ -92,7 +92,7 @@ final class PushKitCallBridge: NSObject {
         result: result
       )
 
-    case "markCallConnected":
+    case "markCallConnected", "reportCallConnected":
       guard let callId = args["callId"] as? String, !callId.isEmpty else {
         result(NSNumber(value: false))
         return
