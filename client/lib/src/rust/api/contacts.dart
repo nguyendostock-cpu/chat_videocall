@@ -41,6 +41,6 @@ Future<InviteDto> createInvite({required CreateInviteInput req}) =>
 Future<ConversationSummaryDto> redeemInvite({required String code}) =>
     RustLib.instance.api.crateApiContactsRedeemInvite(code: code);
 
-/// Submits an abuse/harassment report (Phase 2 Store Safety stub, `US-006`).
+/// Submits an abuse/harassment report (`POST /api/v1/reports`, Store Safety `US-006`).
 Future<String> reportAbuse({required AbuseReportInput req}) =>
     RustLib.instance.api.crateApiContactsReportAbuse(req: req);

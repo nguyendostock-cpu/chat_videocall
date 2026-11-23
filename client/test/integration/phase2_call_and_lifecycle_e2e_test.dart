@@ -66,9 +66,9 @@ void main() {
           await callKitActions.close();
         });
 
-        when(() => callSdk.watchCallEvents()).thenAnswer((_) => callEvents.stream);
+        when(callSdk.watchCallEvents).thenAnswer((_) => callEvents.stream);
         when(() => callKit.actions).thenAnswer((_) => callKitActions.stream);
-        when(() => callSdk.getIceServers()).thenAnswer(
+        when(callSdk.getIceServers).thenAnswer(
           (_) async => const IceServersConfigDto(
             ttlSecs: 43200,
             iceServers: <IceServerDto>[
@@ -158,12 +158,13 @@ void main() {
         );
 
         // Act 1: Invite
-        final startedId = await container.read(callControllerProvider.notifier).startOutgoingCall(
-              conversationId: 'conv-e2e-call',
-              peerUserId: 'u-bob',
-              peerDisplayName: 'Bob Nguyễn',
-              mediaKind: CallMediaKind.video,
-            );
+        final callNotifier = container.read(callControllerProvider.notifier);
+        final startedId = await callNotifier.startOutgoingCall(
+          conversationId: 'conv-e2e-call',
+          peerUserId: 'u-bob',
+          peerDisplayName: 'Bob Nguyễn',
+          mediaKind: CallMediaKind.video,
+        );
         await tester.pumpAndSettle();
 
         expect(startedId, 'call-e2e-1');
@@ -260,6 +261,7 @@ void main() {
         addTearDown(sub.close);
 
         // Act 1: ReportAbuseDialog -> Submit -> Block User
+        final safetyNotifier = container.read(safetyControllerProvider.notifier);
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
@@ -268,17 +270,14 @@ void main() {
                 body: ReportAbuseDialog(
                   targetDisplayName: 'Harasser',
                   onSubmitReport: (reason, details) async {
-                    final id =
-                        await container.read(safetyControllerProvider.notifier).submitReport(
-                              reason: reason,
-                              targetUserId: 'u-harasser',
-                              details: details,
-                            );
+                    final id = await safetyNotifier.submitReport(
+                      reason: reason,
+                      targetUserId: 'u-harasser',
+                      details: details,
+                    );
                     return id != null ? null : 'err';
                   },
-                  onBlockUser: () => container
-                      .read(safetyControllerProvider.notifier)
-                      .blockReportedUser('u-harasser'),
+                  onBlockUser: () => safetyNotifier.blockReportedUser('u-harasser'),
                 ),
               ),
             ),
@@ -300,9 +299,7 @@ void main() {
               home: Scaffold(
                 body: DeleteAccountDialog(
                   onConfirmDelete: (password) async {
-                    final ok = await container
-                        .read(safetyControllerProvider.notifier)
-                        .deleteAccount(password);
+                    final ok = await safetyNotifier.deleteAccount(password);
                     return ok ? null : container.read(safetyControllerProvider).errorMessage;
                   },
                 ),
@@ -376,13 +373,15 @@ void main() {
             home: Scaffold(
               body: PermissionHealthWizardCard(
                 health: health,
-                onOpenNotificationSettings: () => unawaited(
-                  androidBridge.openNotificationSettings(),
-                ),
-                onOpenFullScreenIntentSettings: () => unawaited(
-                  androidBridge.openFullScreenIntentSettings(),
-                ),
-                onOpenBatterySettings: () => unawaited(androidBridge.openBatterySettings()),
+                onOpenNotificationSettings: () {
+                  unawaited(androidBridge.openNotificationSettings());
+                },
+                onOpenFullScreenIntentSettings: () {
+                  unawaited(androidBridge.openFullScreenIntentSettings());
+                },
+                onOpenBatterySettings: () {
+                  unawaited(androidBridge.openBatterySettings());
+                },
                 onRefresh: () {},
               ),
             ),

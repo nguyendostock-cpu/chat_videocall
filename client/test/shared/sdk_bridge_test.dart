@@ -908,7 +908,7 @@ void main() {
       final eventsCtrl = StreamController<frb_events.CoreEventEnvelope>();
       addTearDown(eventsCtrl.close);
       when(mockApi.crateApiSystemSubscribeEvents).thenAnswer((_) => eventsCtrl.stream);
-      when(() => mockApi.crateApiCallsGetIceServers()).thenAnswer(
+      when(mockApi.crateApiCallsGetIceServers).thenAnswer(
         (_) async => frb_calls.IceServersConfigDto(
           ttlSecs: BigInt.from(43200),
           iceServers: const <frb_calls.IceServerDto>[

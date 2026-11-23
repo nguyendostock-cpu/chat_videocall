@@ -277,8 +277,8 @@ class UnimplementedChatCallSdk implements ChatCallSdk {
 final chatCallSdkProvider = Provider<ChatCallSdk>((ref) {
   try {
     final coreSdk = ref.watch(chatCoreSdkProvider);
-    if (coreSdk is ChatCallSdk) {
-      return coreSdk;
+    if (coreSdk case final ChatCallSdk callSdk) {
+      return callSdk;
     }
   } on UnimplementedError {
     // Fall back when neither chatCoreSdkProvider nor chatCallSdkProvider is overridden.

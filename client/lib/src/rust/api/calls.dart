@@ -8,40 +8,62 @@ import 'dto_calls.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-/// Fetches ephemeral STUN/TURN HMAC ICE server credentials (Phase 2 stub, `US-018`).
+// These functions are ignored because they are not marked as `pub`: `require_active_ws`
+
+/// Fetches ephemeral STUN/TURN HMAC ICE server credentials with proactive `80%` TTL cache
+/// auto-refresh (`GET /api/v1/calls/ice-servers`, `US-018`, `US-037`).
 Future<IceServersConfigDto> getIceServers() => RustLib.instance.api.crateApiCallsGetIceServers();
 
-/// Initiates a 1-1 P2P call invite with an SDP offer (Phase 2 stub, `US-017`).
+/// Initiates a 1-1 P2P call invite with an SDP offer (`US-017`).
 Future<String> callStart1To1(
         {required String convId, required CallMediaKindDto mediaKind, required String sdpOffer}) =>
     RustLib.instance.api
         .crateApiCallsCallStart1To1(convId: convId, mediaKind: mediaKind, sdpOffer: sdpOffer);
 
-/// Answers an incoming 1-1 P2P call with an SDP answer (Phase 2 stub, `US-017`).
+/// Answers an incoming 1-1 P2P call with an SDP answer (`US-017`).
 Future<void> callAnswer({required String callId, required String sdpAnswer}) =>
     RustLib.instance.api.crateApiCallsCallAnswer(callId: callId, sdpAnswer: sdpAnswer);
 
-/// Rejects an incoming 1-1 P2P call with a reason code (Phase 2 stub, `US-017`).
+/// Rejects an incoming 1-1 P2P call with a reason code (`US-017`).
 Future<void> callReject({required String callId, required String reason}) =>
     RustLib.instance.api.crateApiCallsCallReject(callId: callId, reason: reason);
 
-/// Hangs up an active 1-1 or group call (Phase 2 stub, `US-017`).
+/// Hangs up (or cancels if still outgoing ringing) an active 1-1 P2P call (`US-017`).
 Future<void> callHangup({required String callId, required String reason}) =>
     RustLib.instance.api.crateApiCallsCallHangup(callId: callId, reason: reason);
 
-/// Sends a Trickle ICE candidate over WebSocket signaling (Phase 2 stub, `US-018`).
+/// Sends a Trickle ICE candidate over WebSocket signaling (`US-018`).
 Future<void> callSendIceCandidate({required String callId, required IceCandidateDto candidate}) =>
     RustLib.instance.api.crateApiCallsCallSendIceCandidate(callId: callId, candidate: candidate);
 
-/// Sends an ICE restart offer/answer after network handover (Phase 2 stub, `US-020`).
+/// Sends an ICE restart offer/answer after Wi-Fi <-> Cellular handover (`US-020`).
 Future<void> callSendIceRestart(
         {required String callId, required String sdp, required bool isAnswer}) =>
     RustLib.instance.api
         .crateApiCallsCallSendIceRestart(callId: callId, sdp: sdp, isAnswer: isAnswer);
 
-/// Broadcasts local call media track state (mute/camera/screen-share/audio-first fallback, Phase 2 stub).
+/// Broadcasts local call media track state (mute/camera/screen-share/audio-first fallback, `US-019`).
 Future<void> callUpdateMediaState({required String callId, required CallMediaStateDto state}) =>
     RustLib.instance.api.crateApiCallsCallUpdateMediaState(callId: callId, state: state);
+
+/// Handles an incoming `PushKit` / FCM call wake payload, dropping stale pushes `> 45_000 ms`,
+/// loading the incoming invite into `CallFsm`, and emitting a `CoreEvent` (`US-021`, `US-022`).
+Future<void> handleIncomingCallPush(
+        {required String callId,
+        required String conversationId,
+        required String callerUserId,
+        required String callerDisplayName,
+        required CallMediaKindDto mediaKind,
+        required PlatformInt64 createdAtMs,
+        String? sdpOffer}) =>
+    RustLib.instance.api.crateApiCallsHandleIncomingCallPush(
+        callId: callId,
+        conversationId: conversationId,
+        callerUserId: callerUserId,
+        callerDisplayName: callerDisplayName,
+        mediaKind: mediaKind,
+        createdAtMs: createdAtMs,
+        sdpOffer: sdpOffer);
 
 /// Upgrades a 1-1 P2P call Make-Before-Break into a group SFU room (Phase 3 stub, `US-026`).
 Future<SfuJoinInfoDto> callUpgradeToSfu(
