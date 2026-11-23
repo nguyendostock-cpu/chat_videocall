@@ -75,6 +75,10 @@ LRESULT CALLBACK FlutterWindow::WindowProc(
 
 LRESULT FlutterWindow::MessageHandler(
     HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (desktop_call_bridge_ &&
+      desktop_call_bridge_->HandleWindowMessage(message, wparam, lparam)) {
+    return 0;
+  }
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam, lparam);

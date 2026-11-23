@@ -4,6 +4,7 @@
 
 use chrono::Utc;
 use serde_json::json;
+use tracing::debug;
 use uuid::Uuid;
 
 use crate::call_fsm::{
@@ -85,11 +86,22 @@ pub async fn call_answer(call_id: String, sdp_answer: String) -> Result<(), Core
     let effects = rt
         .call_state()
         .handle_command(CallCommand::AcceptIncoming {
-            call_id,
+            call_id: call_id.clone(),
             sdp_answer,
             now_ms,
         })?;
     execute_outbound_call_effects(&ws, effects).await?;
+    if let Err(err) = rt.call_state().handle_command(CallCommand::MediaConnected {
+        call_id: call_id.clone(),
+        now_ms,
+    }) {
+        debug!(
+            target: "core_sdk::api::calls",
+            error_code = ?err.code,
+            "MediaConnected transition skipped after call_answer"
+        );
+    }
+    publish_call_signal(call_id, "MEDIA_CONNECTED", &json!({}));
     sync_ws_lifecycle(&rt).await;
     Ok(())
 }
@@ -230,7 +242,10 @@ pub async fn handle_incoming_call_push(
         .filter(|s| !s.is_empty())
         .map_or_else(|| PENDING_WS_OFFER_SENTINEL.to_owned(), str::to_owned);
 
-    if !rt.call_state().is_incoming_ringing_for(&call_id) {
+    if rt.call_state().is_incoming_ringing_for(&call_id) {
+        rt.call_state()
+            .update_remote_user_id_if_placeholder(&call_id, &caller_user_id);
+    } else {
         let _ = rt
             .call_state()
             .handle_command(CallCommand::ReceiveIncomingInvite {

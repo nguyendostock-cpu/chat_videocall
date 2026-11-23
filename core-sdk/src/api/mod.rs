@@ -53,6 +53,9 @@ pub use error::{CoreError, CoreErrorCode};
 
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
+mod call_events_tests;
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
 mod phase2_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore

@@ -70,9 +70,11 @@ final class PushKitCallBridge: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "callId is required", details: nil))
         return
       }
+      let callerUserId = (args["callerUserId"] as? String) ?? (args["caller_user_id"] as? String) ?? ""
       reportIncomingCallUnconditionally(
         callId: callId,
         conversationId: (args["conversationId"] as? String) ?? "",
+        callerUserId: callerUserId,
         callerName: (args["callerName"] as? String) ?? "Incoming Call",
         hasVideo: (args["hasVideo"] as? Bool) ?? false,
         createdAtMs: (args["createdAtMs"] as? NSNumber)?.int64Value ?? currentTimeMs(),
@@ -136,6 +138,7 @@ final class PushKitCallBridge: NSObject {
   private func reportIncomingCallUnconditionally(
     callId: String,
     conversationId: String,
+    callerUserId: String = "",
     callerName: String,
     hasVideo: Bool,
     createdAtMs: Int64,
@@ -174,6 +177,7 @@ final class PushKitCallBridge: NSObject {
         "type": "incoming_push",
         "callId": callId,
         "conversationId": conversationId,
+        "callerUserId": callerUserId,
         "callerName": callerName,
         "hasVideo": hasVideo,
         "createdAtMs": createdAtMs,
@@ -286,6 +290,7 @@ extension PushKitCallBridge: PKPushRegistryDelegate {
     let dict = payload.dictionaryPayload
     let callId = (dict["call_id"] as? String) ?? ""
     let conversationId = (dict["conversation_id"] as? String) ?? ""
+    let callerUserId = (dict["caller_user_id"] as? String) ?? (dict["callerUserId"] as? String) ?? ""
     let callerName = (dict["caller_display_name"] as? String)
       ?? (dict["caller_name"] as? String)
       ?? "Incoming Call"
@@ -298,6 +303,7 @@ extension PushKitCallBridge: PKPushRegistryDelegate {
     reportIncomingCallUnconditionally(
       callId: callId,
       conversationId: conversationId,
+      callerUserId: callerUserId,
       callerName: callerName,
       hasVideo: hasVideo,
       createdAtMs: createdAtMs,

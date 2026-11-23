@@ -60,13 +60,27 @@ class MainActivity : FlutterActivity() {
       }
 
       IncomingCallPushService.ACTION_SHOW_INCOMING_UI -> {
+        val convId = incomingIntent.getStringExtra(
+          IncomingCallPushService.EXTRA_CONVERSATION_ID,
+        ).orEmpty()
+        val callerUserId = incomingIntent.getStringExtra(
+          IncomingCallPushService.EXTRA_CALLER_USER_ID,
+        ).orEmpty()
+        val callerName = incomingIntent.getStringExtra(
+          IncomingCallPushService.EXTRA_CALLER_NAME,
+        ).orEmpty()
+        val hasVideo = incomingIntent.getBooleanExtra(
+          IncomingCallPushService.EXTRA_HAS_VIDEO,
+          false,
+        )
         AndroidCallChannel.emitEvent(
           mapOf(
             "type" to "incoming_ui_opened",
             "callId" to callId,
-            "conversationId" to incomingIntent.getStringExtra(IncomingCallPushService.EXTRA_CONVERSATION_ID).orEmpty(),
-            "callerName" to incomingIntent.getStringExtra(IncomingCallPushService.EXTRA_CALLER_NAME).orEmpty(),
-            "hasVideo" to incomingIntent.getBooleanExtra(IncomingCallPushService.EXTRA_HAS_VIDEO, false),
+            "conversationId" to convId,
+            "callerUserId" to callerUserId,
+            "callerName" to callerName,
+            "hasVideo" to hasVideo,
           )
         )
       }

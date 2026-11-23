@@ -129,6 +129,42 @@ void DesktopCallBridge::NotifyCallAction(const std::string& call_id, bool accept
   EmitEvent(event);
 }
 
+bool DesktopCallBridge::HandleWindowMessage(UINT message,
+                                            WPARAM /*wparam*/,
+                                            LPARAM lparam) {
+  if (message != kTrayCallbackMessage) {
+    return false;
+  }
+  const UINT low = static_cast<UINT>(LOWORD(lparam));
+  const UINT tray_event = low != 0 ? low : static_cast<UINT>(lparam);
+  switch (tray_event) {
+    case NIN_BALLOONUSERCLICK:
+    case WM_LBUTTONUP:
+      if (last_notification_is_call_ && !last_call_id_.empty()) {
+        NotifyCallAction(last_call_id_, true);
+      } else {
+        ActivateWindow();
+        if (!last_conversation_id_.empty() || !last_notification_id_.empty()) {
+          EmitNotificationEvent("notification_clicked");
+        }
+      }
+      return true;
+    case WM_RBUTTONUP:
+      if (last_notification_is_call_ && !last_call_id_.empty()) {
+        NotifyCallAction(last_call_id_, false);
+        return true;
+      }
+      return false;
+    case NIN_BALLOONTIMEOUT:
+      if (!last_notification_is_call_) {
+        EmitNotificationEvent("notification_closed");
+      }
+      return true;
+    default:
+      return false;
+  }
+}
+
 void DesktopCallBridge::HandleNotifyMethod(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
@@ -138,6 +174,8 @@ void DesktopCallBridge::HandleNotifyMethod(
   if (method == "showIncomingCallNotification") {
     last_call_id_ = GetStringArg(args, "callId", "");
     last_conversation_id_ = GetStringArg(args, "conversationId", "");
+    last_notification_id_ = GetStringArg(args, "notificationId", "");
+    last_notification_is_call_ = true;
     const std::string caller = GetStringArg(args, "callerName", "Incoming Call");
     const std::string title = GetStringArg(args, "title", caller);
     const bool has_video = GetBoolArg(args, "hasVideo", false);
@@ -149,6 +187,8 @@ void DesktopCallBridge::HandleNotifyMethod(
     result->Success(flutter::EncodableValue(shown));
   } else if (method == "showMessageNotification") {
     last_conversation_id_ = GetStringArg(args, "conversationId", "");
+    last_notification_id_ = GetStringArg(args, "notificationId", "");
+    last_notification_is_call_ = false;
     const std::string title = GetStringArg(args, "title", "New Message");
     const std::string body = GetStringArg(args, "body", "");
     const bool shown = ShowTrayBalloon(Utf8ToWide(title), Utf8ToWide(body), false);
@@ -193,7 +233,8 @@ bool DesktopCallBridge::ShowTrayBalloon(const std::wstring& title,
   nid.cbSize = sizeof(NOTIFYICONDATAW);
   nid.hWnd = hwnd_;
   nid.uID = kTrayIconUid;
-  nid.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+  nid.uFlags = NIF_ICON | NIF_TIP | NIF_INFO | NIF_MESSAGE;
+  nid.uCallbackMessage = kTrayCallbackMessage;
   nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
   nid.dwInfoFlags = urgent ? (NIIF_INFO | NIIF_LARGE_ICON) : NIIF_INFO;
   CopyTruncatedWide(nid.szTip, ARRAYSIZE(nid.szTip), L"Chat & Video Call");
@@ -228,6 +269,20 @@ void DesktopCallBridge::ActivateWindow() {
     ShowWindow(hwnd_, SW_RESTORE);
   }
   SetForegroundWindow(hwnd_);
+}
+
+void DesktopCallBridge::EmitNotificationEvent(const char* event_type) {
+  flutter::EncodableMap event;
+  event[flutter::EncodableValue("type")] = flutter::EncodableValue(event_type);
+  if (!last_notification_id_.empty()) {
+    event[flutter::EncodableValue("notificationId")] =
+        flutter::EncodableValue(last_notification_id_);
+  }
+  if (!last_conversation_id_.empty()) {
+    event[flutter::EncodableValue("conversationId")] =
+        flutter::EncodableValue(last_conversation_id_);
+  }
+  EmitEvent(event);
 }
 
 void DesktopCallBridge::EmitEvent(const flutter::EncodableMap& event) {

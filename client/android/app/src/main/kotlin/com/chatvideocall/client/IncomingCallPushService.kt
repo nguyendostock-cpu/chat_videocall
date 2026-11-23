@@ -48,6 +48,7 @@ class IncomingCallPushService : Service() {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
           putExtra(EXTRA_CALL_ID, callId)
           putExtra(EXTRA_CONVERSATION_ID, intent.getStringExtra(EXTRA_CONVERSATION_ID).orEmpty())
+          putExtra(EXTRA_CALLER_USER_ID, intent.getStringExtra(EXTRA_CALLER_USER_ID).orEmpty())
           putExtra(EXTRA_HAS_VIDEO, intent.getBooleanExtra(EXTRA_HAS_VIDEO, false))
         }
         startActivity(launchIntent)
@@ -91,6 +92,7 @@ class IncomingCallPushService : Service() {
 
     const val EXTRA_CALL_ID = "call_id"
     const val EXTRA_CONVERSATION_ID = "conversation_id"
+    const val EXTRA_CALLER_USER_ID = "caller_user_id"
     const val EXTRA_CALLER_NAME = "caller_display_name"
     const val EXTRA_HAS_VIDEO = "has_video"
     const val EXTRA_CREATED_AT_MS = "created_at_ms"
@@ -129,6 +131,8 @@ class IncomingCallPushService : Service() {
       }
 
       val conversationId = data["conversation_id"].orEmpty()
+      val callerUserId = data["caller_user_id"].orEmpty()
+        .ifEmpty { data["callerUserId"].orEmpty() }
       val callerName = data["caller_display_name"].orEmpty()
         .ifEmpty { data["caller_name"].orEmpty() }
         .ifEmpty { "Incoming Call" }
@@ -139,6 +143,7 @@ class IncomingCallPushService : Service() {
         context = context,
         callId = callId,
         conversationId = conversationId,
+        callerUserId = callerUserId,
         callerName = callerName,
         hasVideo = hasVideo,
         createdAtMs = createdAtMs,
@@ -165,6 +170,7 @@ class IncomingCallPushService : Service() {
       callerName: String,
       hasVideo: Boolean,
       createdAtMs: Long,
+      callerUserId: String = "",
     ): Boolean {
       if (isStalePush(createdAtMs)) {
         return false
@@ -178,6 +184,7 @@ class IncomingCallPushService : Service() {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         putExtra(EXTRA_CALL_ID, callId)
         putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        putExtra(EXTRA_CALLER_USER_ID, callerUserId)
         putExtra(EXTRA_CALLER_NAME, callerName)
         putExtra(EXTRA_HAS_VIDEO, hasVideo)
       }
@@ -192,6 +199,7 @@ class IncomingCallPushService : Service() {
         action = ACTION_ACCEPT_CALL
         putExtra(EXTRA_CALL_ID, callId)
         putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        putExtra(EXTRA_CALLER_USER_ID, callerUserId)
         putExtra(EXTRA_HAS_VIDEO, hasVideo)
       }
       val acceptPending = PendingIntent.getService(
@@ -234,6 +242,7 @@ class IncomingCallPushService : Service() {
           "type" to "incoming_push",
           "callId" to callId,
           "conversationId" to conversationId,
+          "callerUserId" to callerUserId,
           "callerName" to callerName,
           "hasVideo" to hasVideo,
           "createdAtMs" to createdAtMs,
