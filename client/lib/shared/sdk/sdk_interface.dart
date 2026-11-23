@@ -3,6 +3,7 @@ import 'package:chat_client/shared/sdk/sdk_events.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 
 export 'package:chat_client/shared/sdk/core_events_provider.dart';
+export 'package:chat_client/shared/sdk/sdk_call_interface.dart';
 export 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 export 'package:chat_client/shared/sdk/sdk_errors.dart';
 export 'package:chat_client/shared/sdk/sdk_events.dart';

@@ -2,9 +2,12 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 const String _appDataFolderName = 'chat_videocall';
 const String _defaultDeviceName = 'chat-client';
+const MethodChannel _platformStorageChannel = MethodChannel('chat.videocall/platform_storage');
 
 /// Resolved OS-specific runtime directories and host identity for `core-sdk` initialization.
 class AppStoragePaths {
@@ -45,13 +48,15 @@ String resolveDeviceName({String? localHostnameOverride}) {
   return candidate.isEmpty ? _defaultDeviceName : candidate;
 }
 
-/// Resolves OS-appropriate `db` and `media_cache` paths using pure `dart:io`, creating them
-/// safely when [ensureDirectoriesExist] is enabled.
+/// Resolves OS-appropriate `db` and `media_cache` paths using pure `dart:io` and the Android
+/// `chat.videocall/platform_storage` MethodChannel (`getAppFilesDir`), creating them safely when
+/// [ensureDirectoriesExist] is enabled.
 Future<AppStoragePaths> resolveAppStoragePaths({
   ClientPlatform? platformOverride,
   Map<String, String>? environmentOverride,
   String? tempDirPathOverride,
   String? localHostnameOverride,
+  Future<String?> Function()? androidFilesDirResolver,
   bool ensureDirectoriesExist = true,
 }) async {
   final platform = platformOverride ?? detectClientPlatform();
@@ -60,11 +65,17 @@ Future<AppStoragePaths> resolveAppStoragePaths({
   final separator = platform == ClientPlatform.windows ? r'\' : '/';
   final deviceName = resolveDeviceName(localHostnameOverride: localHostnameOverride);
 
+  String? androidFilesDir;
+  if (platform == ClientPlatform.android) {
+    androidFilesDir = await _resolveAndroidFilesDir(androidFilesDirResolver);
+  }
+
   final primaryRoot = _resolveAppDataRoot(
     platform: platform,
     env: env,
     fallbackTemp: fallbackTemp,
     separator: separator,
+    androidFilesDir: androidFilesDir,
   );
   final primaryPaths = _buildPaths(
     platform: platform,
@@ -107,11 +118,35 @@ String _safeLocalHostname() {
   }
 }
 
+Future<String?> _resolveAndroidFilesDir(Future<String?> Function()? overrideResolver) async {
+  if (overrideResolver != null) {
+    return overrideResolver();
+  }
+  try {
+    final path = await _platformStorageChannel.invokeMethod<String>('getAppFilesDir');
+    return _nonEmpty(path);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException catch (error, stackTrace) {
+    developer.log(
+      'Failed to query Android filesDir via platform_storage channel.',
+      name: 'chat_client.storage_paths',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    return null;
+  } on FlutterError {
+    // Pure Dart unit tests without WidgetsBinding initialized safely fall back to env/temp.
+    return null;
+  }
+}
+
 String _resolveAppDataRoot({
   required ClientPlatform platform,
   required Map<String, String> env,
   required String fallbackTemp,
   required String separator,
+  String? androidFilesDir,
 }) {
   final home = _nonEmpty(env['HOME']);
   return switch (platform) {
@@ -128,7 +163,7 @@ String _resolveAppDataRoot({
         ? _joinSegments(<String>[home, 'Library', 'Application Support', _appDataFolderName], '/')
         : _joinPath(fallbackTemp, _appDataFolderName, '/'),
     ClientPlatform.android => _joinPath(
-        _nonEmpty(env['XDG_DATA_HOME']) ?? home ?? fallbackTemp,
+        _nonEmpty(androidFilesDir) ?? _nonEmpty(env['XDG_DATA_HOME']) ?? home ?? fallbackTemp,
         _appDataFolderName,
         '/',
       ),

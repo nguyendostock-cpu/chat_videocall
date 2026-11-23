@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -60,6 +61,7 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
       return;
     }
     _lastLifecyclePhase = phase;
+    ref.read(appIsForegroundProvider.notifier).setForeground(phase == AppLifecyclePhase.foreground);
     unawaited(_dispatchLifecycleChange(phase));
   }
 

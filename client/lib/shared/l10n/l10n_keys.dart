@@ -1,5 +1,10 @@
-/// Localization keys aligned 1:1 with `api-design.md` §5 (`user_hint_key`).
+import 'package:chat_client/shared/l10n/l10n_phase2_messages.dart';
+
+/// Localization keys aligned 1:1 with `api-design.md` §5 (`user_hint_key`) and Phase 2 UI.
 abstract final class L10nKeys {
+  static const String localeVi = 'vi';
+  static const String localeEn = 'en';
+
   static const String appTitle = 'app.title';
   static const String bootstrapReady = 'app.bootstrap.ready';
 
@@ -22,6 +27,66 @@ abstract final class L10nKeys {
   static const String errorRoomCapacityReached = 'error.call.room_capacity_reached';
   static const String errorServiceUnavailable = 'error.common.service_unavailable';
   static const String errorInternal = 'error.common.internal';
+
+  // Call UI keys
+  static const String callTitleAudio = 'call.title.audio';
+  static const String callTitleVideo = 'call.title.video';
+  static const String callPhaseIncoming = 'call.phase.incoming';
+  static const String callPhaseOutgoing = 'call.phase.outgoing';
+  static const String callPhaseConnecting = 'call.phase.connecting';
+  static const String callPhaseActive = 'call.phase.active';
+  static const String callPhaseReconnecting = 'call.phase.reconnecting';
+  static const String callPhaseEnded = 'call.phase.ended';
+  static const String callActionAcceptAudio = 'call.action.accept_audio';
+  static const String callActionAcceptVideo = 'call.action.accept_video';
+  static const String callActionDecline = 'call.action.decline';
+  static const String callActionHangup = 'call.action.hangup';
+  static const String callActionMute = 'call.action.mute';
+  static const String callActionUnmute = 'call.action.unmute';
+  static const String callActionCameraOn = 'call.action.camera_on';
+  static const String callActionCameraOff = 'call.action.camera_off';
+  static const String callActionFlipCamera = 'call.action.flip_camera';
+  static const String callActionRouteEarpiece = 'call.action.route_earpiece';
+  static const String callActionRouteSpeaker = 'call.action.route_speaker';
+  static const String callActionRouteBluetooth = 'call.action.route_bluetooth';
+  static const String callActionClose = 'call.action.close';
+  static const String callAudioFirstBanner = 'call.banner.audio_first_fallback';
+  static const String callReconnectingBanner = 'call.banner.reconnecting';
+  static const String callEventMissed = 'call.event.missed';
+  static const String callEventCanceled = 'call.event.canceled';
+  static const String callEventRejected = 'call.event.rejected';
+  static const String callEventCompleted = 'call.event.completed';
+
+  // Store Safety keys
+  static const String safetyReportTitle = 'safety.report.title';
+  static const String safetyReportReasonLabel = 'safety.report.reason_label';
+  static const String safetyReportReasonSpam = 'safety.report.reason_spam';
+  static const String safetyReportReasonHarassment = 'safety.report.reason_harassment';
+  static const String safetyReportReasonIllegal = 'safety.report.reason_illegal';
+  static const String safetyReportReasonImpersonation = 'safety.report.reason_impersonation';
+  static const String safetyReportReasonOther = 'safety.report.reason_other';
+  static const String safetyReportDetailsLabel = 'safety.report.details_label';
+  static const String safetyReportSubmit = 'safety.report.submit';
+  static const String safetyReportSubmitted = 'safety.report.submitted';
+  static const String safetyReportBlockUser = 'safety.report.block_user';
+  static const String safetyReportBlockedDone = 'safety.report.blocked_done';
+  static const String safetyDeleteTitle = 'safety.delete.title';
+  static const String safetyDeleteWarning = 'safety.delete.warning';
+  static const String safetyDeletePasswordLabel = 'safety.delete.password_label';
+  static const String safetyDeletePasswordRequired = 'safety.delete.password_required';
+  static const String safetyDeleteConfirm = 'safety.delete.confirm';
+
+  // Permission Health Wizard & DND keys
+  static const String permissionWizardTitle = 'permission.wizard.title';
+  static const String permissionWizardNotifications = 'permission.wizard.notifications';
+  static const String permissionWizardFullScreenIntent = 'permission.wizard.fullscreen_intent';
+  static const String permissionWizardBatteryOpt = 'permission.wizard.battery_opt';
+  static const String permissionWizardStatusOk = 'permission.wizard.status_ok';
+  static const String permissionWizardStatusMissing = 'permission.wizard.status_missing';
+  static const String permissionWizardOpenSettings = 'permission.wizard.open_settings';
+  static const String permissionWizardRefresh = 'permission.wizard.refresh';
+  static const String settingsDndTitle = 'settings.dnd.title';
+  static const String settingsDndSubtitle = 'settings.dnd.subtitle';
 
   static const Map<String, String> _defaultMessages = <String, String>{
     appTitle: 'Chat & Video Call',
@@ -47,7 +112,40 @@ abstract final class L10nKeys {
     errorInternal: 'Đã xảy ra lỗi hệ thống, vui lòng thử lại sau.',
   };
 
-  static String resolve(String key) {
-    return _defaultMessages[key] ?? _defaultMessages[errorInternal]!;
+  static const Map<String, String> _englishMessages = <String, String>{
+    appTitle: 'Chat & Video Call',
+    bootstrapReady: 'Client workspace ready',
+    errorInvalidInput: 'Invalid input.',
+    errorUnauthenticated: 'Session expired, please sign in again.',
+    errorSessionRevoked: 'This device session has been revoked remotely.',
+    errorSessionCompromised: 'Security anomaly detected, please sign in again.',
+    errorForbidden: 'You do not have permission to perform this action.',
+    errorSignupDisabled: 'Registration requires an invite code.',
+    errorNotFound: 'Requested resource not found.',
+    errorConflict: 'Request conflicts with current state.',
+    errorRateLimited: 'Too many requests, please retry later.',
+    errorPayloadTooLarge: 'Content or file exceeds allowed size.',
+    errorImageDimensionsExceeded: 'Image dimensions exceed maximum allowed pixels.',
+    errorDailyQuotaExceeded: 'Daily 100 MB upload quota exceeded.',
+    errorMediaExpired: 'Media file has expired on the server.',
+    infoSyncGapExpired: 'Older messages outside server retention window were skipped.',
+    infoSyncEpochReset: 'Sync timeline was reset to the latest server checkpoint.',
+    errorUpgradeRequired: 'Please upgrade to a newer app version.',
+    errorRoomCapacityReached: 'Call room has reached the 16-participant limit.',
+    errorServiceUnavailable: 'Server is busy or under maintenance, please retry.',
+    errorInternal: 'System error occurred, please try again later.',
+  };
+
+  static String resolve(String key, {String locale = localeVi}) {
+    if (locale == localeEn) {
+      return L10nPhase2Messages.en[key] ??
+          _englishMessages[key] ??
+          L10nPhase2Messages.vi[key] ??
+          _defaultMessages[key] ??
+          _englishMessages[errorInternal]!;
+    }
+    return L10nPhase2Messages.vi[key] ??
+        _defaultMessages[key] ??
+        _defaultMessages[errorInternal]!;
   }
 }

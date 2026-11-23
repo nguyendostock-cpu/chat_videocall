@@ -1,0 +1,185 @@
+import 'package:chat_client/entities/call/call_entities.dart';
+import 'package:chat_client/features/call/call_signal_parser.dart';
+import 'package:chat_client/shared/platform/android_call_bridge.dart';
+import 'package:chat_client/shared/platform/callkit_bridge.dart';
+import 'package:chat_client/shared/platform/desktop_notification_bridge.dart';
+import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
+import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
+
+/// Stateless helper coordinating WebRTC/OS bridges and signaling transitions for [CallController].
+class CallSignalCoordinator {
+  const CallSignalCoordinator({
+    required this.webRtc,
+    required this.callKit,
+    required this.androidCall,
+    required this.desktopNotify,
+  });
+
+  final WebRtcMediaBridge webRtc;
+  final CallKitBridge callKit;
+  final AndroidCallBridge androidCall;
+  final DesktopNotificationBridge desktopNotify;
+
+  Future<void> notifyIncomingBridges({
+    required String callId,
+    required String conversationId,
+    required String callerDisplayName,
+    required bool hasVideo,
+    required String? activeConversationId,
+    required bool isAppForeground,
+    required bool isDndEnabled,
+  }) async {
+    await callKit.reportIncomingCall(
+      callId: callId,
+      callerName: callerDisplayName,
+      hasVideo: hasVideo,
+    );
+    await desktopNotify.notifyIncomingCall(
+      callId: callId,
+      conversationId: conversationId,
+      callerName: callerDisplayName,
+      hasVideo: hasVideo,
+      activeConversationId: activeConversationId,
+      isAppForeground: isAppForeground,
+      isDndEnabled: isDndEnabled,
+    );
+  }
+
+  Future<void> cleanupSession({
+    required String callId,
+    required String reason,
+  }) async {
+    await webRtc.disposeSession(callId: callId);
+    await callKit.endCall(callId: callId, reason: reason);
+    await androidCall.stopCallForegroundService(callId: callId);
+  }
+
+  /// Applies an incoming signaling event to [current], returning updated state or `null` if ignored.
+  Future<({CallSessionView? nextState, String? pendingOfferSdp, bool ended})> applySignal({
+    required CallSessionView current,
+    required CallSignalEventDto event,
+    required String? activeConversationId,
+    required bool isAppForeground,
+    required bool isDndEnabled,
+  }) async {
+    final parsed = ParsedCallSignalPayload.parse(event.payloadJson);
+    final kind = event.eventType.trim().toUpperCase();
+
+    switch (kind) {
+      case 'INCOMING_INVITE':
+      case 'INVITE':
+        final mediaKind = parsed.mediaKind ?? CallMediaKind.audio;
+        final callerName = parsed.callerDisplayName ?? 'Người dùng';
+        await notifyIncomingBridges(
+          callId: event.callId,
+          conversationId: parsed.conversationId ?? '',
+          callerDisplayName: callerName,
+          hasVideo: mediaKind == CallMediaKind.video,
+          activeConversationId: activeConversationId,
+          isAppForeground: isAppForeground,
+          isDndEnabled: isDndEnabled,
+        );
+        return (
+          nextState: CallSessionView(
+            callId: event.callId,
+            conversationId: parsed.conversationId ?? current.conversationId,
+            peerUserId: parsed.callerUserId ?? 'peer',
+            peerDisplayName: callerName,
+            mediaKind: mediaKind,
+            phase: CallUiPhase.incomingRinging,
+            isIncoming: true,
+            startedAtMs: DateTime.now().millisecondsSinceEpoch,
+            controls: CallMediaControlsState(cameraEnabled: mediaKind == CallMediaKind.video),
+          ),
+          pendingOfferSdp: parsed.sdp,
+          ended: false,
+        );
+      case 'RINGING':
+        if (current.callId != event.callId) return _noop();
+        return _update(current.copyWith(phase: CallUiPhase.outgoingRinging));
+      case 'ANSWER':
+        if (current.callId != event.callId) return _noop();
+        if (parsed.sdp != null) {
+          await webRtc.setRemoteDescription(
+            callId: event.callId,
+            sdp: parsed.sdp!,
+            isOffer: false,
+          );
+        }
+        return _update(current.copyWith(phase: CallUiPhase.connecting));
+      case 'CONNECTED':
+      case 'MEDIA_CONNECTED':
+        if (current.callId != event.callId) return _noop();
+        await callKit.reportCallConnected(callId: event.callId);
+        return _update(
+          current.copyWith(
+            phase: CallUiPhase.active,
+            connectedAtMs: current.connectedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      case 'RECONNECTING':
+      case 'ICE_RESTART':
+        if (current.callId != event.callId) return _noop();
+        if (parsed.sdp != null) {
+          await webRtc.setRemoteDescription(
+            callId: event.callId,
+            sdp: parsed.sdp!,
+            isOffer: !parsed.isAnswer,
+          );
+        }
+        return _update(current.copyWith(phase: CallUiPhase.reconnecting));
+      case 'ICE_CANDIDATE':
+        if (current.callId == event.callId && parsed.candidate != null) {
+          await webRtc.addIceCandidate(
+            callId: event.callId,
+            candidate: parsed.candidate!,
+            sdpMid: parsed.sdpMid ?? '0',
+            sdpMlineIndex: parsed.sdpMlineIndex ?? 0,
+          );
+        }
+        return _noop();
+      case 'MEDIA_STATE_UPDATE':
+      case 'AUDIO_FIRST_FALLBACK':
+        if (current.callId != event.callId) return _noop();
+        return _update(
+          current.copyWith(
+            controls: current.controls.copyWith(
+              audioFirstFallbackActive: parsed.audioFirstFallbackActive ?? true,
+              micMuted: parsed.micMuted,
+              cameraEnabled: parsed.cameraEnabled,
+            ),
+          ),
+        );
+      case 'REJECT':
+      case 'CANCEL':
+      case 'HANGUP':
+      case 'BUSY':
+      case 'TIMEOUT':
+      case 'ANSWERED_ELSEWHERE':
+        if (current.callId != event.callId) return _noop();
+        final reason = parsed.reason ?? kind;
+        await cleanupSession(callId: event.callId, reason: reason);
+        return (
+          nextState: current.copyWith(
+            phase: CallUiPhase.ended,
+            endedAtMs: DateTime.now().millisecondsSinceEpoch,
+            endReason: reason,
+          ),
+          pendingOfferSdp: null,
+          ended: true,
+        );
+      default:
+        return _noop();
+    }
+  }
+
+  ({CallSessionView? nextState, String? pendingOfferSdp, bool ended}) _noop() {
+    return (nextState: null, pendingOfferSdp: null, ended: false);
+  }
+
+  ({CallSessionView? nextState, String? pendingOfferSdp, bool ended}) _update(
+    CallSessionView view,
+  ) {
+    return (nextState: view, pendingOfferSdp: null, ended: false);
+  }
+}

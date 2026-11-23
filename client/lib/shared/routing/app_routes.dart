@@ -12,13 +12,26 @@ abstract final class AppRoutes {
   static const String settings = '/settings';
   static const String changePassword = '/settings/change-password';
   static const String devices = '/settings/devices';
+  static const String call = '/calls/:callId';
 
-  static String chatRoomPath(String conversationId, {int? anchorRowId}) {
+  static String callPath(String callId) {
+    return '/calls/${Uri.encodeComponent(callId)}';
+  }
+
+  static String chatRoomPath(
+    String conversationId, {
+    int? anchorRowId,
+    bool isGroup = false,
+  }) {
     final encodedId = Uri.encodeComponent(conversationId);
-    if (anchorRowId == null) {
+    final query = <String>[
+      if (anchorRowId != null) 'anchorRowId=$anchorRowId',
+      if (isGroup) 'isGroup=true',
+    ];
+    if (query.isEmpty) {
       return '/conversations/$encodedId';
     }
-    return '/conversations/$encodedId?anchorRowId=$anchorRowId';
+    return '/conversations/$encodedId?${query.join('&')}';
   }
 
   static String groupDetailsPath(String conversationId) {

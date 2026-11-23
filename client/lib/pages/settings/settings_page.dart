@@ -1,8 +1,14 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/safety/safety_controller.dart';
+import 'package:chat_client/features/settings/permission_health_controller.dart';
 import 'package:chat_client/features/settings/settings_controller.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
+import 'package:chat_client/widgets/safety/delete_account_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -29,6 +35,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     context.go(AppRoutes.login);
   }
 
+  Future<void> _openDeleteAccountDialog() async {
+    final deleted = await showDialog<bool>(
+      context: context,
+      builder: (_) => DeleteAccountDialog(
+        onConfirmDelete: (password) async {
+          final ok = await ref.read(safetyControllerProvider.notifier).deleteAccount(password);
+          if (ok) return null;
+          return ref.read(safetyControllerProvider).errorMessage ??
+              L10nKeys.resolve(L10nKeys.errorInternal);
+        },
+      ),
+    );
+    if (deleted == true && mounted) {
+      context.go(AppRoutes.login);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
@@ -51,9 +74,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Cài đặt & Chẩn đoán')),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: <Widget>[
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
           if (linuxKeyringMissing) ...<Widget>[
             Card(
               color: Theme.of(context).colorScheme.errorContainer,
@@ -165,12 +190,51 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               child: Text('Đã xuất nhật ký tại: $exportedLogPath'),
             ),
           const SizedBox(height: 24),
+          SwitchListTile(
+            title: Text(L10nKeys.resolve(L10nKeys.settingsDndTitle)),
+            subtitle: Text(L10nKeys.resolve(L10nKeys.settingsDndSubtitle)),
+            value: ref.watch(dndEnabledProvider),
+            onChanged: (enabled) {
+              ref.read(dndEnabledProvider.notifier).setEnabled(enabled);
+            },
+          ),
+          if (ref.watch(permissionHealthProvider).value case final health?) ...<Widget>[
+            const SizedBox(height: 12),
+            PermissionHealthWizardCard(
+              health: health,
+              onOpenNotificationSettings: () {
+                unawaited(ref.read(permissionHealthProvider.notifier).openNotificationSettings());
+              },
+              onOpenFullScreenIntentSettings: () {
+                unawaited(
+                  ref.read(permissionHealthProvider.notifier).openFullScreenIntentSettings(),
+                );
+              },
+              onOpenBatterySettings: () {
+                unawaited(ref.read(permissionHealthProvider.notifier).openBatterySettings());
+              },
+              onRefresh: () {
+                unawaited(ref.read(permissionHealthProvider.notifier).refresh());
+              },
+            ),
+          ],
+          const SizedBox(height: 24),
           OutlinedButton.icon(
             onPressed: _logout,
             icon: const Icon(Icons.logout),
             label: const Text('Đăng xuất'),
           ),
-        ],
+          const SizedBox(height: 12),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () => unawaited(_openDeleteAccountDialog()),
+              icon: const Icon(Icons.delete_forever),
+              label: Text(L10nKeys.resolve(L10nKeys.safetyDeleteTitle)),
+            ),
+          ],
+        ),
       ),
     );
   }

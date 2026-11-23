@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/features/contacts/contacts_controller.dart';
+import 'package:chat_client/features/safety/safety_controller.dart';
+import 'package:chat_client/features/settings/permission_health_controller.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
+import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -53,7 +57,32 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
         await ref.read(inviteControllerProvider.notifier).redeemInvite(_inviteCodeController.text);
     if (!mounted || conv == null) return;
     _inviteCodeController.clear();
-    await context.push(AppRoutes.chatRoomPath(conv.id));
+    await context.push(AppRoutes.chatRoomPath(conv.id, isGroup: conv.isGroup));
+  }
+
+  Future<void> _showReportUserDialog(UserProfileDto user) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ReportAbuseDialog(
+        targetDisplayName: '${user.displayName} (@${user.username})',
+        onSubmitReport: (reason, details) async {
+          final reportId = await ref.read(safetyControllerProvider.notifier).submitReport(
+                reason: reason,
+                targetUserId: user.id,
+                details: details,
+              );
+          if (reportId != null) return null;
+          return ref.read(safetyControllerProvider).errorMessage ?? 'Không thể gửi báo cáo.';
+        },
+        onBlockUser: () async {
+          final ok = await ref.read(safetyControllerProvider.notifier).blockReportedUser(user.id);
+          if (ok && mounted) {
+            await ref.read(blockedUsersProvider.notifier).refresh();
+          }
+          return ok;
+        },
+      ),
+    );
   }
 
   @override
@@ -139,6 +168,11 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                     },
                     icon: const Icon(Icons.block),
                   ),
+                  IconButton(
+                    tooltip: 'Báo cáo vi phạm',
+                    onPressed: () => unawaited(_showReportUserDialog(user)),
+                    icon: const Icon(Icons.flag_outlined),
+                  ),
                 ],
               ),
             ),
@@ -223,6 +257,27 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                     ],
                   ),
           },
+          if (ref.watch(permissionHealthProvider).value case final health?
+              when health.isAndroid && !health.allGranted) ...<Widget>[
+            const SizedBox(height: 20),
+            PermissionHealthWizardCard(
+              health: health,
+              onOpenNotificationSettings: () {
+                unawaited(ref.read(permissionHealthProvider.notifier).openNotificationSettings());
+              },
+              onOpenFullScreenIntentSettings: () {
+                unawaited(
+                  ref.read(permissionHealthProvider.notifier).openFullScreenIntentSettings(),
+                );
+              },
+              onOpenBatterySettings: () {
+                unawaited(ref.read(permissionHealthProvider.notifier).openBatterySettings());
+              },
+              onRefresh: () {
+                unawaited(ref.read(permissionHealthProvider.notifier).refresh());
+              },
+            ),
+          ],
         ],
       ),
     );
