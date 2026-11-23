@@ -5,7 +5,8 @@ use std::fmt;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
-use crate::transport::TransportError;
+use crate::sfu::MAX_CALL_JOIN_TOKEN_TTL_SECS;
+use crate::transport::{CoreErrorCode, TransportError};
 
 use super::HttpClient;
 
@@ -86,6 +87,44 @@ impl fmt::Debug for DeleteAccountRequest {
     }
 }
 
+/// `POST /api/v1/calls/{call_id}/sfu-token` request (`US-025`, `US-026`, `api-design.md` §3.2 F).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueSfuTokenRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invite_user_ids: Vec<String>,
+}
+
+/// `POST /api/v1/calls/{call_id}/sfu-token` response (`api-design.md` §3.2 F).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueSfuTokenResponse {
+    pub room_id: String,
+    #[serde(alias = "sfu_signaling_endpoint")]
+    pub sfu_endpoint: String,
+    pub call_join_token: String,
+    pub expires_in_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_publish: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_screen_share: Option<bool>,
+}
+
+impl fmt::Debug for IssueSfuTokenResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IssueSfuTokenResponse")
+            .field("room_id", &self.room_id)
+            .field("sfu_endpoint", &self.sfu_endpoint)
+            .field("call_join_token", &"[REDACTED]")
+            .field("expires_in_secs", &self.expires_in_secs)
+            .field("can_publish", &self.can_publish)
+            .field("can_screen_share", &self.can_screen_share)
+            .finish()
+    }
+}
+
 impl HttpClient {
     /// `GET /api/v1/calls/ice-servers` — fetches ephemeral HMAC-SHA1 STUN/TURN credentials.
     pub async fn get_ice_servers(&self) -> Result<IceServersResponse, TransportError> {
@@ -96,6 +135,40 @@ impl HttpClient {
             None,
         )
         .await
+    }
+
+    /// `POST /api/v1/calls/{call_id}/sfu-token` — requests a short-lived (`<= 300s`) Ed25519
+    /// SFU `CallJoinToken` after RBAC and 16-participant capacity checks (`US-025`, `US-026`).
+    pub async fn issue_sfu_token(
+        &self,
+        call_id: &str,
+        req: &IssueSfuTokenRequest,
+    ) -> Result<IssueSfuTokenResponse, TransportError> {
+        let trimmed = call_id.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.contains("..")
+        {
+            return Err(TransportError::new(
+                CoreErrorCode::InvalidInput,
+                "invalid call_id for SFU token request",
+            ));
+        }
+        let path = format!("/api/v1/calls/{trimmed}/sfu-token");
+        let resp: IssueSfuTokenResponse = self
+            .send_json_authed(Method::POST, &path, Some(req), None)
+            .await?;
+        if resp.call_join_token.trim().is_empty()
+            || resp.expires_in_secs == 0
+            || resp.expires_in_secs > MAX_CALL_JOIN_TOKEN_TTL_SECS
+        {
+            return Err(TransportError::new(
+                CoreErrorCode::InvalidInput,
+                "invalid SFU call_join_token or TTL exceeding 300s",
+            ));
+        }
+        Ok(resp)
     }
 
     /// `POST /api/v1/reports` — submits a Store Safety abuse/harassment report (`US-006`).

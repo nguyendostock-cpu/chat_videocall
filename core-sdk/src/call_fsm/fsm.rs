@@ -5,6 +5,7 @@ use chat_proto::v1::wire_payload;
 use uuid::Uuid;
 
 use super::ice_cache::{IceRecoveryTracker, STALE_INCOMING_CALL_MAX_AGE_MS};
+use super::sfu_upgrade::SfuFsmState;
 use super::transitions::InviteFields;
 use super::types::{
     CallCommand, CallEffect, CallEndReason, CallFsmError, CallMediaKind, CallMediaState,
@@ -34,6 +35,7 @@ pub struct CallFsm {
     pub(super) session: Option<CallSessionMeta>,
     pub(super) media_state: CallMediaState,
     pub(super) ice_recovery: IceRecoveryTracker,
+    pub(super) sfu: SfuFsmState,
     pub(super) ring_timeout_ms: i64,
 }
 
@@ -52,6 +54,7 @@ impl CallFsm {
             session: None,
             media_state: CallMediaState::for_kind(CallMediaKind::Audio),
             ice_recovery: IceRecoveryTracker::new(),
+            sfu: SfuFsmState::new(),
             ring_timeout_ms: DEFAULT_RING_TIMEOUT_MS,
         }
     }
@@ -71,6 +74,16 @@ impl CallFsm {
         self.media_state
     }
 
+    #[must_use]
+    pub fn sfu_room_id(&self) -> Option<&str> {
+        self.sfu.room_id.as_deref()
+    }
+
+    #[must_use]
+    pub const fn is_sfu_reconnecting(&self) -> bool {
+        self.sfu.reconnect_started_at_ms.is_some()
+    }
+
     /// Returns `true` when the FSM has a live non-terminal call (`US-024` background guard).
     #[must_use]
     pub const fn has_active_call(&self) -> bool {
@@ -83,6 +96,7 @@ impl CallFsm {
         self.session = None;
         self.media_state = CallMediaState::for_kind(CallMediaKind::Audio);
         self.ice_recovery.reset();
+        self.sfu.reset();
     }
 
     /// Replaces an empty or `"peer"` placeholder `remote_user_id` on an active session once the
@@ -272,10 +286,7 @@ impl CallFsm {
             } => {
                 self.on_update_media_state(&call_id, mic_muted, camera_enabled, screen_share_active)
             }
-            _ => Err(CallFsmError::InvalidTransition {
-                from: self.state,
-                action: "unknown",
-            }),
+            other => self.handle_sfu_command(other),
         }
     }
 

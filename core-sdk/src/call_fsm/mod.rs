@@ -2,11 +2,13 @@
 //! fallback, ICE cache/restart recovery & stale push filtering (`WP-16`).
 
 pub mod bwe_fallback;
+mod command_fmt;
 pub mod commands;
 pub mod fsm;
 pub mod ice_cache;
 mod media_ops;
 pub mod sdp_policy;
+mod sfu_upgrade;
 mod transitions;
 pub mod types;
 
@@ -34,5 +36,8 @@ pub use types::{
     CallEndReason, CallFsmError, CallMediaKind, CallMediaState, CallSessionMeta, CallState,
 };
 
+#[cfg(test)]
+#[path = "sfu_tests.rs"]
+mod sfu_tests;
 #[cfg(test)]
 mod tests;

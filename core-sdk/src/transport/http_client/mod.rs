@@ -26,8 +26,8 @@ pub use auth::{
     RefreshTokenResponse, RegisterRequest, ResetPasswordRequest, UpdatePushTokensRequest,
 };
 pub use calls_safety::{
-    DeleteAccountRequest, IceServerResponse, IceServersResponse, ReportAbuseRequest,
-    ReportAbuseResponse,
+    DeleteAccountRequest, IceServerResponse, IceServersResponse, IssueSfuTokenRequest,
+    IssueSfuTokenResponse, ReportAbuseRequest, ReportAbuseResponse,
 };
 pub use contacts::{
     BlockUserRequest, BlockedUserResponse, BlockedUsersResponse, CreateInviteRequest,

@@ -162,6 +162,8 @@ impl CallFsm {
             CallState::Reconnecting if self.ice_recovery.is_network_lost(now_ms) => {
                 self.end_with_hangup(&call_id, CallEndReason::NetworkLost, now_ms)
             }
+            CallState::UpgradingToSfu => self.on_tick_upgrading_to_sfu(&call_id, now_ms),
+            CallState::ActiveSfu => self.on_tick_active_sfu(&call_id, now_ms),
             _ => Vec::new(),
         }
     }
@@ -191,7 +193,7 @@ impl CallFsm {
         effects
     }
 
-    fn finish_call(
+    pub(super) fn finish_call(
         &mut self,
         call_id: &str,
         reason: CallEndReason,
@@ -200,21 +202,31 @@ impl CallFsm {
         let from = self.state;
         self.state = CallState::Ended;
         self.ice_recovery.reset();
+        let active_sfu_room = self.sfu.room_id.take();
+        self.sfu.reset();
         if let Some(session) = self.session.as_mut() {
             session.ended_at_ms = Some(now_ms);
             session.end_reason = Some(reason);
         }
-        vec![
-            CallEffect::StateChanged {
+        let mut effects = Vec::new();
+        if matches!(from, CallState::UpgradingToSfu | CallState::ActiveSfu)
+            && let Some(room_id) = active_sfu_room
+        {
+            effects.push(CallEffect::CloseSfuTransport {
                 call_id: call_id.to_owned(),
-                from,
-                to: CallState::Ended,
-                reason: Some(reason),
-            },
-            CallEffect::CleanupCallKit {
-                call_id: call_id.to_owned(),
-                reason,
-            },
-        ]
+                room_id,
+            });
+        }
+        effects.push(CallEffect::StateChanged {
+            call_id: call_id.to_owned(),
+            from,
+            to: CallState::Ended,
+            reason: Some(reason),
+        });
+        effects.push(CallEffect::CleanupCallKit {
+            call_id: call_id.to_owned(),
+            reason,
+        });
+        effects
     }
 }

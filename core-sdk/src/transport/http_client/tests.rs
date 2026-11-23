@@ -10,8 +10,8 @@ use crate::secrets::{KEY_REFRESH_TOKEN, KeyringSecretStore, SecretStore as _, Se
 use crate::transport::CoreErrorCode;
 
 use super::{
-    CreateInviteRequest, DeleteAccountRequest, HttpClient, HttpClientConfig, ReportAbuseRequest,
-    UpdateConversationRequest, UpdateMyProfileRequest, UpdatePushTokensRequest,
+    CreateInviteRequest, DeleteAccountRequest, HttpClient, HttpClientConfig, IssueSfuTokenRequest,
+    ReportAbuseRequest, UpdateConversationRequest, UpdateMyProfileRequest, UpdatePushTokensRequest,
 };
 
 async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -459,4 +459,81 @@ async fn http_client_supports_phase2_ice_push_report_and_delete_account() {
     assert!(!format!("{ice:?}").contains("hmac-secret-val"));
     assert!(!format!("{report_req:?}").contains("private-user-details"));
     assert!(!format!("{ok_del:?}").contains("real-pw-123"));
+}
+
+async fn serve_sfu_token_mock(listener: TcpListener) {
+    let responses = [
+        (
+            "200 OK",
+            r#"{"room_id":"room-sfu-1","sfu_endpoint":"wss://sfu.example","call_join_token":"eddsa-secret-join-jwt","expires_in_secs":300,"can_publish":true,"can_screen_share":true}"#,
+        ),
+        (
+            "409 Conflict",
+            r#"{"error_code":"ROOM_CAPACITY_REACHED","message":"max 16 participants"}"#,
+        ),
+        (
+            "200 OK",
+            r#"{"room_id":"room-sfu-1","sfu_endpoint":"wss://sfu.example","call_join_token":"bad-long-ttl","expires_in_secs":301}"#,
+        ),
+    ];
+    for (step, (status, body)) in responses.into_iter().enumerate() {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let req = read_http_request(&mut sock).await;
+        assert!(
+            req.starts_with("POST /api/v1/calls/call-sfu-1/sfu-token "),
+            "unexpected request at step {step}: {req}"
+        );
+        write_json_response(&mut sock, status, body).await;
+    }
+}
+
+#[tokio::test]
+async fn http_client_issue_sfu_token_redacts_debug_and_handles_capacity_and_ttl() {
+    // Arrange
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(serve_sfu_token_mock(listener));
+
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback("http-sfu-token"));
+    let client =
+        HttpClient::new(&HttpClientConfig::new(format!("http://{addr}")), secrets).expect("http");
+    client.set_session_credentials(
+        Some(SecretString::new("jwt-sfu")),
+        Some("dev-sfu".to_owned()),
+    );
+    let req = IssueSfuTokenRequest {
+        conversation_id: Some("conv-1".to_owned()),
+        room_id: None,
+        invite_user_ids: vec!["u-3".to_owned()],
+    };
+
+    // Act
+    let ok_resp = client
+        .issue_sfu_token("call-sfu-1", &req)
+        .await
+        .expect("issue sfu token");
+    let cap_err = client
+        .issue_sfu_token("call-sfu-1", &req)
+        .await
+        .expect_err("capacity reached");
+    let ttl_err = client
+        .issue_sfu_token("call-sfu-1", &req)
+        .await
+        .expect_err("ttl > 300s rejected");
+    let bad_id_err = client
+        .issue_sfu_token("../bad", &req)
+        .await
+        .expect_err("path traversal rejected");
+    srv.await.expect("srv join");
+
+    // Assert
+    assert_eq!(ok_resp.room_id, "room-sfu-1");
+    assert_eq!(ok_resp.expires_in_secs, 300);
+    assert_eq!(ok_resp.can_publish, Some(true));
+    assert_eq!(ok_resp.can_screen_share, Some(true));
+    assert!(!format!("{ok_resp:?}").contains("eddsa-secret-join-jwt"));
+    assert!(format!("{ok_resp:?}").contains("[REDACTED]"));
+    assert_eq!(cap_err.code(), CoreErrorCode::RoomCapacityReached);
+    assert_eq!(ttl_err.code(), CoreErrorCode::InvalidInput);
+    assert_eq!(bad_id_err.code(), CoreErrorCode::InvalidInput);
 }
