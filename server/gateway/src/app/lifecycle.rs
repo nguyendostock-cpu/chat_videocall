@@ -151,12 +151,18 @@ impl RunningGateway {
             .graceful_shutdown(reason, self.graceful_shutdown_timeout)
             .await;
 
+        // Notify HTTP and metrics listeners; ignoring SendError when receivers already dropped.
         let _ = self.http_shutdown_tx.send(true);
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.http_handle).await;
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.metrics_handle).await;
+        await_shutdown_task(self.http_handle, Duration::from_secs(5), "http_listener").await;
+        await_shutdown_task(
+            self.metrics_handle,
+            Duration::from_secs(5),
+            "metrics_listener",
+        )
+        .await;
 
         for handle in self.worker_handles {
-            let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+            await_shutdown_task(handle, Duration::from_secs(2), "background_worker").await;
         }
 
         self.state.pool.close().await;
@@ -169,6 +175,15 @@ impl RunningGateway {
             "chat-gateway graceful shutdown complete"
         );
         summary
+    }
+}
+
+async fn await_shutdown_task(handle: JoinHandle<()>, timeout: Duration, component: &'static str) {
+    if tokio::time::timeout(timeout, handle).await.is_err() {
+        warn!(
+            service = "gateway",
+            component, "timed out waiting for task shutdown"
+        );
     }
 }
 

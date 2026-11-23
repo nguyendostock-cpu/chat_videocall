@@ -1,147 +1,48 @@
 //! Unit tests for Zero-PII `APNs` `PushKit`/Alert & `FCM` High-Priority push dispatcher (`WP-15`).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+mod fixtures;
 
-use async_trait::async_trait;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use chrono::{TimeZone, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
 use chat_common::clock::FixedClock;
-use chat_common::config::PushDispatchConfig;
-use chat_common::error::AppError;
 use chat_common::security::Redacted;
 
 use crate::circuit_breaker::{CircuitState, ExternalCircuitBreakers};
 
-use super::dispatcher::{PushDispatcher, PushHttpTransport, ReqwestPushTransport};
 use super::domain::{
     APNS_VOIP_EXPIRATION_SECS, FCM_CALL_TTL_STR, build_apns_alert_message,
     build_apns_voip_incoming_call, build_fcm_incoming_call,
 };
 use super::repo::InMemoryPushRepository;
+use super::transport::ReqwestPushTransport;
 use super::types::{
-    CallCancelPushReason, CallCancelPushRequest, CallPushMediaKind, DevicePlatform,
-    IncomingCallPushRequest, MessageAlertPushRequest, PushDeviceTarget, PushProvider,
-    PushTransportRequest,
+    CallCancelPushReason, CallCancelPushRequest, DevicePlatform, MessageAlertPushRequest,
+    PushDeviceTarget, PushProvider,
 };
-
-#[derive(Debug, Default)]
-struct RecordingTransport {
-    sent: Mutex<Vec<PushTransportRequest>>,
-    fail_apns: Mutex<bool>,
-    fail_fcm: Mutex<bool>,
-}
-
-impl RecordingTransport {
-    fn set_fail_apns(&self, fail: bool) {
-        *self.fail_apns.lock().unwrap() = fail;
-    }
-
-    fn take_sent(&self) -> Vec<PushTransportRequest> {
-        std::mem::take(&mut *self.sent.lock().unwrap())
-    }
-}
-
-#[async_trait]
-impl PushHttpTransport for RecordingTransport {
-    async fn send(&self, request: &PushTransportRequest) -> Result<(), AppError> {
-        let should_fail = match request.provider {
-            PushProvider::ApnsVoip | PushProvider::ApnsAlert => *self.fail_apns.lock().unwrap(),
-            PushProvider::FcmData => *self.fail_fcm.lock().unwrap(),
-        };
-        if should_fail {
-            let service = match request.provider {
-                PushProvider::ApnsVoip | PushProvider::ApnsAlert => "push_apns",
-                PushProvider::FcmData => "push_fcm",
-            };
-            return Err(AppError::ExternalUnavailable { service });
-        }
-        self.sent.lock().unwrap().push(request.clone());
-        Ok(())
-    }
-}
-
-fn test_push_config() -> PushDispatchConfig {
-    PushDispatchConfig {
-        apns_push_endpoint: Some("https://apns.test.local".to_owned()),
-        apns_voip_topic: Some("com.example.chat.voip".to_owned()),
-        apns_key_id: Some("KEY123".to_owned()),
-        apns_team_id: Some("TEAM123".to_owned()),
-        apns_bundle_id: Some("com.example.chat".to_owned()),
-        apns_private_key_pem: Some(Redacted::new("SUPER_SECRET_APNS_PEM".to_owned())),
-        apns_use_sandbox: false,
-        fcm_push_endpoint: Some("https://fcm.test.local/v1/send".to_owned()),
-        fcm_project_id: Some("chat-prod".to_owned()),
-        fcm_service_account_json: Some(Redacted::new("SUPER_SECRET_FCM_SA".to_owned())),
-        push_auth_bearer: Some(Redacted::new("SUPER_SECRET_BEARER_TOKEN".to_owned())),
-    }
-}
-
-fn sample_incoming_req(caller: Uuid, recipient: Uuid) -> IncomingCallPushRequest {
-    IncomingCallPushRequest {
-        call_id: "call-001".to_owned(),
-        conversation_id: Uuid::new_v4(),
-        caller_user_id: caller,
-        caller_display_name: "Alice Nguyen".to_owned(),
-        recipient_user_id: recipient,
-        media_kind: CallPushMediaKind::Video,
-        created_at_ms: 1_760_000_000_000,
-    }
-}
-
-fn make_dispatcher(
-    repo: Arc<InMemoryPushRepository>,
-    transport: Arc<RecordingTransport>,
-) -> (PushDispatcher, ExternalCircuitBreakers, Arc<FixedClock>) {
-    let clock = Arc::new(FixedClock::new(
-        Utc.timestamp_millis_opt(1_760_000_000_000).unwrap(),
-    ));
-    let breakers = ExternalCircuitBreakers::with_defaults(clock.clone()).unwrap();
-    let dispatcher = PushDispatcher::with_transport(
-        test_push_config(),
-        repo.clone(),
-        repo,
-        breakers.clone(),
-        transport,
-        clock.clone(),
-    );
-    (dispatcher, breakers, clock)
-}
-
-async fn register_mobile_pair(repo: &InMemoryPushRepository, user_id: Uuid) -> (Uuid, Uuid) {
-    let ios_id = Uuid::new_v4();
-    let android_id = Uuid::new_v4();
-    repo.register_device(PushDeviceTarget {
-        device_id: ios_id,
-        user_id,
-        platform: DevicePlatform::Ios,
-        push_token: Some(Redacted::new("apns-tok".to_owned())),
-        voip_push_token: Some(Redacted::new("voip-tok".to_owned())),
-    })
-    .await;
-    repo.register_device(PushDeviceTarget {
-        device_id: android_id,
-        user_id,
-        platform: DevicePlatform::Android,
-        push_token: Some(Redacted::new("fcm-tok".to_owned())),
-        voip_push_token: None,
-    })
-    .await;
-    (ios_id, android_id)
-}
+use fixtures::{
+    RecordingTransport, make_dispatcher, register_mobile_pair, sample_incoming_req,
+    test_push_config,
+};
 
 #[test]
 fn apns_voip_incoming_call_has_exact_headers() {
+    // Arrange
     let cfg = test_push_config();
     let req = sample_incoming_req(Uuid::new_v4(), Uuid::new_v4());
     let now_secs = 1_760_000_000_i64;
+
+    // Act
     let built = build_apns_voip_incoming_call(&cfg, Uuid::new_v4(), "voip-tok-123", &req, now_secs)
         .unwrap();
     let headers: HashMap<_, _> = built.headers.iter().cloned().collect();
     let expected_exp = (now_secs + i64::try_from(APNS_VOIP_EXPIRATION_SECS).unwrap()).to_string();
 
+    // Assert
     assert_eq!(built.provider, PushProvider::ApnsVoip);
     assert_eq!(
         built.url.expose(),
@@ -161,14 +62,18 @@ fn apns_voip_incoming_call_has_exact_headers() {
 
 #[test]
 fn apns_voip_incoming_call_payload_is_strictly_zero_pii() {
+    // Arrange
     let cfg = test_push_config();
     let caller = Uuid::new_v4();
     let req = sample_incoming_req(caller, Uuid::new_v4());
+
+    // Act
     let built =
         build_apns_voip_incoming_call(&cfg, Uuid::new_v4(), "voip-tok-123", &req, 1_760_000_000)
             .unwrap();
     let obj = built.body_json.as_object().unwrap();
 
+    // Assert
     assert_eq!(obj.len(), 6);
     assert_eq!(obj.get("call_id").and_then(Value::as_str), Some("call-001"));
     assert_eq!(
@@ -195,12 +100,32 @@ fn apns_voip_incoming_call_payload_is_strictly_zero_pii() {
 
 #[test]
 fn apns_alert_and_fcm_high_priority_data_payloads_have_zero_pii_and_35s_ttl() {
+    // Arrange
     let cfg = test_push_config();
     let caller = Uuid::new_v4();
     let recipient = Uuid::new_v4();
     let req = sample_incoming_req(caller, recipient);
+    let msg_req = MessageAlertPushRequest {
+        conversation_id: Uuid::new_v4(),
+        sender_user_id: caller,
+        sender_display_name: "Alice".to_owned(),
+        recipient_user_id: recipient,
+        created_at_ms: 1_760_000_000_000,
+    };
 
+    // Act
     let fcm = build_fcm_incoming_call(&cfg, Uuid::new_v4(), "fcm-tok-abc", &req).unwrap();
+    let apns_alert = build_apns_alert_message(
+        &cfg,
+        Uuid::new_v4(),
+        "apns-alert-tok",
+        &msg_req,
+        1_760_000_000,
+    )
+    .unwrap();
+    let serialized = apns_alert.body_json.to_string();
+
+    // Assert
     assert_eq!(fcm.provider, PushProvider::FcmData);
     assert_eq!(
         fcm.body_json["message"]["android"]["priority"].as_str(),
@@ -215,29 +140,13 @@ fn apns_alert_and_fcm_high_priority_data_payloads_have_zero_pii_and_35s_ttl() {
         Some("incoming_call")
     );
     assert!(fcm.body_json["message"]["data"].get("sdp_offer").is_none());
-
-    let msg_req = MessageAlertPushRequest {
-        conversation_id: Uuid::new_v4(),
-        sender_user_id: caller,
-        sender_display_name: "Alice".to_owned(),
-        recipient_user_id: recipient,
-        created_at_ms: 1_760_000_000_000,
-    };
-    let apns_alert = build_apns_alert_message(
-        &cfg,
-        Uuid::new_v4(),
-        "apns-alert-tok",
-        &msg_req,
-        1_760_000_000,
-    )
-    .unwrap();
-    let serialized = apns_alert.body_json.to_string();
     assert!(serialized.contains("push.message.new"));
     assert!(!serialized.contains("body_text"));
 }
 
 #[tokio::test]
 async fn call_cancel_and_answered_elsewhere_push_excludes_winning_device() {
+    // Arrange
     let repo = Arc::new(InMemoryPushRepository::new());
     let transport = Arc::new(RecordingTransport::default());
     let (dispatcher, _, _) = make_dispatcher(repo.clone(), transport.clone());
@@ -255,6 +164,7 @@ async fn call_cancel_and_answered_elsewhere_push_excludes_winning_device() {
     })
     .await;
 
+    // Act
     let report = dispatcher
         .dispatch_call_cancel(&CallCancelPushRequest {
             call_id: "call-answered-1".to_owned(),
@@ -269,6 +179,7 @@ async fn call_cancel_and_answered_elsewhere_push_excludes_winning_device() {
         })
         .await;
 
+    // Assert
     assert!(!report.blocked_by_user_block);
     assert_eq!(report.delivered, 2);
     let sent = transport.take_sent();
@@ -288,16 +199,18 @@ async fn call_cancel_and_answered_elsewhere_push_excludes_winning_device() {
 
 #[tokio::test]
 async fn user_blocks_bidirectional_blocks_all_pushkit_and_fcm_dispatches() {
+    // Arrange
     let repo = Arc::new(InMemoryPushRepository::new());
     let transport = Arc::new(RecordingTransport::default());
     let (dispatcher, _, _) = make_dispatcher(repo.clone(), transport.clone());
 
     let alice = Uuid::new_v4();
     let bob = Uuid::new_v4();
-    let _ = register_mobile_pair(&repo, alice).await;
-    let _ = register_mobile_pair(&repo, bob).await;
+    let _alice_pair = register_mobile_pair(&repo, alice).await;
+    let _bob_pair = register_mobile_pair(&repo, bob).await;
     repo.add_block(bob, alice).await;
 
+    // Act
     let r1 = dispatcher
         .dispatch_incoming_call(&sample_incoming_req(alice, bob))
         .await;
@@ -313,29 +226,30 @@ async fn user_blocks_bidirectional_blocks_all_pushkit_and_fcm_dispatches() {
             created_at_ms: 1_760_000_000_000,
         })
         .await;
-    assert!(r1.blocked_by_user_block && r2.blocked_by_user_block && r3.blocked_by_user_block);
-    assert!(transport.take_sent().is_empty());
-
-    // Fail-closed when block check DB query errors
     repo.set_fail_block_lookup(true).await;
     let r4 = dispatcher
         .dispatch_incoming_call(&sample_incoming_req(Uuid::new_v4(), bob))
         .await;
+
+    // Assert
+    assert!(r1.blocked_by_user_block && r2.blocked_by_user_block && r3.blocked_by_user_block);
     assert_eq!(r4.attempted, 0);
     assert!(transport.take_sent().is_empty());
 }
 
 #[tokio::test]
 async fn circuit_breaker_isolates_apns_failures_without_impacting_fcm_or_callers() {
+    // Arrange
     let repo = Arc::new(InMemoryPushRepository::new());
     let transport = Arc::new(RecordingTransport::default());
     let (dispatcher, breakers, clock) = make_dispatcher(repo.clone(), transport.clone());
 
     let caller = Uuid::new_v4();
     let recipient = Uuid::new_v4();
-    let _ = register_mobile_pair(&repo, recipient).await;
+    let _pair = register_mobile_pair(&repo, recipient).await;
     transport.set_fail_apns(true);
 
+    // Act & Assert 1: 5 APNs failures trip APNs breaker while FCM stays Closed
     for idx in 0..5 {
         let mut req = sample_incoming_req(caller, recipient);
         req.call_id = format!("call-trip-{idx}");
@@ -348,6 +262,7 @@ async fn circuit_breaker_isolates_apns_failures_without_impacting_fcm_or_callers
     assert_eq!(breakers.push_apns.state(), CircuitState::Open);
     assert_eq!(breakers.push_fcm.state(), CircuitState::Closed);
 
+    // Act & Assert 2: open breaker skips APNs, then recovers after cooldown
     let report_open = dispatcher
         .dispatch_incoming_call(&sample_incoming_req(caller, recipient))
         .await;
@@ -356,24 +271,30 @@ async fn circuit_breaker_isolates_apns_failures_without_impacting_fcm_or_callers
 
     transport.set_fail_apns(false);
     clock.advance_secs(31);
-    let _ = dispatcher
+    let rec1 = dispatcher
         .dispatch_incoming_call(&sample_incoming_req(caller, recipient))
         .await;
-    let _ = dispatcher
+    let rec2 = dispatcher
         .dispatch_incoming_call(&sample_incoming_req(caller, recipient))
         .await;
+    assert_eq!(rec1.delivered, 2);
+    assert_eq!(rec2.delivered, 2);
     assert_eq!(breakers.push_apns.state(), CircuitState::Closed);
 }
 
 #[test]
 fn zero_pii_debug_redacts_tokens_urls_secrets_and_display_names() {
+    // Arrange
     let cfg = test_push_config();
     let req = sample_incoming_req(Uuid::new_v4(), Uuid::new_v4());
     let built =
         build_apns_voip_incoming_call(&cfg, Uuid::new_v4(), "SECRET_VOIP_DEVICE_TOKEN", &req, 100)
             .unwrap();
+
+    // Act
     let debug_all = format!("{built:?} {req:?} {cfg:?}");
 
+    // Assert
     for forbidden in [
         "SECRET_VOIP_DEVICE_TOKEN",
         "SUPER_SECRET_BEARER_TOKEN",
@@ -387,9 +308,12 @@ fn zero_pii_debug_redacts_tokens_urls_secrets_and_display_names() {
 
 #[test]
 fn reqwest_transport_builds_with_circuit_breaker_timeout_ceilings() {
+    // Arrange
     let clock = Arc::new(FixedClock::new(
         Utc.timestamp_millis_opt(1_760_000_000_000).unwrap(),
     ));
     let breakers = ExternalCircuitBreakers::with_defaults(clock).unwrap();
+
+    // Act & Assert
     assert!(ReqwestPushTransport::from_breakers(&breakers).is_ok());
 }

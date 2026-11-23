@@ -131,7 +131,7 @@ pub async fn revoke_device(
     };
 
     state.jwt.mark_revoked(target_device_id, old_sver);
-    let _ = state
+    if let Err(err) = state
         .broker
         .publish(
             BrokerTopic::SessionRevocations,
@@ -142,7 +142,15 @@ pub async fn revoke_device(
                 reason: "USER_REVOKED".to_owned(),
             }),
         )
-        .await;
+        .await
+    {
+        tracing::warn!(
+            service = "gateway",
+            device_id = %target_device_id,
+            error_code = err.error_code().as_str(),
+            "failed to publish device revocation event"
+        );
+    }
 
     state
         .audit

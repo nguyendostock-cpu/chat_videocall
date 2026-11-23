@@ -1,12 +1,10 @@
 //! WebSocket `ClientHello` / `ServerHello` handshake, `EdDSA` JWT & `revoked_sessions` guard (`WP-03`).
 
-use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
 use metrics::counter;
-use moka::sync::Cache;
-use tracing::warn;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use chat_common::config::MAX_TEXT_BYTES;
@@ -15,11 +13,13 @@ use chat_common::security::{AccessTokenClaims, Redacted};
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 
-use super::dispatch::{ErrorCloseSpec, send_close_frame, send_error_and_close};
-use super::{WsFrameTransport, WsSessionDeps, WsStreamFrame};
 use crate::ws::codec::{
     CURRENT_PROTOCOL_VERSION, MAX_WS_FRAME_BYTES, decode_envelope_async, encode_envelope_async,
 };
+
+use super::frame_io::{ErrorCloseSpec, send_close_best_effort, send_error_and_close_best_effort};
+use super::revocation::AuthenticatedSession;
+use super::{WsFrameTransport, WsSessionDeps, WsStreamFrame};
 
 /// Mandatory timeout to receive `ClientHello` after WebSocket upgrade (5 seconds, `api-design.md` §2.1).
 pub const CLIENT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -33,79 +33,9 @@ pub const WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003;
 pub const WS_CLOSE_POLICY_VIOLATION: u16 = 1008;
 pub const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009;
 
-/// Authenticated WebSocket session identity handed to [`super::WsCommandDispatcher`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthenticatedSession {
-    pub conn_id: Uuid,
-    pub user_id: Uuid,
-    pub device_id: Uuid,
-    pub session_ver: u32,
-    pub supports_zstd: bool,
-    pub protocol_version: u32,
-    pub platform: proto::Platform,
-    pub app_version: String,
-}
-
-/// Hook checked during `ClientHello` and active sessions to enforce zero blind-window revocation
-/// (`ADR-004`, `US-002`, `US-003`).
-///
-/// `WP-09` wires `WP-02`'s shared `moka` `revoked_sessions` cache into this trait.
-pub trait SessionRevocationChecker: Send + Sync + fmt::Debug {
-    /// Returns `true` if `(device_id, session_ver)` has been revoked and must be rejected.
-    fn is_session_revoked(&self, device_id: Uuid, session_ver: u32) -> bool;
-}
-
-/// Default no-op revocation checker (allows all sessions; useful for isolated unit tests).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct AllowAllRevocationChecker;
-
-impl SessionRevocationChecker for AllowAllRevocationChecker {
-    fn is_session_revoked(&self, _device_id: Uuid, _session_ver: u32) -> bool {
-        false
-    }
-}
-
-/// Ready-to-use `moka`-backed `revoked_sessions` cache (TTL 15m, max 50,000 entries per `ADR-004`).
-#[derive(Clone)]
-pub struct MokaSessionRevocationCache {
-    cache: Cache<(Uuid, u32), ()>,
-}
-
-impl fmt::Debug for MokaSessionRevocationCache {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MokaSessionRevocationCache")
-            .field("entry_count", &self.cache.entry_count())
-            .finish()
-    }
-}
-
-impl Default for MokaSessionRevocationCache {
-    fn default() -> Self {
-        Self::new(50_000, Duration::from_secs(900))
-    }
-}
-
-impl MokaSessionRevocationCache {
-    /// Creates a bounded TTL revocation cache (`max_capacity = 50_000`, `ttl = 15m` by default).
-    #[must_use]
-    pub fn new(max_capacity: u64, ttl: Duration) -> Self {
-        let cache = Cache::builder()
-            .max_capacity(max_capacity)
-            .time_to_live(ttl)
-            .build();
-        Self { cache }
-    }
-
-    /// Marks `(device_id, session_ver)` as revoked immediately.
-    pub fn mark_revoked(&self, device_id: Uuid, session_ver: u32) {
-        self.cache.insert((device_id, session_ver), ());
-    }
-}
-
-impl SessionRevocationChecker for MokaSessionRevocationCache {
-    fn is_session_revoked(&self, device_id: Uuid, session_ver: u32) -> bool {
-        self.cache.contains_key(&(device_id, session_ver))
-    }
+enum HandshakeTransportFailure {
+    TextFrame,
+    ClosedOrIo,
 }
 
 pub(super) async fn perform_client_hello_handshake<T: WsFrameTransport>(
@@ -118,11 +48,6 @@ pub(super) async fn perform_client_hello_handshake<T: WsFrameTransport>(
     validate_client_hello_and_reply(transport, conn_id, correlation_id, hello, deps).await
 }
 
-enum HandshakeTransportFailure {
-    TextFrame,
-    ClosedOrIo,
-}
-
 async fn receive_client_hello_bytes<T: WsFrameTransport>(
     transport: &mut T,
     conn_id: Uuid,
@@ -132,8 +57,8 @@ async fn receive_client_hello_bytes<T: WsFrameTransport>(
     match tokio::time::timeout(deps.handshake_timeout, handshake_fut).await {
         Ok(Ok(bytes)) => Some(bytes),
         Ok(Err(HandshakeTransportFailure::TextFrame)) => {
-            let _ =
-                send_close_frame(transport, WS_CLOSE_UNSUPPORTED_DATA, "binary frames only").await;
+            send_close_best_effort(transport, WS_CLOSE_UNSUPPORTED_DATA, "binary frames only")
+                .await;
             None
         }
         Ok(Err(HandshakeTransportFailure::ClosedOrIo)) => None,
@@ -148,7 +73,7 @@ async fn receive_client_hello_bytes<T: WsFrameTransport>(
             let err = AppError::Auth {
                 code: ErrorCode::Unauthenticated,
             };
-            let _ = send_error_and_close(
+            send_error_and_close_best_effort(
                 transport,
                 ErrorCloseSpec {
                     correlation_id: 0,
@@ -173,7 +98,9 @@ async fn wait_for_client_hello_frame<T: WsFrameTransport>(
             Some(Ok(WsStreamFrame::Binary(bytes))) => return Ok(bytes),
             Some(Ok(WsStreamFrame::Text)) => return Err(HandshakeTransportFailure::TextFrame),
             Some(Ok(WsStreamFrame::Ping(data))) => {
-                let _ = transport.send_frame(WsStreamFrame::Pong(data)).await;
+                if let Err(err) = transport.send_frame(WsStreamFrame::Pong(data)).await {
+                    debug!(service = "gateway", error = %err, "failed to send Pong during handshake");
+                }
             }
             Some(Ok(WsStreamFrame::Pong(_))) => {}
             Some(Ok(WsStreamFrame::Close { .. }) | Err(_)) | None => {
@@ -196,7 +123,7 @@ async fn decode_client_hello<T: WsFrameTransport>(
             } else {
                 WS_CLOSE_POLICY_VIOLATION
             };
-            let _ = send_error_and_close(
+            send_error_and_close_best_effort(
                 transport,
                 ErrorCloseSpec {
                     correlation_id: 0,
@@ -216,7 +143,7 @@ async fn decode_client_hello<T: WsFrameTransport>(
         let err = AppError::Auth {
             code: ErrorCode::Unauthenticated,
         };
-        let _ = send_error_and_close(
+        send_error_and_close_best_effort(
             transport,
             ErrorCloseSpec {
                 correlation_id: decoded.correlation_id,
@@ -246,7 +173,7 @@ async fn validate_client_hello_and_reply<T: WsFrameTransport>(
         Ok(claims) => claims,
         Err((metric_reason, err)) => {
             counter!("ws_handshake_failures_total", "reason" => metric_reason).increment(1);
-            let _ = send_error_and_close(
+            send_error_and_close_best_effort(
                 transport,
                 ErrorCloseSpec {
                     correlation_id,

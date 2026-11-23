@@ -8,6 +8,8 @@
     clippy::indexing_slicing
 )]
 
+pub(crate) mod push_signaling_fixtures;
+pub(crate) mod sfu_live_fixtures;
 pub(crate) mod ws_client;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

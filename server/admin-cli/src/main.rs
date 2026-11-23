@@ -152,6 +152,7 @@ where
         })?
         .map_err(|err| AppError::Storage(Box::new(err)))?;
 
+    // Half-close write side before reading response; some stream types reject shutdown after peer close.
     let _ = stream.shutdown().await;
 
     let mut raw_resp = Vec::new();

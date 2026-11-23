@@ -202,7 +202,7 @@ pub(super) async fn publish_revocations_and_mark_cache(
 ) {
     for item in revoked {
         state.jwt.mark_revoked(item.device_id, item.session_ver);
-        let _ = state
+        if let Err(err) = state
             .broker
             .publish(
                 BrokerTopic::SessionRevocations,
@@ -213,6 +213,14 @@ pub(super) async fn publish_revocations_and_mark_cache(
                     reason: reason.to_owned(),
                 }),
             )
-            .await;
+            .await
+        {
+            tracing::warn!(
+                service = "gateway",
+                device_id = %item.device_id,
+                error_code = err.error_code().as_str(),
+                "failed to publish auth session revocation event"
+            );
+        }
     }
 }

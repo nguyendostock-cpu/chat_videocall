@@ -2,6 +2,7 @@
 //! VSA domain facades, `InProcessBroker` user fanout, and P2P call signaling (`WP-09`).
 
 mod handlers;
+mod media_mapper;
 mod signaling;
 
 use std::collections::HashMap;
@@ -162,10 +163,19 @@ where
             }
         };
 
-        let _ = self
+        let replayed = self
             .deps
             .call_signaling
             .replay_ringing_invite_for_session(session);
+        if replayed > 0 {
+            debug!(
+                service = "gateway",
+                user_id = %session.user_id,
+                device_id = %session.device_id,
+                replayed,
+                "replayed active ringing CallInvite on WS connect"
+            );
+        }
 
         let Some(stop_rx) = spawn_stop_rx else {
             return;
@@ -193,6 +203,7 @@ where
         let should_remove = if let Some(entry) = map.get_mut(&session.user_id) {
             entry.active_sessions = entry.active_sessions.saturating_sub(1);
             if entry.active_sessions == 0 {
+                // Watch receiver may already be dropped if bridge exited during drain.
                 let _ = entry.stop_tx.send(true);
                 true
             } else {
@@ -279,7 +290,8 @@ fn handle_bridge_recv(
 ) -> bool {
     match recv {
         Ok(msg) => {
-            let _ = hub.route_broker_event(msg.topic, msg.event, &[]);
+            // Delivered count is informational; offline sessions recover via watermark sync.
+            let _delivered = hub.route_broker_event(msg.topic, msg.event, &[]);
             true
         }
         Err(BrokerRecvError::Lagged { skipped }) => {

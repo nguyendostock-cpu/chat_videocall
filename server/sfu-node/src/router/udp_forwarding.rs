@@ -60,6 +60,7 @@ pub(super) struct TransportTaskHandle {
 
 impl TransportTaskHandle {
     pub(super) fn stop(self) {
+        // Watch receiver may already be dropped if the UDP loop exited earlier.
         let _ = self.shutdown_tx.send(true);
         self.join_handle.abort();
     }
