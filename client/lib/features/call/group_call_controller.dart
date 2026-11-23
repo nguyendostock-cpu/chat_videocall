@@ -5,6 +5,7 @@ import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/frb_sfu_call_gateway.dart';
 import 'package:chat_client/features/call/group_call_event_handler.dart';
 import 'package:chat_client/features/call/group_call_room_lifecycle.dart';
 import 'package:chat_client/features/call/group_call_session_coordinator.dart';
@@ -37,7 +38,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
   String get _effectiveMediaId => state.roomId.isNotEmpty ? state.roomId : state.callId;
 
   GroupCallSessionCoordinator get _coordinator => GroupCallSessionCoordinator(
-        gateway: ref.read(sfuCallGatewayProvider),
+        gateway: ref.read(resolvedSfuCallGatewayProvider),
         webRtc: ref.read(webRtcMediaBridgeProvider),
         callKit: ref.read(callKitBridgeProvider),
         androidCall: ref.read(androidCallBridgeProvider),
@@ -45,7 +46,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
       );
 
   GroupCallRoomLifecycle get _lifecycle => GroupCallRoomLifecycle(
-        gateway: ref.read(sfuCallGatewayProvider),
+        gateway: ref.read(resolvedSfuCallGatewayProvider),
         webRtc: ref.read(webRtcMediaBridgeProvider),
         coordinator: _coordinator,
         timers: _timers,
@@ -69,7 +70,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
   @override
   GroupCallSessionState build() {
     _viewportDebouncer = SfuViewportDebouncer(onFlush: _flushViewportUpdate);
-    final sfuSub = ref.watch(sfuCallGatewayProvider).watchSfuEvents().listen(
+    final sfuSub = ref.watch(resolvedSfuCallGatewayProvider).watchSfuEvents().listen(
           (event) => unawaited(handleSfuEvent(event)),
         );
     ref.listen<AsyncValue<CoreEvent>>(coreEventsProvider, (_, next) {
@@ -184,6 +185,17 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
   }
 
   Future<void> handleSfuEvent(SfuEventEnvelope event) async {
+    final upperType = event.eventType.trim().toUpperCase();
+    if (upperType == 'CALL_UPGRADE_TO_SFU') {
+      await _handleInboundSfuUpgrade(event);
+      return;
+    }
+    if (upperType == 'UPGRADE_REJECTED') {
+      if (state.phase == GroupCallPhase.upgradingFromP2p) {
+        _rollbackUpgrade(L10nKeys.resolve(L10nKeys.callGroupUpgradeFallbackP2p));
+      }
+      return;
+    }
     final handler = GroupCallEventHandler(
       webRtc: ref.read(webRtcMediaBridgeProvider),
       sorter: _sorter,
@@ -234,7 +246,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
   Future<void> _flushViewportUpdate(SfuViewportPlan plan) async {
     if (!ref.mounted || state.kickedFromRoom || state.roomId != plan.roomId) return;
     try {
-      await ref.read(sfuCallGatewayProvider).sfuUpdateViewport(
+      await ref.read(resolvedSfuCallGatewayProvider).sfuUpdateViewport(
             roomId: plan.roomId,
             visibleProducerIds: plan.visibleProducerIds,
             isAppMinimized: plan.isAppMinimized,
@@ -283,6 +295,50 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
       phase: GroupCallPhase.idle,
       upgradeState: SfuUpgradeState.rolledBack,
       upgradeFallbackNotice: notice,
+    );
+  }
+
+  Future<void> _handleInboundSfuUpgrade(SfuEventEnvelope event) async {
+    final roomId = event.roomId.trim();
+    if (roomId.isEmpty ||
+        _kickedRooms.contains(roomId) ||
+        (state.roomId == roomId && state.isLiveSession)) {
+      return;
+    }
+    final payload = event.payload;
+    final endpoint = SfuPayloadReader.readString(
+          payload,
+          const <String>['sfu_signaling_endpoint', 'sfuEndpoint'],
+        ) ??
+        '';
+    final token = SfuPayloadReader.readString(
+          payload,
+          const <String>['call_join_token', 'callJoinToken'],
+        ) ??
+        '';
+    if (endpoint.isEmpty || token.isEmpty) return;
+    final callId = SfuPayloadReader.readString(payload, const <String>['call_id', 'callId']) ?? '';
+    final rawPeers = payload['participant_user_ids'];
+    final peers = rawPeers is List
+        ? <String>[
+            for (final item in rawPeers)
+              if (item != null && item.toString().trim().isNotEmpty) item.toString().trim(),
+          ]
+        : const <String>[];
+    final joinInfo = SfuJoinInfo(
+      callId: callId.isNotEmpty ? callId : roomId,
+      roomId: roomId,
+      sfuSignalingEndpoint: endpoint,
+      callJoinToken: token,
+      participantUserIds: peers,
+      expiresInSecs: (payload['expires_in_secs'] as num?)?.toInt() ?? 300,
+      canPublish: payload['can_publish'] as bool? ?? true,
+      canScreenShare: payload['can_screen_share'] as bool? ?? true,
+    );
+    await _lifecycle.activateInboundSfuUpgrade(
+      joinInfo: joinInfo,
+      conversationId: state.conversationId.isNotEmpty ? state.conversationId : joinInfo.callId,
+      roomTitle: state.roomTitle,
     );
   }
 

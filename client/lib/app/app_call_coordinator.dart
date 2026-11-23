@@ -2,15 +2,16 @@ import 'dart:async';
 
 import 'package:chat_client/app/router.dart';
 import 'package:chat_client/entities/call/call_entities.dart';
+import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/pending_chat_navigation_provider.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Keeps [callControllerProvider] mounted throughout an authenticated session and coordinates
-/// root-level GoRouter navigation for incoming calls and desktop notification clicks
-/// (`BLK-G3-P2-02`).
+/// Keeps [callControllerProvider] and [groupCallControllerProvider] mounted throughout an
+/// authenticated session and coordinates root-level GoRouter navigation (`BLK-G3-P2-02`, `WP-28b`).
 class AppCallCoordinator extends ConsumerWidget {
   const AppCallCoordinator({
     required this.child,
@@ -26,11 +27,45 @@ class AppCallCoordinator extends ConsumerWidget {
       ref.listen<CallSessionView>(callControllerProvider, (prev, next) {
         _handleCallTransition(ref: ref, prev: prev, next: next);
       });
+      ref.listen<GroupCallSessionState>(groupCallControllerProvider, (prev, next) {
+        _handleGroupCallTransition(ref: ref, prev: prev, next: next);
+      });
       ref.listen<PendingChatNavigationRequest?>(pendingChatNavigationProvider, (_, next) {
         _handleChatNotificationNavigation(ref: ref, request: next);
       });
     }
     return child;
+  }
+
+  void _handleGroupCallTransition({
+    required WidgetRef ref,
+    required GroupCallSessionState? prev,
+    required GroupCallSessionState next,
+  }) {
+    final router = ref.read(appRouterProvider);
+    final currentPath = router.routerDelegate.currentConfiguration.uri.path;
+    if (next.phase == GroupCallPhase.kicked && prev?.phase != GroupCallPhase.kicked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final path = router.routerDelegate.currentConfiguration.uri.path;
+        if (path.startsWith('/calls/')) {
+          if (router.canPop()) {
+            router.pop();
+          } else {
+            router.go(AppRoutes.home);
+          }
+        }
+      });
+      return;
+    }
+    final activeId = next.roomId;
+    if (activeId.isEmpty || !next.isLiveSession) {
+      return;
+    }
+    final transitionedToLive = prev == null || !prev.isLiveSession || prev.roomId.isEmpty;
+    if (!transitionedToLive || currentPath.startsWith('/calls/')) {
+      return;
+    }
+    unawaited(router.push(AppRoutes.callPath(activeId)));
   }
 
   void _handleCallTransition({

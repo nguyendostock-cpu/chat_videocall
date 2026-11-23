@@ -221,12 +221,14 @@ async fn handle_server_payload(runtime: &Arc<CoreRuntime>, payload: proto::WireP
                 last_read_seq_id: rcpt.last_read_seq_id,
             });
         }
+        Some(wire_payload::Body::CallUpgradeToSfu(upgrade)) => {
+            super::sfu_bridge::handle_call_upgrade_to_sfu(runtime, upgrade, now_ms).await;
+        }
         Some(wire_payload::Body::SfuEvent(sfu)) => {
-            publish_event(CoreEvent::SfuEventReceived {
-                room_id: sfu.room_id,
-                event_type: sfu.event_type,
-                json_payload: String::from_utf8_lossy(&sfu.json_payload).into_owned(),
-            });
+            super::sfu_bridge::handle_sfu_event(runtime, sfu, now_ms).await;
+        }
+        Some(wire_payload::Body::ReconnectMedia(rec)) => {
+            super::sfu_bridge::handle_reconnect_media(runtime, rec, now_ms);
         }
         Some(other) => {
             let _ = super::call_events::handle_call_server_payload(runtime, other, now_ms).await;

@@ -22,10 +22,12 @@ class SfuEventNotification {
     required this.roomId,
     required this.eventType,
     required this.jsonPayload,
+    this.peerUserId = '',
   });
 
   final String roomId;
   final String eventType;
+  final String peerUserId;
   final String jsonPayload;
 }
 
@@ -115,6 +117,7 @@ CoreEvent? mapFrbEventEnvelope(
         SfuEventNotification(
           roomId: envelope.roomId ?? '',
           eventType: envelope.sfuEventType ?? '',
+          peerUserId: envelope.sfuPeerUserId ?? '',
           jsonPayload: envelope.sfuJsonPayload ?? '{}',
         ),
       );

@@ -5,6 +5,7 @@ import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
@@ -101,7 +102,18 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       overrideCallback();
       return;
     }
-    await _startCall(CallMediaKind.video, roomTitle);
+    final joined = await ref.read(groupCallControllerProvider.notifier).joinOrStartGroupCall(
+          conversationId: widget.conversationId,
+          roomTitle: roomTitle,
+        );
+    if (!mounted) return;
+    final groupState = ref.read(groupCallControllerProvider);
+    if (!joined) {
+      final errMsg = groupState.errorMessage;
+      if (errMsg != null && errMsg.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errMsg)));
+      }
+    }
   }
 
   ConversationSummaryDto? _findConversation(

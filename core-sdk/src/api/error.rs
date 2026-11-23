@@ -154,17 +154,6 @@ impl CoreError {
             user_hint_key: CoreErrorCode::ServiceUnavailable.user_hint_key().to_owned(),
         }
     }
-
-    /// Error returned for Phase 2/3 feature stubs not yet active in Phase 1.
-    #[must_use]
-    pub(crate) fn phase_unimplemented() -> Self {
-        Self {
-            code: CoreErrorCode::ServiceUnavailable,
-            is_retryable: false,
-            retry_after_ms: None,
-            user_hint_key: CoreErrorCode::ServiceUnavailable.user_hint_key().to_owned(),
-        }
-    }
 }
 
 impl fmt::Display for CoreError {

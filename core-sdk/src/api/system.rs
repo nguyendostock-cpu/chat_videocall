@@ -62,6 +62,7 @@ pub fn set_mobile_secret_tokens(refresh_token: Option<String>) -> Result<(), Cor
 pub async fn on_app_lifecycle_changed(state: AppLifecyclePhase) -> Result<(), CoreError> {
     let rt = get_runtime()?;
     rt.set_lifecycle_phase(state);
+    super::sfu_bridge::sync_sfu_lifecycle(&rt, state).await;
     match state {
         AppLifecyclePhase::Foreground => {
             sync_ws_lifecycle(&rt).await;

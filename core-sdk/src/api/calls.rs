@@ -19,6 +19,7 @@ use super::dto_calls::{
 };
 use super::error::{CoreError, CoreErrorCode};
 use super::runtime::get_runtime;
+use super::sfu_bridge;
 use super::ws_connector::sync_ws_lifecycle;
 
 const PENDING_WS_OFFER_SENTINEL: &str = "pending-ws-offer";
@@ -204,10 +205,19 @@ pub async fn call_update_media_state(
     }
     let rt = get_runtime()?;
     let ws = require_active_ws(&rt).await?;
-    let effects = rt
-        .call_state()
-        .apply_media_state_with_fallback(call_id, state)?;
-    execute_outbound_call_effects(&ws, effects).await
+    let screen_active = state.screen_share_active;
+    if rt.call_state().active_p2p_peer(&call_id).is_ok() {
+        let effects = rt
+            .call_state()
+            .apply_media_state_with_fallback(call_id, state)?;
+        rt.call_state().sfu().sync_screen_share_state(screen_active);
+        return execute_outbound_call_effects(&ws, effects).await;
+    }
+    if rt.call_state().sfu().has_matching_room(&call_id) {
+        rt.call_state().sfu().sync_screen_share_state(screen_active);
+        return Ok(());
+    }
+    Err(CoreError::from_code(CoreErrorCode::Conflict))
 }
 
 /// Handles an incoming `PushKit` / FCM call wake payload, dropping stale pushes `> 45_000 ms`,
@@ -277,46 +287,46 @@ pub async fn handle_incoming_call_push(
     Ok(())
 }
 
-/// Upgrades a 1-1 P2P call Make-Before-Break into a group SFU room (Phase 3 stub, `US-026`).
-pub fn call_upgrade_to_sfu(
+/// Joins or starts an SFU group call (`3..=16` participants, `POST /calls/{conv_id}/sfu-token`, `US-025`).
+pub async fn call_join_group_sfu(
+    conversation_id: String,
+    video_enabled: bool,
+) -> Result<SfuJoinInfoDto, CoreError> {
+    sfu_bridge::join_group_sfu(conversation_id, video_enabled).await
+}
+
+/// Leaves the active SFU group call room and releases its local transport/viewport state (`US-025`).
+pub async fn call_leave_group_sfu(room_id: String) -> Result<(), CoreError> {
+    sfu_bridge::leave_group_sfu(room_id).await
+}
+
+/// Upgrades a 1-1 P2P call Make-Before-Break into a group SFU room (`US-026`).
+pub async fn call_upgrade_to_sfu(
     call_id: String,
     invite_user_ids: Vec<String>,
 ) -> Result<SfuJoinInfoDto, CoreError> {
-    if call_id.trim().is_empty() || invite_user_ids.is_empty() {
-        return Err(CoreError::invalid_input("error.common.invalid_input"));
-    }
-    let _rt = get_runtime()?;
-    Err(CoreError::phase_unimplemented())
+    sfu_bridge::upgrade_to_sfu(call_id, invite_user_ids).await
 }
 
-/// Sends a mediasoup-rs SFU control plane action (Phase 3 stub, `US-025`).
-pub fn sfu_send_control(
+/// Sends a mediasoup-rs SFU control plane action (`JOIN`, `PRODUCE`, `CONSUME`, `LEAVE`, `US-025`).
+pub async fn sfu_send_control(
     room_id: String,
     action: String,
     json_params: String,
 ) -> Result<String, CoreError> {
-    if room_id.trim().is_empty() || action.trim().is_empty() || json_params.trim().is_empty() {
-        return Err(CoreError::invalid_input("error.common.invalid_input"));
-    }
-    let _rt = get_runtime()?;
-    Err(CoreError::phase_unimplemented())
+    sfu_bridge::send_control(room_id, action, json_params).await
 }
 
-/// Updates visible producer IDs for Viewport-aware SFU subscription (Phase 3 stub, `US-027`).
-pub fn sfu_update_viewport(
+/// Updates visible producer IDs with `250 ms` debounce for Viewport-aware SFU subscription (`US-027`).
+pub async fn sfu_update_viewport(
     room_id: String,
     visible_producer_ids: Vec<String>,
     is_app_minimized: bool,
 ) -> Result<(), CoreError> {
-    let _ = (visible_producer_ids, is_app_minimized);
-    if room_id.trim().is_empty() {
-        return Err(CoreError::invalid_input("error.common.invalid_input"));
-    }
-    let _rt = get_runtime()?;
-    Err(CoreError::phase_unimplemented())
+    sfu_bridge::update_viewport(room_id, visible_producer_ids, is_app_minimized).await
 }
 
-async fn require_active_ws(
+pub(super) async fn require_active_ws(
     rt: &super::runtime::CoreRuntime,
 ) -> Result<crate::transport::WsClientHandle, CoreError> {
     rt.current_ws()

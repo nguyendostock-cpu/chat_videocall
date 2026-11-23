@@ -1,5 +1,8 @@
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_sfu_types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+export 'package:chat_client/shared/sdk/sdk_sfu_types.dart';
 
 /// Media kind for a 1-1 P2P call (`AUDIO` vs. `VIDEO`).
 enum CallMediaKindDto {
@@ -147,6 +150,33 @@ abstract interface class ChatCallSdk {
   Future<void> updatePushTokens({String? pushToken, String? voipPushToken});
 
   Stream<CallSignalEventDto> watchCallEvents();
+
+  // Phase 3 SFU Group Call Control Plane (`WP-28b`)
+  Future<SfuJoinInfoDto> callJoinGroupSfu({
+    required String conversationId,
+    required bool videoEnabled,
+  });
+
+  Future<void> callLeaveGroupSfu({required String roomId});
+
+  Future<SfuJoinInfoDto> callUpgradeToSfu({
+    required String callId,
+    required List<String> inviteUserIds,
+  });
+
+  Future<String> sfuSendControl({
+    required String roomId,
+    required String action,
+    required String jsonParams,
+  });
+
+  Future<void> sfuUpdateViewport({
+    required String roomId,
+    required List<String> visibleProducerIds,
+    required bool isAppMinimized,
+  });
+
+  Stream<SfuSignalEventDto> watchSfuEvents();
 }
 
 /// Default Wave 2 fallback implementation until `WP-19b` wires FRB v2 call methods.
@@ -270,6 +300,47 @@ class UnimplementedChatCallSdk implements ChatCallSdk {
 
   @override
   Stream<CallSignalEventDto> watchCallEvents() => const Stream<CallSignalEventDto>.empty();
+
+  @override
+  Future<SfuJoinInfoDto> callJoinGroupSfu({
+    required String conversationId,
+    required bool videoEnabled,
+  }) =>
+      Future<SfuJoinInfoDto>.error(
+        UnimplementedError('callJoinGroupSfu requires Wave 3 WP-28b wiring.'),
+      );
+
+  @override
+  Future<void> callLeaveGroupSfu({required String roomId}) =>
+      Future<void>.error(UnimplementedError('callLeaveGroupSfu requires Wave 3 WP-28b wiring.'));
+
+  @override
+  Future<SfuJoinInfoDto> callUpgradeToSfu({
+    required String callId,
+    required List<String> inviteUserIds,
+  }) =>
+      Future<SfuJoinInfoDto>.error(
+        UnimplementedError('callUpgradeToSfu requires Wave 3 WP-28b wiring.'),
+      );
+
+  @override
+  Future<String> sfuSendControl({
+    required String roomId,
+    required String action,
+    required String jsonParams,
+  }) =>
+      Future<String>.error(UnimplementedError('sfuSendControl requires Wave 3 WP-28b wiring.'));
+
+  @override
+  Future<void> sfuUpdateViewport({
+    required String roomId,
+    required List<String> visibleProducerIds,
+    required bool isAppMinimized,
+  }) =>
+      Future<void>.error(UnimplementedError('sfuUpdateViewport requires Wave 3 WP-28b wiring.'));
+
+  @override
+  Stream<SfuSignalEventDto> watchSfuEvents() => const Stream<SfuSignalEventDto>.empty();
 }
 
 /// Riverpod provider exposing [ChatCallSdk], wired by default to [chatCoreSdkProvider] when it
@@ -280,8 +351,8 @@ final chatCallSdkProvider = Provider<ChatCallSdk>((ref) {
     if (coreSdk case final ChatCallSdk callSdk) {
       return callSdk;
     }
-  } on UnimplementedError {
-    // Fall back when neither chatCoreSdkProvider nor chatCallSdkProvider is overridden.
+  } on Object {
+    // Fall back when neither chatCoreSdkProvider nor chatCallSdkProvider is overridden (Riverpod 3 throws ProviderException).
   }
   return const UnimplementedChatCallSdk();
 });

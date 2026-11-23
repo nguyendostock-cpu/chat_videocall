@@ -1,10 +1,14 @@
+import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/settings/settings_controller.dart';
 import 'package:chat_client/pages/auth/device_management_page.dart';
 import 'package:chat_client/pages/auth/login_page.dart';
 import 'package:chat_client/pages/auth/password_pages.dart';
 import 'package:chat_client/pages/auth/register_page.dart';
 import 'package:chat_client/pages/call/call_page.dart';
+import 'package:chat_client/pages/call/group_call_page.dart';
+import 'package:chat_client/pages/chat/adaptive_workspace_shell.dart';
 import 'package:chat_client/pages/chat/chat_room_page.dart';
 import 'package:chat_client/pages/chat/conversation_list_page.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
@@ -13,7 +17,9 @@ import 'package:chat_client/pages/contacts/contacts_page.dart';
 import 'package:chat_client/pages/settings/settings_page.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -57,7 +63,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: AppRoutes.home,
             name: 'home',
-            builder: (context, state) => const ConversationListPage(),
+            builder: (context, state) => LayoutBuilder(
+              builder: (_, constraints) => _useAdaptiveShellWidth(constraints.maxWidth)
+                  ? const AdaptiveWorkspaceShell()
+                  : const ConversationListPage(),
+            ),
           ),
           GoRoute(
             path: AppRoutes.login,
@@ -87,10 +97,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               final anchorRaw = state.uri.queryParameters['anchorRowId'];
               final anchorRowId = anchorRaw != null ? int.tryParse(anchorRaw) : null;
               final isGroup = state.uri.queryParameters['isGroup'] == 'true';
-              return ChatRoomPage(
-                conversationId: convId,
-                anchorRowId: anchorRowId,
-                isGroup: isGroup,
+              return LayoutBuilder(
+                builder: (_, constraints) {
+                  if (_useAdaptiveShellWidth(constraints.maxWidth) && anchorRowId == null) {
+                    return AdaptiveWorkspaceShell(
+                      initialConversationId: convId,
+                      initialIsGroup: isGroup,
+                    );
+                  }
+                  return ChatRoomPage(
+                    conversationId: convId,
+                    anchorRowId: anchorRowId,
+                    isGroup: isGroup,
+                  );
+                },
               );
             },
           ),
@@ -135,7 +155,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             name: 'call',
             builder: (context, state) {
               final callId = state.pathParameters['callId'] ?? '';
-              return CallPage(callId: callId);
+              final forceGroup = state.uri.queryParameters['group'] == '1';
+              return _AdaptiveCallRouteView(callId: callId, forceGroup: forceGroup);
             },
           ),
         ],
@@ -143,6 +164,42 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
+bool _useAdaptiveShellWidth(double width) {
+  if (width >= AppBreakpoints.expandedMinWidth) {
+    return true;
+  }
+  return AppBreakpoints.isDesktopPlatform(defaultTargetPlatform) &&
+      width >= AppBreakpoints.mediumMinWidth;
+}
+
+class _AdaptiveCallRouteView extends ConsumerWidget {
+  const _AdaptiveCallRouteView({
+    required this.callId,
+    this.forceGroup = false,
+  });
+
+  final String callId;
+  final bool forceGroup;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final groupState = ref.watch(groupCallControllerProvider);
+    final matchesGroup = groupState.roomId.isNotEmpty &&
+        groupState.phase != GroupCallPhase.idle &&
+        (groupState.roomId == callId ||
+            groupState.callId == callId ||
+            groupState.conversationId == callId);
+    if (forceGroup || (groupState.roomId.isNotEmpty && groupState.isLiveSession) || matchesGroup) {
+      final convId = groupState.conversationId.isNotEmpty ? groupState.conversationId : callId;
+      return GroupCallPage(
+        conversationId: convId,
+        roomTitle: groupState.roomTitle,
+      );
+    }
+    return CallPage(callId: callId);
+  }
+}
 
 class _LocalThemeShell extends ConsumerWidget {
   const _LocalThemeShell({required this.child});
