@@ -9,6 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CHAT_WINDOWS_RUNNER_SOURCES
   "runner/flutter_window.cpp"
   "runner/desktop_call_bridge.cpp"
+  "runner/platform_media_channels.cpp"
   "runner/runner.exe.manifest"
   "flutter/generated_plugin_registrant.cc"
 )

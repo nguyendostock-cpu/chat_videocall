@@ -5,7 +5,7 @@ import Foundation
 import os.log
 
 /// Manages AVAudioSession routing, the 10-second network-lost CallKit cleanup watchdog,
-/// private App Support storage lookup, and 0-copy WebRTC pixel-buffer textures on iOS.
+/// private App Support storage lookup, and delegates WebRTC media channels on iOS.
 final class CallKitAudioController: NSObject {
   static let connectTimeoutSeconds: TimeInterval = 10.0
 
@@ -13,12 +13,9 @@ final class CallKitAudioController: NSObject {
   private let queue = DispatchQueue(label: "com.chatvideocall.client.callkit.audio")
   private var connectTimers: [String: DispatchWorkItem] = [:]
   private var connectedCallIds: Set<String> = []
-  private var textures: [Int64: IosWebRtcPixelTexture] = [:]
-  private var textureRegistry: FlutterTextureRegistry?
+  private var mediaChannel: IosWebRtcMediaChannel?
 
   func attachMediaChannel(registrar: FlutterPluginRegistrar) {
-    textureRegistry = registrar.textures()
-
     let storageChannel = FlutterMethodChannel(
       name: "chat.videocall/platform_storage",
       binaryMessenger: registrar.messenger()
@@ -27,13 +24,7 @@ final class CallKitAudioController: NSObject {
       self?.handleStorageMethod(call, result: result)
     }
 
-    let mediaChannel = FlutterMethodChannel(
-      name: "chat.videocall/webrtc_media",
-      binaryMessenger: registrar.messenger()
-    )
-    mediaChannel.setMethodCallHandler { [weak self] call, result in
-      self?.handleMediaMethod(call, result: result)
-    }
+    mediaChannel = IosWebRtcMediaChannel(audioController: self, registrar: registrar)
   }
 
   /// Configures AVAudioSession for a VoIP audio or video call before CallKit activates audio.
@@ -161,68 +152,5 @@ final class CallKitAudioController: NSObject {
     } catch {
       result(FlutterError(code: "STORAGE_CREATE_FAILED", message: "Failed to prepare private dir", details: nil))
     }
-  }
-
-  private func handleMediaMethod(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard let registry = textureRegistry else {
-      result(FlutterError(code: "TEXTURE_UNAVAILABLE", message: "Texture registry missing", details: nil))
-      return
-    }
-    switch call.method {
-    case "createRendererTexture":
-      let args = call.arguments as? [String: Any]
-      let width = max(1, (args?["width"] as? Int) ?? 640)
-      let height = max(1, (args?["height"] as? Int) ?? 360)
-      let texture = IosWebRtcPixelTexture(width: width, height: height)
-      let textureId = registry.register(texture)
-      textures[textureId] = texture
-      result(NSNumber(value: textureId))
-
-    case "disposeRendererTexture":
-      guard let args = call.arguments as? [String: Any],
-            let rawId = args["textureId"] as? NSNumber else {
-        result(NSNumber(value: false))
-        return
-      }
-      let textureId = rawId.int64Value
-      textures.removeValue(forKey: textureId)
-      registry.unregisterTexture(textureId)
-      result(NSNumber(value: true))
-
-    default:
-      result(FlutterMethodNotImplemented)
-    }
-  }
-}
-
-/// Lightweight 0-copy CVPixelBuffer-backed FlutterTexture holder for WebRTC video frames.
-final class IosWebRtcPixelTexture: NSObject, FlutterTexture {
-  private let lock = NSLock()
-  private var pixelBuffer: CVPixelBuffer?
-
-  init(width: Int, height: Int) {
-    super.init()
-    let attrs: [String: Any] = [
-      kCVPixelBufferCGImageCompatibilityKey as String: true,
-      kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
-      kCVPixelBufferIOSurfacePropertiesKey as String: [:],
-    ]
-    var buffer: CVPixelBuffer?
-    CVPixelBufferCreate(
-      kCFAllocatorDefault,
-      width,
-      height,
-      kCVPixelFormatType_32BGRA,
-      attrs as CFDictionary,
-      &buffer
-    )
-    self.pixelBuffer = buffer
-  }
-
-  func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
-    lock.lock()
-    defer { lock.unlock() }
-    guard let buffer = pixelBuffer else { return nil }
-    return Unmanaged.passRetained(buffer)
   }
 }

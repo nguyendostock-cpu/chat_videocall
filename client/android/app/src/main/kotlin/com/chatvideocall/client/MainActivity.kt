@@ -19,7 +19,7 @@ class MainActivity : FlutterActivity() {
 
     storageChannel = PlatformStorageChannel(applicationContext, messenger)
     androidCallChannel = AndroidCallChannel(applicationContext, messenger)
-    webRtcMediaChannel = WebRtcMediaChannel(flutterEngine.renderer, messenger)
+    webRtcMediaChannel = WebRtcMediaChannel(applicationContext, flutterEngine.renderer, messenger)
 
     ChatConnectionService.ensurePhoneAccountRegistered(applicationContext)
     dispatchCallIntent(intent)
