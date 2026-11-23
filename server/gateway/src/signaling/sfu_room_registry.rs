@@ -1,0 +1,129 @@
+//! Active SFU room & participant membership state methods on [`SfuUpgradeRegistry`].
+
+use std::collections::{HashMap, HashSet};
+
+use uuid::Uuid;
+
+use super::sfu_types::SfuRoomRecord;
+use super::sfu_upgrade::SfuUpgradeRegistry;
+
+impl SfuUpgradeRegistry {
+    /// Number of currently tracked active SFU rooms.
+    #[must_use]
+    pub fn active_room_count(&self) -> usize {
+        self.rooms.len()
+    }
+
+    /// Checks whether `user_id` was kicked from `room_id`.
+    #[must_use]
+    pub fn is_kicked(&self, room_id: &str, user_id: Uuid) -> bool {
+        self.rooms
+            .get(room_id)
+            .is_some_and(|r| r.kicked_users.contains(&user_id))
+    }
+
+    /// Checks whether `user_id` is currently joined in `room_id`.
+    #[must_use]
+    pub fn is_joined(&self, room_id: &str, user_id: Uuid) -> bool {
+        self.rooms
+            .get(room_id)
+            .is_some_and(|r| r.participants.contains_key(&user_id))
+    }
+
+    /// Records a verified participant joining an SFU room (auto-registers ad-hoc group rooms).
+    pub fn record_join(
+        &mut self,
+        room_id: &str,
+        conversation_id: Uuid,
+        user_id: Uuid,
+        device_id: Uuid,
+        now_ms: i64,
+    ) {
+        self.ensure_room_record(room_id.to_owned(), conversation_id, None, now_ms);
+        if let Some(room) = self.rooms.get_mut(room_id) {
+            room.participants.insert(user_id, device_id);
+        }
+    }
+
+    /// Removes a participant leaving an SFU room.
+    pub fn record_leave(&mut self, room_id: &str, user_id: Uuid) {
+        if let Some(room) = self.rooms.get_mut(room_id) {
+            room.participants.remove(&user_id);
+        }
+    }
+
+    /// Marks `user_id` as kicked and returns all active participant targets for event fanout.
+    pub fn mark_kicked(&mut self, room_id: &str, user_id: Uuid) -> Vec<(Uuid, Uuid)> {
+        let Some(room) = self.rooms.get_mut(room_id) else {
+            return Vec::new();
+        };
+        room.kicked_users.insert(user_id);
+        room.participants.remove(&user_id);
+        room.participants.iter().map(|(&u, &d)| (u, d)).collect()
+    }
+
+    /// Lists all active `(user_id, device_id)` pairs in `room_id`.
+    #[must_use]
+    pub fn room_participants(&self, room_id: &str) -> Vec<(Uuid, Uuid)> {
+        self.rooms
+            .get(room_id)
+            .map(|r| r.participants.iter().map(|(&u, &d)| (u, d)).collect())
+            .unwrap_or_default()
+    }
+
+    /// Returns all active SFU `room_id`s associated with `conversation_id`.
+    #[must_use]
+    pub fn rooms_for_conversation(&self, conversation_id: Uuid) -> Vec<String> {
+        self.rooms_by_conv
+            .get(&conversation_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Returns all currently tracked SFU `room_id`s.
+    #[must_use]
+    pub fn all_room_ids(&self) -> Vec<String> {
+        self.rooms.keys().cloned().collect()
+    }
+
+    /// Removes an SFU room record once reaped or closed.
+    pub fn remove_room(&mut self, room_id: &str) {
+        if let Some(removed) = self.rooms.remove(room_id)
+            && let Some(list) = self.rooms_by_conv.get_mut(&removed.conversation_id)
+        {
+            list.retain(|id| id != room_id);
+            if list.is_empty() {
+                self.rooms_by_conv.remove(&removed.conversation_id);
+            }
+        }
+    }
+
+    pub(super) fn ensure_room_record(
+        &mut self,
+        room_id: String,
+        conversation_id: Uuid,
+        linked_p2p_call_id: Option<String>,
+        now_ms: i64,
+    ) {
+        if self.rooms.contains_key(&room_id) {
+            return;
+        }
+        self.rooms.insert(
+            room_id.clone(),
+            SfuRoomRecord {
+                room_id: room_id.clone(),
+                conversation_id,
+                linked_p2p_call_id,
+                participants: HashMap::new(),
+                kicked_users: HashSet::new(),
+                created_at_ms: now_ms,
+            },
+        );
+        if !conversation_id.is_nil() {
+            self.rooms_by_conv
+                .entry(conversation_id)
+                .or_default()
+                .push(room_id);
+        }
+    }
+}

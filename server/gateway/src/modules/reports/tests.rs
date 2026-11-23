@@ -243,8 +243,10 @@ async fn create_report_persists_open_status_and_zero_pii_audit() {
 async fn create_report_enforces_10_per_hour_gcra_and_rejects_self_report() {
     // Arrange
     let h = build_harness();
+    let conv_id = Uuid::now_v7();
+    h.repo.add_member(conv_id, h.reporter_id).await;
     let valid_body = json!({
-        "conversation_id": Uuid::now_v7(),
+        "conversation_id": conv_id,
         "reason_code": "SPAM"
     });
 
@@ -279,4 +281,75 @@ async fn create_report_enforces_10_per_hour_gcra_and_rejects_self_report() {
 
     // Assert
     assert_eq!(self_res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn sec_g2_m02_rejects_non_member_conversation_and_message_reports_with_403() {
+    // Arrange
+    let h = build_harness();
+    let member_conv = Uuid::now_v7();
+    let foreign_conv = Uuid::now_v7();
+    let msg_in_foreign_conv = Uuid::now_v7();
+    let unknown_msg_id = Uuid::now_v7();
+    h.repo.add_member(member_conv, h.reporter_id).await;
+    h.repo.add_message(msg_in_foreign_conv, foreign_conv).await;
+
+    // Act & Assert: non-member conv, mismatched message, and foreign/unknown msg-only -> 403
+    let forbidden_cases = [
+        json!({ "conversation_id": foreign_conv, "reason_code": "SPAM" }),
+        json!({
+            "conversation_id": member_conv,
+            "message_id": msg_in_foreign_conv,
+            "reason_code": "HARASSMENT"
+        }),
+        json!({ "message_id": msg_in_foreign_conv, "reason_code": "SPAM" }),
+        json!({ "message_id": unknown_msg_id, "reason_code": "SPAM" }),
+    ];
+    for payload in forbidden_cases {
+        let res = h
+            .app
+            .clone()
+            .oneshot(post_report_req(&h.token, &payload))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+    assert!(h.repo.records().await.is_empty());
+    assert!(h.audit_sink.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn sec_g2_m02_allows_member_reports_for_active_and_expired_messages() {
+    // Arrange
+    let h = build_harness();
+    let member_conv = Uuid::now_v7();
+    let msg_in_member_conv = Uuid::now_v7();
+    let expired_msg_id = Uuid::now_v7();
+    h.repo.add_member(member_conv, h.reporter_id).await;
+    h.repo.add_message(msg_in_member_conv, member_conv).await;
+
+    // Act & Assert: member conv + matching msg, expired msg, and msg-only -> 201 CREATED
+    let allowed_cases = [
+        json!({
+            "conversation_id": member_conv,
+            "message_id": msg_in_member_conv,
+            "reason_code": "SPAM"
+        }),
+        json!({
+            "conversation_id": member_conv,
+            "message_id": expired_msg_id,
+            "reason_code": "OTHER"
+        }),
+        json!({ "message_id": msg_in_member_conv, "reason_code": "HARASSMENT" }),
+    ];
+    for payload in allowed_cases {
+        let res = h
+            .app
+            .clone()
+            .oneshot(post_report_req(&h.token, &payload))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+    assert_eq!(h.repo.records().await.len(), 3);
 }
