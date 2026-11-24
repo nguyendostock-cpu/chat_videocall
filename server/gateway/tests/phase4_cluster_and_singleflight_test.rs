@@ -222,18 +222,28 @@ async fn verify_singleflight_and_anti_idor(
 ) {
     let before = node_a.running.state.detail_coalescer.stats();
     let url = format!("{}/api/v1/conversations/{conv_id}", node_a.base_url);
+    let sem = Arc::new(tokio::sync::Semaphore::new(64));
     let mut tasks = Vec::with_capacity(500);
     for (_, _, tok) in members {
         for _ in 0..100 {
-            let (http, u, auth) = (node_a.http.clone(), url.clone(), TestGateway::bearer(tok));
+            let (http, u, auth, sem) = (
+                node_a.http.clone(),
+                url.clone(),
+                TestGateway::bearer(tok),
+                Arc::clone(&sem),
+            );
             tasks.push(async move {
-                http.get(&u)
+                let permit = sem.acquire_owned().await.expect("semaphore permit");
+                let status = http
+                    .get(&u)
                     .header("authorization", auth)
                     .send()
                     .await
                     .expect("GET detail")
                     .status()
-                    .as_u16()
+                    .as_u16();
+                drop(permit);
+                status
             });
         }
     }
@@ -279,7 +289,7 @@ async fn verify_phase4_metrics(node_a: &ClusterNode) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cluster_broker_fanout_singleflight_500_coalescing_and_admin_status() {
     let Some(db_url) = database_url_from_env() else {
         assert!(
