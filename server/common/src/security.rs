@@ -245,6 +245,25 @@ impl Ed25519JwtCodec {
     }
 }
 
+/// Computes a 32-byte RFC 2104 HMAC-SHA256 authentication tag over `message`.
+#[must_use]
+pub fn compute_hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
+    let tag = ring::hmac::sign(&key, message);
+    let mut out = [0_u8; 32];
+    if let Ok(fixed) = <[u8; 32]>::try_from(tag.as_ref()) {
+        out = fixed;
+    }
+    out
+}
+
+/// Verifies a 32-byte HMAC-SHA256 authentication tag in constant time.
+#[must_use]
+pub fn verify_hmac_sha256(secret: &[u8], message: &[u8], tag: &[u8]) -> bool {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret);
+    ring::hmac::verify(&key, message, tag).is_ok()
+}
+
 #[cfg(test)]
 #[path = "security_tests.rs"]
 mod tests;

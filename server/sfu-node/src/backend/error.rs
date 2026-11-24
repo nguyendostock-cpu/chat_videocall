@@ -14,8 +14,14 @@ pub enum SfuError {
     #[error("unauthorized SFU access: {reason}")]
     Unauthorized { reason: &'static str },
 
+    #[error("forbidden SFU operation: {reason}")]
+    Forbidden { reason: &'static str },
+
     #[error("SFU room not found: {room_id}")]
     RoomNotFound { room_id: String },
+
+    #[error("SFU producer {producer_id} not found in room {room_id}")]
+    ProducerNotFound { room_id: String, producer_id: Uuid },
 
     #[error("SFU room capacity reached ({max_participants} participants): {room_id}")]
     RoomCapacityReached {
@@ -46,11 +52,13 @@ impl SfuError {
         match self {
             Self::InvalidInput { .. } => ErrorCode::InvalidInput,
             Self::Unauthorized { .. } => ErrorCode::Unauthenticated,
-            Self::RoomNotFound { .. } | Self::PeerNotFound { .. } => ErrorCode::NotFound,
+            Self::RoomNotFound { .. }
+            | Self::ProducerNotFound { .. }
+            | Self::PeerNotFound { .. } => ErrorCode::NotFound,
             Self::RoomCapacityReached { .. } | Self::MaxRoomsReached { .. } => {
                 ErrorCode::RoomCapacityReached
             }
-            Self::PeerKicked { .. } => ErrorCode::Forbidden,
+            Self::Forbidden { .. } | Self::PeerKicked { .. } => ErrorCode::Forbidden,
             Self::BackendUnavailable { .. } => ErrorCode::ServiceUnavailable,
             Self::Internal { .. } => ErrorCode::Internal,
         }
@@ -64,11 +72,13 @@ impl From<SfuError> for AppError {
             SfuError::Unauthorized { .. } => Self::Auth {
                 code: ErrorCode::Unauthenticated,
             },
-            SfuError::RoomNotFound { .. } | SfuError::PeerNotFound { .. } => Self::NotFound,
+            SfuError::RoomNotFound { .. }
+            | SfuError::ProducerNotFound { .. }
+            | SfuError::PeerNotFound { .. } => Self::NotFound,
             SfuError::RoomCapacityReached { .. } | SfuError::MaxRoomsReached { .. } => {
                 Self::RoomCapacityReached
             }
-            SfuError::PeerKicked { .. } => Self::Forbidden,
+            SfuError::Forbidden { .. } | SfuError::PeerKicked { .. } => Self::Forbidden,
             SfuError::BackendUnavailable { .. } => Self::ExternalUnavailable {
                 service: "sfu_node",
             },

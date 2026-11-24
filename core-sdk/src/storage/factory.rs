@@ -1,4 +1,5 @@
-//! `DbConnectionFactory` with `SQLite` `WAL` PRAGMAs and GĐ4 `encrypted-db` hook (`WP-04`).
+//! `DbConnectionFactory` with `SQLite` `WAL` PRAGMAs, Pure-Rust Encrypting VFS (`ADR-010`),
+//! and automatic Encrypt-in-Place migration (`WP-04`, `WP-33`, `US-032`).
 
 use std::fmt;
 use std::fs::{self, File};
@@ -8,6 +9,13 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::secrets::SecretString;
+use crate::storage::encrypt_migration::encrypt_plaintext_db_in_place;
+use crate::storage::encrypted_vfs::{
+    ENCRYPTED_VFS_NAME, ENCRYPTED_VFS_PAGE_SIZE, ensure_encrypted_vfs_registered,
+};
+use crate::storage::vfs_crypto::{
+    MasterDbKey, ensure_keymeta, keymeta_path_for, register_db_key, verify_keymeta,
+};
 use crate::storage::{
     LocalStorage, SqliteReadOnlyPool, SqliteWriterHandle, StorageError, WriteBatchConfig, fts_vi,
     migrations,
@@ -68,7 +76,7 @@ pub struct DbConfig {
     pub reader_pool_size: usize,
     /// Single-writer batching configuration.
     pub writer_batch: WriteBatchConfig,
-    /// Optional 64-char hex key for GĐ4 `encrypted-db` (`SQLCipher`) `PRAGMA key`.
+    /// Optional 64-char hex key for Phase 4 Pure-Rust Encrypting VFS (`chat_chacha20_vfs`).
     pub encryption_key_hex: Option<SecretString>,
 }
 
@@ -115,7 +123,7 @@ impl DbConfig {
         self
     }
 
-    /// Sets an optional 64-character hex encryption key for the GĐ4 `encrypted-db` hook.
+    /// Sets an optional 64-character hex encryption key for Pure-Rust Encrypting VFS (`ADR-010`).
     #[must_use]
     pub fn with_encryption_key_hex(mut self, key_hex: SecretString) -> Self {
         self.encryption_key_hex = Some(key_hex);
@@ -123,10 +131,10 @@ impl DbConfig {
     }
 }
 
-/// Sole entry point for opening `SQLite` connections across `core-sdk` (`ADR-002`, `G1-D4`).
+/// Sole entry point for opening `SQLite` connections across `core-sdk` (`ADR-002`, `ADR-010`).
 ///
 /// Centralizes `WAL` PRAGMAs, `mmap_size = 0`, `foreign_keys = ON`, `auto_vacuum = INCREMENTAL`,
-/// `vi_norm` `FTS5` tokenizer registration, and the GĐ4 `encrypted-db` (`SQLCipher`) hook.
+/// `vi_norm` `FTS5` tokenizer registration, Pure-Rust `chat_chacha20_vfs`, and Encrypt-in-Place.
 #[derive(Debug, Clone)]
 pub struct DbConnectionFactory {
     config: DbConfig,
@@ -146,7 +154,7 @@ impl DbConnectionFactory {
     }
 
     /// Inspects the first 16 bytes of an existing database file to detect plaintext `SQLite` 3
-    /// headers (foundation for the GĐ4 encrypt-in-place `sqlcipher_export` migration, `G1-D4`).
+    /// headers (`SQLite format 3\0`).
     pub fn is_plaintext_sqlite_header(path: &Path) -> Result<bool, StorageError> {
         if !path.exists() {
             return Ok(false);
@@ -158,7 +166,8 @@ impl DbConnectionFactory {
     }
 
     /// Opens and initializes the dedicated Single-Writer connection (`READ_WRITE | CREATE`),
-    /// applies required PRAGMAs, registers `vi_norm`, and runs forward-only schema migrations.
+    /// running automatic Encrypt-in-Place migration if `encryption_key_hex` is set on a legacy
+    /// plaintext DB, then applies required PRAGMAs, registers `vi_norm`, and runs migrations (`v2`).
     pub fn open_writer(&self) -> Result<Connection, StorageError> {
         if let Some(parent) = self.config.db_path.parent()
             && !parent.as_os_str().is_empty()
@@ -169,11 +178,11 @@ impl DbConnectionFactory {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut conn = Connection::open_with_flags(&self.config.db_path, flags)?;
+        let mut conn = self.open_connection_with_vfs(flags, true)?;
 
-        self.apply_encryption_hook(&conn)?;
-
-        // `auto_vacuum = INCREMENTAL` must precede initial schema creation to take effect on fresh DBs.
+        // `page_size` and `auto_vacuum` must precede initial schema creation on fresh databases.
+        let page_size_i64 = i64::try_from(ENCRYPTED_VFS_PAGE_SIZE).unwrap_or(4096);
+        conn.pragma_update(None, "page_size", page_size_i64)?;
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -187,6 +196,17 @@ impl DbConnectionFactory {
         )?;
         conn.pragma_update(None, "mmap_size", 0_i64)?;
 
+        // Verify SQLite can actually parse page 1 (catches corrupted ciphertext even if .keymeta matches).
+        let _: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .map_err(|err| {
+                if self.config.encryption_key_hex.is_some() {
+                    StorageError::Encryption(format!("failed to decrypt database schema: {err}"))
+                } else {
+                    StorageError::Sqlite(err)
+                }
+            })?;
+
         fts_vi::register_vi_norm_tokenizer(&conn)?;
         migrations::run_migrations(&mut conn)?;
 
@@ -197,9 +217,7 @@ impl DbConnectionFactory {
     /// hardened with `PRAGMA query_only = ON`, `mmap_size = 0`, and `vi_norm` tokenizer.
     pub fn open_reader(&self) -> Result<Connection, StorageError> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = Connection::open_with_flags(&self.config.db_path, flags)?;
-
-        self.apply_encryption_hook(&conn)?;
+        let conn = self.open_connection_with_vfs(flags, false)?;
 
         conn.pragma_update(None, "query_only", "ON")?;
         conn.pragma_update(None, "busy_timeout", self.config.busy_timeout_ms)?;
@@ -230,29 +248,55 @@ impl DbConnectionFactory {
         Ok(LocalStorage::new(writer, reader))
     }
 
-    /// Phase 4 `SQLCipher` hook (`G1-D4`): executes `PRAGMA key` before any other PRAGMA when
-    /// Cargo feature `encrypted-db` is enabled and a 64-hex-char (32-byte) key is provided.
-    #[cfg(feature = "encrypted-db")]
-    fn apply_encryption_hook(&self, conn: &Connection) -> Result<(), StorageError> {
+    fn open_connection_with_vfs(
+        &self,
+        flags: OpenFlags,
+        allow_migration_or_init: bool,
+    ) -> Result<Connection, StorageError> {
         if let Some(ref key_hex) = self.config.encryption_key_hex {
-            let raw = key_hex.expose();
-            if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(StorageError::InvalidInput(
-                    "encrypted-db key must be exactly 64 hex characters (32 bytes)".to_owned(),
-                ));
+            let master_key = MasterDbKey::from_hex(key_hex.expose())?;
+            ensure_encrypted_vfs_registered()?;
+
+            if allow_migration_or_init
+                && Self::is_plaintext_sqlite_header(&self.config.db_path)?
+                && !keymeta_path_for(&self.config.db_path).exists()
+            {
+                encrypt_plaintext_db_in_place(&self.config.db_path, &master_key)?;
             }
-            let pragma_sql = format!(
-                "PRAGMA key = \"x'{raw}'\"; PRAGMA cipher_page_size = 4096; PRAGMA kdf_iter = 256000;"
-            );
-            conn.execute_batch(&pragma_sql)?;
+
+            let salt = if allow_migration_or_init {
+                ensure_keymeta(&self.config.db_path, &master_key)?
+            } else {
+                verify_keymeta(&self.config.db_path, &master_key)?
+            };
+            register_db_key(&self.config.db_path, &master_key, &salt)?;
+            return Ok(Connection::open_with_flags_and_vfs(
+                &self.config.db_path,
+                flags,
+                ENCRYPTED_VFS_NAME,
+            )?);
         }
-        Ok(())
+
+        self.reject_if_encrypted_without_key()?;
+        Ok(Connection::open_with_flags(&self.config.db_path, flags)?)
     }
 
-    /// No-op in Phase 1–3 when `encrypted-db` feature is disabled (`G1-D4`).
-    #[cfg(not(feature = "encrypted-db"))]
-    #[allow(clippy::unnecessary_wraps, clippy::unused_self)]
-    fn apply_encryption_hook(&self, _conn: &Connection) -> Result<(), StorageError> {
+    fn reject_if_encrypted_without_key(&self) -> Result<(), StorageError> {
+        if keymeta_path_for(&self.config.db_path).exists() {
+            return Err(StorageError::Encryption(
+                "database is encrypted (.keymeta present); encryption_key_hex is required"
+                    .to_owned(),
+            ));
+        }
+        if self.config.db_path.exists() {
+            let len = fs::metadata(&self.config.db_path)?.len();
+            if len >= 16 && !Self::is_plaintext_sqlite_header(&self.config.db_path)? {
+                return Err(StorageError::Encryption(
+                    "database file does not have a plaintext SQLite header; encryption key required"
+                        .to_owned(),
+                ));
+            }
+        }
         Ok(())
     }
 }

@@ -1,11 +1,14 @@
-//! Client `SQLite` `PRAGMA user_version` schema migrations (`WP-04`, `database-design.md` §2.3).
+//! Client `SQLite` `PRAGMA user_version` schema migrations (`WP-04`/`WP-33`, `database-design.md` §2.3 & §2.5).
+
+#[path = "migrations_v2.rs"]
+mod v2;
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::storage::StorageError;
 
-/// Latest Client `SQLite` schema version managed by `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+/// Latest Client `SQLite` schema version managed by `PRAGMA user_version` (Phase 4 = `v2`).
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 /// Initial Client `SQLite` DDL (`user_version = 1`), matching `database-design.md` §2.3.
 const MIGRATION_V1_SQL: &str = r"
@@ -222,7 +225,11 @@ pub fn run_migrations(conn: &mut Connection) -> Result<u32, StorageError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if found < 1 {
         tx.execute_batch(MIGRATION_V1_SQL)?;
-        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        tx.pragma_update(None, "user_version", 1_u32)?;
+    }
+    if found < 2 {
+        tx.execute_batch(v2::MIGRATION_V2_SQL)?;
+        tx.pragma_update(None, "user_version", 2_u32)?;
     }
     tx.commit()?;
 

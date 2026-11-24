@@ -116,3 +116,61 @@ fn fts_triggers_index_on_insert_update_and_remove_when_revoked() {
     assert_eq!(hits_new_term, 1);
     assert_eq!(hits_after_revoke, 0);
 }
+
+#[test]
+fn migration_v2_creates_phase4_tables_and_upgrades_from_v1_preserving_history() {
+    // Arrange: build a v1-only database with existing history
+    let mut conn = Connection::open_in_memory().expect("open in-memory db");
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .expect("enable fk");
+    register_vi_norm_tokenizer(&conn).expect("register vi_norm");
+    conn.execute_batch(super::MIGRATION_V1_SQL)
+        .expect("apply v1 sql");
+    conn.pragma_update(None, "user_version", 1_u32)
+        .expect("set v1");
+    conn.execute(
+        "INSERT INTO conversations (id, conv_type, updated_at_ms) VALUES ('c-v1', 'DIRECT', 500)",
+        [],
+    )
+    .expect("seed v1 conv");
+    conn.execute(
+        "INSERT INTO messages (server_msg_id, client_msg_id, conversation_id, timeline_epoch, seq_id, seq_sub_order, sender_id, msg_type, body_text, created_at_ms)
+         VALUES ('s-v1', 'cl-v1', 'c-v1', 1, 1, 0, 'u1', 'TEXT', 'Lịch sử GĐ1 giữ nguyên', 501)",
+        [],
+    )
+    .expect("seed v1 msg");
+
+    // Act: run forward-only migration v1 -> v2 and verify idempotent rerun
+    let ver_after = run_migrations(&mut conn).expect("migrate v1->v2");
+    let ver_rerun = run_migrations(&mut conn).expect("idempotent v2 rerun");
+
+    let required_tables = [
+        "e2ee_sessions",
+        "e2ee_peer_identities",
+        "e2ee_sender_keys",
+        "network_heartbeat_profiles",
+        "backup_transfer_state",
+    ];
+    for table in required_tables {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![table],
+                |r| r.get(0),
+            )
+            .expect("check table exists");
+        assert_eq!(exists, 1, "missing v2 table {table}");
+    }
+    let e2ee_state: String = conn
+        .query_row(
+            "SELECT e2ee_state FROM messages WHERE server_msg_id = 's-v1'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("read preserved message v2 column");
+
+    // Assert
+    assert_eq!(ver_after, 2);
+    assert_eq!(ver_rerun, 2);
+    assert_eq!(e2ee_state, "PLAINTEXT");
+}

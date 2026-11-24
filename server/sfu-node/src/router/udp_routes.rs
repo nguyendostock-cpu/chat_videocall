@@ -115,6 +115,27 @@ impl UdpForwardingPool {
         Ok(())
     }
 
+    /// Removes a single closed producer and all consumers subscribed to it without closing the
+    /// peer's underlying UDP transport or sibling producers (`CLOSE_PRODUCER`).
+    pub fn remove_producer(&self, producer_id: Uuid) -> bool {
+        let Ok(mut guard) = self.table.write() else {
+            return false;
+        };
+        let Some(producer_key) = guard.producer_keys.remove(&producer_id) else {
+            return false;
+        };
+        if let Some(route) = guard.producers.remove(&producer_key) {
+            for cid in &route.consumer_ids {
+                guard.consumers.remove(cid);
+            }
+        }
+        guard
+            .consumers
+            .retain(|_, consumer| consumer.producer_key != producer_key);
+        self.recompute_paused_count(&guard);
+        true
+    }
+
     /// Removes a single transport socket and any attached routes without touching sibling transports.
     pub fn remove_transport(&self, transport_id: Uuid) {
         if let Ok(mut guard) = self.table.write() {

@@ -170,13 +170,6 @@ fn dispatch_conversation_command(
                 written_rows,
             );
         }
-        WriteCommand::UpsertMediaCache { media, reply } => {
-            reply_one(
-                conversations_sql::upsert_media_cache(conn, &media),
-                reply,
-                written_rows,
-            );
-        }
         other => dispatch_message_command(conn, other, chunk_size, written_rows),
     }
 }
@@ -294,6 +287,30 @@ fn dispatch_marker_or_outbox_command(
         } => {
             let res = messages_sql::delete_outbox_item(conn, &client_msg_id);
             reply_one(res, reply, written_rows);
+        }
+        other => dispatch_media_cache_command(conn, other, written_rows),
+    }
+}
+
+fn dispatch_media_cache_command(
+    conn: &mut Connection,
+    cmd: WriteCommand,
+    written_rows: &mut usize,
+) {
+    match cmd {
+        WriteCommand::UpsertMediaCache { media, reply } => {
+            reply_one(
+                conversations_sql::upsert_media_cache(conn, &media),
+                reply,
+                written_rows,
+            );
+        }
+        WriteCommand::EvictMediaCacheEntries { media_ids, reply } => {
+            let res = conversations_sql::evict_media_cache_entries(conn, &media_ids);
+            if let Ok(count) = res {
+                *written_rows = count;
+            }
+            let _ = reply.send(res);
         }
         _ => {}
     }

@@ -4,20 +4,30 @@ use std::fmt;
 
 use thiserror::Error;
 
+pub mod encrypt_migration;
 pub mod encrypted_vfs;
 pub mod factory;
 pub mod fts_vi;
+pub mod low_disk;
 pub mod migrations;
 pub mod reader;
+pub mod vfs_crypto;
+pub mod vfs_keymeta;
 pub mod writer;
 
 pub use encrypted_vfs::{
     ENCRYPTED_VFS_NAME, ENCRYPTED_VFS_PAGE_SIZE, KEYMETA_EXTENSION, KEYMETA_MAGIC, KEYMETA_VERSION,
+    ensure_encrypted_vfs_registered,
 };
 pub use factory::{DbConfig, DbConnectionFactory, DeviceMemoryProfile};
 pub use fts_vi::{normalize_vi_text, register_vi_norm_tokenizer, sanitize_fts5_query};
+pub use low_disk::{
+    DEFAULT_EVICTION_TARGET_FREE_BYTES, LOW_DISK_THRESHOLD_BYTES, LowDiskPolicy, LowDiskWarning,
+    LruMediaCandidate, evict_lru_media_if_low_disk, plan_lru_eviction,
+};
 pub use migrations::{CURRENT_SCHEMA_VERSION, run_migrations};
 pub use reader::SqliteReadOnlyPool;
+pub use vfs_crypto::{MasterDbKey, keymeta_path_for};
 pub use writer::{SqliteWriterHandle, WriteBatchConfig};
 
 /// Unified error type for the `core-sdk` local `SQLite` storage engine.
@@ -50,6 +60,10 @@ pub enum StorageError {
     /// Read-only pool semaphore closed or blocking task panicked/cancelled.
     #[error("sqlite reader pool error: {0}")]
     Pool(String),
+
+    /// Database encryption, `.keymeta` authentication, or encrypt-in-place migration error.
+    #[error("storage encryption error: {0}")]
+    Encryption(String),
 }
 
 /// Direction for keyset timeline pagination on `idx_messages_timeline_page`.

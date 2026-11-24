@@ -4,6 +4,7 @@ mod control;
 mod lifecycle;
 mod media_actions;
 mod peer_addr;
+mod producer_close;
 mod registry;
 mod types;
 mod workers;
@@ -13,9 +14,9 @@ use uuid::Uuid;
 use crate::backend::SfuError;
 
 pub use control::{
-    ConnectTransportParams, ConsumeParams, ConsumerTargetParams, CreateTransportParams,
-    JoinRequestParams, MAX_SFU_CONTROL_JSON_BYTES, MediaKindParam, ProduceParams, SetLayersParams,
-    encode_json, parse_json_or_default, parse_json_required,
+    CloseProducerParams, ConnectTransportParams, ConsumeParams, ConsumerTargetParams,
+    CreateTransportParams, JoinRequestParams, MAX_SFU_CONTROL_JSON_BYTES, MediaKindParam,
+    ProduceParams, SetLayersParams, encode_json, parse_json_or_default, parse_json_required,
 };
 pub use peer_addr::{is_forbidden_remote_ip, validate_remote_udp_addr};
 pub use registry::SfuRoomRegistry;

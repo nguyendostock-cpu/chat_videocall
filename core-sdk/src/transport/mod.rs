@@ -1,9 +1,12 @@
-//! Network transport layer: WSS (`rustls`), HTTP/2 (`reqwest`), backoff, ACK batching & Adaptive Heartbeat.
+//! Network transport layer: `quinn` QUIC + WSS (`rustls`), HTTP/2 (`reqwest`), backoff,
+//! ACK batching, Adaptive Heartbeat (`US-024`) & WeChat Mars Smart Heartbeat (`US-045`).
 
 pub mod ack_batcher;
 pub mod backoff;
 pub mod errors;
 pub mod http_client;
+pub mod quic_client;
+pub mod smart_heartbeat;
 pub mod types;
 pub mod ws_client;
 
@@ -22,13 +25,33 @@ pub use http_client::{
     BlockedUserResponse, BlockedUsersResponse, ChangePasswordRequest, CompleteMediaResponse,
     ConversationDetailResponse, ConversationMemberResponse, ConversationSummaryResponse,
     CreateConversationRequest, CreateInviteRequest, DeleteAccountRequest, DeviceInfoResponse,
-    DeviceListResponse, ForgotPasswordRequest, HttpClient, HttpClientConfig, IceServerResponse,
-    IceServersResponse, InviteResponse, ListConversationsResponse, LoginRequest,
-    MediaDownloadUrlResponse, MediaUsageScope, PresignMediaUploadRequest,
-    PresignMediaUploadResponse, RedeemInviteResponse, RefreshTokenRequest, RefreshTokenResponse,
+    DeviceListResponse, DevicePrekeyBundleDto, DistributeSenderKeysRequest,
+    DistributeSenderKeysResponse, FallbackSfuEndpoint, ForgotPasswordRequest, HttpClient,
+    HttpClientConfig, IceServerResponse, IceServersResponse, InviteResponse, IssueSfuTokenRequest,
+    IssueSfuTokenResponse, ListConversationsResponse, LoginRequest, MediaDownloadUrlResponse,
+    MediaRegionEndpointDto, MediaRegionsResponse, MediaUsageScope, OneTimePrekeyDto,
+    PendingSenderKeysResponse, PresignMediaUploadRequest, PresignMediaUploadResponse,
+    ReceivedSenderKeyDistribution, RedeemInviteResponse, RefreshTokenRequest, RefreshTokenResponse,
     RegisterRequest, ReportAbuseRequest, ReportAbuseResponse, ResetPasswordRequest,
-    SearchUsersResponse, UpdateConversationRequest, UpdateMemberRoleRequest,
-    UpdateMyProfileRequest, UpdatePushTokensRequest, UserProfileResponse,
+    SearchUsersResponse, SenderKeyDistributionItem, SignedPrekeyDto, TELEMETRY_CLIENT_EVENTS_PATH,
+    UpdateConversationRequest, UpdateMemberRoleRequest, UpdateMyProfileRequest,
+    UpdatePushTokensRequest, UploadPrekeyBundleRequest, UploadPrekeyBundleResponse,
+    UserPrekeyBundleResponse, UserProfileResponse, validate_region_code,
+};
+pub use quic_client::{
+    ActiveTransportHandle, CAPABILITY_E2EE_V1, CAPABILITY_QUIC_WEBTRANSPORT,
+    CAPABILITY_SMART_HEARTBEAT, DEFAULT_QUIC_FALLBACK_DEADLINE_MS, DEFAULT_QUIC_HEAD_START_MS,
+    DEFAULT_QUIC_IDLE_TIMEOUT_SECS, FallbackRaceAction, FallbackRacePolicy, QUIC_ALPN_PROTOCOL,
+    QuicClientConfig, QuicClientHandle, RaceAttemptState, TransportAttemptStatus,
+    TransportConnectDiagnostics, TransportConnectOutcome, TransportConnector, TransportMode,
+    ZeroRttDecision, ZeroRttReplayGuard, decode_frame_length, encode_length_prefixed_frame,
+    is_zero_rtt_safe_payload, read_framed_envelope, validate_zero_rtt_payload,
+    write_framed_envelope,
+};
+pub use smart_heartbeat::{
+    MARS_INITIAL_PROBE_SECS, MARS_MAX_INTERVAL_SECS, MARS_MAX_TRACKED_PROFILES,
+    MARS_SAFE_FALLBACK_SECS, ProfileHeartbeatSnapshot, SmartHeartbeatAction, SmartHeartbeatConfig,
+    SmartHeartbeatEngine, SmartHeartbeatPhase, SmartHeartbeatTracker,
 };
 pub use types::{ConnectionState, MediaTransferState, SdkEvent, TimelineMarkerKind};
 pub use ws_client::{

@@ -6,8 +6,10 @@ mod auth;
 mod calls_safety;
 mod contacts;
 mod conversations;
+mod e2ee;
 mod media;
 mod request;
+mod telemetry;
 
 use std::fmt;
 use std::sync::{Arc, RwLock};
@@ -26,8 +28,9 @@ pub use auth::{
     RefreshTokenResponse, RegisterRequest, ResetPasswordRequest, UpdatePushTokensRequest,
 };
 pub use calls_safety::{
-    DeleteAccountRequest, IceServerResponse, IceServersResponse, IssueSfuTokenRequest,
-    IssueSfuTokenResponse, ReportAbuseRequest, ReportAbuseResponse,
+    DeleteAccountRequest, FallbackSfuEndpoint, IceServerResponse, IceServersResponse,
+    IssueSfuTokenRequest, IssueSfuTokenResponse, MediaRegionEndpointDto, MediaRegionsResponse,
+    ReportAbuseRequest, ReportAbuseResponse, validate_region_code,
 };
 pub use contacts::{
     BlockUserRequest, BlockedUserResponse, BlockedUsersResponse, CreateInviteRequest,
@@ -39,10 +42,17 @@ pub use conversations::{
     ConversationSummaryResponse, CreateConversationRequest, ListConversationsResponse,
     UpdateConversationRequest, UpdateMemberRoleRequest,
 };
+pub use e2ee::{
+    DevicePrekeyBundleDto, DistributeSenderKeysRequest, DistributeSenderKeysResponse,
+    OneTimePrekeyDto, PendingSenderKeysResponse, ReceivedSenderKeyDistribution,
+    SenderKeyDistributionItem, SignedPrekeyDto, UploadPrekeyBundleRequest,
+    UploadPrekeyBundleResponse, UserPrekeyBundleResponse,
+};
 pub use media::{
     CompleteMediaResponse, MediaDownloadUrlResponse, MediaUsageScope, PresignMediaUploadRequest,
     PresignMediaUploadResponse,
 };
+pub use telemetry::TELEMETRY_CLIENT_EVENTS_PATH;
 
 /// Default connect timeout (`5 s`, `system-architecture.md` §5).
 const DEFAULT_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -105,16 +115,24 @@ impl HttpClient {
                 format!("invalid server base_url: {err}"),
             )
         })?;
-        let client = reqwest::Client::builder()
+        let is_loopback = match base_url.host() {
+            Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        let mut builder = reqwest::Client::builder()
             .connect_timeout(config.connect_timeout)
-            .timeout(config.request_timeout)
-            .build()
-            .map_err(|err| {
-                TransportError::new(
-                    CoreErrorCode::Internal,
-                    format!("failed to build reqwest client: {err}"),
-                )
-            })?;
+            .timeout(config.request_timeout);
+        if is_loopback {
+            builder = builder.no_proxy();
+        }
+        let client = builder.build().map_err(|err| {
+            TransportError::new(
+                CoreErrorCode::Internal,
+                format!("failed to build reqwest client: {err}"),
+            )
+        })?;
 
         Ok(Self {
             client,

@@ -2,6 +2,7 @@
 //! (`ADR-009`, `WP-23`).
 
 mod rtp_parser;
+mod sdp_metadata;
 mod udp_forwarding;
 mod udp_pool;
 mod udp_routes;
@@ -9,6 +10,10 @@ mod udp_routes;
 use crate::backend::{SfuError, SfuLayerSelection};
 
 pub use rtp_parser::{parse_rtp_fixed_header, parse_rtp_packet_metadata};
+pub use sdp_metadata::{
+    MAX_SDP_BYTES, MAX_SDP_LINES, MAX_SDP_MEDIA_SECTIONS, SdpExtmapEntry, SdpMediaKind,
+    SdpMediaSection, SdpMetadataView, parse_sdp_metadata,
+};
 pub use udp_pool::{
     AllocatedTransport, ForwardingPoolCounters, TransportDirection, UdpForwardingPool,
 };

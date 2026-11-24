@@ -1,8 +1,9 @@
 //! Control-action dispatch helpers for [`SfuRouterBackend`] (`ADR-009`, `WP-23`).
 
 use crate::room::{
-    ConnectTransportParams, ConsumeParams, ConsumerTargetParams, CreateTransportParams,
-    ProduceParams, SetLayersParams, parse_json_or_default, parse_json_required,
+    CloseProducerParams, ConnectTransportParams, ConsumeParams, ConsumerTargetParams,
+    CreateTransportParams, ProduceParams, SetLayersParams, parse_json_or_default,
+    parse_json_required,
 };
 
 use super::{SfuControlAction, SfuControlEnvelope, SfuControlOutcome, SfuError, SfuRouterBackend};
@@ -89,10 +90,22 @@ impl SfuRouterBackend {
                     .remove_peer_routes(&drop_routes.room_id, drop_routes.user_id);
                 Ok(outcome)
             }
+            SfuControlAction::CloseProducer => self.handle_close_producer(cmd),
             SfuControlAction::CreateTransport => Err(SfuError::Internal {
                 message: "CREATE_TRANSPORT must use async socket binder".to_owned(),
             }),
         }
+    }
+
+    fn handle_close_producer(
+        &self,
+        cmd: &SfuControlEnvelope,
+    ) -> Result<SfuControlOutcome, SfuError> {
+        let params: CloseProducerParams = parse_json_required(&cmd.json_params, "CLOSE_PRODUCER")?;
+        let mut guard = self.lock_registry()?;
+        let (producer_id, outcome) = guard.close_producer(&cmd.room_id, cmd.user_id, params)?;
+        let _ = self.udp_pool.remove_producer(producer_id);
+        Ok(outcome)
     }
 
     fn handle_produce(&self, cmd: &SfuControlEnvelope) -> Result<SfuControlOutcome, SfuError> {

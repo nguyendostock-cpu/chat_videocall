@@ -4,7 +4,8 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::storage::{
-    ConversationMemberRow, ConversationRow, StorageError, SyncStateRow, UserCacheRecord,
+    ConversationMemberRow, ConversationRow, MediaCacheRow, StorageError, SyncStateRow,
+    UserCacheRecord,
 };
 
 use super::SqliteReadOnlyPool;
@@ -49,6 +50,16 @@ SELECT conversation_id, timeline_epoch, local_last_seq,
        gap_fill_from_seq, gap_fill_to_seq, sync_status, last_synced_at_ms
 FROM sync_state
 WHERE conversation_id = ?1
+";
+
+const SQL_LIST_LRU_READY_MEDIA: &str = r"
+SELECT media_id, conversation_id, file_name, mime_type, size_bytes,
+       width, height, local_path, thumbnail_path, download_status,
+       last_accessed_at_ms
+FROM media_cache
+WHERE download_status = 'READY'
+ORDER BY last_accessed_at_ms ASC, media_id ASC
+LIMIT ?1
 ";
 
 impl SqliteReadOnlyPool {
@@ -142,6 +153,38 @@ impl SqliteReadOnlyPool {
                 .query_row(SQL_GET_SYNC_STATE, params![conv_id], map_sync_state)
                 .optional()?;
             Ok(row)
+        })
+        .await
+    }
+
+    /// Lists `READY` entries from `media_cache` in LRU order (`idx_media_cache_lru`) for low-disk
+    /// eviction (`US-031` AC#3).
+    pub async fn list_lru_ready_media(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<MediaCacheRow>, StorageError> {
+        self.execute(move |conn| {
+            let mut stmt = conn.prepare_cached(SQL_LIST_LRU_READY_MEDIA)?;
+            let mut out = Vec::new();
+            let iter = stmt.query_map(params![i64::from(limit)], |row| {
+                Ok(MediaCacheRow {
+                    media_id: row.get(0)?,
+                    conversation_id: row.get(1)?,
+                    file_name: row.get(2)?,
+                    mime_type: row.get(3)?,
+                    size_bytes: row.get(4)?,
+                    width: row.get(5)?,
+                    height: row.get(6)?,
+                    local_path: row.get(7)?,
+                    thumbnail_path: row.get(8)?,
+                    download_status: row.get(9)?,
+                    last_accessed_at_ms: row.get(10)?,
+                })
+            })?;
+            for item in iter {
+                out.push(item?);
+            }
+            Ok(out)
         })
         .await
     }

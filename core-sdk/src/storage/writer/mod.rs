@@ -306,6 +306,18 @@ impl SqliteWriterHandle {
         recv_reply(rx).await
     }
 
+    /// Marks evicted `media_cache` entries as `NOT_DOWNLOADED` and clears local/thumbnail paths
+    /// while preserving all messages and conversation history (`US-031` AC#3).
+    pub async fn evict_media_cache_entries(
+        &self,
+        media_ids: Vec<String>,
+    ) -> Result<usize, StorageError> {
+        let (reply, rx) = oneshot::channel();
+        self.send_cmd(WriteCommand::EvictMediaCacheEntries { media_ids, reply })
+            .await?;
+        recv_reply(rx).await
+    }
+
     /// Runs `PRAGMA wal_checkpoint(PASSIVE)` on the writer connection.
     pub async fn checkpoint_passive(&self) -> Result<WalCheckpointStats, StorageError> {
         let (reply, rx) = oneshot::channel();

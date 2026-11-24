@@ -21,6 +21,7 @@ pub enum SfuControlAction {
     ResumeConsumer,
     SetLayers,
     Leave,
+    CloseProducer,
 }
 
 impl SfuControlAction {
@@ -37,6 +38,7 @@ impl SfuControlAction {
             Self::ResumeConsumer => "RESUME_CONSUMER",
             Self::SetLayers => "SET_LAYERS",
             Self::Leave => "LEAVE",
+            Self::CloseProducer => "CLOSE_PRODUCER",
         }
     }
 }
@@ -55,6 +57,7 @@ impl FromStr for SfuControlAction {
             "RESUME_CONSUMER" => Ok(Self::ResumeConsumer),
             "SET_LAYERS" => Ok(Self::SetLayers),
             "LEAVE" => Ok(Self::Leave),
+            "CLOSE_PRODUCER" => Ok(Self::CloseProducer),
             other => Err(SfuError::InvalidInput {
                 message: format!("unsupported SFU control action '{other}'"),
             }),

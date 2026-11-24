@@ -93,6 +93,28 @@ ON CONFLICT(media_id) DO UPDATE SET
     last_accessed_at_ms = excluded.last_accessed_at_ms
 ";
 
+const SQL_EVICT_MEDIA_CACHE_ENTRY: &str = r"
+UPDATE media_cache
+SET local_path = NULL,
+    thumbnail_path = NULL,
+    download_status = 'NOT_DOWNLOADED'
+WHERE media_id = ?1
+";
+
+pub(super) fn evict_media_cache_entries(
+    conn: &mut Connection,
+    media_ids: &[String],
+) -> Result<usize, StorageError> {
+    exec_immediate(conn, |tx| {
+        let mut stmt = tx.prepare_cached(SQL_EVICT_MEDIA_CACHE_ENTRY)?;
+        let mut evicted = 0_usize;
+        for media_id in media_ids {
+            evicted = evicted.saturating_add(stmt.execute(params![media_id])?);
+        }
+        Ok(evicted)
+    })
+}
+
 pub(super) fn exec_immediate<T, F>(conn: &mut Connection, op: F) -> Result<T, StorageError>
 where
     F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T, StorageError>,

@@ -98,6 +98,12 @@ pub struct ConsumerTargetParams {
     pub consumer_id: Uuid,
 }
 
+/// JSON parameters accepted by `SfuControlAction::CloseProducer` (`CLOSE_PRODUCER`, GĐ4).
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct CloseProducerParams {
+    pub producer_id: Uuid,
+}
+
 /// JSON parameters accepted by `SfuControlAction::SetLayers`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct SetLayersParams {

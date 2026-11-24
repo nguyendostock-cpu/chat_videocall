@@ -121,6 +121,34 @@ impl InProcessBroker {
         BrokerSubscription::new(topic, receiver)
     }
 
+    /// Delivers an event directly to local subscribers with an explicit origin timestamp.
+    pub(super) fn publish_local_with_timestamp(
+        &self,
+        topic: BrokerTopic,
+        event: BrokerEvent,
+        published_at_ms: i64,
+    ) -> usize {
+        let event_kind = event.kind();
+        let Some(sender) = self.lookup_sender(topic) else {
+            return 0;
+        };
+        let message = BrokerMessage {
+            topic,
+            event,
+            published_at_ms,
+        };
+        if let Ok(delivered) = sender.send(message) {
+            debug!(
+                service = "sync-engine",
+                event_kind, delivered, "broker published event"
+            );
+            delivered
+        } else {
+            self.remove_if_empty(topic);
+            0
+        }
+    }
+
     fn remove_if_empty(&self, topic: BrokerTopic) {
         let mut guard = match self.topics.write() {
             Ok(g) => g,

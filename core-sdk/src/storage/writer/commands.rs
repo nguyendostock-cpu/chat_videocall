@@ -149,6 +149,10 @@ pub(super) enum WriteCommand {
         media: Box<MediaCacheRow>,
         reply: oneshot::Sender<Result<(), StorageError>>,
     },
+    EvictMediaCacheEntries {
+        media_ids: Vec<String>,
+        reply: oneshot::Sender<Result<usize, StorageError>>,
+    },
     CheckpointPassive {
         reply: oneshot::Sender<Result<WalCheckpointStats, StorageError>>,
     },

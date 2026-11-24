@@ -8,6 +8,7 @@
 
 pub mod backend;
 pub mod metrics;
+pub mod region;
 pub mod room;
 pub mod router;
 pub mod svc;
@@ -19,6 +20,12 @@ pub use backend::{
     SfuRouterBackend, SfuRouterOptions,
 };
 pub use metrics::SfuMetricsSnapshot;
+pub use region::{
+    RegionEndpoint, RegionHealthStatus, RegionMediaDirectory, RegionRoutingPolicy, RegionSelection,
+};
 pub use room::ReconnectMediaNotice;
-pub use router::{RtpExtensionMapping, UdpPortRange};
+pub use router::{
+    RtpExtensionMapping, SdpExtmapEntry, SdpMediaKind, SdpMediaSection, SdpMetadataView,
+    UdpPortRange, parse_sdp_metadata,
+};
 pub use token::{CallJoinTokenClaims, MAX_CALL_JOIN_TOKEN_TTL_SECS, SfuTokenVerifier};

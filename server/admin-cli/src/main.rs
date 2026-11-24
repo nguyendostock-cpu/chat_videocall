@@ -1,5 +1,8 @@
 //! Local administrative CLI (`chat-admin-cli`) communicating over `/run/chat-server/admin.sock`
-//! (Unix) or loopback TCP (Windows), plus `SIGHUP` hot config reload (`WP-02`, `US-042`).
+//! (Unix) or loopback TCP (Windows), plus `SIGHUP` hot config reload and offline AEAD backup
+//! commands (`WP-02`, `WP-36`, `US-042`, `SEC-G2-L03`).
+
+mod backup_cmd;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -9,6 +12,8 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use chat_common::error::AppError;
+
+use backup_cmd::{BackupCryptoArgs, run_backup_open, run_backup_seal};
 
 #[cfg(unix)]
 const DEFAULT_SOCKET_TARGET: &str = "/run/chat-server/admin.sock";
@@ -22,7 +27,7 @@ const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 #[command(
     name = "chat-admin-cli",
     version,
-    about = "Chat Server local admin CLI (stats, kick, revoke, reset-password-token, config-reload)"
+    about = "Chat Server local admin CLI (stats, cluster-status, kick, revoke, reset-password-token, config-reload, backup-seal, backup-open)"
 )]
 struct Cli {
     /// Path to the local gateway admin Unix socket (Unix) or loopback host:port (non-Unix).
@@ -37,6 +42,8 @@ struct Cli {
 enum Command {
     /// Show live gateway stats (`GET /admin/v1/stats`).
     Stats,
+    /// Show multi-node cluster, shard, replica & media region status (`GET /admin/v1/cluster/status`).
+    ClusterStatus,
     /// Kick and revoke all active sessions for a user (`POST /admin/v1/users/{user_id}/kick`).
     Kick {
         /// Target user UUID.
@@ -58,6 +65,10 @@ enum Command {
         #[arg(long)]
         pid: Option<u32>,
     },
+    /// Encrypt a backup file offline with `Argon2id` + `ChaCha20-Poly1305` AEAD (`SEC-G2-L03`).
+    BackupSeal(BackupCryptoArgs),
+    /// Verify AEAD tags and decrypt a sealed backup file offline (`SEC-G2-L03`).
+    BackupOpen(BackupCryptoArgs),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +84,10 @@ impl Command {
                 method: "GET",
                 path: "/admin/v1/stats".to_owned(),
             }),
+            Self::ClusterStatus => Some(AdminHttpRequest {
+                method: "GET",
+                path: "/admin/v1/cluster/status".to_owned(),
+            }),
             Self::Kick { user_id } => Some(AdminHttpRequest {
                 method: "POST",
                 path: format!("/admin/v1/users/{user_id}/kick"),
@@ -85,7 +100,7 @@ impl Command {
                 method: "POST",
                 path: format!("/admin/v1/users/{user_id}/reset-password-token"),
             }),
-            Self::ConfigReload { pid: Some(_) } => None,
+            Self::ConfigReload { pid: Some(_) } | Self::BackupSeal(_) | Self::BackupOpen(_) => None,
             Self::ConfigReload { pid: None } => Some(AdminHttpRequest {
                 method: "POST",
                 path: "/admin/v1/config/reload".to_owned(),
@@ -99,17 +114,11 @@ impl Command {
 async fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    if let Command::ConfigReload { pid: Some(pid) } = cli.command {
-        return match send_sighup_to_pid(pid) {
-            Ok(()) => {
-                println!("{{\"sighup_sent\":true,\"pid\":{pid}}}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("{{\"error\":\"{}\"}}", err.client_message());
-                ExitCode::FAILURE
-            }
-        };
+    match cli.command {
+        Command::ConfigReload { pid: Some(pid) } => return handle_sighup_reload(pid),
+        Command::BackupSeal(args) => return emit_local_result(run_backup_seal(args).await),
+        Command::BackupOpen(args) => return emit_local_result(run_backup_open(args).await),
+        _ => {}
     }
 
     let Some(req) = cli.command.to_http_request() else {
@@ -125,6 +134,34 @@ async fn main() -> ExitCode {
             } else {
                 ExitCode::FAILURE
             }
+        }
+        Err(err) => {
+            eprintln!("{{\"error\":\"{}\"}}", err.client_message());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[allow(clippy::print_stdout, clippy::print_stderr)]
+fn handle_sighup_reload(pid: u32) -> ExitCode {
+    match send_sighup_to_pid(pid) {
+        Ok(()) => {
+            println!("{{\"sighup_sent\":true,\"pid\":{pid}}}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("{{\"error\":\"{}\"}}", err.client_message());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[allow(clippy::print_stdout, clippy::print_stderr)]
+fn emit_local_result(res: Result<String, AppError>) -> ExitCode {
+    match res {
+        Ok(json_body) => {
+            println!("{json_body}");
+            ExitCode::SUCCESS
         }
         Err(err) => {
             eprintln!("{{\"error\":\"{}\"}}", err.client_message());
