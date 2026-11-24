@@ -209,3 +209,41 @@ async fn quic_client_connects_loopback_exchanges_wire_envelopes_and_shuts_down_c
     ));
     assert!(!format!("{handle:?}").contains("jwt-quic-unit"));
 }
+
+#[tokio::test]
+async fn quic_client_rejects_untrusted_server_cert_fail_closed_without_custom_ca() {
+    // Arrange: server with ephemeral self-signed CA; client has empty root store (SEC-G4-L01)
+    let server_bundle = generate_localhost_cert_bundle();
+    let unrelated_bundle = generate_localhost_cert_bundle();
+    let (addr, srv_ep, srv_task) = spawn_mock_quic_server(&server_bundle);
+
+    let mut empty_roots_cfg = QuicClientConfig::new(
+        addr,
+        "localhost",
+        SecretString::new("jwt-quic-fail-closed"),
+        "dev-quic-fc",
+        proto::Platform::Linux,
+        "0.4.0",
+    );
+    empty_roots_cfg.connect_timeout = Duration::from_secs(2);
+
+    let mut wrong_ca_cfg = empty_roots_cfg.clone();
+    wrong_ca_cfg.custom_root_certs_der = vec![unrelated_bundle.ca_cert_der];
+
+    // Act
+    let empty_res = QuicClientHandle::connect(empty_roots_cfg).await;
+    let wrong_ca_res = QuicClientHandle::connect(wrong_ca_cfg).await;
+
+    srv_ep.close(0_u32.into(), b"test done");
+    srv_task.abort();
+
+    // Assert: fail-closed TLS verification rejects untrusted certificates in both cases
+    assert!(
+        empty_res.is_err(),
+        "empty RootCertStore must reject untrusted server cert fail-closed"
+    );
+    assert!(
+        wrong_ca_res.is_err(),
+        "mismatched custom CA must reject untrusted server cert fail-closed"
+    );
+}

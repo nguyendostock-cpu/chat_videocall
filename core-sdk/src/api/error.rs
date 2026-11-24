@@ -179,7 +179,15 @@ impl From<TransportError> for CoreError {
 
 impl From<StorageError> for CoreError {
     fn from(err: StorageError) -> Self {
-        Self::from(TransportError::from(err))
+        match err {
+            StorageError::Encryption(_) => Self {
+                code: CoreErrorCode::Unauthenticated,
+                is_retryable: false,
+                retry_after_ms: None,
+                user_hint_key: CoreErrorCode::Unauthenticated.user_hint_key().to_owned(),
+            },
+            other => Self::from(TransportError::from(other)),
+        }
     }
 }
 

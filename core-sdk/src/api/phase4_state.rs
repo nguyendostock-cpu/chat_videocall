@@ -8,11 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use chrono::Utc;
-use sha2::{Digest as _, Sha256};
 use tokio::sync::Mutex as AsyncMutex;
+use zeroize::Zeroize as _;
 
-use crate::backup_transfer::{LanTransferSender, QrPairingPayload};
-use crate::e2ee::{DeviceKeyStore, IdentityTrustStore, KeyChangeEvent, SecretKey32};
+use crate::backup_transfer::{EphemeralKeyPair, LanTransferSender, QrPairingPayload};
+use crate::e2ee::{
+    DeviceKeyStore, GroupSenderKeyStore, IdentityTrustStore, KeyChangeEvent, SecretKey32,
+};
 use crate::secrets::SecretString;
 use crate::storage::{DbConfig, DbConnectionFactory, LOW_DISK_THRESHOLD_BYTES};
 use crate::telemetry::{
@@ -64,6 +66,7 @@ pub(super) struct LanTransferRuntime {
     pub(super) sender: Option<Arc<LanTransferSender>>,
     pub(super) active_session_id: Option<String>,
     pub(super) active_qr: Option<QrPairingPayload>,
+    pub(super) receiver_keypair: Option<EphemeralKeyPair>,
     pub(super) pending_sas: Option<String>,
 }
 
@@ -87,6 +90,7 @@ pub(super) struct Phase4RuntimeState {
     db_key_hex: RwLock<Option<SecretString>>,
     e2ee_device_keys: Mutex<Option<DeviceKeyStore>>,
     e2ee_trust: Mutex<Option<IdentityTrustStore>>,
+    e2ee_sender_keys: Mutex<GroupSenderKeyStore>,
     e2ee_conversations: RwLock<HashMap<String, ConversationE2eeRuntime>>,
     lan_transfer: AsyncMutex<LanTransferRuntime>,
     last_available_bytes: AtomicU64,
@@ -125,6 +129,7 @@ impl Phase4RuntimeState {
             db_key_hex: RwLock::new(initial_key),
             e2ee_device_keys: Mutex::new(None),
             e2ee_trust: Mutex::new(None),
+            e2ee_sender_keys: Mutex::new(GroupSenderKeyStore::new()),
             e2ee_conversations: RwLock::new(HashMap::new()),
             lan_transfer: AsyncMutex::new(LanTransferRuntime::default()),
             last_available_bytes: AtomicU64::new(DEFAULT_HEALTHY_FREE_BYTES),
@@ -300,6 +305,17 @@ impl Phase4RuntimeState {
         f(store)
     }
 
+    pub(super) fn with_sender_keys<R>(
+        &self,
+        f: impl FnOnce(&mut GroupSenderKeyStore) -> Result<R, CoreError>,
+    ) -> Result<R, CoreError> {
+        let mut guard = self
+            .e2ee_sender_keys
+            .lock()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        f(&mut guard)
+    }
+
     pub(super) fn get_conv_e2ee(&self, conv_id: &str) -> ConversationE2eeRuntime {
         self.e2ee_conversations
             .read()
@@ -357,22 +373,23 @@ pub(super) fn default_media_regions() -> Vec<MediaRegionOptionDto> {
     ]
 }
 
-/// Derives a deterministic 32-byte key from a passphrase or hex string for local unlock / spool.
-pub(super) fn parse_or_derive_secret_key32(raw: &str) -> Result<SecretKey32, CoreError> {
+/// Strictly parses a 64-character hexadecimal string into a 32-byte [`SecretKey32`],
+/// zeroizing intermediate buffers (`SEC-G4-M01`).
+pub(super) fn parse_hex_secret_key32(raw: &str) -> Result<SecretKey32, CoreError> {
     let trimmed = raw.trim();
-    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let bytes = hex::decode(trimmed)
-            .map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
-        return Ok(SecretKey32::from_bytes(arr));
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
-    let mut hasher = Sha256::new();
-    hasher.update(b"chat-core-phase4-key-v1|");
-    hasher.update(trimmed.as_bytes());
-    let digest = hasher.finalize();
+    let mut bytes =
+        hex::decode(trimmed).map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
     let mut arr = [0_u8; 32];
-    arr.copy_from_slice(&digest);
-    Ok(SecretKey32::from_bytes(arr))
+    if bytes.len() != 32 {
+        bytes.zeroize();
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    arr.copy_from_slice(&bytes);
+    bytes.zeroize();
+    let key = SecretKey32::from_bytes(arr);
+    arr.zeroize();
+    Ok(key)
 }

@@ -2,11 +2,12 @@
 //! for resumable LAN QR history transfers (`US-032` AC#3, `database-design.md` §2.5).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::BackupTransferError;
+use super::lan_crypto::validate_lan_session_id;
 
 const SQL_UPSERT_CHECKPOINT: &str = r"
 INSERT INTO backup_transfer_state (
@@ -144,10 +145,22 @@ pub fn rollback_transfer(
     final_status: &str,
     updated_at_ms: i64,
 ) -> Result<(), BackupTransferError> {
+    validate_lan_session_id(session_id)?;
+    let expected_name = format!("{session_id}.lan.part");
     if let Some(cp) = load_checkpoint(conn, session_id)?
         && let Some(ref tmp_path) = cp.temp_file_path
     {
         let p = Path::new(tmp_path);
+        let has_parent_dir = p.components().any(|c| matches!(c, Component::ParentDir));
+        let matches_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == expected_name);
+        if has_parent_dir || !matches_name {
+            return Err(BackupTransferError::InvalidInput(
+                "refusing to delete unexpected staging path during rollback".to_owned(),
+            ));
+        }
         if p.exists() {
             fs::remove_file(p)?;
         }

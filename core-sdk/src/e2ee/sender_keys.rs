@@ -168,6 +168,40 @@ impl GroupSenderKeyStore {
         decrypt_with_sender_state(state, conversation_id, sender_user_id, envelope)
     }
 
+    /// Ensures a CSPRNG-backed local Sender Key exists for `conversation_id` at `target_epoch`.
+    ///
+    /// If no local Sender Key exists yet, generates a fresh 256-bit `SystemRandom` chain key at
+    /// `target_epoch`. If an existing key is at a different epoch, rotates to a fresh CSPRNG key
+    /// with incremented `key_generation` (`SEC-G4-H01`).
+    pub fn ensure_own_sender_key_for_epoch(
+        &mut self,
+        conversation_id: &str,
+        user_id: &str,
+        device_id: &str,
+        target_epoch: u32,
+    ) -> Result<(u32, Option<SenderKeyDistribution>), E2eeError> {
+        if target_epoch == 0 {
+            return Err(E2eeError::SframeInvalidFrame("invalid sframe epoch"));
+        }
+        let next_gen = match self.own_keys.get(conversation_id) {
+            Some(existing) if existing.sframe_epoch == target_epoch => {
+                return Ok((existing.key_generation, None));
+            }
+            Some(existing) => existing.key_generation.saturating_add(1),
+            None => 1,
+        };
+        let state = SenderKeyState::generate_own(
+            conversation_id.to_owned(),
+            user_id.to_owned(),
+            device_id.to_owned(),
+            next_gen,
+            target_epoch,
+        )?;
+        let dist = state.export_distribution();
+        self.own_keys.insert(conversation_id.to_owned(), state);
+        Ok((next_gen, Some(dist)))
+    }
+
     /// Derives `SFrame` media encryption material from the local Sender Key for an SFU call.
     pub fn derive_own_sframe_key(
         &self,

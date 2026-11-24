@@ -237,6 +237,14 @@ impl IdentityTrustStore {
             .get(&(peer_user_id.to_owned(), peer_device_id.to_owned()))
     }
 
+    /// Looks up the first recorded device identity for `peer_user_id`, if any.
+    #[must_use]
+    pub fn get_first_peer_for_user(&self, peer_user_id: &str) -> Option<&PeerIdentityRecord> {
+        self.peers
+            .values()
+            .find(|record| record.peer_user_id == peer_user_id)
+    }
+
     /// Returns `true` if any known device for `peer_user_id` has an unacknowledged key change.
     #[must_use]
     pub fn has_unacked_key_change(&self, peer_user_id: &str) -> bool {

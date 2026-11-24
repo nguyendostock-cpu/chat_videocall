@@ -130,6 +130,32 @@ pub fn verify_keymeta(
     Ok(salt)
 }
 
+/// Reads the 16-byte random salt from an existing `.keymeta` sidecar header after validating
+/// magic, version, and page size (used to salt `Argon2id` recovery passphrase derivation).
+pub fn read_keymeta_salt(db_path: &Path) -> Result<[u8; KEYMETA_SALT_LEN], StorageError> {
+    let meta_path = keymeta_path_for(db_path);
+    let raw = fs::read(&meta_path).map_err(|err| {
+        StorageError::Encryption(format!(
+            "failed to read keymeta sidecar {}: {err}",
+            meta_path.display()
+        ))
+    })?;
+    if raw.len() != KEYMETA_TOTAL_BYTES {
+        return Err(StorageError::Encryption(
+            "corrupted .keymeta sidecar: unexpected length".to_owned(),
+        ));
+    }
+    let header = raw.get(0..32).ok_or_else(|| {
+        StorageError::Encryption("corrupted .keymeta sidecar: missing header".to_owned())
+    })?;
+    validate_keymeta_header(header)?;
+    let mut salt = [0_u8; KEYMETA_SALT_LEN];
+    if let Some(salt_src) = header.get(16..32) {
+        salt.copy_from_slice(salt_src);
+    }
+    Ok(salt)
+}
+
 /// Verifies `.keymeta` if present, or initializes one for a fresh/empty database file.
 ///
 /// Fails closed if a non-empty database exists without its `.keymeta` sidecar.

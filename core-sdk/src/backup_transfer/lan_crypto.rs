@@ -2,6 +2,7 @@
 //! for direct LAN history transfer (`US-032` AC#3, `ADR-010`).
 
 use std::fmt;
+use std::net::{IpAddr, SocketAddr};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,6 +19,30 @@ use super::BackupTransferError;
 
 const QR_URI_PREFIX: &str = "chat-lan://v1/";
 const LAN_PAIRING_VERSION: u32 = 1;
+
+/// Maximum permitted length of a LAN transfer `session_id` (`SEC-G4-H02`).
+pub const MAX_LAN_SESSION_ID_LEN: usize = 64;
+/// Minimum permitted LAN transfer chunk size (`4 KiB`).
+pub const MIN_LAN_CHUNK_SIZE_BYTES: u32 = 4_096;
+/// Maximum permitted LAN transfer chunk size (`1 MiB`).
+pub const MAX_LAN_CHUNK_SIZE_BYTES: u32 = 1_048_576;
+
+/// Validates a LAN transfer `session_id`: length `1..=64` and strictly ASCII `[A-Za-z0-9_-]`.
+///
+/// Rejects path separators (`/`, `\`), dot segments (`.`, `..`), NUL, whitespace, and any
+/// non-ASCII byte to prevent `CWE-22` path traversal when constructing `.lan.part` paths.
+pub fn validate_lan_session_id(session_id: &str) -> Result<(), BackupTransferError> {
+    let valid_len = !session_id.is_empty() && session_id.len() <= MAX_LAN_SESSION_ID_LEN;
+    let valid_chars = session_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !valid_len || !valid_chars {
+        return Err(BackupTransferError::InvalidInput(
+            "session_id must be 1..=64 ASCII [A-Za-z0-9_-] characters".to_owned(),
+        ));
+    }
+    Ok(())
+}
 
 /// Ephemeral `X25519` keypair used for one LAN QR transfer session (zeroized on drop).
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -85,6 +110,7 @@ pub struct QrPairingPayload {
 impl QrPairingPayload {
     /// Encodes the pairing payload into a compact QR URI (`chat-lan://v1/<base64url>`).
     pub fn to_qr_uri(&self) -> Result<String, BackupTransferError> {
+        self.validate()?;
         let json = serde_json::to_vec(self)
             .map_err(|err| BackupTransferError::Serialization(err.to_string()))?;
         let encoded = URL_SAFE_NO_PAD.encode(json);
@@ -115,16 +141,25 @@ impl QrPairingPayload {
         decode_fixed_hex::<16>(&self.session_nonce_hex, "session_nonce_hex")
     }
 
-    fn validate(&self) -> Result<(), BackupTransferError> {
+    /// Validates all security invariants of a LAN QR pairing payload (`SEC-G4-H02`).
+    pub fn validate(&self) -> Result<(), BackupTransferError> {
         if self.version != LAN_PAIRING_VERSION {
             return Err(BackupTransferError::InvalidInput(format!(
                 "unsupported LAN QR version {}",
                 self.version
             )));
         }
-        if self.session_id.is_empty() || self.lan_addr.is_empty() || self.total_chunks == 0 {
+        validate_lan_session_id(&self.session_id)?;
+        validate_lan_socket_addr(&self.lan_addr)?;
+        if !(MIN_LAN_CHUNK_SIZE_BYTES..=MAX_LAN_CHUNK_SIZE_BYTES).contains(&self.chunk_size_bytes) {
+            return Err(BackupTransferError::InvalidInput(format!(
+                "chunk_size_bytes {} outside {MIN_LAN_CHUNK_SIZE_BYTES}..={MAX_LAN_CHUNK_SIZE_BYTES}",
+                self.chunk_size_bytes
+            )));
+        }
+        if self.total_chunks == 0 {
             return Err(BackupTransferError::InvalidInput(
-                "QR payload missing session_id, lan_addr, or total_chunks".to_owned(),
+                "QR payload total_chunks must be > 0".to_owned(),
             ));
         }
         let _ = self.sender_public_bytes()?;
@@ -260,6 +295,38 @@ fn lan_chunk_aad(session_id: &str, chunk_idx: u32, total_chunks: u32) -> Vec<u8>
     aad.extend_from_slice(&chunk_idx.to_le_bytes());
     aad.extend_from_slice(&total_chunks.to_le_bytes());
     aad
+}
+
+fn validate_lan_socket_addr(raw: &str) -> Result<SocketAddr, BackupTransferError> {
+    let addr: SocketAddr = raw.parse().map_err(|_| {
+        BackupTransferError::InvalidInput("lan_addr must be a valid IP:port SocketAddr".to_owned())
+    })?;
+    if addr.port() == 0 || !is_allowed_lan_ip(addr.ip()) {
+        return Err(BackupTransferError::InvalidInput(
+            "lan_addr must target a non-zero port on a local/LAN IP address".to_owned(),
+        ));
+    }
+    Ok(addr)
+}
+
+fn is_allowed_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_unspecified() && (v4.is_private() || v4.is_link_local() || v4.is_loopback())
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_unspecified() {
+                return false;
+            }
+            if v6.is_loopback() {
+                return true;
+            }
+            let first = v6.segments().first().copied().unwrap_or(0);
+            let is_ula = (first & 0xfe00) == 0xfc00;
+            let is_link_local = (first & 0xffc0) == 0xfe80;
+            is_ula || is_link_local
+        }
+    }
 }
 
 fn decode_fixed_hex<const N: usize>(

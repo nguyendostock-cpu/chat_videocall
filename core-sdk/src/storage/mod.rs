@@ -27,7 +27,7 @@ pub use low_disk::{
 };
 pub use migrations::{CURRENT_SCHEMA_VERSION, run_migrations};
 pub use reader::SqliteReadOnlyPool;
-pub use vfs_crypto::{MasterDbKey, keymeta_path_for};
+pub use vfs_crypto::{KEYMETA_SALT_LEN, MasterDbKey, keymeta_path_for, read_keymeta_salt};
 pub use writer::{SqliteWriterHandle, WriteBatchConfig};
 
 /// Unified error type for the `core-sdk` local `SQLite` storage engine.

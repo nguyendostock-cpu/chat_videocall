@@ -11,9 +11,10 @@ use rusqlite::{Connection, OpenFlags};
 use tempfile::tempdir;
 
 use core_sdk::backup_transfer::{
-    BackupKdfParams, ExportedTombstone, LAN_TRANSFER_CHUNK_SIZE_BYTES, LanReceiveOptions,
-    LanReceiveOutcome, LanTransferSender, QrPairingPayload, cancel_and_rollback_lan_transfer,
-    export_encrypted_backup, import_encrypted_backup, load_checkpoint, receive_lan_transfer,
+    BackupKdfParams, BackupTransferError, ExportedTombstone, LAN_TRANSFER_CHUNK_SIZE_BYTES,
+    LanReceiveOptions, LanReceiveOutcome, LanTransferSender, QrPairingPayload,
+    cancel_and_rollback_lan_transfer, export_encrypted_backup, import_encrypted_backup,
+    load_checkpoint, receive_lan_transfer,
 };
 use core_sdk::secrets::SecretString;
 use core_sdk::storage::{
@@ -334,4 +335,13 @@ async fn lan_rollback_encrypted_backup_and_low_disk_lru_preserve_db_integrity() 
     assert_eq!(rep.messages_inserted, 80);
     verify_low_disk_eviction_on_encrypted_db(&f_dst, dir.path()).await;
     assert_fts_counts(&f_dst, "c-rb", 80, 0).await;
+    let traversal = cancel_and_rollback_lan_transfer(&f_dst, "../evil", 34_000);
+    assert!(matches!(
+        traversal,
+        Err(BackupTransferError::InvalidInput(_))
+    ));
+    let mut bad_qr = qr;
+    bad_qr.lan_addr = "8.8.8.8:9000".to_owned();
+    let ssrf = receive_lan_transfer(&f_dst, &bad_qr, &pause).await;
+    assert!(matches!(ssrf, Err(BackupTransferError::InvalidInput(_))));
 }

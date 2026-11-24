@@ -19,7 +19,7 @@ use crate::storage::StorageError;
 
 pub use crate::storage::vfs_keymeta::{
     KEYMETA_EXTENSION, KEYMETA_MAGIC, KEYMETA_SALT_LEN, KEYMETA_VERSION, ensure_keymeta,
-    keymeta_path_for, verify_keymeta, write_new_keymeta,
+    keymeta_path_for, read_keymeta_salt, verify_keymeta, write_new_keymeta,
 };
 
 /// Registered `SQLite` VFS name for transparent byte-exact encryption (`ADR-010`).

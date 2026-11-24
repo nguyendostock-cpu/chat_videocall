@@ -4,21 +4,22 @@
 use chat_proto::v1 as proto;
 use tempfile::tempdir;
 
-use crate::e2ee::{NseSpoolEntry, seal_ios_nse_spool_file};
+use crate::e2ee::{DeviceKeyStore, NseSpoolEntry, SecretKey32, seal_ios_nse_spool_file};
+use crate::secrets::SecretString;
 use crate::storage::{ConversationRow, NewMessageRecord};
 
 use super::dto::{ClientPlatform, CoreInitConfig, NetworkStatus};
 use super::error::CoreErrorCode;
 use super::phase4_backup::{
     export_encrypted_backup, import_encrypted_backup, lan_transfer_cancel,
-    lan_transfer_prepare_receiver, lan_transfer_start_sender,
+    lan_transfer_prepare_receiver, lan_transfer_start_receiver, lan_transfer_start_sender,
 };
 use super::phase4_e2ee::{
     e2ee_acknowledge_key_change, e2ee_derive_sframe_key, e2ee_get_conversation_status,
     e2ee_get_safety_number, e2ee_initialize_device_keys, e2ee_mark_identity_verified,
     e2ee_recover_desync_session, e2ee_set_conversation_enabled, ingest_ios_nse_spool,
 };
-use super::phase4_state::parse_or_derive_secret_key32;
+use super::phase4_state::KEY_IOS_NSE_SPOOL_HEX;
 use super::phase4_storage::{
     check_storage_pressure, enable_encrypted_db, evict_media_cache_for_low_storage,
     get_local_db_encryption_status, get_storage_health, verify_local_db_integrity,
@@ -32,13 +33,18 @@ use super::sfu_wire_parser::{parse_close_producer_id, parse_sfu_control_action};
 use super::system::on_network_changed;
 use super::tests::runtime_test_lock;
 
-async fn setup_test_runtime(root: &std::path::Path) {
+#[path = "phase4_security_tests.rs"]
+mod security_tests;
+
+use security_tests::{build_signed_bundle_json, spawn_single_json_http_server};
+
+pub(super) async fn setup_test_runtime_with_base_url(root: &std::path::Path, base_url: &str) {
     let db_dir = root.join("db");
     let media_dir = root.join("media");
     let cfg = CoreInitConfig {
         db_dir_path: db_dir.to_string_lossy().into_owned(),
         media_cache_dir_path: media_dir.to_string_lossy().into_owned(),
-        server_base_url: "http://127.0.0.1:9".to_owned(),
+        server_base_url: base_url.to_owned(),
         ws_url: "ws://127.0.0.1:9/v1/ws".to_owned(),
         platform: ClientPlatform::Windows,
         app_version: "0.4.0".to_owned(),
@@ -48,6 +54,10 @@ async fn setup_test_runtime(root: &std::path::Path) {
     init_runtime_with_volatile_secrets(cfg)
         .await
         .expect("init runtime");
+}
+
+pub(super) async fn setup_test_runtime(root: &std::path::Path) {
+    setup_test_runtime_with_base_url(root, "http://127.0.0.1:9").await;
 }
 
 async fn seed_message(conv_id: &str, client_id: &str, server_id: &str, body: &str) {
@@ -189,11 +199,16 @@ async fn phase4_backup_aead_and_lan_qr_transfer_roundtrip() {
         .expect("lan sender");
     assert!(sender.qr_payload.starts_with("chat-lan://v1/"));
     assert_eq!(sender.sas_code.len(), 7);
-    let prepared = lan_transfer_prepare_receiver(sender.qr_payload)
+    let prepared = lan_transfer_prepare_receiver(sender.qr_payload.clone())
         .await
         .expect("lan prepare");
     assert_eq!(prepared.session_id, sender.session_id);
-    assert_eq!(prepared.sas_code, sender.sas_code);
+    assert_eq!(prepared.sas_code.len(), 7);
+    let completed = lan_transfer_start_receiver(sender.qr_payload)
+        .await
+        .expect("lan recv");
+    assert_eq!(completed.state, "COMPLETED");
+    assert_eq!(completed.sas_code, prepared.sas_code);
     lan_transfer_cancel(sender.session_id)
         .await
         .expect("lan cancel");
@@ -205,7 +220,10 @@ async fn phase4_backup_aead_and_lan_qr_transfer_roundtrip() {
 async fn phase4_e2ee_safety_number_sframe_and_ios_nse_spool() {
     let _lock = runtime_test_lock().lock().await;
     let dir = tempdir().expect("tempdir");
-    setup_test_runtime(dir.path()).await;
+    let peer_keys = DeviceKeyStore::generate("alice-ios", 2).expect("peer keys");
+    let body = build_signed_bundle_json("u-alice", &peer_keys, false);
+    let base_url = spawn_single_json_http_server("200 OK", body).await;
+    setup_test_runtime_with_base_url(dir.path(), &base_url).await;
     seed_message("conv-e2ee", "cli-e1", "srv-e1", "hello").await;
 
     let keys = e2ee_initialize_device_keys(25).expect("init keys");
@@ -265,7 +283,10 @@ async fn phase4_ios_nse_spool_ingests_and_deletes_encrypted_entries() {
 
     let spool_dir = dir.path().join("db").join("ios_nse_spool");
     let rt = get_runtime().expect("rt");
-    let spool_key = parse_or_derive_secret_key32(&rt.config().db_dir_path).expect("spool key");
+    let spool_key = SecretKey32::random().expect("spool key");
+    let spool_hex = SecretString::new(hex::encode(spool_key.as_bytes()));
+    rt.store_secret(KEY_IOS_NSE_SPOOL_HEX, &spool_hex)
+        .expect("store spool key");
     let _ = seal_ios_nse_spool_file(
         &spool_dir,
         &spool_key,
