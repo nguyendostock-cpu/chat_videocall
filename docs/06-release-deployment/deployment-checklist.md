@@ -1,209 +1,83 @@
-# Danh Sách Kiểm Tra Triển Khai Production (`deployment-checklist.md`)
+# Danh Sách Kiểm Tra Triển Khai Production & Store Compliance (`deployment-checklist.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0` (`GĐ1a` + `GĐ1b`), `0.2.0` (`GĐ2` `coturn` L4 SNI `5349`) & `0.3.0` (`GĐ3` `chat-sfu-node` SFU 3–16 trên VPS 4 GB, `SEC-G2-M01..M02`)
-- **Hạ tầng đích**: 1 VPS 2 GB RAM / 2 vCPU (GĐ1–GĐ2, Peak RSS `≤ 1,400 MB`) → **1 VPS 4 GB RAM / 2–4 vCPU** (GĐ3 SFU, Peak RSS **`≤ 3,000 MB / 73.2%`** gồm `chat-sfu-node ≤ 650 MB` + `coturn ≤ 250 MB`) + PostgreSQL `18.7` + S3/R2 (hoặc MinIO local) + Nginx `1.30.7+`
-- **Cập nhật lần cuối**: 2026-11-23
+- **Phiên bản áp dụng**: `0.1.0`..`0.3.0` → **`0.4.0` (GĐ4 — 5-OS Packaging, Encrypted VFS, E2EE/SFrame/iOS NSE Spool, Cụm `100k+`, QUIC `8444/udp`, `wal-archive-s3.sh`, `SEC-G2-L01..L03`)**
+- **Hạ tầng đích**: VPS 2 GB / 4 GB (Single-Node) hoặc **Cụm Stateless Gateway `100k+`** (`gateway-1`, `gateway-2`, PG18 + Read Replicas + WAL S3 `RPO ≤ 15m`, S3/R2, Nginx `1.30.7+`, `coturn`)
+- **Cập nhật lần cuối**: 2026-11-24
 
 ---
 
-## 1. Pre-Flight Checklist (Trước Khi Triển Khai)
+## 1. Pre-Flight Checklist (CI, Supply Chain & Đóng Gói 5 OS)
 
-### 1.1. Cổng Kiểm Định Mã Nguồn & CI (Bắt buộc Xanh 100%)
-- [ ] `cargo fmt --all -- --check` thoát `0`.
-- [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings` thoát `0` *(0 cảnh báo, bao gồm `clippy.toml` sạch)*.
-- [ ] `SQLX_OFFLINE=true cargo check --workspace --all-targets` thoát `0`.
-- [ ] `cargo test --workspace --lib --bins --doc` (và `cargo test --workspace --tests` cùng Postgres `18.7` + MinIO) thoát `0`.
-- [ ] `cargo audit` không có CVE nghiêm trọng chưa xử lý.
-- [ ] `bash scripts/check-dependency-policy.sh` thoát `0` *(không lọt `sqflite`, `drift`, `dio`, `http`, `aws-sdk-s3`, `openssl`, `r2d2_sqlite`, `unbounded_channel`)*.
-- [ ] `bash scripts/ci-cross-compile-5os.sh` thoát `0` trên đủ 5 target OS (`Windows`, `Linux`, `macOS`, `Android`, `iOS`).
-- [ ] Phía Flutter: `flutter_rust_bridge_codegen generate && git diff --exit-code client/lib/src/rust/` sạch drift; `dart format --line-length=100 --output=none --set-exit-if-changed lib test`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test --reporter expanded` thoát `0`.
+### 1.1. Cổng Kiểm Định Mã Nguồn, Chuỗi Cung Ứng & Bảo Mật (`SEC-G2-L01..L03`)
+- [ ] `cargo fmt --all -- --check` và `cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings` thoát `0`.
+- [ ] `SQLX_OFFLINE=true cargo check --workspace --all-targets` và toàn bộ unit + Live PG18 integration tests (`phase1..phase4_*`) thoát `0`.
+- [ ] Job **`cargo-audit`** trên `.github/workflows/ci.yml` xanh (`0` CVE nghiêm trọng, `0` `openssl`/`openssl-sys`/`native-tls`/`bundled-sqlcipher-vendored-openssl` trong `Cargo.lock`).
+- [ ] 100% file `.github/workflows/*.yml` khai báo `permissions: contents: read` ở top-level và **ghim commit SHA 40 ký tự đầy đủ** cho mọi `uses:`.
+- [ ] 100% container image trong `deploy/docker-compose.yml` và `deploy/ci/Dockerfile.flutter-sdk` **ghim `@sha256:...` digest**.
+- [ ] `deploy/backup/*.sh` có **`0` lần xuất hiện `openssl enc`** (chỉ dùng `chat-admin-cli backup-seal/open` AEAD).
+- [ ] `client/ios/NotificationServiceExtension/**` có **`0` tham chiếu SQLite hay WAL**; ghi tệp phẳng `NSEP` `0x01` `*.spool.enc` (`≤ 64 KiB`) trong App Group.
+- [ ] `scripts/check-dependency-policy.{ps1,sh}` thoát `0`, trần `<= 400` dòng toàn kho, `0` tệp `utils`/`helpers`, `FRB_DRIFT = 0`, `CR = 0`.
 
-### 1.2. Chuẩn Bị Hệ Điều Hành, Kernel & Mạng (VPS 2 GB RAM)
-- [ ] Cài đặt cấu hình kernel `deploy/systemd/sysctl-vps-2gb.conf` vào `/etc/sysctl.d/99-chat-vps-2gb.conf` và chạy `sudo sysctl --system` (xác nhận `net.ipv4.tcp_congestion_control = bbr`, `net.core.somaxconn = 4096`).
-- [ ] Giới hạn `journald` ≤ 500 MB tại `/etc/systemd/journald.conf.d/99-chat-vps-2gb.conf` (`SystemMaxUse=500M`, `MaxFileSec=7day`, `MaxRetentionSec=14day`, `Compress=yes`) và `sudo systemctl restart systemd-journald`.
-- [ ] Tạo user hệ thống không đặc quyền `chat:chat` và thư mục `/var/lib/chat-server`, `/etc/chat-server`, `/var/backups/chat-server` (`chmod 700`).
-- [ ] Kiểm tra tường lửa (`ufw`/Cloud Firewall): chỉ mở **`TCP 443`** (HTTPS/WSS + SNI `turn.<domain>`), **`UDP/TCP 3478`** (STUN/TURN `coturn` từ GĐ2) và **`UDP 40000:49999`** (chỉ mở khi bật `SFU_ENABLED=true` cho `chat-sfu-node` ở GĐ3 VPS 4 GB); **đóng hoàn toàn** cổng `5349` (`coturn` TLS chỉ nhận qua Nginx L4 nội bộ), `5432` (PostgreSQL), `8080` (Gateway nội bộ), `9091` (`/metrics` chỉ loopback hoặc WireGuard/mTLS) ra Internet công cộng.
+### 1.2. Cổng Đóng Gói 5 OS & Store Compliance Checklist (`US-030`, `US-031`, `US-006`)
+- [ ] **Ngưỡng kích thước (`scripts/packaging/verify-package-budgets.{sh,ps1}`)**:
+  - [ ] Windows `.exe`/`.msi` **≤ 45 MB** (cài đè giữ nguyên DB `%LOCALAPPDATA%\ChatVideoCall\`, gỡ sạch binary & Firewall rule).
+  - [ ] macOS single-arch `.dmg` **≤ 45 MB** (`codesign --options runtime`, Apple Notarization + `stapler validate`).
+  - [ ] Ubuntu/Debian `.deb` **≤ 45 MB** (đủ `Depends:` gồm `libpipewire-0.3-0`, `xdg-desktop-portal`, `libsecret-1-0`).
+  - [ ] Linux `AppImage` **≤ 75 MB** (`RPATH=$ORIGIN/lib` cho `libcore_sdk.so`, **0** file `libpipewire`/`libspa`/`libdbus`/`xdg-desktop-portal` trong AppDir).
+  - [ ] Android `.apk` (`arm64-v8a`, `armeabi-v7a`) & `.aab` **≤ 35 MB / ABI** (`--split-per-abi --obfuscate --split-debug-info --tree-shake-icons`, R8 `isMinifyEnabled=true`).
+  - [ ] iOS `.ipa` **≤ 35 MB** (`--obfuscate --split-debug-info --tree-shake-icons`).
+- [ ] **Apple App Store / macOS Notarization Compliance (`US-006`, `US-031`, `US-033`)**:
+  - [ ] Cung cấp **In-App Account Deletion** (`DELETE /api/v1/users/me`, Apple Guideline 5.1.1(v)) và **Report Abuse / User Block** (`POST /api/v1/reports`, `POST /api/v1/users/blocks`, Guideline 1.2).
+  - [ ] PushKit tuân thủ *Unconditional Report-Then-End* (`PushKitCallBridge.swift`); iOS NSE `< 24 MB` RAM không mở SQLite WAL (`0` `0xdead10cc`).
+  - [ ] Đủ Privacy Usage Descriptions (`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`, `NSLocalNetworkUsageDescription` cho LAN QR Transfer) & Privacy Manifest.
+- [ ] **Google Play Store Compliance (`US-006`, `US-031`)**:
+  - [ ] Khai báo đúng `foregroundServiceType` (`phoneCall|microphone|camera` & `mediaProjection`), kiểm tra `canUseFullScreenIntent()`, và `MediaProjection` consent trước `startForeground`.
+  - [ ] Data Safety form khớp thực tế: Remote Client Telemetry mặc định **`false` (opt-in)**, Zero-PII (`0` nội dung tin nhắn, email, IP thô).
 
-### 1.3. Cơ Sở Dữ Liệu PostgreSQL `18.7` & Object Storage (S3 / Cloudflare R2)
-- [ ] PostgreSQL `18.7` chạy ổn định với `PGDATA=/var/lib/postgresql/18/docker` (nếu dùng Docker Compose: volume mount `/var/lib/postgresql`, **KHÔNG** mount `/var/lib/postgresql/data`).
-- [ ] Xác nhận tham số PostgreSQL khớp ngân sách VPS 2 GB: `shared_buffers=256MB`, `effective_cache_size=512MB`, `max_connections=25`, `work_mem=4MB`, `maintenance_work_mem=64MB`, `wal_compression=zstd`.
-- [ ] Kiểm tra Object Storage S3/R2 (hoặc MinIO):
-  - [ ] Bucket tồn tại (`S3_BUCKET`, mặc định `chat-media`).
-  - [ ] Lifecycle Expiration Rule chỉ áp dụng cho prefix **`msg/`** sau **14 ngày** (`avatar/` **không** có TTL).
-  - [ ] CORS cho phép `GET`, `PUT`, `HEAD` và expose `ETag`, `Content-Length`, `Content-Type`, `Content-Disposition`, `X-Content-Type-Options`.
-  - [ ] Bucket / Edge Response Header Rule tự động chèn **`X-Content-Type-Options: nosniff`** cho phản hồi tải về (`GET`/`HEAD`).
+---
 
-### 1.4. Bí Mật, Biến Môi Trường & Backup Trước Phát Hành
-- [ ] Tạo `/etc/chat-server/chat-gateway.env` (mode `0640`, `root:chat`) từ `.env.example`, thay toàn bộ giá trị `CHANGE_ME_*`:
-  - [ ] Cặp khóa `JWT_ED25519_PRIVATE_KEY_PEM` và `JWT_ED25519_PUBLIC_KEY_PEM` (tạo bằng `openssl genpkey -algorithm Ed25519`).
-  - [ ] `DATABASE_URL` với `DB_MAX_CONNECTIONS=20`.
-  - [ ] `ARGON2_MAX_CONCURRENCY=2` (khóa trần 64 MB RAM cho Argon2id).
-  - [ ] `ALLOW_PUBLIC_SIGNUP` (`false` nếu chỉ dùng mã mời, hoặc `true` kèm `user_blocks`).
-  - [ ] `SERVER_TTL_DAYS=14`, `MAX_CALLS_PER_MIN=5`, `WS_CONN_SEND_CAP_BYTES=131072`, `WS_GLOBAL_SEND_CAP_BYTES=134217728`.
-  - [ ] Nhóm biến GĐ2 `coturn` & Push (nếu bật GĐ2): `TURN_SHARED_SECRET` (khớp 100% với `static-auth-secret` của `coturn`), `TURN_DOMAIN=turn.<domain>`, `TURN_REALM=turn.<domain>`, `TURN_TTL_SECS=43200`, `TURN_MAX_BPS=3000000`, `APNS_*`, `FCM_*`, `PUSH_AUTH_BEARER`.
-  - [ ] Nhóm biến GĐ3 `chat-sfu-node` & nâng cấp **VPS 4 GB RAM** (khi bật SFU): `DB_MAX_CONNECTIONS=25`, `ARGON2_MAX_CONCURRENCY=4`, `WS_GLOBAL_SEND_CAP_BYTES=268435456`, `SFU_ENABLED=true`, `SFU_SIGNALING_ENDPOINT=wss://chat.<domain>/v1/ws`, `SFU_ANNOUNCED_IP=<PUBLIC_IPV4>`, `SFU_WORKER_COUNT=2`, `SFU_MAX_ROOMS=10`, `SFU_MAX_PARTICIPANTS_PER_ROOM=16`, `SFU_JOIN_TOKEN_TTL_SECS=300`, `SFU_EMPTY_ROOM_TIMEOUT_SECS=60`, `SFU_UDP_PORT_MIN=40000`, `SFU_UDP_PORT_MAX=49999`, `SFU_SIGNING_SECRET`.
-  - [ ] Nếu triển khai systemd trên VPS 4 GB có SFU nhúng: nới `MemoryHigh=1350M` / `MemoryMax=1600M` trên override systemd của `chat-gateway` (gồm `gateway ≤ 700 MB` + `sfu-node ≤ 650 MB`).
-  - [ ] `BACKUP_ENCRYPTION_PASSPHRASE` đủ mạnh lưu riêng trong Password Manager / Vault ngoài VPS.
-- [ ] Cấu hình chứng chỉ TLS SAN (`chat.<domain>` + `turn.<domain>`) và Certbot `--deploy-hook` **sao chép khóa an toàn cho `turnserver` + reload kép** `nginx` & `coturn`:
+## 2. Hạ Tầng Mạng, PostgreSQL 18 WAL S3 & Bí Mật Cụm (`US-043`..`US-045`)
+
+- [ ] **Tường lửa Host / Cloud**: Mở **`TCP 443`** (HTTPS/WSS + TURN-TLS SNI), **`UDP/TCP 3478`** (STUN/TURN), **`UDP 8444`** (`quinn` QUIC cho `chat-gateway`, mới ở GĐ4), và **`UDP 40000:49999`** (khi `SFU_ENABLED=true`). Đóng hoàn toàn `5349`, `5432`, `8080`, `9091` (`/metrics`), `9100` (`ClusterBroker` TCP nội bộ) khỏi Internet.
+- [ ] **Biến môi trường GĐ4 (`/etc/chat-server/chat-gateway.env`)**:
+  - [ ] Cụm: `CLUSTER_ENABLED=true`, `CLUSTER_NODE_ID`, `CLUSTER_BROKER_LISTEN_ADDR=0.0.0.0:9100`, `CLUSTER_BROKER_PEERS`, `CLUSTER_SHARED_SECRET`.
+  - [ ] Sharding & Geo-SFU: `SHARDING_ENABLED`, `DB_READ_REPLICA_URLS`, `SHARD_MAX_REPLICA_LAG_MS=2000`, `MEDIA_MULTI_REGION_ENABLED`, `MEDIA_LOCAL_REGION`, `TURN_IP_BINDING_ENABLED=true`.
+  - [ ] QUIC & Telemetry: `QUIC_ENABLED=true`, `QUIC_LISTEN_ADDR=0.0.0.0:8444`, `QUIC_TLS_CERT_PATH`, `QUIC_TLS_KEY_PATH`, `TELEMETRY_ENABLED=true`.
+- [ ] **PostgreSQL 18 WAL Archiving (`wal-archive-s3.sh`, `RPO ≤ 15m`)**:
+  - [ ] Đặt `archive_mode = on`, `archive_timeout = 900`, `archive_command = '/opt/chat-server/deploy/backup/wal-archive-s3.sh archive %p %f'` trong `postgresql.conf`.
+  - [ ] Cài cron/timer chạy `wal-archive-s3.sh check-rpo` mỗi 5 phút (kèm `ALERT_WEBHOOK_URL`) và `wal-archive-s3.sh prune` hàng ngày (`WAL_RETENTION_DAYS=7`).
+- [ ] **Chạy sao lưu AEAD trước rollout**:
   ```bash
-  sudo certbot certonly --standalone -d chat.<domain> -d turn.<domain> \
-    --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/reload-chat-edge.sh
-  # Nội dung /etc/letsencrypt/renewal-hooks/deploy/reload-chat-edge.sh (chmod +x):
-  # #!/usr/bin/env bash
-  # set -euo pipefail
-  # ln -sf /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/nginx/certs/fullchain.pem
-  # ln -sf /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/nginx/certs/privkey.pem
-  # install -d -m 0750 -o root -g turnserver /etc/coturn/certs
-  # install -m 0644 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/fullchain.pem /etc/coturn/certs/fullchain.pem
-  # install -m 0640 -o root -g turnserver /etc/letsencrypt/live/chat.<domain>/privkey.pem /etc/coturn/certs/privkey.pem
-  # systemctl reload nginx && systemctl reload coturn
-  ```
-- [ ] Kiểm tra `nginx -v` đạt **`>= 1.30.7`** và cấu hình hợp lệ với `sudo nginx -t`.
-- [ ] **BẮT BUỘC (nếu nâng cấp hệ thống đang có dữ liệu)**: Chạy sao lưu Tầng 1 + Tầng 2 trước khi rollout:
-  ```bash
-  BACKUP_ENCRYPTION_PASSPHRASE=... ./deploy/backup/backup-persistent.sh
+  BACKUP_ENCRYPTION_PASSPHRASE="..." ./deploy/backup/backup-persistent.sh
   ```
 
 ---
 
-## 2. Rollout Steps (Quy Trình Đưa Bản Mới Lên Production)
+## 3. Quy Trình Rolling Deploy Cụm (`Availability ≥ 99.9%`)
 
-### Bước 1 — Chuẩn bị Dịch vụ Nền (Local/CI Docker Compose hoặc Host)
-- Nếu chạy bằng `deploy/docker-compose.yml` (Local/Staging):
-  ```bash
-  docker compose -f deploy/docker-compose.yml up -d postgres minio minio-init nginx
-  docker compose -f deploy/docker-compose.yml ps
-  ```
-- Xác nhận `postgres` (`healthy`), `minio` (`healthy`), `minio-init` (`Exited (0)`), `nginx` (`healthy` & `nginx -t` sạch).
-
-### Bước 2 — Chạy & Xác Minh Database Migrations (`000001`..`000003`)
-- Chạy migration theo đúng thứ tự:
-  1. `20261122000001_init_persistent_tier.sql`
-  2. `20261122000002_init_retention_tier.sql`
-  3. `20261122000003_init_ttl_messages_tier.sql`
-- Xác minh trong PostgreSQL:
-  - Bảng `system_metadata` có `global_timeline_epoch` (`>= 1`).
-  - Bảng `audit_logs` đã có phân vùng tháng hiện tại + 2 tháng kế tiếp.
-  - Bảng `messages` đã có phân vùng ngày `-1..+7` ngày UTC (`messages_YYYY_MM_DD`).
-
-### Bước 3 — Cài Đặt / Cập Nhật Binary & Systemd Service
-- Cài đặt binary release (`chat-gateway`, `chat-admin-cli`) vào `/usr/local/bin/` (quyền `0755`) và đơn vị systemd `deploy/systemd/chat-gateway.service` vào `/etc/systemd/system/chat-gateway.service`.
-- Tải lại unit & khởi động (hoặc nâng cấp có drain `SIGTERM` 30s nếu đang chạy bản cũ):
-  ```bash
-  sudo systemctl daemon-reload
-  sudo systemctl enable chat-gateway
-  sudo systemctl restart chat-gateway
-  ```
-  *(Khi `restart`, systemd gửi `SIGTERM` để `chat-gateway` chuyển `/readyz` → `503`, phát `SERVER_DRAINING` với jitter 1–15s, hoàn tất `in-flight` commit trước `TimeoutStopSec=35` rồi mới khởi động tiến trình mới).*
-
-### Bước 4 — Nạp Lại Nginx `1.30.7+` & Triển Khai `coturn` (GĐ2)
-```bash
-sudo cp deploy/nginx/nginx.conf /etc/nginx/nginx.conf
-sudo nginx -t && sudo systemctl reload nginx
-```
-- **Triển khai `coturn` trên Host VPS**:
-  1. Render `/etc/turnserver.conf` từ `deploy/coturn/turnserver.conf` (thay `CHANGE_ME_TURN_HMAC_SECRET` = `TURN_SHARED_SECRET`, `turn.example.com` = `TURN_REALM`, khóa `chmod 640 root:turnserver`) và kiểm tra đủ 13 dải `denied-peer-ip`.
-  2. Chạy `sudo systemctl enable coturn && sudo systemctl restart coturn && sudo systemctl status coturn`.
-- **Hoặc qua Docker Compose (Local/Staging)**:
-  ```bash
-  docker compose -f deploy/docker-compose.yml --profile turn up -d coturn nginx
-  docker compose -f deploy/docker-compose.yml ps
-  ```
+1. **Xác nhận Docker Compose / Stack**:
+   ```bash
+   docker compose -f deploy/docker-compose.yml --profile cluster config -q
+   docker compose -f deploy/docker-compose.yml up -d postgres minio minio-init nginx
+   ```
+2. **Chạy Migration PostgreSQL 18 (`000001`..`000004`)**:
+   - Đảm bảo `20261124000004_phase4_e2ee_telemetry_and_sharding.sql` chạy sạch (Expand-and-Contract, `0` downtime) và xác nhận `e2ee_identity_keys`, `telemetry_client_events`, `media_regions` tồn tại.
+3. **Rolling Update Từng Node (`gateway-1` → `gateway-2`)**:
+   - Gửi `SIGTERM` tới `gateway-1` → xác nhận `/readyz` trả `503`, `SERVER_DRAINING` jitter `1–15s` đẩy client sang `gateway-2`, hoàn tất drain rồi cập nhật image/binary `gateway-1`.
+   - Chờ `gateway-1` `/readyz` trả `200 OK` và `ClusterBroker` kết nối đủ peer, sau đó lặp lại cho `gateway-2`.
 
 ---
 
-## 3. Post-Deploy Smoke Tests (Kiểm Chứng Ngay Sau Phát Hành)
+## 4. Post-Deploy Smoke Tests & Backup Drill (`v0.4.0`)
 
-Thực hiện lần lượt và ghi nhận trạng thái `PASS` cho mọi mục dưới đây:
-
-### 3.1. Kiểm tra Probes (`/healthz`, `/readyz`) & Cô Lập `/metrics`
-1. **Liveness nội bộ & qua Nginx TLS**:
-   ```bash
-   curl -fsS http://127.0.0.1:8080/healthz
-   curl -fsS https://chat.<domain>/healthz
-   ```
-   - Kỳ vọng: HTTP `200 OK`, độ trễ `< 50 ms`.
-2. **Readiness**:
-   ```bash
-   curl -fsS http://127.0.0.1:8080/readyz
-   curl -fsS https://chat.<domain>/readyz
-   ```
-   - Kỳ vọng: HTTP `200 OK` (DB pool `sqlx` kết nối tốt, `is_draining = false`).
-3. **Xác minh Nginx chặn `/metrics` từ Internet (`ADR-008`)**:
-   ```bash
-   curl -s -o /dev/null -w "%{http_code}\n" https://chat.<domain>/metrics
-   curl -s -o /dev/null -w "%{http_code}\n" https://chat.<domain>/metrics/
-   ```
-   - Kỳ vọng: Cả 2 trả về **`403`** *(hoặc **`404`**)* — tuyệt đối **KHÔNG** trả `200`.
-4. **Xác minh `/metrics` nội bộ loopback hoạt động**:
-   ```bash
-   curl -fsS http://127.0.0.1:9091/metrics | head -n 20
-   ```
-   - Kỳ vọng: HTTP `200 OK` trả về định dạng OpenMetrics.
-
-### 3.2. Kiểm tra Admin Socket & `chat-admin-cli`
-- Xác nhận socket quản trị tồn tại với quyền `0660` tại `/run/chat-server/admin.sock`:
-  ```bash
-  ls -la /run/chat-server/admin.sock
-  chat-admin-cli --socket /run/chat-server/admin.sock stats
-  ```
-- Kiểm tra hot-reload cấu hình không ngắt kết nối:
-  ```bash
-  chat-admin-cli --socket /run/chat-server/admin.sock reload-config
-  # Hoặc: sudo systemctl reload chat-gateway (gửi SIGHUP)
-  ```
-
-### 3.3. Chạy Bộ Kiểm Tra Canary Tự Động (`scripts/synthetic-probe.sh`)
-```bash
-BASE_URL="https://chat.<domain>" \
-CHECK_PUBLIC_METRICS_BLOCK="true" \
-CANARY_IDENTIFIER="<canary_user>" \
-CANARY_PASSWORD="<canary_pass>" \
-bash scripts/synthetic-probe.sh
-```
-- Kỳ vọng: Xuất `[PASS] All synthetic probes succeeded ...` và exit code `0` (xác nhận `/healthz` `200`, `/readyz` `200`, `/metrics` bị chặn `403`/`404`, và `/api/v1/auth/login` trả `200` không lộ PII).
-- Cài cron / systemd timer chạy `scripts/synthetic-probe.sh` định kỳ **mỗi 5 phút** kèm `ALERT_WEBHOOK_URL`.
-
-### 3.4. Kiểm Tra `coturn` STUN/TURN 3478, TURN-TLS 443 (`turnutils_uclient`) & Chống SSRF (`denied-peer-ip`)
-1. **Lấy ephemeral HMAC credential từ Gateway** (hoặc tính HMAC-SHA1 với `TURN_SHARED_SECRET`):
-   ```bash
-   curl -fsS -H "Authorization: Bearer <ACCESS_JWT>" https://chat.<domain>/api/v1/calls/ice-servers
-   ```
-2. **Kiểm tra STUN/TURN trên cổng `3478` (UDP & TCP)**:
-   ```bash
-   turnutils_stunclient -p 3478 turn.<domain>
-   turnutils_uclient -v -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
-   turnutils_uclient -t -v -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
-   ```
-   - Kỳ vọng: Cấp phát thành công `XOR-RELAYED-ADDRESS` (`total_loss=0`).
-3. **Kiểm tra TURN-TLS qua L4 SNI cổng `443` (`turn.<domain>:443 -> :5348 -> coturn:5349`)**:
-   ```bash
-   turnutils_uclient -S -T -v -u "<unix_exp>:<user_id>" -w "<credential>" -p 443 turn.<domain>
-   ```
-   - Kỳ vọng: Bắt tay TLS trực tiếp với `coturn:5349` qua Nginx L4 SNI `turn.<domain>` (không giải mã TLS 2 lần) và relay thành công.
-4. **Kiểm tra chặn SSRF (`denied-peer-ip`)**:
-   ```bash
-   # Thử trỏ peer về loopback / RFC1918 / metadata (127.0.0.1, 10.0.0.1, 169.254.169.254, ::1)
-   turnutils_uclient -e 127.0.0.1 -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
-   turnutils_uclient -e 169.254.169.254 -u "<unix_exp>:<user_id>" -w "<credential>" -p 3478 turn.<domain>
-   ```
-   - Kỳ vọng: `coturn` từ chối tạo permission/channel với mã lỗi **`403 Forbidden IP`** (0 gói tin lọt vào loopback/nội bộ).
-5. **Kiểm tra Certbot Reload Kép (`nginx` + `coturn`)**:
-   ```bash
-   sudo certbot renew --dry-run
-   # Xác nhận deploy-hook thực thi: systemctl reload nginx && systemctl reload coturn
-   ```
-
-### 3.5. Kiểm Tra Media Header, Zero-PII Logs & Ngân Sách RAM VPS 2 GB
-- [ ] Kiểm tra phản hồi tải tệp từ R2/S3/MinIO có header `X-Content-Type-Options: nosniff` (và `Content-Disposition: attachment` cho tệp không phải ảnh whitelist).
-- [ ] Kiểm tra `journalctl -u chat-gateway -n 50 --no-pager`: Log định dạng JSON hợp lệ, **0% PII** (không có password, JWT, refresh token, email thô hay nội dung tin nhắn).
-- [ ] Kiểm tra RSS thực tế trên VPS 2 GB (`scripts/load-test/measure-vps-rss.sh` hoặc `ps` / `systemctl status chat-gateway coturn`):
-  - `chat-gateway` RSS `≤ 420 MB` (nhàn rỗi thấp hơn nhiều).
-  - `coturn` RSS **`≤ 150 MB`** (`mem_limit: 150m`).
-  - Tổng Peak RSS toàn cụm trên VPS 2 GB **`≤ 1,400 MB (68.4%)`**.
-- [ ] **Kiểm tra GĐ3 VPS 4 GB (`v0.3.0`, khi `SFU_ENABLED=true`) & `SEC-G2-M01`**:
-  - Xác nhận Nginx từ chối `413` với body JSON `> 64 KiB` trên `/api/v1/auth/login` trong khi vẫn cho phép upload stream tới `26m` trên `/api/v1/media/{id}/upload-stream`.
-  - Xác nhận `/readyz` trả `200 OK` (bao gồm sức khỏe worker SFU) và `/metrics` nội bộ xuất đủ `sfu_active_rooms`, `sfu_active_participants`.
-  - Xác nhận RSS thực tế trên VPS 4 GB: `chat-gateway` `≤ 700 MB`, `chat-sfu-node` `≤ 650 MB`, `coturn` `≤ 250 MB`, PostgreSQL `≤ 850 MB`, tổng Peak RSS toàn hệ thống **`≤ 3,000 MB (73.2%)`**.
-- [ ] Lưu lại thẻ phiên bản/commit hiện hành và xác nhận bản backup mới nhất đã sẵn sàng tại `/var/backups/chat-server/`.
+- [ ] **Probes & Isolation**: `GET /healthz == 200`, `GET /readyz == 200`, `https://chat.<domain>/metrics == 403`, `http://127.0.0.1:9091/metrics == 200`.
+- [ ] **Synthetic Probe**: `BASE_URL="https://chat.<domain>" CHECK_PUBLIC_METRICS_BLOCK="true" bash scripts/synthetic-probe.sh` → `[PASS]`.
+- [ ] **Cluster, QUIC, E2EE & Telemetry**:
+  - [ ] `chat-admin-cli --socket /run/chat-server/admin.sock cluster-status` báo đủ peer `ClusterBroker` khỏe mạnh & `RegionMediaDirectory` active.
+  - [ ] Kiểm tra cổng `8444/udp` mở cho `quinn` QUIC (`chat-v1-quic` ALPN) và fallback WSS `≤ 2s` khi chặn UDP.
+  - [ ] Kiểm tra `POST /api/v1/telemetry/client-events` trả `202 Accepted` với mẫu JSON Zero-PII.
+- [ ] **AEAD Backup & WAL RPO Drill**:
+  - [ ] `deploy/backup/backup-persistent.sh` tạo `.dump.enc` + `.sha256` (`0` OpenSSL) và `deploy/backup/restore-with-epoch-bump.sh <file> --dry-run` thoát `0`.
+  - [ ] `deploy/backup/wal-archive-s3.sh check-rpo` báo `lag <= 900s` (`RPO ≤ 15m`).
+- [ ] **Zero-PII & Ngân sách RAM**: Log JSON chứa `0%` PII/khóa E2EE/passphrase; node RSS nằm trong ngưỡng ngân sách phần cứng mục tiêu.

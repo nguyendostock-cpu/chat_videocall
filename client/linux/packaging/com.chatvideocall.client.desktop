@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Chat & Video Call
+GenericName=Encrypted Chat & Video Call
+Comment=Local-first end-to-end encrypted messaging and video calling
+Exec=chat-videocall %U
+Icon=com.chatvideocall.client
+Terminal=false
+Categories=Network;InstantMessaging;VideoConference;
+Keywords=chat;messaging;video;call;webrtc;e2ee;
+StartupNotify=true
+StartupWMClass=com.chatvideocall.client
+MimeType=x-scheme-handler/chatvideocall;

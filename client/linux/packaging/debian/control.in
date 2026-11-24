@@ -1,0 +1,13 @@
+Package: chat-videocall
+Version: @VERSION@
+Architecture: @ARCH@
+Section: net
+Priority: optional
+Maintainer: Chat & Video Call Team <ops@chat.example.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: libc6 (>= 2.35), libstdc++6 (>= 12), libgtk-3-0 (>= 3.24), libglib2.0-0 (>= 2.72), libgl1, libegl1, libsecret-1-0 (>= 0.20), libpipewire-0.3-0 (>= 0.3.48), xdg-desktop-portal, ca-certificates
+Recommends: xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde
+Homepage: https://chat.example.com
+Description: Secure Local-First Chat & Video Call Client
+ High-performance, resource-efficient 5-OS messaging and video call client
+ backed by a Rust core-sdk, SQLite encrypted local storage, E2EE, and WebRTC/SFU.

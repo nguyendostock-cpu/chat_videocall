@@ -4,13 +4,14 @@ set -euo pipefail
 # =============================================================================
 # Encrypted Backup for Tier 1 (Persistent State) & Tier 2 (Retention 90-180d)
 # Spec: docs/03-system-design/database-design.md (§1.1, §1.5)
-#       docs/03-system-design/architecture-decision-record.md (ADR-007)
-#       docs/04-sprint-management/sprint-backlog.md (WP-05, US-042)
+#       docs/03-system-design/architecture-decision-record.md (ADR-007, ADR-010)
+#       docs/04-sprint-management/sprint-backlog.md (WP-05, WP-38, SEC-G2-L03)
 #
 # Policy:
 #   - Backs up Tier 1 & Tier 2 tables ONLY (with full schema DDL + _sqlx_migrations).
 #   - EXCLUDES Tier 3 ephemeral TTL data (`messages*`, `message_idempotency`).
-#   - Encrypts archive with AES-256-CBC (PBKDF2) and emits `.sha256` checksum.
+#   - Encrypts archive with Pure-Rust Argon2id + ChaCha20-Poly1305 AEAD via
+#     `chat-admin-cli backup-seal` and emits `.sha256` checksum.
 #   - Dispatches Zero-PII Sev-2 alert to ALERT_WEBHOOK_URL on any failure while
 #     preserving all previously verified valid backup archives.
 # =============================================================================
@@ -23,6 +24,7 @@ PGHOST="${PGHOST:-127.0.0.1}"
 PGPORT="${PGPORT:-5432}"
 DOCKER_CONTAINER="${POSTGRES_CONTAINER:-}"
 BACKUP_ENCRYPTION_PASSPHRASE="${BACKUP_ENCRYPTION_PASSPHRASE:-}"
+CHAT_ADMIN_CLI_BIN="${CHAT_ADMIN_CLI_BIN:-chat-admin-cli}"
 ALERT_WEBHOOK_URL="${ALERT_WEBHOOK_URL:-}"
 
 ALERT_SENT="false"
@@ -70,7 +72,6 @@ fail_with_alert() {
 on_err() {
   local exit_code=$?
   local line_no="${1:-unknown}"
-  unset CHAT_BACKUP_PASS || true
   if [[ "$ALERT_SENT" != "true" ]]; then
     ALERT_SENT="true"
     send_alert "Sev-2" "Backup failed for db=${POSTGRES_DB} at stage=${CURRENT_STAGE} line=${line_no} exit=${exit_code}"
@@ -78,11 +79,24 @@ on_err() {
 }
 
 cleanup() {
-  unset CHAT_BACKUP_PASS || true
   rm -f "${RAW_DUMP:-}" "${ENC_TMP:-}" "${CHECKSUM_TMP:-}"
   if [[ "${BACKUP_COMPLETED:-false}" != "true" ]]; then
     rm -f "${ENC_ARCHIVE:-}" "${CHECKSUM_FILE:-}"
   fi
+}
+
+resolve_admin_cli() {
+  if command -v "$CHAT_ADMIN_CLI_BIN" >/dev/null 2>&1; then
+    command -v "$CHAT_ADMIN_CLI_BIN"
+    return 0
+  fi
+  for cand in /usr/local/bin/chat-admin-cli ./target/release/chat-admin-cli ./target/debug/chat-admin-cli; do
+    if [[ -x "$cand" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
 }
 
 trap cleanup EXIT
@@ -93,6 +107,10 @@ if [[ -z "$BACKUP_ENCRYPTION_PASSPHRASE" ]]; then
     "Backup aborted for db=${POSTGRES_DB} at stage=config_validation (missing encryption passphrase)" \
     "BACKUP_ENCRYPTION_PASSPHRASE must be set (refusing unencrypted backup)."
 fi
+
+ADMIN_CLI="$(resolve_admin_cli)" || fail_with_alert "Sev-2" \
+  "Backup aborted for db=${POSTGRES_DB} at stage=cli_lookup (chat-admin-cli missing)" \
+  "chat-admin-cli binary not found (set CHAT_ADMIN_CLI_BIN or install chat-admin-cli)."
 
 CURRENT_STAGE="prepare_dir"
 mkdir -p "$BACKUP_DIR"
@@ -136,14 +154,13 @@ if [[ ! -s "$RAW_DUMP" ]]; then
     "pg_dump produced an empty file."
 fi
 
-CURRENT_STAGE="encrypt"
-echo "[backup] Encrypting archive -> ${ENC_ARCHIVE}"
-export CHAT_BACKUP_PASS="$BACKUP_ENCRYPTION_PASSPHRASE"
-openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
-  -in "$RAW_DUMP" \
-  -out "$ENC_TMP" \
-  -pass env:CHAT_BACKUP_PASS
-unset CHAT_BACKUP_PASS
+CURRENT_STAGE="aead_seal"
+echo "[backup] Sealing archive with AEAD (Argon2id + ChaCha20-Poly1305) -> ${ENC_ARCHIVE}"
+BACKUP_ENCRYPTION_PASSPHRASE="$BACKUP_ENCRYPTION_PASSPHRASE" \
+  "$ADMIN_CLI" backup-seal \
+    --input "$RAW_DUMP" \
+    --output "$ENC_TMP" \
+    --passphrase-env BACKUP_ENCRYPTION_PASSPHRASE
 chmod 600 "$ENC_TMP"
 mv "$ENC_TMP" "$ENC_ARCHIVE"
 
@@ -171,4 +188,4 @@ if [[ "$BACKUP_RETENTION_DAYS" =~ ^[0-9]+$ ]] && [[ "$BACKUP_RETENTION_DAYS" -gt
     -mtime +"$BACKUP_RETENTION_DAYS" -delete
 fi
 
-echo "[backup] Completed: ${ENC_ARCHIVE}"
+echo "[backup] Completed AEAD sealed backup: ${ENC_ARCHIVE}"

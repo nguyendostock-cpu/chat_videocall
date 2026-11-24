@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# AppImage entrypoint (US-030): relies on RPATH=$ORIGIN/../lib:$ORIGIN/lib and host
+# PipeWire / xdg-desktop-portal ABI libraries (never bundled inside AppDir).
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+export XDG_DATA_DIRS="${HERE}/usr/share${XDG_DATA_DIRS:+:${XDG_DATA_DIRS}}"
+
+exec "${HERE}/usr/bin/chat_client" "$@"

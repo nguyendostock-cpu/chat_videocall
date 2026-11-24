@@ -6,29 +6,68 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   SQLX_OFFLINE: "true"
 
 jobs:
   dependency-policy:
-    name: Dependency, 400-Line Cap & VSA/FSD Policy
+    name: Dependency, 400-Line Cap, Workflow SHA & VSA/FSD Policy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Run dependency, 400-line cap & VSA/FSD architecture policy guard
         run: bash scripts/check-dependency-policy.sh
+      - name: Verify GitHub Actions 40-char SHA pinning & permissions (SEC-G2-L02)
+        run: |
+          set -euo pipefail
+          for wf in .github/workflows/*.yml; do
+            grep -qE '^permissions:' "$wf"
+            while IFS= read -r line; do
+              if [[ "$line" =~ ^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*([^[:space:]#]+) ]]; then
+                ref="${BASH_REMATCH[2]}"
+                if [[ ! "$ref" =~ @[0-9a-f]{40}$ ]]; then
+                  echo "Unpinned action in $wf: $ref" >&2
+                  exit 1
+                fi
+              fi
+            done < "$wf"
+          done
+      - name: Verify iOS NSE has 0 SQLite/WAL & backup scripts have 0 openssl enc
+        run: |
+          set -euo pipefail
+          ! grep -RniE 'sqlite|wal' client/ios/NotificationServiceExtension/
+          ! grep -En 'openssl[[:space:]]+enc' deploy/backup/*.sh
+
+  cargo-audit:
+    name: Cargo CVE & Advisory Audit (SEC-G2-L02)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Run rustsec/audit-check
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Enforce zero OpenSSL crates in Cargo.lock (ADR-010)
+        run: |
+          set -euo pipefail
+          ! grep -Eq '^name = "(openssl|openssl-sys|native-tls)"$' Cargo.lock
 
   rust-workspace:
     name: Rust Format, Clippy & Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Rust 1.94.1
-        uses: dtolnay/rust-toolchain@1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
+          toolchain: "1.94.1"
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy (complexity <= 15, function lines <= 60)
@@ -61,12 +100,14 @@ jobs:
             os: macos-15
             targets: aarch64-apple-ios
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Rust 1.94.1
-        uses: dtolnay/rust-toolchain@1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
-          targets: ${{ matrix.targets }}
-      - uses: Swatinem/rust-cache@v2
+          toolchain: "1.94.1"
+          target: ${{ matrix.targets }}
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
       - name: Configure Android NDK toolchain for Rust cc/linker
         if: matrix.targets == 'aarch64-linux-android'
         run: |
@@ -102,7 +143,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18.7-alpine
+        image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
         env:
           PGDATA: /var/lib/postgresql/18/docker
           POSTGRES_USER: chat_app
@@ -126,16 +167,19 @@ jobs:
       S3_ACCESS_KEY_ID: minioadmin
       S3_SECRET_ACCESS_KEY: ci_minio_password
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Rust 1.94.1
-        uses: dtolnay/rust-toolchain@1.94.1
-      - uses: Swatinem/rust-cache@v2
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
       - name: Start MinIO (pgsty/silo) and bootstrap chat-media bucket
         run: |
           docker run -d --name ci-minio -p 9000:9000 \
             -e MINIO_ROOT_USER=minioadmin \
             -e MINIO_ROOT_PASSWORD=ci_minio_password \
-            pgsty/silo:latest server /data
+            pgsty/silo:latest@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329 server /data
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then
               break
@@ -145,7 +189,7 @@ jobs:
           curl -fsS http://127.0.0.1:9000/minio/health/live
           docker run --rm --network host \
             -e MC_HOST_local="http://minioadmin:ci_minio_password@127.0.0.1:9000" \
-            pgsty/mc:latest mb --ignore-existing local/chat-media
+            pgsty/mc:latest@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800 mb --ignore-existing local/chat-media
       - name: Run sync-engine & gateway PG18/MinIO integration tests
         run: |
           cargo test -p chat-sync-engine --tests
@@ -158,14 +202,16 @@ jobs:
     name: Protobuf & FRB v2 Generated Code Drift Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Rust 1.94.1
-        uses: dtolnay/rust-toolchain@1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
+          toolchain: "1.94.1"
           components: rustfmt
-      - uses: Swatinem/rust-cache@v2
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
       - name: Setup Flutter SDK
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true
@@ -176,7 +222,7 @@ jobs:
           test -n "$gen_file"
           diff -u proto/src/generated/chat.v1.rs "$gen_file"
       - name: Cache flutter_rust_bridge_codegen 2.13.0
-        uses: actions/cache@v4
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         id: frb-cache
         with:
           path: ~/.cargo/bin/flutter_rust_bridge_codegen
@@ -196,9 +242,9 @@ jobs:
     name: Flutter Format, Analyze & Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Setup Flutter SDK
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true

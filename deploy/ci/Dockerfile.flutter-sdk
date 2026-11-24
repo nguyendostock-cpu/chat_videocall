@@ -1,6 +1,6 @@
-# Flutter 3.x + Dart + Rust 1.94.1 + flutter_rust_bridge_codegen CI SDK Container (G2-D3)
-# Used on Windows/Linux hosts without Flutter/FRB pre-installed in PATH (WP-00, WP-08, WP-10, WP-11).
-FROM ghcr.io/cirruslabs/flutter:stable
+# Flutter 3.x + Dart + Rust 1.94.1 + flutter_rust_bridge_codegen CI SDK Container (G2-D3, SEC-G2-L01)
+# Base image pinned by immutable SHA256 digest (ghcr.io/cirruslabs/flutter:stable).
+FROM ghcr.io/cirruslabs/flutter@sha256:46691e311715845de03a3ba4753a475476936805b29431b1f00f1816981033f8
 
 ARG RUST_TOOLCHAIN_VERSION=1.94.1
 ARG FRB_CODEGEN_VERSION=2.13.0

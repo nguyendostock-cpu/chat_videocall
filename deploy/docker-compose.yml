@@ -1,22 +1,65 @@
 # =============================================================================
-# Chat & Video Call — Local Dev / CI & Production-Aligned Stack
+# Chat & Video Call — Local Dev / CI & Production-Aligned Stack (Phase 4)
 # Spec: docs/03-system-design/system-architecture.md (§2.2),
-#       docs/03-system-design/database-design.md (§1.6),
-#       docs/04-sprint-management/sprint-backlog.md (WP-05, BLK-G2-03, HRK-G2-01)
+#       docs/03-system-design/architecture-decision-record.md (ADR-005..ADR-010)
 #
-# Quickstart (Wave 3 / Local Dev DB + S3):
-#   docker compose -f deploy/docker-compose.yml up -d postgres minio minio-init
+# Profiles:
+#   - default: postgres, minio, minio-init, nginx
+#   - turn:    + coturn
+#   - app:     + single-node chat-gateway (QUIC 8444/udp + HTTP/WS 8080)
+#   - cluster: + gateway-1 & gateway-2 (ClusterBroker TCP Pub/Sub + QUIC 8444/udp)
 # =============================================================================
 
 name: chat-videocall
 
+x-gateway-env: &gateway_env
+  GATEWAY_LISTEN_ADDR: 0.0.0.0:8080
+  METRICS_LISTEN_ADDR: 127.0.0.1:9091
+  DATABASE_URL: postgres://${POSTGRES_USER:-chat_app}:${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_DEV_PASSWORD}@postgres:5432/${POSTGRES_DB:-chat_videocall}
+  DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-20}
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+  S3_ENDPOINT: http://minio:9000
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_BUCKET: ${MINIO_BUCKET:-chat-media}
+  S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+  S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_SECRET}
+  S3_PATH_STYLE: "true"
+  ALLOW_PUBLIC_SIGNUP: ${ALLOW_PUBLIC_SIGNUP:-false}
+  ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-2}
+  WS_GLOBAL_SEND_CAP_BYTES: ${WS_GLOBAL_SEND_CAP_BYTES:-134217728}
+  SERVER_TTL_DAYS: ${SERVER_TTL_DAYS:-14}
+  MAX_CALLS_PER_MIN: ${MAX_CALLS_PER_MIN:-5}
+  SFU_ENABLED: ${SFU_ENABLED:-false}
+  SFU_SIGNALING_ENDPOINT: ${SFU_SIGNALING_ENDPOINT:-wss://chat.localhost/v1/ws}
+  SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
+  SFU_WORKER_COUNT: ${SFU_WORKER_COUNT:-2}
+  SFU_MAX_ROOMS: ${SFU_MAX_ROOMS:-10}
+  SFU_MAX_PARTICIPANTS_PER_ROOM: ${SFU_MAX_PARTICIPANTS_PER_ROOM:-16}
+  SFU_JOIN_TOKEN_TTL_SECS: ${SFU_JOIN_TOKEN_TTL_SECS:-300}
+  SFU_EMPTY_ROOM_TIMEOUT_SECS: ${SFU_EMPTY_ROOM_TIMEOUT_SECS:-60}
+  SFU_UDP_PORT_MIN: ${SFU_UDP_PORT_MIN:-40000}
+  SFU_UDP_PORT_MAX: ${SFU_UDP_PORT_MAX:-49999}
+  SFU_SIGNING_SECRET: ${SFU_SIGNING_SECRET:-}
+  TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:-CHANGE_ME_TURN_HMAC_SECRET}
+  TURN_DOMAIN: ${TURN_DOMAIN:-turn.example.com}
+  TURN_REALM: ${TURN_REALM:-turn.example.com}
+  TURN_TTL_SECS: ${TURN_TTL_SECS:-43200}
+  TURN_MAX_BPS: ${TURN_MAX_BPS:-3000000}
+  TURN_IP_BINDING_ENABLED: ${TURN_IP_BINDING_ENABLED:-true}
+  TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+  JWT_ED25519_PRIVATE_KEY_PEM: ${JWT_ED25519_PRIVATE_KEY_PEM:-}
+  JWT_ED25519_PUBLIC_KEY_PEM: ${JWT_ED25519_PUBLIC_KEY_PEM:-}
+  JWT_ED25519_SEED_HEX: ${JWT_ED25519_SEED_HEX:-}
+  QUIC_ENABLED: ${QUIC_ENABLED:-true}
+  QUIC_LISTEN_ADDR: 0.0.0.0:8444
+  QUIC_ALPN_PROTOCOL: ${QUIC_ALPN_PROTOCOL:-chat-v1-quic}
+  TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
+  RUST_LOG: ${RUST_LOG:-info}
+
 services:
-  # ---------------------------------------------------------------------------
-  # PostgreSQL 18.7 (BLK-G2-03: PG18+ requires mounting /var/lib/postgresql with
-  # PGDATA=/var/lib/postgresql/18/docker — NEVER mount /var/lib/postgresql/data)
-  # ---------------------------------------------------------------------------
+  # PostgreSQL 18.7 (PGDATA=/var/lib/postgresql/18/docker)
   postgres:
-    image: postgres:18.7-alpine
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
     restart: unless-stopped
     environment:
       PGDATA: /var/lib/postgresql/18/docker
@@ -44,11 +87,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-chat_app} -d ${POSTGRES_DB:-chat_videocall}",
-        ]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chat_app} -d ${POSTGRES_DB:-chat_videocall}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -56,11 +95,9 @@ services:
     networks:
       - chat_net
 
-  # ---------------------------------------------------------------------------
-  # MinIO S3-Compatible Local Object Storage (G1-D2)
-  # ---------------------------------------------------------------------------
+  # MinIO S3-Compatible Local Object Storage
   minio:
-    image: ${MINIO_IMAGE:-pgsty/silo:latest}
+    image: ${MINIO_IMAGE:-pgsty/silo:latest@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
@@ -81,15 +118,9 @@ services:
     networks:
       - chat_net
 
-  # ---------------------------------------------------------------------------
-  # MinIO Bucket Bootstrap (Idempotent):
-  #   1. Create bucket if missing
-  #   2. Lifecycle Rule: expire `msg/` prefix after 14 days (`avatar/` untouched)
-  #   3. CORS for direct Presigned PUT / GET / HEAD (HRK-G2-01)
-  #   4. Enforce `X-Content-Type-Options: nosniff` exposure & edge proxy note
-  # ---------------------------------------------------------------------------
+  # MinIO Bucket Bootstrap (14d msg/ lifecycle + CORS + nosniff docs)
   minio-init:
-    image: ${MINIO_MC_IMAGE:-pgsty/mc:latest}
+    image: ${MINIO_MC_IMAGE:-pgsty/mc:latest@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800}
     restart: "no"
     depends_on:
       minio:
@@ -105,17 +136,11 @@ services:
       - |
         mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
         mc mb --ignore-existing "local/$$MINIO_BUCKET"
-
         ilm_rules="$$(mc ilm rule ls "local/$$MINIO_BUCKET" 2>/dev/null || true)"
         case "$$ilm_rules" in
           *msg/*) ;;
           *) mc ilm rule add "local/$$MINIO_BUCKET" --prefix "msg/" --expire-days 14 ;;
         esac
-
-        # HRK-G2-01: Configure S3 CORS for Presigned PUT/GET and expose X-Content-Type-Options.
-        # Note: MinIO Console sends X-Content-Type-Options: nosniff natively; for public S3 GET
-        # endpoints in production (Cloudflare R2 Transform Rule or Nginx S3 proxy), enforce
-        # `X-Content-Type-Options: nosniff` at the Bucket/Domain Response Header Rule layer.
         cat <<'EOF' | mc cors set "local/$$MINIO_BUCKET" -
         <CORSConfiguration>
           <CORSRule>
@@ -133,19 +158,13 @@ services:
           </CORSRule>
         </CORSConfiguration>
         EOF
-
-        echo "MinIO bucket '$$MINIO_BUCKET' initialized (14d lifecycle on msg/ + CORS + nosniff rule)."
+        echo "MinIO bucket '$$MINIO_BUCKET' initialized (14d lifecycle on msg/ + CORS)."
     networks:
       - chat_net
 
-  # ---------------------------------------------------------------------------
   # Nginx >= 1.30.7 L4 TLS SNI Multiplexer & L7 Reverse Proxy (ADR-005)
-  # Profiled under `edge` / `app` or started directly when testing Nginx config.
-  # Generates self-signed dev cert if /etc/nginx/certs/{fullchain,privkey}.pem
-  # are not mounted so `nginx -t` and local HTTPS/WSS probes work cleanly.
-  # ---------------------------------------------------------------------------
   nginx:
-    image: nginx:1.30.7-alpine
+    image: nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
     restart: unless-stopped
     ports:
       - "127.0.0.1:8443:8443"
@@ -185,14 +204,10 @@ services:
     networks:
       - chat_net
 
-  # ---------------------------------------------------------------------------
-  # coturn STUN / TURN / TURN-TLS Relay (GĐ2+ — L4 SNI :443 -> :5348 -> :5349)
-  # Profiled under `turn` / `app` so default local DB/MinIO/Nginx stack starts
-  # cleanly even if the coturn image has not been pulled yet.
-  # ---------------------------------------------------------------------------
+  # coturn STUN / TURN / TURN-TLS Relay
   coturn:
-    image: ${COTURN_IMAGE:-coturn/coturn:4.6.3-alpine}
-    profiles: ["turn", "app"]
+    image: ${COTURN_IMAGE:-coturn/coturn:4.6.3-alpine@sha256:e2bca2f79a4269d7240de5872ab60a9305013ad37296d2acf14f9510874346be}
+    profiles: ["turn", "app", "cluster"]
     user: "65534:65533"
     restart: unless-stopped
     mem_limit: 150m
@@ -216,11 +231,7 @@ services:
       - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
       - nginx_certs:/etc/coturn/certs:ro
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "(turnutils_stunclient 127.0.0.1 >/dev/null 2>&1 || nc -z 127.0.0.1 3478) && nc -z 127.0.0.1 5349",
-        ]
+      test: ["CMD-SHELL", "(turnutils_stunclient 127.0.0.1 >/dev/null 2>&1 || nc -z 127.0.0.1 3478) && nc -z 127.0.0.1 5349"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -228,17 +239,7 @@ services:
     networks:
       - chat_net
 
-  # ---------------------------------------------------------------------------
-  # Rust Modular Monolith Gateway (Optional `app` profile for Wave 3/4 E2E)
-  # Kept behind `profiles: ["app"]` so `docker compose up -d postgres minio minio-init`
-  # runs cleanly before containerizing the Rust gateway binary.
-  #
-  # VPS 4 GB (GĐ3 SFU, Peak RSS <= 3,000 MB):
-  #   - Override: DB_MAX_CONNECTIONS=25, ARGON2_MAX_CONCURRENCY=4,
-  #     WS_GLOBAL_SEND_CAP_BYTES=268435456, SFU_ENABLED=true
-  #   - Open UDP 40000-49999 on VPS host firewall / host networking when SFU is active
-  #     (avoid mapping 10k discrete UDP ports in Docker Desktop bridge on dev hosts).
-  # ---------------------------------------------------------------------------
+  # Single-node Rust Gateway (profile: app; includes QUIC 8444/udp)
   chat-gateway:
     image: ${CHAT_GATEWAY_IMAGE:-chat-gateway:dev}
     profiles: ["app"]
@@ -249,47 +250,73 @@ services:
       minio-init:
         condition: service_completed_successfully
     environment:
-      GATEWAY_LISTEN_ADDR: 0.0.0.0:8080
-      METRICS_LISTEN_ADDR: 127.0.0.1:9091
-      DATABASE_URL: postgres://${POSTGRES_USER:-chat_app}:${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_DEV_PASSWORD}@postgres:5432/${POSTGRES_DB:-chat_videocall}
-      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-20}
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
-      S3_ENDPOINT: http://minio:9000
-      S3_REGION: ${S3_REGION:-us-east-1}
-      S3_BUCKET: ${MINIO_BUCKET:-chat-media}
-      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
-      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_SECRET}
-      S3_PATH_STYLE: "true"
-      ALLOW_PUBLIC_SIGNUP: ${ALLOW_PUBLIC_SIGNUP:-false}
-      ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-2}
-      WS_GLOBAL_SEND_CAP_BYTES: ${WS_GLOBAL_SEND_CAP_BYTES:-134217728}
-      SERVER_TTL_DAYS: ${SERVER_TTL_DAYS:-14}
-      MAX_CALLS_PER_MIN: ${MAX_CALLS_PER_MIN:-5}
-      SFU_ENABLED: ${SFU_ENABLED:-false}
-      SFU_SIGNALING_ENDPOINT: ${SFU_SIGNALING_ENDPOINT:-wss://chat.localhost/v1/ws}
-      SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
-      SFU_WORKER_COUNT: ${SFU_WORKER_COUNT:-2}
-      SFU_MAX_ROOMS: ${SFU_MAX_ROOMS:-10}
-      SFU_MAX_PARTICIPANTS_PER_ROOM: ${SFU_MAX_PARTICIPANTS_PER_ROOM:-16}
-      SFU_JOIN_TOKEN_TTL_SECS: ${SFU_JOIN_TOKEN_TTL_SECS:-300}
-      SFU_EMPTY_ROOM_TIMEOUT_SECS: ${SFU_EMPTY_ROOM_TIMEOUT_SECS:-60}
-      SFU_UDP_PORT_MIN: ${SFU_UDP_PORT_MIN:-40000}
-      SFU_UDP_PORT_MAX: ${SFU_UDP_PORT_MAX:-49999}
-      SFU_SIGNING_SECRET: ${SFU_SIGNING_SECRET:-}
-      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:-CHANGE_ME_TURN_HMAC_SECRET}
-      TURN_DOMAIN: ${TURN_DOMAIN:-turn.example.com}
-      TURN_REALM: ${TURN_REALM:-turn.example.com}
-      TURN_TTL_SECS: ${TURN_TTL_SECS:-43200}
-      TURN_MAX_BPS: ${TURN_MAX_BPS:-3000000}
-      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
-      JWT_ED25519_PRIVATE_KEY_PEM: ${JWT_ED25519_PRIVATE_KEY_PEM:-}
-      JWT_ED25519_PUBLIC_KEY_PEM: ${JWT_ED25519_PUBLIC_KEY_PEM:-}
-      JWT_ED25519_SEED_HEX: ${JWT_ED25519_SEED_HEX:-}
-      RUST_LOG: ${RUST_LOG:-info}
+      <<: *gateway_env
     ports:
       - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${QUIC_HOST_PORT:-8444}:8444/udp"
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - chat_net
+
+  # Multi-node Stateless Gateway Cluster (profile: cluster, US-043 / US-045)
+  gateway-1:
+    image: ${CHAT_GATEWAY_IMAGE:-chat-gateway:dev}
+    profiles: ["cluster"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *gateway_env
+      CLUSTER_ENABLED: "true"
+      CLUSTER_NODE_ID: gateway-1
+      CLUSTER_BROKER_LISTEN_ADDR: 0.0.0.0:9100
+      CLUSTER_BROKER_PEERS: gateway-2:9100
+      CLUSTER_SHARED_SECRET: ${CLUSTER_SHARED_SECRET:-CHANGE_ME_CLUSTER_SECRET}
+    ports:
+      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:8444:8444/udp"
+    expose:
+      - "9100"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/readyz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - chat_net
+
+  gateway-2:
+    image: ${CHAT_GATEWAY_IMAGE:-chat-gateway:dev}
+    profiles: ["cluster"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *gateway_env
+      CLUSTER_ENABLED: "true"
+      CLUSTER_NODE_ID: gateway-2
+      CLUSTER_BROKER_LISTEN_ADDR: 0.0.0.0:9100
+      CLUSTER_BROKER_PEERS: gateway-1:9100
+      CLUSTER_SHARED_SECRET: ${CLUSTER_SHARED_SECRET:-CHANGE_ME_CLUSTER_SECRET}
+    ports:
+      - "127.0.0.1:8082:8080"
+      - "127.0.0.1:8445:8444/udp"
+    expose:
+      - "9100"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8080/readyz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
