@@ -17,7 +17,9 @@ use super::checkpoint_store::{
     TransferCheckpoint, load_checkpoint, mark_checkpoint_status, rollback_transfer,
     upsert_checkpoint,
 };
-use super::lan_crypto::{EphemeralKeyPair, LanSessionKeys, QrPairingPayload};
+use super::lan_crypto::{
+    EphemeralKeyPair, LanSessionKeys, QrPairingPayload, validate_lan_session_id,
+};
 use super::lan_wire::{
     CONNECT_TIMEOUT, MSG_CHUNK_ACK, MSG_CHUNK_DATA, MSG_COMPLETE, decode_u32_le, read_frame,
     read_server_hello, write_client_hello, write_frame,
@@ -62,15 +64,27 @@ pub async fn receive_lan_transfer(
     qr: &QrPairingPayload,
     options: &LanReceiveOptions,
 ) -> Result<LanReceiveOutcome, BackupTransferError> {
+    receive_lan_transfer_with_keypair(db_factory, qr, options, None).await
+}
+
+/// Variant of [`receive_lan_transfer`] allowing a caller to reuse a pre-generated ephemeral
+/// `X25519` keypair from QR pairing preview so the handshake SAS matches verbatim (`SEC-G4-H02`).
+pub async fn receive_lan_transfer_with_keypair(
+    db_factory: &DbConnectionFactory,
+    qr: &QrPairingPayload,
+    options: &LanReceiveOptions,
+    receiver_keypair: Option<EphemeralKeyPair>,
+) -> Result<LanReceiveOutcome, BackupTransferError> {
+    qr.validate()?;
     let mut conn = db_factory.open_writer()?;
-    let staging_path = staging_part_path(&db_factory.config().db_path, &qr.session_id);
+    let staging_path = staging_part_path(&db_factory.config().db_path, &qr.session_id)?;
     let existing = load_checkpoint(&conn, &qr.session_id)?;
     let resume_from = existing
         .as_ref()
         .filter(|_| staging_path.exists())
         .map_or(0, TransferCheckpoint::next_resume_chunk);
 
-    let (mut stream, keys) = connect_and_handshake(qr, resume_from).await?;
+    let (mut stream, keys) = connect_and_handshake(qr, resume_from, receiver_keypair).await?;
     let mut cp = prepare_checkpoint(
         existing,
         qr,
@@ -123,6 +137,7 @@ pub fn cancel_and_rollback_lan_transfer(
     session_id: &str,
     now_ms: i64,
 ) -> Result<(), BackupTransferError> {
+    validate_lan_session_id(session_id)?;
     let conn = db_factory.open_writer()?;
     rollback_transfer(&conn, session_id, "CANCELED", now_ms)
 }
@@ -144,8 +159,12 @@ struct ReceiveLoopCtx<'a> {
 async fn connect_and_handshake(
     qr: &QrPairingPayload,
     resume_from: u32,
+    receiver_keypair: Option<EphemeralKeyPair>,
 ) -> Result<(TcpStream, LanSessionKeys), BackupTransferError> {
-    let keypair = EphemeralKeyPair::generate()?;
+    let keypair = match receiver_keypair {
+        Some(kp) => kp,
+        None => EphemeralKeyPair::generate()?,
+    };
     let sender_pub = qr.sender_public_bytes()?;
     let session_nonce = qr.session_nonce_bytes()?;
     let shared = keypair.diffie_hellman(&sender_pub)?;
@@ -294,9 +313,10 @@ fn finalize_staging_import(
     Ok(report)
 }
 
-fn staging_part_path(db_path: &Path, session_id: &str) -> PathBuf {
+fn staging_part_path(db_path: &Path, session_id: &str) -> Result<PathBuf, BackupTransferError> {
+    validate_lan_session_id(session_id)?;
     let parent = db_path.parent().unwrap_or_else(|| Path::new("."));
-    parent.join(format!("{session_id}.lan.part"))
+    Ok(parent.join(format!("{session_id}.lan.part")))
 }
 
 fn write_staging_chunk(path: &Path, offset: u64, data: &[u8]) -> Result<(), BackupTransferError> {

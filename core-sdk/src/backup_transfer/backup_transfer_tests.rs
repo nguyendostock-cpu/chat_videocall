@@ -3,6 +3,9 @@
 
 use std::fs;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use sha2::{Digest as _, Sha256};
 use tempfile::tempdir;
 
 use crate::secrets::SecretString;
@@ -10,9 +13,10 @@ use crate::storage::{
     ConversationRow, DbConfig, DbConnectionFactory, DeviceMemoryProfile, NewMessageRecord,
 };
 
+use super::local_backup_codec::encode_header;
 use super::{
     BackupKdfParams, BackupTransferError, EphemeralKeyPair, ExportedTombstone, LanSessionKeys,
-    QrPairingPayload, export_encrypted_backup, import_encrypted_backup,
+    QrPairingPayload, export_encrypted_backup, import_encrypted_backup, validate_lan_session_id,
 };
 
 fn sample_conv(id: &str) -> ConversationRow {
@@ -235,4 +239,119 @@ async fn encrypted_local_backup_roundtrip_deduplicates_applies_tombstones_and_re
     );
     assert!(report.fts_reindexed && !kept.is_empty() && revoked.is_empty());
     assert_tampered_backup_rejected(&dst_factory, &backup_file, &pass);
+}
+
+#[test]
+fn sec_g4_h02_rejects_session_id_traversal_and_bad_chunk_sizes() {
+    let long_id = "a".repeat(65);
+    for bad_sid in [
+        "",
+        "../evil",
+        "..\\evil",
+        "/etc/passwd",
+        "C:\\Windows\\evil",
+        "bad/slash",
+        "bad.dot",
+        "bad space",
+        "bad\0nul",
+        long_id.as_str(),
+    ] {
+        assert!(matches!(
+            validate_lan_session_id(bad_sid),
+            Err(BackupTransferError::InvalidInput(_))
+        ));
+    }
+    let kp = EphemeralKeyPair::generate().expect("kp");
+    let mut qr = sample_valid_qr(&kp);
+    assert!(qr.validate().is_ok());
+    for bad_chunk in [0_u32, 4_095, 1_048_577] {
+        qr.chunk_size_bytes = bad_chunk;
+        assert!(matches!(
+            qr.validate(),
+            Err(BackupTransferError::InvalidInput(_))
+        ));
+    }
+}
+
+#[test]
+fn sec_g4_h02_rejects_public_or_unspecified_lan_qr_addresses() {
+    let kp = EphemeralKeyPair::generate().expect("kp");
+    let base = sample_valid_qr(&kp);
+    for ok_addr in [
+        "10.0.0.5:8080",
+        "172.16.4.9:8080",
+        "169.254.1.2:8080",
+        "127.0.0.1:8080",
+        "[::1]:8080",
+        "[fd12:3456::1]:8080",
+        "[fe80::1]:8080",
+    ] {
+        let mut qr = base.clone();
+        qr.lan_addr = ok_addr.to_owned();
+        assert!(qr.validate().is_ok(), "LAN addr {ok_addr} should pass");
+    }
+    for bad_addr in [
+        "8.8.8.8:9000",
+        "1.1.1.1:443",
+        "0.0.0.0:9000",
+        "[::]:9000",
+        "[2001:4860:4860::8888]:9000",
+        "192.168.1.42:0",
+        "not-a-socket-addr",
+    ] {
+        let mut qr = base.clone();
+        qr.lan_addr = bad_addr.to_owned();
+        let raw_uri = format!(
+            "chat-lan://v1/{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&qr).expect("json"))
+        );
+        assert!(matches!(
+            QrPairingPayload::from_qr_uri(&raw_uri),
+            Err(BackupTransferError::InvalidInput(_))
+        ));
+    }
+}
+
+#[test]
+fn sec_g4_h02_rejects_untrusted_backup_header_with_excessive_argon2_costs() {
+    let dir = tempdir().expect("tempdir");
+    let dst = DbConnectionFactory::new(DbConfig::new(
+        dir.path().join("dos_dst.db"),
+        DeviceMemoryProfile::Desktop,
+    ));
+    let pass = SecretString::new("Any-Passphrase-2026!");
+    let bad_kdfs = [
+        (4_194_304, 2, 1),
+        (32_768, 999, 1),
+        (32_768, 2, 64),
+        (0, 1, 1),
+    ];
+    for (idx, (m, t, p)) in bad_kdfs.into_iter().enumerate() {
+        let kdf = BackupKdfParams {
+            m_cost_kib: m,
+            t_cost: t,
+            p_cost: p,
+        };
+        let hdr = encode_header(kdf, &[0x11_u8; 16], &[0x22_u8; 16], 1, 64);
+        let mut blob = hdr.to_vec();
+        blob.extend_from_slice(&Sha256::digest(hdr));
+        let path = dir.path().join(format!("malicious_{idx}.bak"));
+        fs::write(&path, &blob).expect("write malicious bak");
+        let res = import_encrypted_backup(&dst, &path, &pass, &[]);
+        assert!(matches!(res, Err(BackupTransferError::InvalidInput(_))));
+    }
+}
+
+fn sample_valid_qr(kp: &EphemeralKeyPair) -> QrPairingPayload {
+    QrPairingPayload {
+        version: 1,
+        session_id: "lan_valid-01".to_owned(),
+        lan_addr: "192.168.1.42:9000".to_owned(),
+        sender_x25519_pub_hex: hex::encode(kp.public_bytes()),
+        session_nonce_hex: "33".repeat(16),
+        chunk_size_bytes: 65_536,
+        total_chunks: 2,
+        total_bytes: 100_000,
+        archive_sha256_hex: "bb".repeat(32),
+    }
 }

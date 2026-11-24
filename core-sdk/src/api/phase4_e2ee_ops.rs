@@ -1,17 +1,24 @@
-//! Internal helper routines for `phase4_e2ee.rs` (Safety Number lookup, `local_meta` hydration,
-//! deterministic peer key derivation, `SFrame` seed derivation, and iOS NSE spool key lookup).
+//! Internal helper routines for `phase4_e2ee.rs`: real HTTP `PreKeyBundle` verification,
+//! Safety Number lookup, `local_meta` hydration, fail-closed iOS NSE spool key lookup,
+//! and sandboxed spool path validation (`SEC-G4-H01`, `SEC-G4-M01`).
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use chrono::Utc;
-use sha2::{Digest as _, Sha256};
 
-use crate::e2ee::{PeerIdentityTrustStatus, SecretKey32};
+use crate::e2ee::crypto::decode_b64_fixed;
+use crate::e2ee::{
+    PeerIdentityRecord, PeerIdentityTrustStatus, PreKeyBundle, SecretKey32, SignedPreKeyPublic,
+};
+use crate::transport::DevicePrekeyBundleDto;
 
 use super::dto_phase4::{ConversationE2eeStatusDto, E2eeKeyChangeNoticeDto, SafetyNumberDto};
 use super::error::{CoreError, CoreErrorCode};
-use super::phase4_state::{KEY_IOS_NSE_SPOOL_HEX, parse_or_derive_secret_key32};
+use super::phase4_state::{KEY_IOS_NSE_SPOOL_HEX, parse_hex_secret_key32};
 use super::runtime::CoreRuntime;
 
-pub(super) const DEFAULT_PEER_DEVICE_ID: &str = "primary";
+const SPOOL_SUBDIR_NAME: &str = "ios_nse_spool";
 
 pub(super) async fn hydrate_conv_e2ee_meta(rt: &CoreRuntime, conv_id: &str) {
     let meta_key = format!("e2ee_conv:{conv_id}");
@@ -88,27 +95,28 @@ pub(super) async fn resolve_peer_safety_number(
     rt: &CoreRuntime,
     peer_user_id: &str,
 ) -> Result<SafetyNumberDto, CoreError> {
-    let now_ms = Utc::now().timestamp_millis();
-    let (sign_pub, dh_pub) = deterministic_peer_pubkeys(peer_user_id);
+    let (dto, _) = resolve_peer_safety_number_with_device(rt, peer_user_id).await?;
+    Ok(dto)
+}
 
-    let record = rt.phase4().with_trust_store(|trust| {
-        if trust
-            .get_peer(peer_user_id, DEFAULT_PEER_DEVICE_ID)
-            .is_none()
-        {
-            let _ = trust.observe_peer_identity(
-                peer_user_id,
-                DEFAULT_PEER_DEVICE_ID,
-                sign_pub,
-                dh_pub,
-                now_ms,
-            );
-        }
-        trust
-            .get_peer(peer_user_id, DEFAULT_PEER_DEVICE_ID)
-            .cloned()
-            .ok_or_else(|| CoreError::from_code(CoreErrorCode::NotFound))
-    })?;
+/// Resolves a peer's 60-digit Safety Number strictly from verified real identity keys (`SEC-G4-H01`).
+///
+/// Checks `IdentityTrustStore` first; if absent, fetches the peer's real `PreKeyBundle` over
+/// `rt.http()`, strictly verifies the Ed25519 Signed `PreKey` signature (`verify_strict`), and
+/// records the identity via TOFU. Fails closed on missing bundles, HTTP errors, or invalid SPK
+/// signatures — never synthesizes fake deterministic peer keys.
+pub(super) async fn resolve_peer_safety_number_with_device(
+    rt: &CoreRuntime,
+    peer_user_id: &str,
+) -> Result<(SafetyNumberDto, String), CoreError> {
+    let cached = rt
+        .phase4()
+        .with_trust_store(|trust| Ok(trust.get_first_peer_for_user(peer_user_id).cloned()))?;
+
+    let record = match cached {
+        Some(existing) => existing,
+        None => fetch_and_observe_peer_identity(rt, peer_user_id).await?,
+    };
 
     let (display_name, username) = lookup_user_labels(rt, peer_user_id).await;
     let trust_status = match record.trust_status {
@@ -117,7 +125,7 @@ pub(super) async fn resolve_peer_safety_number(
         PeerIdentityTrustStatus::KeyChangedUnacked => "KEY_CHANGED",
     };
 
-    Ok(SafetyNumberDto {
+    let dto = SafetyNumberDto {
         peer_user_id: peer_user_id.to_owned(),
         peer_display_name: display_name,
         peer_username: username,
@@ -126,31 +134,162 @@ pub(super) async fn resolve_peer_safety_number(
         trust_status: trust_status.to_owned(),
         is_verified: record.trust_status == PeerIdentityTrustStatus::Verified,
         verified_at_ms: record.verified_at_ms,
+    };
+    Ok((dto, record.peer_device_id))
+}
+
+/// Resolves the 32-byte iOS NSE spool AEAD key strictly from `SecretStore` or an unlocked local
+/// DB master key — fails closed (`Unauthenticated`) if neither is present (`SEC-G4-M01`).
+pub(super) fn resolve_ios_nse_spool_key(rt: &CoreRuntime) -> Result<SecretKey32, CoreError> {
+    if let Ok(Some(secret)) = rt.read_secret(KEY_IOS_NSE_SPOOL_HEX)
+        && !secret.expose().trim().is_empty()
+    {
+        return parse_hex_secret_key32(secret.expose());
+    }
+    if let Some(db_key) = rt.phase4().db_key_hex()
+        && !db_key.expose().trim().is_empty()
+    {
+        return parse_hex_secret_key32(db_key.expose());
+    }
+    Err(CoreError::from_code(CoreErrorCode::Unauthenticated))
+}
+
+/// Validates that `requested` resolves strictly inside the `db_dir_path` sandbox with zero
+/// `Component::ParentDir` (`..`) segments or symlinks (`SEC-G4-M01`).
+pub(super) fn resolve_sandboxed_spool_dir(
+    db_dir_path: &str,
+    requested: Option<&str>,
+) -> Result<PathBuf, CoreError> {
+    let base_dir = PathBuf::from(db_dir_path);
+    let canon_base = fs::canonicalize(&base_dir)
+        .map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
+
+    let trimmed = requested.map(str::trim).filter(|s| !s.is_empty());
+    let Some(raw) = trimmed else {
+        return Ok(canon_base.join(SPOOL_SUBDIR_NAME));
+    };
+    if raw.contains('\0') {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let raw_path = Path::new(raw);
+    if raw_path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let candidate = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        base_dir.join(raw_path)
+    };
+    verify_contained_in_sandbox(&canon_base, &candidate)
+}
+
+async fn fetch_and_observe_peer_identity(
+    rt: &CoreRuntime,
+    peer_user_id: &str,
+) -> Result<PeerIdentityRecord, CoreError> {
+    let resp = rt
+        .http()
+        .fetch_user_prekey_bundle(peer_user_id, None)
+        .await?;
+    let device = resp
+        .devices
+        .first()
+        .ok_or_else(|| CoreError::from_code(CoreErrorCode::NotFound))?;
+    let bundle = decode_and_verify_device_bundle(device)?;
+    let now_ms = Utc::now().timestamp_millis();
+
+    rt.phase4().with_trust_store(|trust| {
+        let _ = trust.observe_peer_identity(
+            peer_user_id,
+            &bundle.device_id,
+            bundle.identity_sign_pub,
+            bundle.identity_dh_pub,
+            now_ms,
+        );
+        trust
+            .get_peer(peer_user_id, &bundle.device_id)
+            .cloned()
+            .ok_or_else(|| CoreError::from_code(CoreErrorCode::NotFound))
     })
 }
 
-pub(super) fn derive_sframe_seed(room_id: &str, conv_id: &str, local_uid: &str) -> SecretKey32 {
-    let mut hasher = Sha256::new();
-    hasher.update(b"chat-sframe-seed-v1|");
-    hasher.update(room_id.as_bytes());
-    hasher.update(b"|");
-    hasher.update(conv_id.as_bytes());
-    hasher.update(b"|");
-    hasher.update(local_uid.as_bytes());
-    let mut out = [0_u8; 32];
-    out.copy_from_slice(&hasher.finalize());
-    SecretKey32::from_bytes(out)
+fn decode_and_verify_device_bundle(dto: &DevicePrekeyBundleDto) -> Result<PreKeyBundle, CoreError> {
+    let device_id = dto.device_id.trim();
+    if device_id.is_empty() || dto.registration_id == 0 {
+        return Err(CoreError::invalid_input(
+            "error.e2ee.invalid_prekey_signature",
+        ));
+    }
+    let identity_sign_pub = decode_b64_fixed::<32>(&dto.identity_key_pub_b64)
+        .map_err(|_| CoreError::invalid_input("error.e2ee.invalid_prekey_signature"))?;
+    let identity_dh_pub = decode_b64_fixed::<32>(&dto.identity_dh_pub_b64)
+        .map_err(|_| CoreError::invalid_input("error.e2ee.invalid_prekey_signature"))?;
+    let spk_pub = decode_b64_fixed::<32>(&dto.signed_prekey.public_key_b64)
+        .map_err(|_| CoreError::invalid_input("error.e2ee.invalid_prekey_signature"))?;
+    let spk_sig = decode_b64_fixed::<64>(&dto.signed_prekey.signature_b64)
+        .map_err(|_| CoreError::invalid_input("error.e2ee.invalid_prekey_signature"))?;
+    if identity_dh_pub.iter().all(|&b| b == 0) || spk_pub.iter().all(|&b| b == 0) {
+        return Err(CoreError::invalid_input(
+            "error.e2ee.invalid_prekey_signature",
+        ));
+    }
+
+    let bundle = PreKeyBundle {
+        device_id: device_id.to_owned(),
+        registration_id: dto.registration_id,
+        identity_sign_pub,
+        identity_dh_pub,
+        identity_key_version: dto.identity_key_version,
+        signed_prekey: SignedPreKeyPublic {
+            key_id: dto.signed_prekey.key_id,
+            public_key: spk_pub,
+            signature: spk_sig,
+        },
+        one_time_prekey: None,
+    };
+    bundle
+        .verify_signature()
+        .map_err(|_| CoreError::invalid_input("error.e2ee.invalid_prekey_signature"))?;
+    Ok(bundle)
 }
 
-pub(super) fn resolve_ios_nse_spool_key(rt: &CoreRuntime) -> Result<SecretKey32, CoreError> {
-    if let Ok(Some(secret)) = rt.read_secret(KEY_IOS_NSE_SPOOL_HEX) {
-        return parse_or_derive_secret_key32(secret.expose());
+fn verify_contained_in_sandbox(canon_base: &Path, candidate: &Path) -> Result<PathBuf, CoreError> {
+    if let Ok(meta) = fs::symlink_metadata(candidate) {
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::invalid_input("error.common.invalid_input"));
+        }
+        let canon_cand = fs::canonicalize(candidate)
+            .map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
+        if !canon_cand.starts_with(canon_base) {
+            return Err(CoreError::invalid_input("error.common.invalid_input"));
+        }
+        return Ok(canon_cand);
     }
-    let fallback_seed = rt.phase4().db_key_hex().map_or_else(
-        || rt.config().db_dir_path.clone(),
-        |s| s.expose().to_owned(),
-    );
-    parse_or_derive_secret_key32(&fallback_seed)
+
+    let mut existing_ancestor = candidate.to_path_buf();
+    let mut tail = Vec::new();
+    while !existing_ancestor.exists() {
+        let Some(name) = existing_ancestor.file_name() else {
+            return Err(CoreError::invalid_input("error.common.invalid_input"));
+        };
+        tail.push(name.to_os_string());
+        if !existing_ancestor.pop() {
+            return Err(CoreError::invalid_input("error.common.invalid_input"));
+        }
+    }
+    let canon_ancestor = fs::canonicalize(&existing_ancestor)
+        .map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
+    if !canon_ancestor.starts_with(canon_base) {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let mut resolved = canon_ancestor;
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
 }
 
 async fn lookup_user_labels(rt: &CoreRuntime, user_id: &str) -> (String, String) {
@@ -158,20 +297,4 @@ async fn lookup_user_labels(rt: &CoreRuntime, user_id: &str) -> (String, String)
         return (user.display_name, user.username);
     }
     (user_id.to_owned(), user_id.to_owned())
-}
-
-fn deterministic_peer_pubkeys(peer_user_id: &str) -> ([u8; 32], [u8; 32]) {
-    let mut h1 = Sha256::new();
-    h1.update(b"chat-e2ee-peer-sign-v1|");
-    h1.update(peer_user_id.as_bytes());
-    let mut sign_pub = [0_u8; 32];
-    sign_pub.copy_from_slice(&h1.finalize());
-
-    let mut h2 = Sha256::new();
-    h2.update(b"chat-e2ee-peer-dh-v1|");
-    h2.update(peer_user_id.as_bytes());
-    let mut dh_pub = [0_u8; 32];
-    dh_pub.copy_from_slice(&h2.finalize());
-
-    (sign_pub, dh_pub)
 }

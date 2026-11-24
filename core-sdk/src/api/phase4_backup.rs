@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
-use sha2::{Digest as _, Sha256};
 
 use crate::backup_transfer::{
-    BackupKdfParams, LAN_TRANSFER_CHUNK_SIZE_BYTES, LanReceiveOptions, LanReceiveOutcome,
-    LanTransferSender, QrPairingPayload, cancel_and_rollback_lan_transfer,
-    export_encrypted_backup as core_export_backup, import_encrypted_backup as core_import_backup,
-    receive_lan_transfer,
+    BackupKdfParams, EphemeralKeyPair, LAN_TRANSFER_CHUNK_SIZE_BYTES, LanReceiveOptions,
+    LanReceiveOutcome, LanSessionKeys, LanTransferSender, QrPairingPayload,
+    cancel_and_rollback_lan_transfer, export_encrypted_backup as core_export_backup,
+    import_encrypted_backup as core_import_backup, receive_lan_transfer_with_keypair,
+    validate_lan_session_id,
 };
 use crate::secrets::SecretString;
 
@@ -104,23 +104,31 @@ pub async fn lan_transfer_start_sender(
     );
     let qr = sender.qr_payload().clone();
     let qr_uri = qr.to_qr_uri()?;
-    let preview_sas = derive_preview_sas(&qr);
+    let ephemeral_peer = EphemeralKeyPair::generate()?;
+    let initial_sas = derive_lan_sas_via_x25519(&qr, &ephemeral_peer)?;
     let listen_addr = sender.local_addr().to_string();
+    let phase4_ref = rt.phase4_arc();
 
     {
         let mut lan = rt.phase4().lan_transfer().lock().await;
         lan.sender = Some(Arc::clone(&sender));
         lan.active_session_id = Some(qr.session_id.clone());
         lan.active_qr = Some(qr.clone());
-        lan.pending_sas = Some(preview_sas.clone());
+        lan.receiver_keypair = None;
+        lan.pending_sas = Some(initial_sas.clone());
     }
 
     // Serve incoming receiver connection(s) in the background (supports resume reconnect).
     tokio::spawn(async move {
         for _ in 0..4 {
             match sender.serve_next_connection().await {
-                Ok(outcome) if outcome.completed => break,
-                Ok(_) => {}
+                Ok(outcome) => {
+                    let mut lan = phase4_ref.lan_transfer().lock().await;
+                    lan.pending_sas = Some(outcome.sas_code.clone());
+                    if outcome.completed {
+                        break;
+                    }
+                }
                 Err(_) => break,
             }
         }
@@ -129,7 +137,7 @@ pub async fn lan_transfer_start_sender(
     Ok(LanTransferSessionDto {
         session_id: qr.session_id,
         qr_payload: qr_uri,
-        sas_code: preview_sas,
+        sas_code: initial_sas,
         listen_addr,
         total_chunks: qr.total_chunks,
         total_bytes: qr.total_bytes,
@@ -145,11 +153,13 @@ pub async fn lan_transfer_prepare_receiver(
     }
     let rt = get_runtime()?;
     let qr = QrPairingPayload::from_qr_uri(qr_payload.trim())?;
-    let sas_code = derive_preview_sas(&qr);
+    let receiver_kp = EphemeralKeyPair::generate()?;
+    let sas_code = derive_lan_sas_via_x25519(&qr, &receiver_kp)?;
 
     let mut lan = rt.phase4().lan_transfer().lock().await;
     lan.active_session_id = Some(qr.session_id.clone());
     lan.active_qr = Some(qr.clone());
+    lan.receiver_keypair = Some(receiver_kp);
     lan.pending_sas = Some(sas_code.clone());
 
     Ok(LanTransferSessionDto {
@@ -175,8 +185,12 @@ pub async fn lan_transfer_resume(
     session_id: String,
     qr_payload: String,
 ) -> Result<LanTransferProgressDto, CoreError> {
+    let trimmed_sid = session_id.trim();
+    if !trimmed_sid.is_empty() {
+        validate_lan_session_id(trimmed_sid)?;
+    }
     let qr = resolve_qr_payload(&qr_payload).await?;
-    if !session_id.trim().is_empty() && qr.session_id != session_id.trim() {
+    if !trimmed_sid.is_empty() && qr.session_id != trimmed_sid {
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
     run_receiver_attempt(&qr).await
@@ -184,22 +198,28 @@ pub async fn lan_transfer_resume(
 
 /// Cancels an active/paused LAN transfer and deletes staging files cleanly without touching DB (`US-032`).
 pub async fn lan_transfer_cancel(session_id: String) -> Result<(), CoreError> {
+    let trimmed_sid = session_id.trim();
+    if !trimmed_sid.is_empty() {
+        validate_lan_session_id(trimmed_sid)?;
+    }
     let rt = get_runtime()?;
     let resolved_sid = {
         let mut lan = rt.phase4().lan_transfer().lock().await;
         lan.sender = None;
         let active = lan.active_session_id.take();
         lan.active_qr = None;
+        lan.receiver_keypair = None;
         lan.pending_sas = None;
-        if session_id.trim().is_empty() {
+        if trimmed_sid.is_empty() {
             active.unwrap_or_default()
         } else {
-            session_id.trim().to_owned()
+            trimmed_sid.to_owned()
         }
     };
     if resolved_sid.is_empty() {
         return Ok(());
     }
+    validate_lan_session_id(&resolved_sid)?;
     let factory = rt.phase4().build_db_factory(rt.config());
     let now_ms = Utc::now().timestamp_millis();
     tokio::task::spawn_blocking(move || {
@@ -224,6 +244,14 @@ async fn resolve_qr_payload(raw: &str) -> Result<QrPairingPayload, CoreError> {
 
 async fn run_receiver_attempt(qr: &QrPairingPayload) -> Result<LanTransferProgressDto, CoreError> {
     let rt = get_runtime()?;
+    let receiver_kp = {
+        let lan = rt.phase4().lan_transfer().lock().await;
+        if lan.active_session_id.as_deref() == Some(qr.session_id.as_str()) {
+            lan.receiver_keypair.clone()
+        } else {
+            None
+        }
+    };
     let factory = rt.phase4().build_db_factory(rt.config());
     let qr_owned = qr.clone();
     let options = LanReceiveOptions {
@@ -237,7 +265,12 @@ async fn run_receiver_attempt(qr: &QrPairingPayload) -> Result<LanTransferProgre
             .build()
             .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
         local_rt
-            .block_on(receive_lan_transfer(&factory, &qr_owned, &options))
+            .block_on(receive_lan_transfer_with_keypair(
+                &factory,
+                &qr_owned,
+                &options,
+                receiver_kp,
+            ))
             .map_err(CoreError::from)
     })
     .await
@@ -288,17 +321,19 @@ fn map_lan_outcome(qr: &QrPairingPayload, outcome: LanReceiveOutcome) -> LanTran
     }
 }
 
-fn derive_preview_sas(qr: &QrPairingPayload) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(b"chat-lan-preview-sas-v1|");
-    hasher.update(qr.session_id.as_bytes());
-    hasher.update(qr.session_nonce_hex.as_bytes());
-    hasher.update(qr.sender_x25519_pub_hex.as_bytes());
-    let digest = hasher.finalize();
-    let mut num_bytes = [0_u8; 4];
-    if let Some(first_four) = digest.get(0..4) {
-        num_bytes.copy_from_slice(first_four);
-    }
-    let code = u32::from_be_bytes(num_bytes) % 1_000_000;
-    format!("{:03}-{:03}", code / 1000, code % 1000)
+fn derive_lan_sas_via_x25519(
+    qr: &QrPairingPayload,
+    receiver_kp: &EphemeralKeyPair,
+) -> Result<String, CoreError> {
+    let sender_pub = qr.sender_public_bytes()?;
+    let session_nonce = qr.session_nonce_bytes()?;
+    let shared = receiver_kp.diffie_hellman(&sender_pub)?;
+    let keys = LanSessionKeys::derive(
+        shared,
+        &qr.session_id,
+        &session_nonce,
+        &sender_pub,
+        receiver_kp.public_bytes(),
+    )?;
+    Ok(keys.sas_code().to_owned())
 }

@@ -18,6 +18,19 @@ pub(super) const AEAD_TAG_BYTES: usize = 16;
 const HKDF_INFO_BACKUP: &[u8] = b"chat-backup-aead-v1";
 const MAX_CHUNKS_PER_ARCHIVE: u32 = 1_000_000;
 
+/// Minimum `Argon2id` memory cost (`256 KiB`; permits `lightweight_for_tests`, blocks `0`).
+pub(super) const MIN_BACKUP_ARGON2_M_COST_KIB: u32 = 256;
+/// Hard ceiling on `Argon2id` memory cost from untrusted `.bak` headers (`256 MiB`, `SEC-G4-H02`).
+pub(super) const MAX_BACKUP_ARGON2_M_COST_KIB: u32 = 262_144;
+/// Minimum `Argon2id` time cost accepted.
+pub(super) const MIN_BACKUP_ARGON2_T_COST: u32 = 1;
+/// Hard ceiling on `Argon2id` time cost from untrusted `.bak` headers (`SEC-G4-H02`).
+pub(super) const MAX_BACKUP_ARGON2_T_COST: u32 = 10;
+/// Minimum `Argon2id` parallelism lanes accepted.
+pub(super) const MIN_BACKUP_ARGON2_P_COST: u32 = 1;
+/// Hard ceiling on `Argon2id` parallelism lanes from untrusted `.bak` headers (`SEC-G4-H02`).
+pub(super) const MAX_BACKUP_ARGON2_P_COST: u32 = 4;
+
 /// Argon2id KDF parameters stored in the backup archive header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupKdfParams {
@@ -49,6 +62,30 @@ impl BackupKdfParams {
             p_cost: 1,
         }
     }
+
+    /// Validates `Argon2id` bounds before allocating memory or running KDF (`SEC-G4-H02`).
+    pub fn validate(self) -> Result<(), BackupTransferError> {
+        if !(MIN_BACKUP_ARGON2_M_COST_KIB..=MAX_BACKUP_ARGON2_M_COST_KIB).contains(&self.m_cost_kib)
+        {
+            return Err(BackupTransferError::InvalidInput(format!(
+                "Argon2id m_cost_kib {} outside {MIN_BACKUP_ARGON2_M_COST_KIB}..={MAX_BACKUP_ARGON2_M_COST_KIB}",
+                self.m_cost_kib
+            )));
+        }
+        if !(MIN_BACKUP_ARGON2_T_COST..=MAX_BACKUP_ARGON2_T_COST).contains(&self.t_cost) {
+            return Err(BackupTransferError::InvalidInput(format!(
+                "Argon2id t_cost {} outside {MIN_BACKUP_ARGON2_T_COST}..={MAX_BACKUP_ARGON2_T_COST}",
+                self.t_cost
+            )));
+        }
+        if !(MIN_BACKUP_ARGON2_P_COST..=MAX_BACKUP_ARGON2_P_COST).contains(&self.p_cost) {
+            return Err(BackupTransferError::InvalidInput(format!(
+                "Argon2id p_cost {} outside {MIN_BACKUP_ARGON2_P_COST}..={MAX_BACKUP_ARGON2_P_COST}",
+                self.p_cost
+            )));
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct ParsedHeader {
@@ -66,6 +103,7 @@ pub(super) fn derive_backup_aead_key(
     backup_id: &[u8; 16],
     kdf: BackupKdfParams,
 ) -> Result<LessSafeKey, BackupTransferError> {
+    kdf.validate()?;
     let params = Params::new(kdf.m_cost_kib, kdf.t_cost, kdf.p_cost, Some(32)).map_err(|err| {
         BackupTransferError::InvalidInput(format!("invalid Argon2id params: {err}"))
     })?;
@@ -144,6 +182,7 @@ pub(super) fn parse_header(hdr: &[u8]) -> Result<ParsedHeader, BackupTransferErr
         t_cost: read_u32_le(hdr, 20)?,
         p_cost: read_u32_le(hdr, 24)?,
     };
+    kdf.validate()?;
     let mut salt = [0_u8; 16];
     let mut backup_id = [0_u8; 16];
     salt.copy_from_slice(hdr.get(28..44).unwrap_or(&[0_u8; 16]));

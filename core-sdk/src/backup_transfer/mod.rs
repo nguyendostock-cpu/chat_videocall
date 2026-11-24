@@ -21,10 +21,13 @@ pub use checkpoint_store::{
     TransferCheckpoint, load_checkpoint, mark_checkpoint_status, rollback_transfer,
     upsert_checkpoint,
 };
-pub use lan_crypto::{EphemeralKeyPair, LanSessionKeys, QrPairingPayload};
+pub use lan_crypto::{
+    EphemeralKeyPair, LanSessionKeys, MAX_LAN_CHUNK_SIZE_BYTES, MAX_LAN_SESSION_ID_LEN,
+    MIN_LAN_CHUNK_SIZE_BYTES, QrPairingPayload, validate_lan_session_id,
+};
 pub use lan_transfer::{
     LanReceiveOptions, LanReceiveOutcome, LanSendOutcome, LanTransferSender,
-    cancel_and_rollback_lan_transfer, receive_lan_transfer,
+    cancel_and_rollback_lan_transfer, receive_lan_transfer, receive_lan_transfer_with_keypair,
 };
 pub use local_backup::{
     BackupExportSummary, BackupKdfParams, export_encrypted_backup, import_encrypted_backup,

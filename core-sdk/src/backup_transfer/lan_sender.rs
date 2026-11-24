@@ -12,7 +12,9 @@ use crate::storage::DbConnectionFactory;
 
 use super::BackupTransferError;
 use super::archive::extract_snapshot;
-use super::lan_crypto::{EphemeralKeyPair, LanSessionKeys, QrPairingPayload};
+use super::lan_crypto::{
+    EphemeralKeyPair, LanSessionKeys, QrPairingPayload, validate_lan_session_id,
+};
 use super::lan_wire::{
     IO_TIMEOUT, MSG_CHUNK_ACK, MSG_CHUNK_DATA, MSG_COMPLETE, decode_u32_le, read_client_hello,
     read_frame, write_frame, write_server_hello,
@@ -75,6 +77,7 @@ impl LanTransferSender {
             total_bytes: u64::try_from(plaintext_archive.len()).unwrap_or(0),
             archive_sha256_hex,
         };
+        qr_payload.validate()?;
 
         Ok(Self {
             listener,
@@ -110,6 +113,7 @@ impl LanTransferSender {
                 })??;
 
         let (peer_pub, req_sid, resume_from) = read_client_hello(&mut stream).await?;
+        validate_lan_session_id(&req_sid)?;
         if req_sid != self.qr_payload.session_id {
             return Err(BackupTransferError::AuthenticationFailed(
                 "LAN session_id mismatch".to_owned(),

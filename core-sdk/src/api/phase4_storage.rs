@@ -6,22 +6,28 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use argon2::{Algorithm, Argon2, Params, Version};
+use zeroize::Zeroize as _;
+
 use crate::secrets::SecretString;
 use crate::storage::{
-    CURRENT_SCHEMA_VERSION, DbConnectionFactory, LOW_DISK_THRESHOLD_BYTES, LowDiskPolicy,
-    MasterDbKey, evict_lru_media_if_low_disk, keymeta_path_for,
+    CURRENT_SCHEMA_VERSION, DbConnectionFactory, KEYMETA_SALT_LEN, LOW_DISK_THRESHOLD_BYTES,
+    LowDiskPolicy, MasterDbKey, evict_lru_media_if_low_disk, keymeta_path_for, read_keymeta_salt,
 };
 
 use super::dto_phase4::{
     DbEncryptionMigrationReportDto, DbEncryptionStatusDto, StoragePressureReportDto,
 };
 use super::error::{CoreError, CoreErrorCode};
-use super::phase4_state::{KEY_LOCAL_DB_MASTER_HEX, parse_or_derive_secret_key32};
+use super::phase4_state::KEY_LOCAL_DB_MASTER_HEX;
 use super::runtime::{CoreRuntime, get_runtime};
 use super::runtime_bootstrap::reopen_runtime_with_encryption_key;
 
 const VFS_SCHEME_PLAINTEXT: &str = "PLAINTEXT";
 const VFS_SCHEME_CHACHA20: &str = "CHACHA20_HKDF_VFS_V1";
+const DB_RECOVERY_ARGON2_M_COST_KIB: u32 = 32_768;
+const DB_RECOVERY_ARGON2_T_COST: u32 = 2;
+const DB_RECOVERY_ARGON2_P_COST: u32 = 1;
 
 /// Returns the current Pure-Rust Encrypting `SQLite` VFS encryption status (`US-032`).
 pub async fn get_local_db_encryption_status() -> Result<DbEncryptionStatusDto, CoreError> {
@@ -71,32 +77,79 @@ pub async fn enable_encrypted_db(
     })
 }
 
-/// Unlocks an encrypted local database using a 64-hex key or recovery passphrase (`US-032`).
+/// Unlocks an encrypted local database using a 64-hex Keychain key or a text recovery passphrase
+/// derived via `Argon2id` (`Version::V0x13`, `m >= 32_768 KiB`, `t >= 2`, `p = 1`) bound to the
+/// `.keymeta` salt (`US-032`, `SEC-G4-M01`).
 pub async fn unlock_encrypted_db(
     recovery_passphrase: Option<String>,
 ) -> Result<DbEncryptionStatusDto, CoreError> {
-    let key_hex = {
-        let rt = get_runtime()?;
-        match recovery_passphrase {
-            Some(raw) if !raw.trim().is_empty() => {
-                let trimmed = raw.trim();
-                if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    trimmed.to_owned()
-                } else {
-                    let derived = parse_or_derive_secret_key32(trimmed)?;
-                    hex::encode(derived.as_bytes())
-                }
-            }
-            _ => rt
-                .read_secret(KEY_LOCAL_DB_MASTER_HEX)?
-                .map(|s| s.expose().to_owned())
-                .or_else(|| rt.phase4().db_key_hex().map(|s| s.expose().to_owned()))
-                .ok_or_else(|| CoreError::from_code(CoreErrorCode::Unauthenticated))?,
-        }
-    };
-
+    let key_hex = resolve_unlock_key_hex(recovery_passphrase).await?;
     let _ = reopen_runtime_with_encryption_key(key_hex).await?;
     get_local_db_encryption_status().await
+}
+
+/// Derives a 64-hex (32-byte) database unlock key from a recovery passphrase and `.keymeta` salt
+/// using `Argon2id` (`m = 32_768 KiB`, `t = 2`, `p = 1`), zeroizing intermediate buffers.
+pub(super) fn derive_db_recovery_key_hex(
+    passphrase: &SecretString,
+    salt: &[u8; KEYMETA_SALT_LEN],
+) -> Result<SecretString, CoreError> {
+    let params = Params::new(
+        DB_RECOVERY_ARGON2_M_COST_KIB,
+        DB_RECOVERY_ARGON2_T_COST,
+        DB_RECOVERY_ARGON2_P_COST,
+        Some(32),
+    )
+    .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut raw_key = [0_u8; 32];
+    argon2
+        .hash_password_into(passphrase.expose().as_bytes(), salt, &mut raw_key)
+        .map_err(|_| {
+            raw_key.zeroize();
+            CoreError::from_code(CoreErrorCode::Internal)
+        })?;
+    let encoded = hex::encode(raw_key);
+    raw_key.zeroize();
+    Ok(SecretString::new(encoded))
+}
+
+async fn resolve_unlock_key_hex(
+    mut recovery_passphrase: Option<String>,
+) -> Result<String, CoreError> {
+    let (db_path, stored_fallback) = {
+        let rt = get_runtime()?;
+        let db_path = PathBuf::from(&rt.config().db_dir_path).join("chat_core.db");
+        let stored = rt
+            .read_secret(KEY_LOCAL_DB_MASTER_HEX)?
+            .or_else(|| rt.phase4().db_key_hex());
+        (db_path, stored)
+    };
+
+    let Some(mut raw) = recovery_passphrase.take() else {
+        return stored_fallback
+            .map(|s| s.expose().to_owned())
+            .ok_or_else(|| CoreError::from_code(CoreErrorCode::Unauthenticated));
+    };
+    let trimmed = raw.trim().to_owned();
+    raw.zeroize();
+    if trimmed.is_empty() {
+        return stored_fallback
+            .map(|s| s.expose().to_owned())
+            .ok_or_else(|| CoreError::from_code(CoreErrorCode::Unauthenticated));
+    }
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(trimmed);
+    }
+
+    let pass_secret = SecretString::new(trimmed);
+    let derived = tokio::task::spawn_blocking(move || {
+        let salt = read_keymeta_salt(&db_path)?;
+        derive_db_recovery_key_hex(&pass_secret, &salt)
+    })
+    .await
+    .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))??;
+    Ok(derived.expose().to_owned())
 }
 
 /// Runs `PRAGMA integrity_check` on the local `SQLite` database (`US-032`).

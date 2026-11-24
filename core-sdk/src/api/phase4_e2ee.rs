@@ -3,11 +3,9 @@
 // FRB v2 requires owned parameters at the FFI boundary.
 #![allow(clippy::needless_pass_by_value)]
 
-use std::path::PathBuf;
-
 use chrono::Utc;
 
-use crate::e2ee::{derive_sframe_key_material, ingest_ios_nse_spool_into_writer};
+use crate::e2ee::ingest_ios_nse_spool_into_writer;
 
 use super::dto_phase4::{
     ConversationE2eeStatusDto, E2eeDeviceKeysStatusDto, NseSpoolIngestReportDto, SafetyNumberDto,
@@ -15,12 +13,11 @@ use super::dto_phase4::{
 };
 use super::error::CoreError;
 use super::phase4_e2ee_ops::{
-    DEFAULT_PEER_DEVICE_ID, build_conversation_status, derive_sframe_seed, hydrate_conv_e2ee_meta,
-    resolve_ios_nse_spool_key, resolve_peer_safety_number,
+    build_conversation_status, hydrate_conv_e2ee_meta, resolve_ios_nse_spool_key,
+    resolve_peer_safety_number, resolve_peer_safety_number_with_device,
+    resolve_sandboxed_spool_dir,
 };
 use super::runtime::get_runtime;
-
-const SPOOL_SUBDIR_NAME: &str = "ios_nse_spool";
 
 /// Generates/initializes local E2EE Identity, Signed `PreKey`, and One-Time `PreKeys` (`OsRng`).
 pub fn e2ee_initialize_device_keys(
@@ -134,7 +131,7 @@ pub async fn e2ee_mark_identity_verified(
     rt.phase4().ensure_e2ee_initialized(&local_uid)?;
 
     let peer_id = peer_user_id.trim();
-    let current = resolve_peer_safety_number(&rt, peer_id).await?;
+    let (current, device_id) = resolve_peer_safety_number_with_device(&rt, peer_id).await?;
     let expected_fp = fingerprint_hex
         .as_deref()
         .map(str::trim)
@@ -143,7 +140,7 @@ pub async fn e2ee_mark_identity_verified(
     let now_ms = Utc::now().timestamp_millis();
 
     rt.phase4().with_trust_store(|trust| {
-        trust.mark_verified(peer_id, DEFAULT_PEER_DEVICE_ID, expected_fp, now_ms)?;
+        trust.mark_verified(peer_id, &device_id, expected_fp, now_ms)?;
         Ok(())
     })?;
     if !conv_id.trim().is_empty() {
@@ -168,12 +165,12 @@ pub async fn e2ee_acknowledge_key_change(
     rt.phase4().ensure_e2ee_initialized(&local_uid)?;
 
     let peer_id = peer_user_id.trim();
+    let (_, observed_device_id) = resolve_peer_safety_number_with_device(&rt, peer_id).await?;
     let device_id = peer_device_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_PEER_DEVICE_ID);
-    let _ = resolve_peer_safety_number(&rt, peer_id).await?;
+        .unwrap_or(&observed_device_id);
 
     rt.phase4().with_trust_store(|trust| {
         trust.acknowledge_key_change(peer_id, device_id)?;
@@ -204,7 +201,10 @@ pub fn e2ee_recover_desync_session(
     Ok(true)
 }
 
-/// Derives `SFrame` symmetric key material for SFU E2EE media encryption (`US-033`).
+/// Derives `SFrame` symmetric key material for SFU E2EE media encryption (`US-033`, `SEC-G4-H01`).
+///
+/// Backed by a CSPRNG `SenderKeyState` (`ring::rand::SystemRandom` 256-bit chain key) inside
+/// [`crate::e2ee::GroupSenderKeyStore`] — never derived from public room/conversation/user IDs.
 pub fn e2ee_derive_sframe_key(
     room_id: String,
     conv_id: String,
@@ -215,10 +215,20 @@ pub fn e2ee_derive_sframe_key(
     }
     let rt = get_runtime()?;
     let local_uid = rt.current_user_id().unwrap_or_else(|| "self".to_owned());
+    let local_device = rt
+        .http()
+        .current_device_id()
+        .unwrap_or_else(|| "local-device".to_owned());
     rt.phase4().ensure_e2ee_initialized(&local_uid)?;
 
-    let seed = derive_sframe_seed(room_id.trim(), conv_id.trim(), &local_uid);
-    let material = derive_sframe_key_material(&seed, conv_id.trim(), epoch, 1)?;
+    let clean_room = room_id.trim();
+    let clean_conv = conv_id.trim();
+    let material = rt.phase4().with_sender_keys(|store| {
+        let (key_gen, _dist) =
+            store.ensure_own_sender_key_for_epoch(clean_conv, &local_uid, &local_device, epoch)?;
+        let derived = store.derive_own_sframe_key(clean_conv, clean_room, key_gen)?;
+        Ok(derived)
+    })?;
     Ok(SframeKeyMaterialDto {
         room_id,
         epoch: material.epoch,
@@ -228,19 +238,14 @@ pub fn e2ee_derive_sframe_key(
 }
 
 /// Ingests iOS NSE append-only `*.spool.enc` AEAD files via `core-sdk` Single-Writer and deletes
-/// processed spool files (`US-033` AC#2 — `0` `SQLite` WAL access from NSE).
+/// processed spool files (`US-033` AC#2 — `0` `SQLite` WAL access from NSE, `SEC-G4-M01`).
 pub async fn ingest_ios_nse_spool(
     spool_dir_path: Option<String>,
 ) -> Result<NseSpoolIngestReportDto, CoreError> {
     let rt = get_runtime()?;
-    let spool_dir = spool_dir_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(
-            || PathBuf::from(&rt.config().db_dir_path).join(SPOOL_SUBDIR_NAME),
-            PathBuf::from,
-        );
+    let spool_dir =
+        resolve_sandboxed_spool_dir(&rt.config().db_dir_path, spool_dir_path.as_deref())?;
+    let spool_key = resolve_ios_nse_spool_key(&rt)?;
     if !spool_dir.exists() {
         return Ok(NseSpoolIngestReportDto {
             files_scanned: 0,
@@ -250,7 +255,6 @@ pub async fn ingest_ios_nse_spool(
         });
     }
 
-    let spool_key = resolve_ios_nse_spool_key(&rt)?;
     let report =
         ingest_ios_nse_spool_into_writer(&spool_dir, &spool_key, rt.storage().writer()).await?;
     Ok(NseSpoolIngestReportDto {

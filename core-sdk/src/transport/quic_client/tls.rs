@@ -21,6 +21,15 @@ pub(super) struct QuicTlsBuildOpts {
 }
 
 /// Constructs a TLS 1.3 `quinn::ClientConfig` using the pure-Rust `ring` `CryptoProvider` (`0` OpenSSL).
+///
+/// # Security Note (`SEC-G4-L01` — Fail-Closed Root Certificate Policy)
+///
+/// Under the Phase 4 dependency freeze (`core-sdk/Cargo.toml` locked; `webpki-roots` is not a direct
+/// dependency), this builder intentionally initializes `rustls::RootCertStore::empty()` whenever
+/// `opts.custom_root_certs_der` is empty and **never** disables TLS certificate verification.
+/// Any server presenting a certificate not chained to a configured root CA is rejected *fail-closed*
+/// during the TLS 1.3 handshake, allowing `TransportConnector` to fall back cleanly (`<= 2.000 ms`)
+/// to WSS backed by `rustls-tls-webpki-roots`.
 pub(super) fn build_quinn_client_config(
     opts: &QuicTlsBuildOpts,
 ) -> Result<quinn::ClientConfig, TransportError> {
