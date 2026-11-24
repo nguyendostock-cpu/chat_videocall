@@ -308,13 +308,18 @@ pub async fn call_upgrade_to_sfu(
     sfu_bridge::upgrade_to_sfu(call_id, invite_user_ids).await
 }
 
-/// Sends a mediasoup-rs SFU control plane action (`JOIN`, `PRODUCE`, `CONSUME`, `LEAVE`, `US-025`).
+/// Sends a mediasoup-rs SFU control plane action (`JOIN` .. `CLOSE_PRODUCER`, `US-025`, `LOW-G3-P3-01`).
 pub async fn sfu_send_control(
     room_id: String,
     action: String,
     json_params: String,
 ) -> Result<String, CoreError> {
     sfu_bridge::send_control(room_id, action, json_params).await
+}
+
+/// Closes a single local SFU producer mid-call (`CLOSE_PRODUCER`) without leaving the room (`LOW-G3-P3-01`).
+pub async fn sfu_close_producer(room_id: String, producer_id: String) -> Result<(), CoreError> {
+    sfu_bridge::close_producer(room_id, producer_id).await
 }
 
 /// Updates visible producer IDs with `250 ms` debounce for Viewport-aware SFU subscription (`US-027`).

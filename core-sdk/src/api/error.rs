@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::backup_transfer::BackupTransferError;
+use crate::e2ee::E2eeError;
 use crate::secrets::SecretError;
 use crate::storage::StorageError;
 use crate::transport::{CoreErrorCode as TransportErrorCode, TransportError};
@@ -184,5 +186,65 @@ impl From<StorageError> for CoreError {
 impl From<SecretError> for CoreError {
     fn from(err: SecretError) -> Self {
         Self::from(TransportError::from(err))
+    }
+}
+
+impl From<BackupTransferError> for CoreError {
+    fn from(err: BackupTransferError) -> Self {
+        match err {
+            BackupTransferError::Storage(storage_err) => Self::from(storage_err),
+            BackupTransferError::InvalidInput(_) => {
+                Self::invalid_input("error.common.invalid_input")
+            }
+            BackupTransferError::AuthenticationFailed(_) => Self {
+                code: CoreErrorCode::Unauthenticated,
+                is_retryable: false,
+                retry_after_ms: None,
+                user_hint_key: "error.backup.invalid_passphrase".to_owned(),
+            },
+            BackupTransferError::IntegrityCheckFailed(_) => Self {
+                code: CoreErrorCode::Conflict,
+                is_retryable: false,
+                retry_after_ms: None,
+                user_hint_key: "error.backup.integrity_failed".to_owned(),
+            },
+            BackupTransferError::Interrupted(_) => Self {
+                code: CoreErrorCode::ServiceUnavailable,
+                is_retryable: true,
+                retry_after_ms: None,
+                user_hint_key: CoreErrorCode::ServiceUnavailable.user_hint_key().to_owned(),
+            },
+            BackupTransferError::Sqlite(_)
+            | BackupTransferError::Io(_)
+            | BackupTransferError::Serialization(_) => Self::from_code(CoreErrorCode::Internal),
+        }
+    }
+}
+
+impl From<E2eeError> for CoreError {
+    fn from(err: E2eeError) -> Self {
+        match err {
+            E2eeError::Storage(storage_err) => Self::from(storage_err),
+            E2eeError::InvalidPublicKey
+            | E2eeError::InvalidPreKeySignature
+            | E2eeError::UnsupportedEnvelopeVersion(_)
+            | E2eeError::InvalidEnvelope(_)
+            | E2eeError::FingerprintMismatch
+            | E2eeError::SframeInvalidFrame(_)
+            | E2eeError::SpoolInvalid(_) => Self::invalid_input("error.common.invalid_input"),
+            E2eeError::EnvelopeTooLarge { .. } => Self::from_code(CoreErrorCode::PayloadTooLarge),
+            E2eeError::KeyChangeUnacknowledged { .. }
+            | E2eeError::SessionRequiresRekey
+            | E2eeError::ReplayDetected { .. } => Self::from_code(CoreErrorCode::Conflict),
+            E2eeError::PreKeyNotFound(_) | E2eeError::SenderKeyNotFound { .. } => {
+                Self::from_code(CoreErrorCode::NotFound)
+            }
+            E2eeError::TooManySkippedKeys { .. } | E2eeError::OneTimePreKeyLimitExceeded { .. } => {
+                Self::from_code(CoreErrorCode::QuotaExceeded)
+            }
+            E2eeError::RngFailure | E2eeError::CryptoFailure(_) | E2eeError::SpoolIo(_) => {
+                Self::from_code(CoreErrorCode::Internal)
+            }
+        }
     }
 }

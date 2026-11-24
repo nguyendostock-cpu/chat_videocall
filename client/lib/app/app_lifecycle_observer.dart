@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:chat_client/entities/call/call_notification_prefs.dart';
+import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -26,10 +29,7 @@ AppLifecyclePhase? mapAppLifecycleState(AppLifecycleState state) {
 
 /// Observes host OS lifecycle & connectivity transitions and forwards them to `core-sdk` (`US-024`).
 class AppLifecycleObserver extends ConsumerStatefulWidget {
-  const AppLifecycleObserver({
-    required this.child,
-    super.key,
-  });
+  const AppLifecycleObserver({required this.child, super.key});
 
   final Widget child;
 
@@ -67,19 +67,16 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<AsyncValue<List<ConnectivityResult>>>(
-      connectivityStreamProvider,
-      (_, next) {
-        if (next case AsyncData<List<ConnectivityResult>>(value: final results)) {
-          final status = mapConnectivityToNetworkStatus(results);
-          if (status == _lastNetworkStatus) {
-            return;
-          }
-          _lastNetworkStatus = status;
-          unawaited(_dispatchNetworkChange(status));
+    ref.listen<AsyncValue<List<ConnectivityResult>>>(connectivityStreamProvider, (_, next) {
+      if (next case AsyncData<List<ConnectivityResult>>(value: final results)) {
+        final status = mapConnectivityToNetworkStatus(results);
+        if (status == _lastNetworkStatus) {
+          return;
         }
-      },
-    );
+        _lastNetworkStatus = status;
+        unawaited(_dispatchNetworkChange(status));
+      }
+    });
     return widget.child;
   }
 
@@ -95,6 +92,9 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
         stackTrace: stackTrace,
       );
     }
+    if (phase == AppLifecyclePhase.foreground) {
+      await _onForegroundPhase4Sync();
+    }
     if (phase == AppLifecyclePhase.detached && sdk is FrbChatCoreSdk) {
       try {
         await sdk.shutdownCoreSdk();
@@ -106,6 +106,35 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
           stackTrace: stackTrace,
         );
       }
+    }
+  }
+
+  Future<void> _onForegroundPhase4Sync() async {
+    if (!mounted || ref.read(authSessionProvider) == null) {
+      return;
+    }
+    try {
+      await ref.read(e2eeGatewayProvider).ingestIosNseSpool();
+    } on Object catch (error, stackTrace) {
+      developer.log(
+        'Skipped iOS NSE encrypted spool ingestion on foreground resume.',
+        name: 'chat_client.lifecycle',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+    if (!mounted) {
+      return;
+    }
+    try {
+      await ref.read(storagePressureControllerProvider.notifier).refresh();
+    } on Object catch (error, stackTrace) {
+      developer.log(
+        'Failed to refresh storage pressure health on foreground resume.',
+        name: 'chat_client.lifecycle',
+        error: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 

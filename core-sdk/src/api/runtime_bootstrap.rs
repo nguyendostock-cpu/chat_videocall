@@ -28,6 +28,7 @@ use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfi
 use super::error::{CoreError, CoreErrorCode};
 use super::event_bridge::{publish_event, run_read_ack_sender, run_sdk_event_bridge};
 use super::mappers::to_memory_profile;
+use super::phase4_state::Phase4RuntimeState;
 use super::runtime::{CoreRuntime, CoreRuntimeParts, META_CURRENT_USER_ID, META_DEVICE_ID};
 use super::ws_connector::WsSupervisorState;
 
@@ -76,6 +77,60 @@ pub(super) async fn shutdown_runtime() -> Result<(), CoreError> {
         state: ConnectionStateDto::Offline,
     });
     Ok(())
+}
+
+/// Closes the active runtime cleanly (releasing Windows `SQLite` file locks), migrates/opens
+/// the database with `key_hex` under `chat_chacha20_vfs`, and restores the runtime in place.
+pub(super) async fn reopen_runtime_with_encryption_key(key_hex: String) -> Result<bool, CoreError> {
+    let (old_config, phase4, force_volatile, was_plaintext) = {
+        let current = get_runtime()?;
+        let cfg = current.config().clone();
+        let db_path = PathBuf::from(&cfg.db_dir_path).join("chat_core.db");
+        let plaintext = DbConnectionFactory::is_plaintext_sqlite_header(&db_path).unwrap_or(false);
+        let volatile = current.secret_backend_kind()
+            == crate::secrets::SecretBackendKind::VolatileMemoryFallback;
+        (cfg, current.phase4_arc(), volatile, plaintext)
+    };
+
+    let mut next_config = old_config.clone();
+    next_config.mobile_db_key_hex = Some(key_hex.clone());
+
+    if let Some(old_rt) = swap_runtime(None)? {
+        let weak_old = Arc::downgrade(&old_rt);
+        old_rt.shutdown().await;
+        drop(old_rt);
+        for _ in 0..50 {
+            if weak_old.strong_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    match open_storage_blocking(&next_config).await {
+        Ok(storage) => {
+            phase4.set_db_key_hex(Some(SecretString::new(key_hex)));
+            let runtime =
+                build_and_start_runtime_with_phase4(next_config, storage, force_volatile, phase4)
+                    .await?;
+            let _ = swap_runtime(Some(runtime))?;
+            Ok(was_plaintext)
+        }
+        Err(err) => {
+            if let Ok(rollback_storage) = open_storage_blocking(&old_config).await
+                && let Ok(restored) = build_and_start_runtime_with_phase4(
+                    old_config,
+                    rollback_storage,
+                    force_volatile,
+                    phase4,
+                )
+                .await
+            {
+                let _ = swap_runtime(Some(restored));
+            }
+            Err(err)
+        }
+    }
 }
 
 async fn init_runtime_internal(
@@ -135,6 +190,17 @@ async fn build_and_start_runtime(
     storage: LocalStorage,
     force_volatile_desktop_secrets: bool,
 ) -> Result<Arc<CoreRuntime>, CoreError> {
+    let phase4 = Arc::new(Phase4RuntimeState::new(&config));
+    build_and_start_runtime_with_phase4(config, storage, force_volatile_desktop_secrets, phase4)
+        .await
+}
+
+async fn build_and_start_runtime_with_phase4(
+    config: CoreInitConfig,
+    storage: LocalStorage,
+    force_volatile_desktop_secrets: bool,
+    phase4: Arc<Phase4RuntimeState>,
+) -> Result<Arc<CoreRuntime>, CoreError> {
     let (secret_store, mobile_secrets) =
         build_secret_store(&config, force_volatile_desktop_secrets);
     let http = HttpClient::new(
@@ -180,6 +246,7 @@ async fn build_and_start_runtime(
         media,
         ack_batcher,
         call_state: CallRuntimeState::new(),
+        phase4,
         heartbeat_tracker,
         ws: AsyncRwLock::new(None),
         ws_supervisor: WsSupervisorState::new(),

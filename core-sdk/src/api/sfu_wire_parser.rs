@@ -41,6 +41,43 @@ struct JoinResultProducersJson {
     active_producers: Vec<ProducerWireJson>,
 }
 
+/// Canonical wire string for `proto::SfuControlAction::CloseProducer` (`LOW-G3-P3-01`).
+pub(super) const WIRE_ACTION_CLOSE_PRODUCER: &str = "CLOSE_PRODUCER";
+
+/// Maps wire action strings (`JOIN` .. `CLOSE_PRODUCER`) to `chat_proto::v1::SfuControlAction`.
+#[must_use]
+pub(super) fn parse_sfu_control_action(raw: &str) -> Option<proto::SfuControlAction> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "JOIN" | "SFU_CONTROL_ACTION_JOIN" => Some(proto::SfuControlAction::Join),
+        "CREATE_TRANSPORT" | "SFU_CONTROL_ACTION_CREATE_TRANSPORT" => {
+            Some(proto::SfuControlAction::CreateTransport)
+        }
+        "CONNECT_TRANSPORT" | "SFU_CONTROL_ACTION_CONNECT_TRANSPORT" => {
+            Some(proto::SfuControlAction::ConnectTransport)
+        }
+        "PRODUCE" | "SFU_CONTROL_ACTION_PRODUCE" => Some(proto::SfuControlAction::Produce),
+        "CONSUME" | "SFU_CONTROL_ACTION_CONSUME" => Some(proto::SfuControlAction::Consume),
+        "PAUSE_CONSUMER" | "SFU_CONTROL_ACTION_PAUSE_CONSUMER" => {
+            Some(proto::SfuControlAction::PauseConsumer)
+        }
+        "RESUME_CONSUMER" | "SFU_CONTROL_ACTION_RESUME_CONSUMER" => {
+            Some(proto::SfuControlAction::ResumeConsumer)
+        }
+        "SET_LAYERS" | "SFU_CONTROL_ACTION_SET_LAYERS" => Some(proto::SfuControlAction::SetLayers),
+        "LEAVE" | "SFU_CONTROL_ACTION_LEAVE" => Some(proto::SfuControlAction::Leave),
+        "CLOSE_PRODUCER" | "SFU_CONTROL_ACTION_CLOSE_PRODUCER" => {
+            Some(proto::SfuControlAction::CloseProducer)
+        }
+        _ => None,
+    }
+}
+
+/// Extracts a non-empty `producer_id` from `CLOSE_PRODUCER` JSON params (`LOW-G3-P3-01`).
+#[must_use]
+pub(super) fn parse_close_producer_id(json_params: &str) -> Option<String> {
+    extract_json_str(json_params, "producer_id")
+}
+
 #[must_use]
 pub(super) fn is_valid_uuid(raw: &str) -> bool {
     Uuid::parse_str(raw.trim()).is_ok()

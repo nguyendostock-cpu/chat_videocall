@@ -93,6 +93,7 @@ pub async fn on_app_lifecycle_changed(state: AppLifecyclePhase) -> Result<(), Co
 pub async fn on_network_changed(status: NetworkStatus) -> Result<(), CoreError> {
     let rt = get_runtime()?;
     rt.set_network_status(status);
+    rt.phase4().on_network_changed(status);
     match status {
         NetworkStatus::Online => {
             rt.notify_network_online();
