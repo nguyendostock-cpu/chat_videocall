@@ -601,6 +601,7 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -609,10 +610,13 @@ version = "0.1.0"
 dependencies = [
  "chat-common",
  "clap",
+ "ring",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -620,17 +624,24 @@ name = "chat-common"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "argon2",
  "async-trait",
  "base64 0.23.1",
  "chat-proto",
  "chrono",
  "ed25519-dalek 3.0.0",
+ "hex",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
  "http",
  "jsonwebtoken",
+ "rand 0.10.4",
  "reqwest",
+ "ring",
  "rusty-s3",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror",
  "tokio",
@@ -658,6 +669,7 @@ dependencies = [
  "futures-util",
  "governor",
  "hex",
+ "hkdf 0.13.0",
  "hmac 0.13.0",
  "http",
  "infer",
@@ -666,8 +678,11 @@ dependencies = [
  "metrics-exporter-prometheus",
  "moka",
  "prost",
+ "quinn",
  "rand 0.10.4",
  "reqwest",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -718,6 +733,7 @@ name = "chat-sync-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "chat-common",
  "chat-proto",
  "chrono",
@@ -725,8 +741,10 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "tempfile",
+ "thiserror",
  "tokio",
  "tracing",
  "uuid",
@@ -876,18 +894,27 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 name = "core-sdk"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "async-trait",
+ "base64 0.23.1",
  "bytes",
+ "chacha20",
  "chat-proto",
  "chrono",
+ "curve25519-dalek 5.0.0",
+ "ed25519-dalek 3.0.0",
  "flutter_rust_bridge",
  "futures-util",
  "hex",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
  "image",
  "keyring",
  "prost",
+ "quinn",
  "rand 0.10.4",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

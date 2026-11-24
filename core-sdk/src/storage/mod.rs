@@ -4,12 +4,16 @@ use std::fmt;
 
 use thiserror::Error;
 
+pub mod encrypted_vfs;
 pub mod factory;
 pub mod fts_vi;
 pub mod migrations;
 pub mod reader;
 pub mod writer;
 
+pub use encrypted_vfs::{
+    ENCRYPTED_VFS_NAME, ENCRYPTED_VFS_PAGE_SIZE, KEYMETA_EXTENSION, KEYMETA_MAGIC, KEYMETA_VERSION,
+};
 pub use factory::{DbConfig, DbConnectionFactory, DeviceMemoryProfile};
 pub use fts_vi::{normalize_vi_text, register_vi_norm_tokenizer, sanitize_fts5_query};
 pub use migrations::{CURRENT_SCHEMA_VERSION, run_migrations};

@@ -220,6 +220,13 @@ foreach ($crate in $ForbiddenRustCrates) {
     }
 }
 
+foreach ($toml in $CargoTomls) {
+    if (Select-String -Path $toml.FullName -Pattern 'bundled-sqlcipher-vendored-openssl' -Quiet) {
+        $rel = $toml.FullName.Substring($RootDir.Length + 1).Replace('\', '/')
+        Add-Violation "Forbidden OpenSSL SQLCipher feature 'bundled-sqlcipher-vendored-openssl' found in $rel (ADR-010)"
+    }
+}
+
 Write-Host '==> Checking Rust sources for unbounded_channel and unauthorized unsafe_code...'
 $RustRoots = @('server', 'core-sdk', 'proto') |
     ForEach-Object { Join-Path $RootDir $_ } |
@@ -234,7 +241,7 @@ foreach ($rustRoot in $RustRoots) {
         if (Select-String -Path $rs.FullName -Pattern 'unbounded_channel\s*\(' -Quiet) {
             Add-Violation "Forbidden unbounded_channel() usage found in $rel"
         }
-        if ($rel -match '^core-sdk/src/frb_generated(\..+)?\.rs$' -or $rel -eq 'core-sdk/src/storage/fts_vi.rs') {
+        if ($rel -match '^core-sdk/src/frb_generated(\..+)?\.rs$' -or $rel -eq 'core-sdk/src/storage/fts_vi.rs' -or $rel -eq 'core-sdk/src/storage/encrypted_vfs.rs') {
             continue
         }
         if ($rel -eq 'core-sdk/src/lib.rs') {
@@ -248,7 +255,7 @@ foreach ($rustRoot in $RustRoots) {
             continue
         }
         if (Select-String -Path $rs.FullName -Pattern '#!?\[allow\([^\]]*unsafe_code' -Quiet) {
-            Add-Violation "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/fts_vi.rs in $rel"
+            Add-Violation "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/{fts_vi,encrypted_vfs}.rs in $rel"
         }
     }
 }

@@ -25,7 +25,11 @@ mod frb_generated;
 
 pub mod api;
 /// flutter_rust_bridge:ignore
+pub mod backup_transfer;
+/// flutter_rust_bridge:ignore
 pub mod call_fsm;
+/// flutter_rust_bridge:ignore
+pub mod e2ee;
 /// flutter_rust_bridge:ignore
 pub mod media;
 /// flutter_rust_bridge:ignore
@@ -36,5 +40,7 @@ pub mod sfu;
 pub mod storage;
 /// flutter_rust_bridge:ignore
 pub mod sync;
+/// flutter_rust_bridge:ignore
+pub mod telemetry;
 /// flutter_rust_bridge:ignore
 pub mod transport;

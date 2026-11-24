@@ -5,6 +5,15 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 
+pub use crate::config_phase4::{
+    ClusterConfig, DEFAULT_CLUSTER_NODE_ID, DEFAULT_MAX_REPLICA_LAG_MS,
+    DEFAULT_MEDIA_FAILOVER_TIMEOUT_SECS, DEFAULT_MEDIA_LOCAL_REGION, DEFAULT_MEDIA_MAX_SFU_CPU_PCT,
+    DEFAULT_QUIC_ALPN_PROTOCOL, DEFAULT_QUIC_FALLBACK_DEADLINE_MS, DEFAULT_QUIC_IDLE_TIMEOUT_SECS,
+    DEFAULT_QUIC_LISTEN_ADDR, DEFAULT_SINGLEFLIGHT_MAX_WAITERS, DEFAULT_SINGLEFLIGHT_TIMEOUT_MS,
+    DEFAULT_TELEMETRY_MAX_BATCH_EVENTS, DEFAULT_TELEMETRY_QUEUE_CAPACITY,
+    DEFAULT_TELEMETRY_RETENTION_DAYS, DEFAULT_WAL_ARCHIVE_INTERVAL_SECS, QuicConfig,
+    RegionMediaConfig, ShardConfig, TelemetryConfig,
+};
 pub use crate::env_lookup::{
     optional_env, parse_bool_lookup, parse_first_lookup, parse_lookup, required_lookup,
 };

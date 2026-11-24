@@ -217,6 +217,12 @@ for crate in "${FORBIDDEN_RUST_CRATES[@]}"; do
   fi
 done
 
+for toml in "${CARGO_TOMLS[@]}"; do
+  if grep -Eq "bundled-sqlcipher-vendored-openssl" "$toml"; then
+    fail "Forbidden OpenSSL SQLCipher feature 'bundled-sqlcipher-vendored-openssl' found in ${toml#$ROOT_DIR/} (ADR-010)"
+  fi
+done
+
 echo "==> Checking Rust sources for unbounded_channel and unauthorized unsafe_code..."
 RUST_SEARCH_DIRS=()
 for d in server core-sdk proto; do
@@ -233,7 +239,7 @@ if [[ ${#RUST_SEARCH_DIRS[@]} -gt 0 ]]; then
     if grep -Eq "unbounded_channel[[:space:]]*\(" "$rs_file"; then
       fail "Forbidden unbounded_channel() usage found in ${rel}"
     fi
-    if [[ "$rel" =~ ^core-sdk/src/frb_generated(\..+)?\.rs$ || "$rel" == "core-sdk/src/storage/fts_vi.rs" ]]; then
+    if [[ "$rel" =~ ^core-sdk/src/frb_generated(\..+)?\.rs$ || "$rel" == "core-sdk/src/storage/fts_vi.rs" || "$rel" == "core-sdk/src/storage/encrypted_vfs.rs" ]]; then
       continue
     fi
     if [[ "$rel" == "core-sdk/src/lib.rs" ]]; then
@@ -264,7 +270,7 @@ if [[ ${#RUST_SEARCH_DIRS[@]} -gt 0 ]]; then
       continue
     fi
     if grep -Eq "#!?\[allow\([^]]*unsafe_code" "$rs_file"; then
-      fail "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/fts_vi.rs in ${rel}"
+      fail "Unauthorized #[allow(unsafe_code)] outside core-sdk/src/storage/{fts_vi,encrypted_vfs}.rs in ${rel}"
     fi
   done < <(
     find "${RUST_SEARCH_DIRS[@]}" \

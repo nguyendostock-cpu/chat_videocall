@@ -728,13 +728,13 @@ pub struct CallUpgradeToSfu {
 pub struct SfuControlRequest {
     #[prost(string, tag = "1")]
     pub room_id: ::prost::alloc::string::String,
-    /// JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE
+    /// 10 lệnh: JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE, CLOSE_PRODUCER (GĐ4)
     #[prost(string, tag = "2")]
     pub action: ::prost::alloc::string::String,
     /// Bắt buộc trên JOIN
     #[prost(string, tag = "3")]
     pub call_join_token: ::prost::alloc::string::String,
-    /// Tham số RTP/DTLS chuẩn mediasoup
+    /// Tham số JSON chuẩn (trần cứng <= 16 KiB theo SEC-G3-L02)
     #[prost(bytes = "vec", tag = "4")]
     pub json_params: ::prost::alloc::vec::Vec<u8>,
 }
@@ -765,7 +765,7 @@ pub struct ReconnectMedia {
     pub room_id: ::prost::alloc::string::String,
     #[prost(uint32, tag = "2")]
     pub jitter_ms: u32,
-    /// SFU_WORKER_RESTART, SERVER_DRAINING
+    /// SFU_WORKER_RESTART, SERVER_DRAINING, REGION_FAILOVER
     #[prost(string, tag = "3")]
     pub reason: ::prost::alloc::string::String,
 }
@@ -794,6 +794,59 @@ impl CallMediaKind {
             "CALL_MEDIA_KIND_UNSPECIFIED" => Some(Self::Unspecified),
             "CALL_MEDIA_KIND_AUDIO" => Some(Self::Audio),
             "CALL_MEDIA_KIND_VIDEO" => Some(Self::Video),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SfuControlAction {
+    Unspecified = 0,
+    Join = 1,
+    CreateTransport = 2,
+    ConnectTransport = 3,
+    Produce = 4,
+    Consume = 5,
+    PauseConsumer = 6,
+    ResumeConsumer = 7,
+    SetLayers = 8,
+    Leave = 9,
+    CloseProducer = 10,
+}
+impl SfuControlAction {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SFU_CONTROL_ACTION_UNSPECIFIED",
+            Self::Join => "SFU_CONTROL_ACTION_JOIN",
+            Self::CreateTransport => "SFU_CONTROL_ACTION_CREATE_TRANSPORT",
+            Self::ConnectTransport => "SFU_CONTROL_ACTION_CONNECT_TRANSPORT",
+            Self::Produce => "SFU_CONTROL_ACTION_PRODUCE",
+            Self::Consume => "SFU_CONTROL_ACTION_CONSUME",
+            Self::PauseConsumer => "SFU_CONTROL_ACTION_PAUSE_CONSUMER",
+            Self::ResumeConsumer => "SFU_CONTROL_ACTION_RESUME_CONSUMER",
+            Self::SetLayers => "SFU_CONTROL_ACTION_SET_LAYERS",
+            Self::Leave => "SFU_CONTROL_ACTION_LEAVE",
+            Self::CloseProducer => "SFU_CONTROL_ACTION_CLOSE_PRODUCER",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SFU_CONTROL_ACTION_UNSPECIFIED" => Some(Self::Unspecified),
+            "SFU_CONTROL_ACTION_JOIN" => Some(Self::Join),
+            "SFU_CONTROL_ACTION_CREATE_TRANSPORT" => Some(Self::CreateTransport),
+            "SFU_CONTROL_ACTION_CONNECT_TRANSPORT" => Some(Self::ConnectTransport),
+            "SFU_CONTROL_ACTION_PRODUCE" => Some(Self::Produce),
+            "SFU_CONTROL_ACTION_CONSUME" => Some(Self::Consume),
+            "SFU_CONTROL_ACTION_PAUSE_CONSUMER" => Some(Self::PauseConsumer),
+            "SFU_CONTROL_ACTION_RESUME_CONSUMER" => Some(Self::ResumeConsumer),
+            "SFU_CONTROL_ACTION_SET_LAYERS" => Some(Self::SetLayers),
+            "SFU_CONTROL_ACTION_LEAVE" => Some(Self::Leave),
+            "SFU_CONTROL_ACTION_CLOSE_PRODUCER" => Some(Self::CloseProducer),
             _ => None,
         }
     }
@@ -926,7 +979,7 @@ pub mod wire_payload {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ClientHello {
-    /// Hiện tại = 1 (US-007 AC#3)
+    /// Hiện tại = 1 (US-007 AC#3 — giữ nguyên ở GĐ4 để tương thích ngược 100%)
     #[prost(uint32, tag = "1")]
     pub protocol_version: u32,
     /// Ed25519 JWT ngắn hạn 15 phút
@@ -941,7 +994,7 @@ pub struct ClientHello {
     pub app_version: ::prost::alloc::string::String,
     #[prost(bool, tag = "6")]
     pub supports_zstd: bool,
-    /// Dự phòng GĐ4: "E2EE_V1", "SMART_HEARTBEAT"
+    /// GĐ4 chuẩn hóa: "E2EE_V1", "QUIC_WEBTRANSPORT", "SMART_HEARTBEAT"
     #[prost(string, repeated, tag = "7")]
     pub capabilities: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }

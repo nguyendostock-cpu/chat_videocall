@@ -68,16 +68,23 @@ zstd = "0.14.4"
 # Server Database (PostgreSQL 18.7)
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "uuid", "chrono", "migrate"] }
 
-# Security, Auth & Crypto (Ed25519 + Argon2id + Zeroize)
+# Security, Auth & Crypto (Ed25519 + Argon2id + Zeroize + Phase 4 Cargo.lock-only primitives)
 argon2 = "0.6.0"
 jsonwebtoken = { version = "11.1.0", default-features = false, features = ["rust_crypto", "use_pem"] }
 ed25519-dalek = { version = "3.0.0", features = ["fast"] }
+curve25519-dalek = "5.0.0"
+ring = "0.17.14"
+chacha20 = { version = "0.10.2", default-features = false, features = ["rng", "zeroize"] }
+hkdf = "0.13.0"
 rand = "0.10.4"
 sha2 = "0.11.1"
 hmac = "0.13.0"
 base64 = "0.23.1"
 hex = "0.4.3"
 zeroize = { version = "1.9.2", features = ["derive"] }
+
+# Phase 4 QUIC Transport (Pure-Rust rustls-ring, 0 OpenSSL, pre-existing in Cargo.lock)
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 
 # In-Memory Cache & Rate Limit
 moka = { version = "0.12.16", default-features = false, features = ["sync"] }

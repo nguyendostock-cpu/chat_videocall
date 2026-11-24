@@ -93,11 +93,25 @@ message CallUpgradeToSfu {
     repeated string participant_user_ids = 5;
 }
 
+enum SfuControlAction {
+    SFU_CONTROL_ACTION_UNSPECIFIED = 0;
+    SFU_CONTROL_ACTION_JOIN = 1;
+    SFU_CONTROL_ACTION_CREATE_TRANSPORT = 2;
+    SFU_CONTROL_ACTION_CONNECT_TRANSPORT = 3;
+    SFU_CONTROL_ACTION_PRODUCE = 4;
+    SFU_CONTROL_ACTION_CONSUME = 5;
+    SFU_CONTROL_ACTION_PAUSE_CONSUMER = 6;
+    SFU_CONTROL_ACTION_RESUME_CONSUMER = 7;
+    SFU_CONTROL_ACTION_SET_LAYERS = 8;
+    SFU_CONTROL_ACTION_LEAVE = 9;
+    SFU_CONTROL_ACTION_CLOSE_PRODUCER = 10;
+}
+
 message SfuControlRequest {
     string room_id = 1;
-    string action = 2;          // JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE
+    string action = 2;          // 10 lệnh: JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE, CLOSE_PRODUCER (GĐ4)
     string call_join_token = 3; // Bắt buộc trên JOIN
-    bytes json_params = 4;      // Tham số RTP/DTLS chuẩn mediasoup
+    bytes json_params = 4;      // Tham số JSON chuẩn (trần cứng <= 16 KiB theo SEC-G3-L02)
 }
 
 message SfuControlResponse {
@@ -116,5 +130,5 @@ message SfuEvent {
 message ReconnectMedia {
     string room_id = 1;
     uint32 jitter_ms = 2;
-    string reason = 3; // SFU_WORKER_RESTART, SERVER_DRAINING
+    string reason = 3; // SFU_WORKER_RESTART, SERVER_DRAINING, REGION_FAILOVER
 }

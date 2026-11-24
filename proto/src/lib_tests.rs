@@ -1,9 +1,9 @@
 use prost::Message as _;
 
 use super::v1::{
-    EditMessageRequest, ErrorCode, MessageItem, RevokeMessageRequest, RoomWatermark,
-    SyncWatermarksRequest, SyncWatermarksResponse, WireEnvelope, WirePayload, wire_envelope,
-    wire_payload,
+    ClientHello, EditMessageRequest, ErrorCode, MessageItem, RevokeMessageRequest, RoomWatermark,
+    SendMessageRequest, SfuControlAction, SfuControlRequest, SyncWatermarksRequest,
+    SyncWatermarksResponse, WireEnvelope, WirePayload, wire_envelope, wire_payload,
 };
 
 #[test]
@@ -79,4 +79,56 @@ fn edit_revoke_and_response_contain_partition_and_sync_fields() {
     assert_eq!(resp.removed_conversation_ids, vec!["c3"]);
     assert_eq!(resp.edited_messages.len(), 1);
     assert_eq!(ErrorCode::Internal as i32, 17);
+}
+
+#[test]
+fn phase4_close_producer_e2ee_and_capabilities_preserve_v1_wire_contract() {
+    // Arrange
+    let hello = ClientHello {
+        protocol_version: 1,
+        access_token: "token".to_owned(),
+        device_id: "dev-1".to_owned(),
+        platform: 1,
+        app_version: "0.1.0".to_owned(),
+        supports_zstd: true,
+        capabilities: vec![
+            "E2EE_V1".to_owned(),
+            "QUIC_WEBTRANSPORT".to_owned(),
+            "SMART_HEARTBEAT".to_owned(),
+        ],
+    };
+    let sfu_req = SfuControlRequest {
+        room_id: "sfu-room-1".to_owned(),
+        action: "CLOSE_PRODUCER".to_owned(),
+        call_join_token: String::new(),
+        json_params: br#"{"producer_id":"p-1"}"#.to_vec(),
+    };
+    let send_e2ee = SendMessageRequest {
+        conversation_id: "conv-1".to_owned(),
+        client_msg_id: "msg-1".to_owned(),
+        msg_type: 1,
+        body_text: String::new(),
+        media_id: String::new(),
+        reply_to_msg_id: String::new(),
+        e2ee_ciphertext: vec![0xAA, 0xBB, 0xCC],
+    };
+
+    // Act
+    let encoded = sfu_req.encode_to_vec();
+    let decoded = SfuControlRequest::decode(encoded.as_slice()).expect("decode must succeed");
+
+    // Assert
+    assert_eq!(hello.protocol_version, 1);
+    assert_eq!(hello.capabilities.len(), 3);
+    assert_eq!(SfuControlAction::CloseProducer as i32, 10);
+    assert_eq!(
+        SfuControlAction::CloseProducer.as_str_name(),
+        "SFU_CONTROL_ACTION_CLOSE_PRODUCER"
+    );
+    assert_eq!(
+        SfuControlAction::from_str_name("SFU_CONTROL_ACTION_CLOSE_PRODUCER"),
+        Some(SfuControlAction::CloseProducer)
+    );
+    assert_eq!(decoded.action, "CLOSE_PRODUCER");
+    assert_eq!(send_e2ee.e2ee_ciphertext, vec![0xAA, 0xBB, 0xCC]);
 }

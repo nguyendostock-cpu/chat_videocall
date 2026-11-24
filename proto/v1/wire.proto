@@ -70,13 +70,13 @@ message WirePayload {
 }
 
 message ClientHello {
-    uint32 protocol_version = 1;      // Hiện tại = 1 (US-007 AC#3)
+    uint32 protocol_version = 1;      // Hiện tại = 1 (US-007 AC#3 — giữ nguyên ở GĐ4 để tương thích ngược 100%)
     string access_token = 2;          // Ed25519 JWT ngắn hạn 15 phút
     string device_id = 3;             // UUID thiết bị
     Platform platform = 4;
     string app_version = 5;
     bool supports_zstd = 6;
-    repeated string capabilities = 7; // Dự phòng GĐ4: "E2EE_V1", "SMART_HEARTBEAT"
+    repeated string capabilities = 7; // GĐ4 chuẩn hóa: "E2EE_V1", "QUIC_WEBTRANSPORT", "SMART_HEARTBEAT"
 }
 
 message ServerHello {
