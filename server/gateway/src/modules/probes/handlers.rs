@@ -13,9 +13,12 @@ use sqlx::PgPool;
 
 use chat_common::config::RuntimeConfigStore;
 
-use super::domain::{SfuReadiness, build_healthz_response, evaluate_readiness};
+use super::domain::{
+    ClusterReadiness, SfuReadiness, build_healthz_response, evaluate_readiness_with_cluster,
+};
 use super::repo::{
-    MetricsRenderer, PgReadinessProbe, PrometheusMetricsRenderer, ReadinessProbe, SfuProbe,
+    ClusterBrokerProbe, MetricsRenderer, PgReadinessProbe, PrometheusMetricsRenderer,
+    ReadinessProbe, SfuProbe,
 };
 use super::types::PROMETHEUS_CONTENT_TYPE;
 
@@ -27,6 +30,8 @@ pub struct ProbesState {
     pub metrics_renderer: Arc<dyn MetricsRenderer>,
     pub sfu_enabled: bool,
     pub sfu_probe: Option<Arc<dyn SfuProbe>>,
+    pub cluster_enabled: bool,
+    pub cluster_probe: Option<Arc<dyn ClusterBrokerProbe>>,
 }
 
 impl ProbesState {
@@ -43,6 +48,8 @@ impl ProbesState {
             metrics_renderer: Arc::new(PrometheusMetricsRenderer::new(handle)),
             sfu_enabled: false,
             sfu_probe: None,
+            cluster_enabled: false,
+            cluster_probe: None,
         }
     }
 
@@ -59,6 +66,8 @@ impl ProbesState {
             metrics_renderer,
             sfu_enabled: false,
             sfu_probe: None,
+            cluster_enabled: false,
+            cluster_probe: None,
         }
     }
 
@@ -69,6 +78,18 @@ impl ProbesState {
         self.sfu_probe = sfu_probe;
         self
     }
+
+    /// Attaches optional `ClusterBroker` health checking for `/readyz` (`WP-37`).
+    #[must_use]
+    pub fn with_cluster(
+        mut self,
+        cluster_enabled: bool,
+        cluster_probe: Option<Arc<dyn ClusterBrokerProbe>>,
+    ) -> Self {
+        self.cluster_enabled = cluster_enabled;
+        self.cluster_probe = cluster_probe;
+        self
+    }
 }
 
 /// `GET /healthz` — fast (< 50ms) event-loop liveness check.
@@ -76,7 +97,7 @@ pub async fn healthz() -> impl IntoResponse {
     (StatusCode::OK, Json(build_healthz_response()))
 }
 
-/// `GET /readyz` — readiness check verifying `!is_draining`, `PostgreSQL`, and optional SFU health.
+/// `GET /readyz` — readiness check verifying `!is_draining`, `PostgreSQL`, SFU, and `ClusterBroker`.
 pub async fn readyz(State(state): State<ProbesState>) -> impl IntoResponse {
     let is_draining = state.config_store.load().is_draining;
     let db_ok = if is_draining {
@@ -93,7 +114,16 @@ pub async fn readyz(State(state): State<ProbesState>) -> impl IntoResponse {
     } else {
         SfuReadiness::Unhealthy
     };
-    let eval = evaluate_readiness(is_draining, db_ok, sfu);
+    let cluster = if !state.cluster_enabled || is_draining || !db_ok {
+        ClusterReadiness::Disabled
+    } else if let Some(ref probe) = state.cluster_probe
+        && probe.check_cluster_health()
+    {
+        ClusterReadiness::Healthy
+    } else {
+        ClusterReadiness::Unhealthy
+    };
+    let eval = evaluate_readiness_with_cluster(is_draining, db_ok, sfu, cluster);
     let status = if eval.is_ready {
         StatusCode::OK
     } else {

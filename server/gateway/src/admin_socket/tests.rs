@@ -173,6 +173,7 @@ async fn build_admin_harness() -> AdminHarness {
         started_at_secs: start.timestamp() - 10,
         sfu_enabled: false,
         sfu_backend: None,
+        cluster_runtime: None,
     });
     AdminHarness {
         state,

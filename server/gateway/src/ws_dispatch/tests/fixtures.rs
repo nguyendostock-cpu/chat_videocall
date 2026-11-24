@@ -149,6 +149,7 @@ pub(super) fn build_dispatcher(
             50,
         )),
         call_signaling,
+        e2ee: None,
         clock: clock_dyn,
     })
 }
@@ -163,6 +164,7 @@ pub(super) fn make_session(user_id: Uuid) -> AuthenticatedSession {
         protocol_version: 1,
         platform: proto::Platform::Linux,
         app_version: "0.1.0".to_owned(),
+        capabilities: crate::ws::session::SessionCapabilities::default(),
     }
 }
 

@@ -65,6 +65,9 @@ pub(super) async fn run_authenticated_loop<T: WsFrameTransport>(
     deps: &WsSessionDeps,
     reg: &mut ConnectionRegistration,
 ) {
+    let idle_timeout = session.capabilities.idle_timeout();
+    let idle_sleep = tokio::time::sleep(idle_timeout);
+    tokio::pin!(idle_sleep);
     loop {
         let keep_going = tokio::select! {
             biased;
@@ -75,7 +78,12 @@ pub(super) async fn run_authenticated_loop<T: WsFrameTransport>(
                 handle_outbound_frame(transport, outbound, reg.receiver.was_evicted_slow_consumer()).await
             }
             inbound = transport.recv_frame() => {
+                idle_sleep.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
                 handle_inbound_frame(transport, session, deps, &reg.sender, inbound).await
+            }
+            () = &mut idle_sleep => {
+                send_close_best_effort(transport, WS_CLOSE_POLICY_VIOLATION, "idle timeout").await;
+                false
             }
         };
         if !keep_going {

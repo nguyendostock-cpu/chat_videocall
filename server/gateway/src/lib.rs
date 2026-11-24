@@ -7,6 +7,7 @@ pub mod circuit_breaker;
 pub mod middleware;
 pub mod modules;
 pub mod push;
+pub mod quic;
 pub mod signaling;
 pub mod state;
 pub mod ws;

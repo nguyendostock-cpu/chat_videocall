@@ -8,9 +8,9 @@ use sqlx::PgPool;
 use chat_common::clock::Clock;
 use chat_common::config::RuntimeConfigStore;
 use chat_common::error::AppError;
-use chat_common::storage::{LocalFsStorage, ObjectStorage, S3PresignedStorage};
+use chat_common::storage::{LocalFsStorage, ObjectStorage};
 use chat_sfu_node::SfuMediaBackend;
-use chat_sync_engine::broker::{DEFAULT_TOPIC_CAPACITY, InProcessBroker, MessageBroker};
+use chat_sync_engine::broker::{ClusterBroker, MessageBroker};
 use chat_sync_engine::group_fanout::{GroupFanoutService, PgGroupFanoutStore};
 use chat_sync_engine::seq_allocator::{PgSeqStore, SeqAllocator};
 use chat_sync_engine::tombstone::{
@@ -39,6 +39,10 @@ use crate::ws::{MokaSessionRevocationCache, WsHub, WsSessionDeps};
 use crate::ws_dispatch::{GatewayWsDeps, GatewayWsDispatcher};
 
 use super::calls_wiring::{SignalingWiringInputs, build_push_and_signaling};
+use super::phase4_wiring::{
+    Phase4Bundle, build_cluster_probe, build_message_broker, build_object_storage,
+    build_phase4_bundle, compose_app_state,
+};
 use super::sfu_wiring::{
     SfuWiringBundle, attach_conversations_kick_hook, build_admin_socket_state, build_probes_state,
     build_sfu_bundle,
@@ -50,6 +54,7 @@ pub(super) struct CoreInfra {
     pub(super) jwt: AuthJwtState,
     pub(super) rate_limiter: Arc<RateLimitState>,
     pub(super) broker: Arc<dyn MessageBroker>,
+    pub(super) cluster_broker: Option<Arc<ClusterBroker>>,
     pub(super) audit: Arc<AuditLogger>,
     pub(super) breakers: ExternalCircuitBreakers,
     pub(super) storage: Arc<dyn ObjectStorage>,
@@ -59,30 +64,28 @@ pub(super) struct CoreInfra {
     pub(super) prometheus: PrometheusHandle,
 }
 
-struct SyncServices {
-    ttl_gc: Arc<TtlGcRunner<PgTtlGcStore>>,
-    seq_allocator: Arc<SeqAllocator<PgSeqStore>>,
-    watermark: Arc<WatermarkSyncService<PgWatermarkStore>>,
-    tombstone: Arc<TombstoneService<PgTombstoneStore>>,
-    group_fanout: Arc<GroupFanoutService<PgGroupFanoutStore>>,
+pub(super) struct SyncServices {
+    pub(super) ttl_gc: Arc<TtlGcRunner<PgTtlGcStore>>,
+    pub(super) seq_allocator: Arc<SeqAllocator<PgSeqStore>>,
+    pub(super) watermark: Arc<WatermarkSyncService<PgWatermarkStore>>,
+    pub(super) tombstone: Arc<TombstoneService<PgTombstoneStore>>,
+    pub(super) group_fanout: Arc<GroupFanoutService<PgGroupFanoutStore>>,
 }
 
-struct VsaModules {
-    auth: AuthState,
-    blocks: BlocksState,
-    calls: CallsState,
-    conversations: ConversationsState,
-    devices: DevicesState,
-    invites: InvitesState,
-    media: MediaState,
-    probes: ProbesState,
-    reports: ReportsState,
-    users: UsersState,
+pub(super) struct VsaModules {
+    pub(super) auth: AuthState,
+    pub(super) blocks: BlocksState,
+    pub(super) calls: CallsState,
+    pub(super) conversations: ConversationsState,
+    pub(super) devices: DevicesState,
+    pub(super) invites: InvitesState,
+    pub(super) media: MediaState,
+    pub(super) probes: ProbesState,
+    pub(super) reports: ReportsState,
+    pub(super) users: UsersState,
 }
 
-type StoragePair = (Arc<dyn ObjectStorage>, Option<Arc<LocalFsStorage>>);
-
-pub(super) fn build_core_infra(
+pub(super) async fn build_core_infra(
     pool: &PgPool,
     cfg: &GatewayConfig,
     clock: &Arc<dyn Clock>,
@@ -93,7 +96,7 @@ pub(super) fn build_core_infra(
     let revoked_sessions = Arc::new(MokaSessionRevocationCache::default());
     let jwt = AuthJwtState::new(jwt_codec, revoked_sessions, Arc::clone(clock));
     let rate_limiter = Arc::new(RateLimitState::new());
-    let broker: Arc<dyn MessageBroker> = Arc::new(InProcessBroker::new(DEFAULT_TOPIC_CAPACITY));
+    let (broker, cluster_broker) = build_message_broker(cfg, clock).await?;
     let audit = Arc::new(AuditLogger::from_pg(
         pool.clone(),
         *cfg.audit_log_salt.expose(),
@@ -112,6 +115,7 @@ pub(super) fn build_core_infra(
         jwt,
         rate_limiter,
         broker,
+        cluster_broker,
         audit,
         breakers,
         storage,
@@ -122,15 +126,16 @@ pub(super) fn build_core_infra(
     })
 }
 
-pub(super) fn assemble_app_state(
+pub(super) async fn assemble_app_state(
     pool: PgPool,
     cfg: &GatewayConfig,
     clock: Arc<dyn Clock>,
     core: CoreInfra,
 ) -> Result<AppState, AppError> {
     let sfu = build_sfu_bundle(cfg, &clock)?;
+    let phase4 = build_phase4_bundle(&pool, cfg, &core, &clock).await?;
     let sync = build_sync_services(&pool, &core, &clock);
-    let mut modules = build_vsa_modules(&pool, cfg, &core, &clock, &sfu);
+    let mut modules = build_vsa_modules(&pool, cfg, &core, &clock, &sfu, &phase4);
     let (push, call_signaling) = build_push_and_signaling(SignalingWiringInputs {
         pool: &pool,
         cfg,
@@ -149,46 +154,28 @@ pub(super) fn assemble_app_state(
         &call_signaling,
         &sfu.tracked_backend,
     );
-    let ws_deps = build_ws_session_deps(&core, &sync, &modules, &call_signaling, &clock);
-    let admin_socket =
-        build_admin_socket_state(&pool, &core, cfg.sfu.enabled, &sfu.tracked_backend, &clock);
+    let ws_deps = build_ws_session_deps(&core, &sync, &modules, &phase4, &call_signaling, &clock);
+    let admin_socket = Arc::new(
+        build_admin_socket_state(&pool, &core, cfg.sfu.enabled, &sfu.tracked_backend, &clock)
+            .as_ref()
+            .clone()
+            .with_cluster_runtime(Arc::clone(&phase4.admin_cluster)),
+    );
 
-    Ok(AppState {
+    Ok(compose_app_state(
         pool,
-        config_store: core.config_store,
+        cfg,
         clock,
-        jwt: core.jwt,
-        trusted_proxies: cfg.trusted_proxies.clone(),
-        rate_limiter: core.rate_limiter,
-        broker: core.broker,
-        audit: core.audit,
-        breakers: core.breakers,
-        storage: core.storage,
+        core,
+        sfu,
+        phase4,
+        sync,
+        modules,
         push,
         call_signaling,
-        sfu_config: sfu.config,
-        sfu_backend: sfu.router_backend,
-        sfu_tracked_backend: sfu.tracked_backend,
-        sfu_token_signer: sfu.join_token_signer,
-        ws_hub: core.ws_hub,
         ws_deps,
         admin_socket,
-        ttl_gc: sync.ttl_gc,
-        seq_allocator: sync.seq_allocator,
-        watermark: sync.watermark,
-        tombstone: sync.tombstone,
-        group_fanout: sync.group_fanout,
-        auth: modules.auth,
-        blocks: modules.blocks,
-        calls: modules.calls,
-        conversations: modules.conversations,
-        devices: modules.devices,
-        invites: modules.invites,
-        media: modules.media,
-        probes: modules.probes,
-        reports: modules.reports,
-        users: modules.users,
-    })
+    ))
 }
 
 fn build_sync_services(pool: &PgPool, core: &CoreInfra, clock: &Arc<dyn Clock>) -> SyncServices {
@@ -228,6 +215,7 @@ fn build_vsa_modules(
     core: &CoreInfra,
     clock: &Arc<dyn Clock>,
     sfu: &SfuWiringBundle,
+    phase4: &Phase4Bundle,
 ) -> VsaModules {
     let auth = AuthState::from_pg(
         pool.clone(),
@@ -239,7 +227,12 @@ fn build_vsa_modules(
         Arc::clone(clock),
     );
     let users = build_users_state(pool, &auth, core, clock);
-    let (calls, reports) = build_phase2_vsa_states(pool, cfg, core, clock, sfu);
+    let (calls, reports) = build_phase2_vsa_states(pool, cfg, core, clock, sfu, phase4);
+    let probes = build_probes_state(pool, core, cfg.sfu.enabled, &sfu.router_backend).with_cluster(
+        cfg.cluster.enabled,
+        build_cluster_probe(core.cluster_broker.as_ref()),
+    );
+    let media = build_media_state(pool, cfg, core, clock);
 
     VsaModules {
         auth,
@@ -256,7 +249,8 @@ fn build_vsa_modules(
             Arc::clone(&core.rate_limiter),
             Arc::clone(&core.broker),
             Arc::clone(clock),
-        ),
+        )
+        .with_detail_coalescer(Arc::clone(&phase4.detail_coalescer)),
         devices: DevicesState::from_pg(
             pool.clone(),
             core.jwt.clone(),
@@ -271,21 +265,30 @@ fn build_vsa_modules(
             Arc::clone(&core.audit),
             Arc::clone(clock),
         ),
-        media: MediaState::from_pg(
-            pool.clone(),
-            Arc::clone(&core.storage),
-            core.local_fs.clone(),
-            Arc::clone(&core.breakers.object_storage),
-            Arc::clone(&core.config_store),
-            Arc::clone(&core.rate_limiter),
-            Arc::clone(&core.disk_probe),
-            Arc::clone(clock),
-            cfg.public_base_url.clone(),
-        ),
-        probes: build_probes_state(pool, core, cfg.sfu.enabled, &sfu.router_backend),
+        media,
+        probes,
         reports,
         users,
     }
+}
+
+fn build_media_state(
+    pool: &PgPool,
+    cfg: &GatewayConfig,
+    core: &CoreInfra,
+    clock: &Arc<dyn Clock>,
+) -> MediaState {
+    MediaState::from_pg(
+        pool.clone(),
+        Arc::clone(&core.storage),
+        core.local_fs.clone(),
+        Arc::clone(&core.breakers.object_storage),
+        Arc::clone(&core.config_store),
+        Arc::clone(&core.rate_limiter),
+        Arc::clone(&core.disk_probe),
+        Arc::clone(clock),
+        cfg.public_base_url.clone(),
+    )
 }
 
 fn build_users_state(
@@ -312,6 +315,7 @@ fn build_phase2_vsa_states(
     core: &CoreInfra,
     clock: &Arc<dyn Clock>,
     sfu: &SfuWiringBundle,
+    phase4: &Phase4Bundle,
 ) -> (CallsState, ReportsState) {
     let calls = CallsState::new(
         Arc::new(cfg.turn.clone()),
@@ -323,6 +327,10 @@ fn build_phase2_vsa_states(
         Arc::new(PgCallMembershipChecker::new(pool.clone())),
         Some(Arc::clone(&sfu.tracked_backend) as Arc<dyn SfuMediaBackend>),
         Arc::clone(&sfu.join_token_signer),
+    )
+    .with_regions(
+        Arc::new(cfg.region_media.clone()),
+        Some(Arc::clone(&phase4.region_directory)),
     );
     let reports = ReportsState::from_pg(
         pool.clone(),
@@ -337,6 +345,7 @@ fn build_ws_session_deps(
     core: &CoreInfra,
     sync: &SyncServices,
     modules: &VsaModules,
+    phase4: &Phase4Bundle,
     call_signaling: &Arc<CallSignalingManager>,
     clock: &Arc<dyn Clock>,
 ) -> Arc<WsSessionDeps> {
@@ -352,6 +361,7 @@ fn build_ws_session_deps(
         tombstone: Arc::clone(&sync.tombstone),
         group_fanout: Arc::clone(&sync.group_fanout),
         call_signaling: Arc::clone(call_signaling),
+        e2ee: Some(Arc::clone(&phase4.e2ee.repo)),
         clock: Arc::clone(clock),
     }));
     Arc::new(WsSessionDeps::new(
@@ -362,16 +372,4 @@ fn build_ws_session_deps(
         Arc::clone(clock),
         Some(Arc::clone(&core.config_store)),
     ))
-}
-
-fn build_object_storage(cfg: &GatewayConfig) -> Result<StoragePair, AppError> {
-    if let Some(s3_cfg) = cfg.s3.as_ref() {
-        let s3 = Arc::new(S3PresignedStorage::new(s3_cfg)?);
-        return Ok((s3, None));
-    }
-    let local = Arc::new(LocalFsStorage::new(
-        cfg.local_media_dir.clone(),
-        cfg.public_base_url.clone(),
-    ));
-    Ok((Arc::clone(&local) as Arc<dyn ObjectStorage>, Some(local)))
 }

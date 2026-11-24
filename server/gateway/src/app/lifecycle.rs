@@ -23,6 +23,7 @@ use crate::signaling::{CallSignalingManager, DEFAULT_TIMEOUT_SWEEP_INTERVAL};
 use crate::state::{AppState, GatewayConfig};
 use crate::ws::ShutdownSummary;
 
+use super::phase4_lifecycle::start_phase4_workers;
 use super::router::{build_http_router, build_metrics_router};
 
 /// Runs embedded `server/migrations/*.sql` idempotently against `pool`.
@@ -68,11 +69,13 @@ pub async fn wait_for_shutdown_signal() -> &'static str {
     }
 }
 
-/// Running `chat-gateway` instance owning HTTP/WS, loopback `/metrics`, admin socket, and workers.
+/// Running `chat-gateway` instance owning HTTP/WS, QUIC UDP, loopback `/metrics`, admin socket, and workers.
 pub struct RunningGateway {
     pub state: AppState,
     pub http_addr: SocketAddr,
     pub metrics_addr: SocketAddr,
+    pub quic_addr: Option<SocketAddr>,
+    pub quic_cert_der: Option<Vec<u8>>,
     graceful_shutdown_timeout: Duration,
     http_shutdown_tx: watch::Sender<bool>,
     http_handle: JoinHandle<()>,
@@ -85,15 +88,15 @@ impl fmt::Debug for RunningGateway {
         f.debug_struct("RunningGateway")
             .field("http_addr", &self.http_addr)
             .field("metrics_addr", &self.metrics_addr)
+            .field("quic_addr", &self.quic_addr)
             .field("worker_count", &self.worker_handles.len())
             .finish_non_exhaustive()
     }
 }
 
 impl RunningGateway {
-    /// Starts public HTTP/WS listener, loopback `/metrics` listener, optional local admin socket,
-    /// and all background maintenance workers (`revocation listener`, `rate-limit reaper`, `TTL GC`,
-    /// `SIGHUP reloader`).
+    /// Starts public HTTP/WS listener, optional QUIC UDP listener, loopback `/metrics` listener,
+    /// optional local admin socket, and all background maintenance workers.
     pub async fn start(
         state: AppState,
         cfg: &GatewayConfig,
@@ -110,7 +113,9 @@ impl RunningGateway {
             .map_err(|err| AppError::Storage(Box::new(err)))?;
 
         run_optional_startup_gc(&state, run_startup_ttl_gc).await;
-        let worker_handles = spawn_background_workers(&state, cfg, enable_admin_listener).await;
+        let mut worker_handles = spawn_background_workers(&state, cfg, enable_admin_listener).await;
+        let drain_rx = state.ws_hub.subscribe_drain();
+        let quic_info = start_phase4_workers(&state, cfg, &drain_rx, &mut worker_handles)?;
 
         let (http_shutdown_tx, http_shutdown_rx) = watch::channel(false);
         let http_handle = spawn_http_server(
@@ -124,10 +129,15 @@ impl RunningGateway {
             http_shutdown_rx,
         );
 
+        let (quic_addr, quic_cert_der) = match quic_info {
+            Some(q) => (Some(q.local_addr), Some(q.cert_der)),
+            None => (None, None),
+        };
         info!(
             service = "gateway",
             http_addr = %http_addr,
             metrics_addr = %metrics_addr,
+            quic_addr = ?quic_addr,
             "chat-gateway listeners started"
         );
 
@@ -135,6 +145,8 @@ impl RunningGateway {
             state,
             http_addr,
             metrics_addr,
+            quic_addr,
+            quic_cert_der,
             graceful_shutdown_timeout: cfg.graceful_shutdown_timeout,
             http_shutdown_tx,
             http_handle,
@@ -144,7 +156,7 @@ impl RunningGateway {
     }
 
     /// Executes Graceful Shutdown (`US-040`): drains WS sessions (`ServerDraining` + in-flight
-    /// convergence), stops HTTP/metrics/admin listeners & background workers, and closes `PgPool`.
+    /// convergence), stops HTTP/QUIC/metrics/admin listeners, `ClusterBroker`, and closes `PgPool`.
     pub async fn shutdown(self, reason: &str) -> ShutdownSummary {
         let summary = self
             .state
@@ -152,7 +164,6 @@ impl RunningGateway {
             .graceful_shutdown(reason, self.graceful_shutdown_timeout)
             .await;
 
-        // Notify HTTP and metrics listeners; ignoring SendError when receivers already dropped.
         let _ = self.http_shutdown_tx.send(true);
         await_shutdown_task(self.http_handle, Duration::from_secs(5), "http_listener").await;
         await_shutdown_task(
@@ -165,7 +176,9 @@ impl RunningGateway {
         for handle in self.worker_handles {
             await_shutdown_task(handle, Duration::from_secs(2), "background_worker").await;
         }
-
+        if let Some(ref cluster_broker) = self.state.cluster_broker {
+            cluster_broker.shutdown();
+        }
         self.state.pool.close().await;
         info!(
             service = "gateway",

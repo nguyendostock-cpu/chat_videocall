@@ -9,8 +9,8 @@ pub use handlers::{
     ProbesState, healthz, metrics_handler, metrics_router, public_probes_router, readyz,
 };
 pub use repo::{
-    MetricsRenderer, PgReadinessProbe, PrometheusMetricsRenderer, ReadinessProbe, RouterSfuProbe,
-    SfuProbe,
+    ClusterBrokerProbe, LiveClusterBrokerProbe, MetricsRenderer, PgReadinessProbe,
+    PrometheusMetricsRenderer, ReadinessProbe, RouterSfuProbe, SfuProbe, load_cluster_shard_ranges,
 };
 pub use types::{HealthzResponse, ReadyzResponse};
 

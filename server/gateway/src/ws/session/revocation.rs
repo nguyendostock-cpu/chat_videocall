@@ -8,6 +8,52 @@ use uuid::Uuid;
 
 use chat_proto::v1 as proto;
 
+/// `ClientHello.capabilities` flag advertising Phase 4 E2EE support (`api-design.md` §2.3).
+pub const CAPABILITY_E2EE_V1: &str = "E2EE_V1";
+/// `ClientHello.capabilities` flag advertising QUIC `WireEnvelope` transport support.
+pub const CAPABILITY_QUIC_WEBTRANSPORT: &str = "QUIC_WEBTRANSPORT";
+/// `ClientHello.capabilities` flag advertising Mars Smart Heartbeat (`idle = 330s`).
+pub const CAPABILITY_SMART_HEARTBEAT: &str = "SMART_HEARTBEAT";
+/// Default server-side idle timeout for legacy clients (`45s` heartbeat * ~2.5 + jitter).
+pub const DEFAULT_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Extended server-side idle timeout when client negotiates `SMART_HEARTBEAT` (`300s + 30s`).
+pub const SMART_HEARTBEAT_IDLE_TIMEOUT: Duration = Duration::from_secs(330);
+
+/// Negotiated Phase 4 client capabilities parsed from `ClientHello.capabilities` (`US-045`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SessionCapabilities {
+    pub e2ee_v1: bool,
+    pub quic_webtransport: bool,
+    pub smart_heartbeat: bool,
+}
+
+impl SessionCapabilities {
+    /// Parses canonical capability tokens advertised in `ClientHello.capabilities`.
+    #[must_use]
+    pub fn from_wire(raw: &[String]) -> Self {
+        let mut caps = Self::default();
+        for item in raw {
+            match item.trim() {
+                CAPABILITY_E2EE_V1 => caps.e2ee_v1 = true,
+                CAPABILITY_QUIC_WEBTRANSPORT => caps.quic_webtransport = true,
+                CAPABILITY_SMART_HEARTBEAT => caps.smart_heartbeat = true,
+                _ => {}
+            }
+        }
+        caps
+    }
+
+    /// Returns the server-side connection idle timeout for this session (`330s` with `SMART_HEARTBEAT`).
+    #[must_use]
+    pub const fn idle_timeout(self) -> Duration {
+        if self.smart_heartbeat {
+            SMART_HEARTBEAT_IDLE_TIMEOUT
+        } else {
+            DEFAULT_SESSION_IDLE_TIMEOUT
+        }
+    }
+}
+
 /// Authenticated WebSocket session identity handed to [`super::WsCommandDispatcher`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticatedSession {
@@ -19,6 +65,7 @@ pub struct AuthenticatedSession {
     pub protocol_version: u32,
     pub platform: proto::Platform,
     pub app_version: String,
+    pub capabilities: SessionCapabilities,
 }
 
 /// Hook checked during `ClientHello` and active sessions to enforce zero blind-window revocation

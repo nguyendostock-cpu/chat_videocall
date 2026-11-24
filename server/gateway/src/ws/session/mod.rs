@@ -34,7 +34,9 @@ pub use handshake::{
     WS_CLOSE_UNSUPPORTED_DATA,
 };
 pub use revocation::{
-    AllowAllRevocationChecker, AuthenticatedSession, MokaSessionRevocationCache,
+    AllowAllRevocationChecker, AuthenticatedSession, CAPABILITY_E2EE_V1,
+    CAPABILITY_QUIC_WEBTRANSPORT, CAPABILITY_SMART_HEARTBEAT, DEFAULT_SESSION_IDLE_TIMEOUT,
+    MokaSessionRevocationCache, SMART_HEARTBEAT_IDLE_TIMEOUT, SessionCapabilities,
     SessionRevocationChecker,
 };
 
@@ -216,6 +218,9 @@ fn log_session_authenticated(session: &AuthenticatedSession) {
         device_id = %session.device_id,
         protocol_version = session.protocol_version,
         supports_zstd = session.supports_zstd,
+        e2ee_v1 = session.capabilities.e2ee_v1,
+        quic_webtransport = session.capabilities.quic_webtransport,
+        smart_heartbeat = session.capabilities.smart_heartbeat,
         "WebSocket session authenticated"
     );
 }

@@ -1,6 +1,7 @@
 //! Production [`WsCommandDispatcher`] bridging Binary WebSocket sessions to `chat-sync-engine`,
 //! VSA domain facades, `InProcessBroker` user fanout, and P2P call signaling (`WP-09`).
 
+mod e2ee_send;
 mod handlers;
 mod media_mapper;
 mod signaling;
@@ -28,6 +29,7 @@ use chat_sync_engine::watermark::{WatermarkStore, WatermarkSyncService};
 use crate::middleware::RateLimitState;
 use crate::modules::blocks::UserBlockChecker;
 use crate::modules::conversations::ConversationsRepository;
+use crate::modules::e2ee::E2eeRepository;
 use crate::modules::media::MediaRepository;
 use crate::signaling::CallSignalingManager;
 use crate::ws::{AuthenticatedSession, WsCommandDispatcher, WsHub};
@@ -58,6 +60,7 @@ where
     pub tombstone: Arc<TombstoneService<Tb>>,
     pub group_fanout: Arc<GroupFanoutService<F>>,
     pub call_signaling: Arc<CallSignalingManager>,
+    pub e2ee: Option<Arc<dyn E2eeRepository>>,
     pub clock: Arc<dyn Clock>,
 }
 

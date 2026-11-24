@@ -4,14 +4,17 @@
 mod calls_wiring;
 mod config;
 mod config_env;
+mod phase4_wiring;
 mod sfu_wiring;
 mod wiring;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::extract::FromRef;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use sqlx::PgPool;
+use tokio::sync::mpsc;
 use tracing::info;
 
 use chat_common::clock::{Clock, SystemClock};
@@ -19,9 +22,12 @@ use chat_common::config::{RuntimeConfigStore, SfuConfig};
 use chat_common::error::AppError;
 use chat_common::storage::ObjectStorage;
 use chat_sfu_node::SfuRouterBackend;
-use chat_sync_engine::broker::MessageBroker;
+use chat_sfu_node::region::RegionMediaDirectory;
+use chat_sync_engine::broker::{ClusterBroker, MessageBroker};
+use chat_sync_engine::coalescer::{RoomReadKey, SingleflightCoalescer};
 use chat_sync_engine::group_fanout::{GroupFanoutService, PgGroupFanoutStore};
 use chat_sync_engine::seq_allocator::{PgSeqStore, SeqAllocator};
+use chat_sync_engine::sharding::{ReadReplicaSelector, ShardRouter};
 use chat_sync_engine::tombstone::{PgTombstoneStore, TombstoneService};
 use chat_sync_engine::ttl_gc::{PgTtlGcStore, TtlGcRunner};
 use chat_sync_engine::watermark::{PgWatermarkStore, WatermarkSyncService};
@@ -33,12 +39,14 @@ use crate::middleware::{AuthJwtState, RateLimitState, TrustedProxies};
 use crate::modules::auth::AuthState;
 use crate::modules::blocks::BlocksState;
 use crate::modules::calls::{CallJoinTokenSigner, CallsState};
-use crate::modules::conversations::ConversationsState;
+use crate::modules::conversations::{ConversationDetailDto, ConversationsState};
 use crate::modules::devices::DevicesState;
+use crate::modules::e2ee::E2eeState;
 use crate::modules::invites::InvitesState;
 use crate::modules::media::MediaState;
 use crate::modules::probes::ProbesState;
 use crate::modules::reports::ReportsState;
+use crate::modules::telemetry::{NormalizedTelemetryRow, TelemetryState};
 use crate::modules::users::UsersState;
 use crate::push::PushDispatcher;
 use crate::signaling::CallSignalingManager;
@@ -65,6 +73,12 @@ pub struct AppState {
     pub trusted_proxies: TrustedProxies,
     pub rate_limiter: Arc<RateLimitState>,
     pub broker: Arc<dyn MessageBroker>,
+    pub cluster_broker: Option<Arc<ClusterBroker>>,
+    pub shard_router: Arc<ShardRouter>,
+    pub replica_selector: Arc<ReadReplicaSelector>,
+    pub region_directory: Arc<RegionMediaDirectory>,
+    pub detail_coalescer: Arc<SingleflightCoalescer<RoomReadKey, Option<ConversationDetailDto>>>,
+    pub quic_active_connections: Arc<AtomicUsize>,
     pub audit: Arc<AuditLogger>,
     pub breakers: ExternalCircuitBreakers,
     pub storage: Arc<dyn ObjectStorage>,
@@ -87,11 +101,14 @@ pub struct AppState {
     pub calls: CallsState,
     pub conversations: ConversationsState,
     pub devices: DevicesState,
+    pub e2ee: E2eeState,
     pub invites: InvitesState,
     pub media: MediaState,
     pub probes: ProbesState,
     pub reports: ReportsState,
+    pub telemetry: TelemetryState,
     pub users: UsersState,
+    telemetry_rx: Arc<Mutex<Option<mpsc::Receiver<Vec<NormalizedTelemetryRow>>>>>,
 }
 
 impl AppState {
@@ -108,7 +125,7 @@ impl AppState {
         clock: Arc<dyn Clock>,
         hydrate_revocations: bool,
     ) -> Result<Self, AppError> {
-        let core = build_core_infra(&pool, cfg, &clock)?;
+        let core = build_core_infra(&pool, cfg, &clock).await?;
         if hydrate_revocations {
             let hydrated = core.jwt.hydrate_from_db(&pool).await?;
             info!(
@@ -117,7 +134,17 @@ impl AppState {
                 "shared revocation cache initialized across HTTP, WS and AdminSocket"
             );
         }
-        assemble_app_state(pool, cfg, clock, core)
+        assemble_app_state(pool, cfg, clock, core).await
+    }
+
+    /// Takes the bounded telemetry ingest receiver once so [`crate::app::RunningGateway`] spawns
+    /// the background Zero-PII DB writer task.
+    #[must_use]
+    pub fn take_telemetry_rx(&self) -> Option<mpsc::Receiver<Vec<NormalizedTelemetryRow>>> {
+        self.telemetry_rx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// Restarts an SFU media worker shard and pushes `ReconnectMedia` (67) notices
@@ -174,10 +201,12 @@ impl_from_app_state!(
     CallsState => calls,
     ConversationsState => conversations,
     DevicesState => devices,
+    E2eeState => e2ee,
     InvitesState => invites,
     MediaState => media,
     ProbesState => probes,
     ReportsState => reports,
+    TelemetryState => telemetry,
     UsersState => users,
     Arc<WsSessionDeps> => ws_deps,
 );

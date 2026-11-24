@@ -11,13 +11,15 @@ pub mod blocks;
 pub mod calls;
 pub mod conversations;
 pub mod devices;
+pub mod e2ee;
 pub mod invites;
 pub mod media;
 pub mod probes;
 pub mod reports;
+pub mod telemetry;
 pub mod users;
 
-/// Merges all `/api/v1/*` domain routers from the 9 REST VSA slices (`WP-09`, `WP-19a`).
+/// Merges all `/api/v1/*` domain routers from the 11 REST VSA slices (`WP-09`, `WP-19a`, `WP-37`).
 pub fn v1_router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -28,9 +30,11 @@ where
     calls::CallsState: FromRef<S>,
     conversations::ConversationsState: FromRef<S>,
     devices::DevicesState: FromRef<S>,
+    e2ee::E2eeState: FromRef<S>,
     invites::InvitesState: FromRef<S>,
     media::MediaState: FromRef<S>,
     reports::ReportsState: FromRef<S>,
+    telemetry::TelemetryState: FromRef<S>,
     users::UsersState: FromRef<S>,
 {
     Router::new()
@@ -42,6 +46,8 @@ where
         .merge(conversations::router::<S>())
         .merge(media::router::<S>())
         .merge(calls::router::<S>())
+        .merge(e2ee::router::<S>())
+        .merge(telemetry::router::<S>())
         .merge(reports::router::<S>())
 }
 

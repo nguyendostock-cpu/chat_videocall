@@ -1,4 +1,4 @@
-//! DTOs for `/api/v1/calls/ice-servers` and `/api/v1/calls/{call_id}/sfu-token` (`US-018`, `US-025`, `US-037`).
+//! DTOs for `/api/v1/calls/{regions,ice-servers,{call_id}/sfu-token}` (`US-018`, `US-025`, `US-037`, `US-044`).
 
 use std::fmt;
 
@@ -13,6 +13,12 @@ pub const DEFAULT_SFU_TOKEN_AUDIENCE: &str = "chat-sfu";
 pub const MAX_CALL_ID_CHARS: usize = 128;
 /// Maximum allowed `room_id` length in SFU join token requests.
 pub const MAX_ROOM_ID_CHARS: usize = 128;
+
+/// Optional `?region=` query parameter for `/api/v1/calls/ice-servers` and `/sfu-token`.
+#[derive(Debug, Default, Deserialize)]
+pub struct RegionQuery {
+    pub region: Option<String>,
+}
 
 /// STUN / TURN server descriptor returned to WebRTC clients (`api-design.md` §3.2 F).
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -37,11 +43,43 @@ impl fmt::Debug for IceServerEntry {
     }
 }
 
-/// Response payload for `GET /api/v1/calls/ice-servers`.
+/// Response payload for `GET /api/v1/calls/ice-servers[?region=]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IceServersResponse {
     pub ttl_secs: u64,
     pub ice_servers: Vec<IceServerEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_region: Option<String>,
+    pub failover_applied: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fallback_regions: Vec<String>,
+    pub turn_client_ip_bound: bool,
+}
+
+/// Fallback SFU signaling endpoint advertised for multi-region failover (`US-044`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FallbackSfuEndpoint {
+    pub region: String,
+    pub sfu_endpoint: String,
+}
+
+/// Media region directory entry returned by `GET /api/v1/calls/regions` (`US-044`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaRegionEndpointDto {
+    pub region_code: String,
+    pub display_name: String,
+    pub sfu_signaling_endpoint: String,
+    pub health_status: String,
+    pub cpu_core_pct: u8,
+    pub priority_weight: i16,
+}
+
+/// `GET /api/v1/calls/regions` response listing available Geo-SFU / TURN regions (`US-044`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaRegionsResponse {
+    pub regions: Vec<MediaRegionEndpointDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_region: Option<String>,
 }
 
 /// Request payload for `POST /api/v1/calls/{call_id}/sfu-token` (`api-design.md` §3.2 F).
@@ -53,6 +91,7 @@ pub struct IssueSfuTokenRequest {
     pub can_publish: Option<bool>,
     pub can_screen_share: Option<bool>,
     pub ttl_secs: Option<u64>,
+    pub preferred_region: Option<String>,
 }
 
 /// Response payload for `POST /api/v1/calls/{call_id}/sfu-token` (`200 OK`, Zero-PII `Debug`).
@@ -62,6 +101,16 @@ pub struct IssueSfuTokenResponse {
     pub sfu_endpoint: String,
     pub call_join_token: String,
     pub expires_in_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_publish: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_screen_share: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    pub failover_applied: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fallback_sfu_endpoints: Vec<FallbackSfuEndpoint>,
+    pub sframe_required: bool,
 }
 
 impl fmt::Debug for IssueSfuTokenResponse {
@@ -71,6 +120,12 @@ impl fmt::Debug for IssueSfuTokenResponse {
             .field("sfu_endpoint", &self.sfu_endpoint)
             .field("call_join_token", &"[REDACTED]")
             .field("expires_in_secs", &self.expires_in_secs)
+            .field("can_publish", &self.can_publish)
+            .field("can_screen_share", &self.can_screen_share)
+            .field("region", &self.region)
+            .field("failover_applied", &self.failover_applied)
+            .field("fallback_sfu_endpoints", &self.fallback_sfu_endpoints)
+            .field("sframe_required", &self.sframe_required)
             .finish()
     }
 }
@@ -92,4 +147,5 @@ pub struct ValidatedSfuTokenInput {
 pub struct CallMembershipInfo {
     pub conversation_id: Uuid,
     pub conv_type: String,
+    pub sframe_required: bool,
 }

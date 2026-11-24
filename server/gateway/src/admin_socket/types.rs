@@ -31,6 +31,7 @@ pub(crate) const ADMIN_RESET_TTL_MINUTES: i64 = 15;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdminCommand {
     Stats,
+    ClusterStatus,
     ConfigReload,
     KickUser(Uuid),
     ResetPasswordToken(Uuid),
@@ -58,6 +59,27 @@ pub struct AdminStatsResponse {
     pub sfu_active_participants: usize,
     #[serde(default)]
     pub sfu_active_workers: usize,
+    #[serde(default)]
+    pub singleflight_coalesced_requests: u64,
+    #[serde(default)]
+    pub quic_active_connections: usize,
+}
+
+/// Live Phase 4 cluster, sharding, singleflight, and QUIC status returned by `GET /admin/v1/cluster/status`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdminClusterStatusResponse {
+    pub cluster_enabled: bool,
+    pub node_id: String,
+    pub broker: Option<chat_sync_engine::broker::ClusterBrokerStatus>,
+    pub shard_count: usize,
+    pub shards: Vec<chat_sync_engine::sharding::ShardRange>,
+    pub read_replica: chat_sync_engine::sharding::ReplicaPoolSnapshot,
+    pub singleflight_in_flight_keys: usize,
+    pub singleflight_total_requests: u64,
+    pub singleflight_leader_executions: u64,
+    pub singleflight_coalesced_requests: u64,
+    pub quic_enabled: bool,
+    pub quic_active_connections: usize,
 }
 
 /// Response returned by `POST /admin/v1/users/{user_id}/kick`.

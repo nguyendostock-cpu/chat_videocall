@@ -15,9 +15,11 @@ use chat_sync_engine::tombstone::{EditMessageInput, RevokeMessageInput, Tombston
 use chat_sync_engine::watermark::WatermarkStore;
 
 use crate::middleware::RateLimitBucket;
+use crate::modules::e2ee::validate_e2ee_message_constraints;
 use crate::ws::{AuthenticatedSession, FramePriority};
 
 use super::GatewayWsDeps;
+use super::e2ee_send::handle_send_e2ee_message;
 use super::media_mapper::{build_message_item, validate_message_media};
 
 pub(super) async fn handle_send_message<Sq, Wm, Tb, F>(
@@ -34,7 +36,25 @@ where
 {
     deps.rate_limiter
         .check_user(RateLimitBucket::WsSendMessageUser, session.user_id)?;
+
+    if !req.e2ee_ciphertext.is_empty() {
+        return handle_send_e2ee_message(deps, fanout_semaphore, session, req).await;
+    }
+
     let input = AllocateMessageInput::from_proto(session.user_id, &req)?;
+    if let Some(ref e2ee) = deps.e2ee {
+        let conv_state = e2ee
+            .get_conversation_e2ee_state(input.conversation_id)
+            .await?;
+        let is_text =
+            proto::MessageType::try_from(req.msg_type).ok() == Some(proto::MessageType::Text);
+        validate_e2ee_message_constraints(
+            conv_state.e2ee_enabled,
+            is_text,
+            input.body_text.as_deref().unwrap_or(""),
+            &[],
+        )?;
+    }
 
     ensure_direct_room_not_blocked(deps, session.user_id, input.conversation_id).await?;
     let validated_media =
@@ -266,7 +286,7 @@ where
     Ok(None)
 }
 
-async fn ensure_direct_room_not_blocked<Sq, Wm, Tb, F>(
+pub(super) async fn ensure_direct_room_not_blocked<Sq, Wm, Tb, F>(
     deps: &GatewayWsDeps<Sq, Wm, Tb, F>,
     sender_id: Uuid,
     conversation_id: Uuid,
@@ -282,7 +302,7 @@ where
         .await
 }
 
-fn spawn_post_commit_fanout<Sq, Wm, Tb, F>(
+pub(super) fn spawn_post_commit_fanout<Sq, Wm, Tb, F>(
     deps: &Arc<GatewayWsDeps<Sq, Wm, Tb, F>>,
     fanout_semaphore: &Arc<Semaphore>,
     allocated: &AllocatedMessage,

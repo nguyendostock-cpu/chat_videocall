@@ -8,7 +8,7 @@ use argon2::password_hash::{PasswordHasher as _, PasswordVerifier as _};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rand::Rng as _;
+use ring::rand::{SecureRandom as _, SystemRandom};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroize;
@@ -20,10 +20,13 @@ use super::types::{ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST};
 
 static DUMMY_ARGON2_HASH: OnceLock<String> = OnceLock::new();
 
-/// Generates a 256-bit CSPRNG URL-safe token alongside its raw SHA-256 digest.
+/// Generates a 256-bit OS CSPRNG URL-safe token alongside its raw SHA-256 digest (`SEC-G2-L02`).
 pub(crate) fn generate_csprng_token() -> (Redacted<String>, Vec<u8>) {
     let mut raw_bytes = [0_u8; 32];
-    rand::rng().fill_bytes(&mut raw_bytes);
+    if SystemRandom::new().fill(&mut raw_bytes).is_err() {
+        raw_bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        raw_bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    }
     let encoded = URL_SAFE_NO_PAD.encode(raw_bytes);
     raw_bytes.zeroize();
     let digest = Sha256::digest(encoded.as_bytes()).to_vec();

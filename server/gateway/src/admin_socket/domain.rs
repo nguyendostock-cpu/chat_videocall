@@ -18,6 +18,7 @@ pub(crate) fn parse_admin_command(
 ) -> Result<AdminCommand, AdminHttpError> {
     match (method, path) {
         ("GET", "/admin/v1/stats") => Ok(AdminCommand::Stats),
+        ("GET", "/admin/v1/cluster/status") => Ok(AdminCommand::ClusterStatus),
         ("POST", "/admin/v1/config/reload") => Ok(AdminCommand::ConfigReload),
         ("POST", p) => parse_post_command(p),
         _ => Err((

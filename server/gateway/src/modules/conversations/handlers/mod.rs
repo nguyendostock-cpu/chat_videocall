@@ -14,12 +14,13 @@ use uuid::Uuid;
 
 use chat_common::clock::Clock;
 use chat_sync_engine::broker::{BrokerEvent, BrokerTopic, MessageBroker};
+use chat_sync_engine::coalescer::{RoomReadKey, SingleflightCoalescer};
 
 use crate::middleware::auth_jwt::AuthJwtState;
 use crate::middleware::rate_limit::RateLimitState;
 
 use super::repo::{ConversationsRepository, PgConversationsRepository};
-use super::types::EmittedSystemEvent;
+use super::types::{ConversationDetailDto, EmittedSystemEvent};
 
 pub use crud_handlers::{
     create_conversation, get_conversation, list_conversations, update_conversation,
@@ -38,7 +39,7 @@ pub trait ConversationSfuKickHook: Send + Sync + std::fmt::Debug {
     ) -> Result<usize, chat_common::error::AppError>;
 }
 
-/// Shared state for `/api/v1/conversations*` routes ready for `WP-09` wiring.
+/// Shared state for `/api/v1/conversations*` routes ready for `WP-09` & `WP-37` wiring.
 #[derive(Debug, Clone)]
 pub struct ConversationsState {
     pub repo: Arc<dyn ConversationsRepository>,
@@ -46,6 +47,7 @@ pub struct ConversationsState {
     pub broker: Arc<dyn MessageBroker>,
     pub clock: Arc<dyn Clock>,
     pub sfu_kick_hook: Option<Arc<dyn ConversationSfuKickHook>>,
+    pub detail_coalescer: Arc<SingleflightCoalescer<RoomReadKey, Option<ConversationDetailDto>>>,
 }
 
 impl ConversationsState {
@@ -63,6 +65,7 @@ impl ConversationsState {
             broker,
             clock,
             sfu_kick_hook: None,
+            detail_coalescer: Arc::new(SingleflightCoalescer::default()),
         }
     }
 
@@ -70,6 +73,16 @@ impl ConversationsState {
     #[must_use]
     pub fn with_sfu_kick_hook(mut self, hook: Arc<dyn ConversationSfuKickHook>) -> Self {
         self.sfu_kick_hook = Some(hook);
+        self
+    }
+
+    /// Attaches a configured [`SingleflightCoalescer`] for `GET /api/v1/conversations/{id}` (`US-043`).
+    #[must_use]
+    pub fn with_detail_coalescer(
+        mut self,
+        coalescer: Arc<SingleflightCoalescer<RoomReadKey, Option<ConversationDetailDto>>>,
+    ) -> Self {
+        self.detail_coalescer = coalescer;
         self
     }
 }

@@ -42,6 +42,10 @@ const SENSITIVE_KEYS: &[&str] = &[
     "voip_push_token",
     "turn_credential",
     "sqlcipher_key",
+    "encrypted_sender_key_b64",
+    "e2ee_ciphertext",
+    "signed_prekey_priv",
+    "identity_key_priv",
 ];
 
 /// Canonical security & compliance actions persisted in `audit_logs`.
@@ -68,6 +72,7 @@ pub enum AuditAction {
     UserUnblocked,
     AbuseReported,
     AccountDeleted,
+    E2eeIdentityKeyChanged,
 }
 
 impl AuditAction {
@@ -95,6 +100,7 @@ impl AuditAction {
             Self::UserUnblocked => "USER_UNBLOCKED",
             Self::AbuseReported => "ABUSE_REPORTED",
             Self::AccountDeleted => "ACCOUNT_DELETED",
+            Self::E2eeIdentityKeyChanged => "E2EE_IDENTITY_KEY_CHANGED",
         }
     }
 }

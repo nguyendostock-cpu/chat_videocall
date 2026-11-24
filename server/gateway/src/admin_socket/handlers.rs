@@ -5,7 +5,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::Duration as ChronoDuration;
-use rand::Rng as _;
+use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
@@ -23,6 +23,7 @@ use crate::middleware::auth_jwt::AuthJwtState;
 use crate::middleware::rate_limit::RateLimitState;
 use crate::ws::hub::WsHub;
 
+use super::cluster_status::{AdminClusterRuntime, render_cluster_status};
 use super::domain::{compute_uptime_secs, json_error, parse_admin_command, serialize_ok};
 use super::repo::{AdminRepository, PgAdminRepository};
 use super::types::{
@@ -46,6 +47,7 @@ pub struct AdminSocketState {
     pub started_at_secs: i64,
     pub sfu_enabled: bool,
     pub sfu_backend: Option<Arc<dyn SfuMediaBackend>>,
+    pub cluster_runtime: Option<Arc<AdminClusterRuntime>>,
 }
 
 impl AdminSocketState {
@@ -76,6 +78,7 @@ impl AdminSocketState {
             started_at_secs,
             sfu_enabled: false,
             sfu_backend: None,
+            cluster_runtime: None,
         }
     }
 
@@ -88,6 +91,13 @@ impl AdminSocketState {
     ) -> Self {
         self.sfu_enabled = sfu_enabled;
         self.sfu_backend = sfu_backend;
+        self
+    }
+
+    /// Attaches Phase 4 cluster/shard/singleflight/QUIC runtime reporting (`WP-37`).
+    #[must_use]
+    pub fn with_cluster_runtime(mut self, runtime: Arc<AdminClusterRuntime>) -> Self {
+        self.cluster_runtime = Some(runtime);
         self
     }
 }
@@ -104,6 +114,10 @@ pub async fn dispatch_admin_command(
     };
     match command {
         AdminCommand::Stats => handle_stats(state).await,
+        AdminCommand::ClusterStatus => render_cluster_status(
+            state.cluster_runtime.as_deref(),
+            state.clock.now_unix_millis(),
+        ),
         AdminCommand::ConfigReload => handle_config_reload(state).await,
         AdminCommand::KickUser(user_id) => handle_kick_user(user_id, state).await,
         AdminCommand::ResetPasswordToken(user_id) => {
@@ -118,6 +132,10 @@ async fn handle_stats(state: &AdminSocketState) -> (u16, &'static str, String) {
     let uptime_secs = compute_uptime_secs(state.clock.now_unix_secs(), state.started_at_secs);
     let (sfu_active_rooms, sfu_active_participants, sfu_active_workers) =
         collect_sfu_stats(state.sfu_enabled, state.sfu_backend.as_deref()).await;
+    let (singleflight_coalesced_requests, quic_active_connections) = state
+        .cluster_runtime
+        .as_deref()
+        .map_or((0, 0), AdminClusterRuntime::quick_stats);
     let payload = AdminStatsResponse {
         active_ws_connections: state.ws_hub.active_connections(),
         global_ws_send_buffer_bytes: state.ws_hub.global_buffer().current_bytes(),
@@ -133,6 +151,8 @@ async fn handle_stats(state: &AdminSocketState) -> (u16, &'static str, String) {
         sfu_active_rooms,
         sfu_active_participants,
         sfu_active_workers,
+        singleflight_coalesced_requests,
+        quic_active_connections,
     };
     serialize_ok(&payload)
 }
@@ -233,7 +253,10 @@ async fn handle_reset_password_token(
     state: &AdminSocketState,
 ) -> (u16, &'static str, String) {
     let mut raw_bytes = [0_u8; 32];
-    rand::rng().fill_bytes(&mut raw_bytes);
+    if SystemRandom::new().fill(&mut raw_bytes).is_err() {
+        raw_bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+        raw_bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    }
     let raw_token = Redacted::new(URL_SAFE_NO_PAD.encode(raw_bytes));
     raw_bytes.zeroize();
     let token_hash = Sha256::digest(raw_token.expose().as_bytes()).to_vec();

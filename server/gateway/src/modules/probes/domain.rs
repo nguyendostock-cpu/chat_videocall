@@ -23,12 +23,32 @@ pub(crate) enum SfuReadiness {
     Unhealthy,
 }
 
+/// Multi-node `ClusterBroker` readiness state evaluated by [`evaluate_readiness_with_cluster`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClusterReadiness {
+    Disabled,
+    Healthy,
+    Unhealthy,
+}
+
 /// Evaluates readiness from draining state, database health, and optional SFU node health.
 #[must_use]
+#[allow(dead_code)]
 pub(crate) const fn evaluate_readiness(
     is_draining: bool,
     db_ok: bool,
     sfu: SfuReadiness,
+) -> ReadinessEvaluation {
+    evaluate_readiness_with_cluster(is_draining, db_ok, sfu, ClusterReadiness::Disabled)
+}
+
+/// Evaluates readiness from draining state, database health, SFU health, and `ClusterBroker` health.
+#[must_use]
+pub(crate) const fn evaluate_readiness_with_cluster(
+    is_draining: bool,
+    db_ok: bool,
+    sfu: SfuReadiness,
+    cluster: ClusterReadiness,
 ) -> ReadinessEvaluation {
     if is_draining {
         return ReadinessEvaluation {
@@ -54,6 +74,15 @@ pub(crate) const fn evaluate_readiness(
             payload: ReadyzResponse {
                 status: "not_ready",
                 reason: Some("sfu_unavailable"),
+            },
+        };
+    }
+    if matches!(cluster, ClusterReadiness::Unhealthy) {
+        return ReadinessEvaluation {
+            is_ready: false,
+            payload: ReadyzResponse {
+                status: "not_ready",
+                reason: Some("cluster_broker_unavailable"),
             },
         };
     }

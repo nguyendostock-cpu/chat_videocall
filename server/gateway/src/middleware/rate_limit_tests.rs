@@ -289,3 +289,68 @@ fn gcra_sfu_token_bucket_enforces_20_per_min_per_user_and_reclaims_idle() {
     assert_eq!(evicted, 2);
     assert_eq!(limiter.total_tracked_keys(), 0);
 }
+
+#[test]
+fn gcra_phase4_e2ee_and_telemetry_buckets_enforce_quotas() {
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimitState::with_clock(clock.clone(), 100);
+    let user_id = Uuid::now_v7();
+    let device_id = Uuid::now_v7();
+
+    for _ in 0..20 {
+        limiter
+            .check_user(RateLimitBucket::E2eeKeysUser, user_id)
+            .unwrap();
+    }
+    assert!(
+        limiter
+            .check_user(RateLimitBucket::E2eeKeysUser, user_id)
+            .is_err()
+    );
+    for _ in 0..60 {
+        limiter
+            .check_user(RateLimitBucket::E2eeBundleFetchUser, user_id)
+            .unwrap();
+    }
+    assert!(
+        limiter
+            .check_user(RateLimitBucket::E2eeBundleFetchUser, user_id)
+            .is_err()
+    );
+    for _ in 0..30 {
+        limiter
+            .check_user(RateLimitBucket::E2eeSenderKeysUser, user_id)
+            .unwrap();
+    }
+    assert!(
+        limiter
+            .check_user(RateLimitBucket::E2eeSenderKeysUser, user_id)
+            .is_err()
+    );
+    for _ in 0..12 {
+        limiter
+            .check_device(RateLimitBucket::TelemetryDevice, device_id)
+            .unwrap();
+    }
+    assert!(
+        limiter
+            .check_device(RateLimitBucket::TelemetryDevice, device_id)
+            .is_err()
+    );
+    assert_eq!(RateLimitBucket::E2eeKeysUser.as_str(), "e2ee_keys_user");
+    assert_eq!(
+        RateLimitBucket::E2eeBundleFetchUser.as_str(),
+        "e2ee_bundle_fetch_user"
+    );
+    assert_eq!(
+        RateLimitBucket::E2eeSenderKeysUser.as_str(),
+        "e2ee_sender_keys_user"
+    );
+    assert_eq!(
+        RateLimitBucket::TelemetryDevice.as_str(),
+        "telemetry_device"
+    );
+
+    clock.advance(Duration::from_secs(120));
+    assert_eq!(limiter.cleanup_idle_keys(), 4);
+}

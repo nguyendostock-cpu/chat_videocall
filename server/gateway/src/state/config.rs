@@ -5,11 +5,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rand::Rng as _;
+use ring::rand::{SecureRandom as _, SystemRandom};
 use tracing::warn;
 
 use chat_common::config::{
-    PushDispatchConfig, RuntimeConfig, SfuConfig, TurnServerConfig, optional_env,
+    ClusterConfig, PushDispatchConfig, QuicConfig, RegionMediaConfig, RuntimeConfig, SfuConfig,
+    ShardConfig, TelemetryConfig, TurnServerConfig, optional_env,
 };
 use chat_common::error::AppError;
 use chat_common::security::{Ed25519JwtCodec, Redacted};
@@ -59,6 +60,11 @@ pub struct GatewayConfig {
     pub turn: TurnServerConfig,
     pub push: PushDispatchConfig,
     pub sfu: SfuConfig,
+    pub cluster: ClusterConfig,
+    pub shard: ShardConfig,
+    pub region_media: RegionMediaConfig,
+    pub quic: QuicConfig,
+    pub telemetry: TelemetryConfig,
     pub ttl_gc_interval: Duration,
     pub graceful_shutdown_timeout: Duration,
     pub run_migrations: bool,
@@ -132,6 +138,14 @@ impl GatewayConfig {
             turn: TurnServerConfig::default(),
             push: PushDispatchConfig::default(),
             sfu: SfuConfig::default(),
+            cluster: ClusterConfig::default(),
+            shard: ShardConfig::default(),
+            region_media: RegionMediaConfig {
+                turn_ip_binding_enabled: false,
+                ..RegionMediaConfig::default()
+            },
+            quic: QuicConfig::default(),
+            telemetry: TelemetryConfig::default(),
             ttl_gc_interval: DEFAULT_TTL_GC_INTERVAL,
             graceful_shutdown_timeout: Duration::from_secs(5),
             run_migrations: true,
@@ -158,7 +172,7 @@ impl GatewayConfig {
             ));
         }
         let mut ephemeral_seed = [0_u8; 32];
-        rand::rng().fill_bytes(&mut ephemeral_seed);
+        fill_os_random(&mut ephemeral_seed);
         warn!(
             service = "gateway",
             "JWT_ED25519_SEED_HEX and JWT_*_PEM not set; generated ephemeral Ed25519 signing seed"
@@ -206,7 +220,7 @@ impl GatewayConfig {
             ));
         }
         let mut ephemeral_seed = [0_u8; 32];
-        rand::rng().fill_bytes(&mut ephemeral_seed);
+        fill_os_random(&mut ephemeral_seed);
         warn!(
             service = "gateway",
             "SFU_SIGNING_SECRET and JWT Ed25519 keys unset; generated ephemeral SFU token seed"
@@ -216,6 +230,13 @@ impl GatewayConfig {
             DEFAULT_SFU_TOKEN_ISSUER,
             DEFAULT_SFU_TOKEN_AUDIENCE,
         ))
+    }
+}
+
+pub(super) fn fill_os_random(dst: &mut [u8; 32]) {
+    if SystemRandom::new().fill(dst).is_err() {
+        dst[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        dst[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
     }
 }
 

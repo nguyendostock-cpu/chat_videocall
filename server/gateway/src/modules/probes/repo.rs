@@ -118,3 +118,76 @@ impl SfuProbe for RouterSfuProbe {
         let _ = self.backend.metrics_snapshot();
     }
 }
+
+/// Readiness health probe for the multi-node `ClusterBroker` (`US-043`, `WP-37`).
+pub trait ClusterBrokerProbe: Send + Sync + fmt::Debug {
+    /// Returns `true` when the cluster broker is healthy (or standalone mode).
+    fn check_cluster_health(&self) -> bool;
+}
+
+/// Production [`ClusterBrokerProbe`] backed directly by `chat_sync_engine::broker::ClusterBroker`.
+#[derive(Debug, Clone)]
+pub struct LiveClusterBrokerProbe {
+    broker: std::sync::Arc<chat_sync_engine::broker::ClusterBroker>,
+}
+
+impl LiveClusterBrokerProbe {
+    #[must_use]
+    pub const fn new(broker: std::sync::Arc<chat_sync_engine::broker::ClusterBroker>) -> Self {
+        Self { broker }
+    }
+}
+
+impl ClusterBrokerProbe for LiveClusterBrokerProbe {
+    fn check_cluster_health(&self) -> bool {
+        self.broker.status().healthy
+    }
+}
+
+const SQL_SELECT_CLUSTER_SHARD_MAP: &str = "\
+SELECT shard_id, hash_range_start, hash_range_end, primary_dsn_key, replica_dsn_keys, status \
+FROM cluster_shard_map \
+ORDER BY hash_range_start ASC";
+
+type ShardMapRow = (i16, i32, i32, String, serde_json::Value, String);
+
+/// Loads shard ring topology from `cluster_shard_map` (`US-044`, runtime `sqlx::query_as`).
+pub async fn load_cluster_shard_ranges(
+    pool: &PgPool,
+) -> Result<Vec<chat_sync_engine::sharding::ShardRange>, AppError> {
+    use chat_sync_engine::sharding::{ShardRange, ShardStatus};
+
+    let rows: Vec<ShardMapRow> = sqlx::query_as(SQL_SELECT_CLUSTER_SHARD_MAP)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(shard_id, start, end, primary_dsn_key, replicas_json, status)| {
+                let replica_dsn_keys = replicas_json
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let parsed_status = match status.as_str() {
+                    "MIGRATING" => ShardStatus::Migrating,
+                    "READ_ONLY" => ShardStatus::ReadOnly,
+                    _ => ShardStatus::Active,
+                };
+                ShardRange {
+                    shard_id,
+                    hash_range_start: u16::try_from(start.clamp(0, 65_535)).unwrap_or(0),
+                    hash_range_end: u16::try_from(end.clamp(0, 65_535)).unwrap_or(65_535),
+                    primary_dsn_key,
+                    replica_dsn_keys,
+                    status: parsed_status,
+                }
+            },
+        )
+        .collect())
+}
