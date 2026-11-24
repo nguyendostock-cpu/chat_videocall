@@ -111,16 +111,18 @@ impl MediaTransferService {
         cache_dir: impl Into<PathBuf>,
         event_tx: Option<mpsc::Sender<SdkEvent>>,
     ) -> Result<Self, TransportError> {
-        let stream_client = reqwest::Client::builder()
+        let mut stream_builder = reqwest::Client::builder()
             .connect_timeout(MEDIA_CONNECT_TIMEOUT)
-            .timeout(MEDIA_STREAM_TIMEOUT)
-            .build()
-            .map_err(|err| {
-                TransportError::new(
-                    CoreErrorCode::Internal,
-                    format!("failed to build media streaming client: {err}"),
-                )
-            })?;
+            .timeout(MEDIA_STREAM_TIMEOUT);
+        if http.is_loopback() {
+            stream_builder = stream_builder.no_proxy();
+        }
+        let stream_client = stream_builder.build().map_err(|err| {
+            TransportError::new(
+                CoreErrorCode::Internal,
+                format!("failed to build media streaming client: {err}"),
+            )
+        })?;
         Ok(Self {
             http,
             stream_client,

@@ -103,7 +103,22 @@ impl fmt::Debug for HttpClient {
     }
 }
 
+/// Returns `true` when `url` targets `localhost` or a loopback IP address.
+fn is_loopback_url(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 impl HttpClient {
+    /// Returns whether the configured server URL points to a loopback host.
+    pub(crate) fn is_loopback(&self) -> bool {
+        is_loopback_url(&self.base_url)
+    }
+
     /// Builds a new HTTP/2 `rustls-tls` REST client.
     pub fn new(
         config: &HttpClientConfig,
@@ -115,16 +130,10 @@ impl HttpClient {
                 format!("invalid server base_url: {err}"),
             )
         })?;
-        let is_loopback = match base_url.host() {
-            Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            None => false,
-        };
         let mut builder = reqwest::Client::builder()
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout);
-        if is_loopback {
+        if is_loopback_url(&base_url) {
             builder = builder.no_proxy();
         }
         let client = builder.build().map_err(|err| {

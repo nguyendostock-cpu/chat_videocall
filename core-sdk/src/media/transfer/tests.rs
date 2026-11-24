@@ -196,11 +196,16 @@ async fn download_rejects_image_bomb_8193x100_and_deletes_temp_file_from_disk() 
         .download_media_file("conv-m", "m-bomb", false, 5_000)
         .await
         .expect_err("download bomb must be rejected");
-    srv.await.expect("srv");
 
-    // Assert: rejected AND cache_dir contains zero lingering files!
+    // Assert error reason before joining mock server so transport failures aren't masked by srv hang.
     assert_eq!(err.code(), CoreErrorCode::InvalidInput);
     assert_eq!(err.user_hint_key(), "error.media.image_dimensions_exceeded");
+    tokio::time::timeout(std::time::Duration::from_secs(5), srv)
+        .await
+        .expect("mock server did not hang")
+        .expect("srv");
+
+    // Assert: rejected AND cache_dir contains zero lingering files!
     let remaining: Vec<_> = std::fs::read_dir(&cache_dir)
         .expect("read cache dir")
         .collect();
