@@ -15,7 +15,7 @@ FROM conversation_members \
 WHERE conversation_id = $1 AND user_id = $2";
 
 const SQL_FIND_IDEMPOTENCY: &str = "\
-SELECT seq_id, timeline_epoch, msg_created_at \
+SELECT server_msg_id, seq_id, timeline_epoch, msg_created_at \
 FROM message_idempotency \
 WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3";
 
@@ -86,27 +86,24 @@ pub(super) async fn pg_allocate_e2ee_message(
         return Err(AppError::NotFound);
     };
 
-    let existing_in_tx: Option<(i64, i32, DateTime<Utc>)> = sqlx::query_as(SQL_FIND_IDEMPOTENCY)
-        .bind(input.conversation_id)
-        .bind(input.sender_user_id)
-        .bind(input.client_msg_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(map_sqlx_error)?;
-    if let Some((seq_id, epoch, created_at)) = existing_in_tx {
+    if let Some(existing_in_tx) = lookup_idempotency(
+        &mut *tx,
+        input.conversation_id,
+        input.sender_user_id,
+        input.client_msg_id,
+    )
+    .await?
+    {
         tx.commit().await.map_err(map_sqlx_error)?;
-        return Ok(AllocateE2eeMessageResult {
-            seq_id,
-            timeline_epoch: epoch,
-            created_at,
-            deduplicated: true,
-        });
+        return Ok(existing_in_tx);
     }
 
     let next_seq_id = head_seq_id.saturating_add(1);
-    persist_e2ee_message_in_tx(&mut tx, input, next_seq_id, timeline_epoch).await?;
+    let server_msg_id =
+        persist_e2ee_message_in_tx(&mut tx, input, next_seq_id, timeline_epoch).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     Ok(AllocateE2eeMessageResult {
+        server_msg_id,
         seq_id: next_seq_id,
         timeline_epoch,
         created_at: input.now,
@@ -119,7 +116,7 @@ async fn persist_e2ee_message_in_tx(
     input: &AllocateE2eeMessageInput,
     next_seq_id: i64,
     timeline_epoch: i32,
-) -> Result<(), AppError> {
+) -> Result<Uuid, AppError> {
     let server_msg_id = Uuid::now_v7();
     sqlx::query(SQL_UPDATE_CONVERSATION_HEAD)
         .bind(input.conversation_id)
@@ -164,24 +161,28 @@ async fn persist_e2ee_message_in_tx(
         .execute(&mut **tx)
         .await
         .map_err(map_sqlx_error)?;
-    Ok(())
+    Ok(server_msg_id)
 }
 
-async fn lookup_idempotency(
-    pool: &PgPool,
+async fn lookup_idempotency<'e, E>(
+    executor: E,
     conversation_id: Uuid,
     sender_user_id: Uuid,
     client_msg_id: Uuid,
-) -> Result<Option<AllocateE2eeMessageResult>, AppError> {
-    let row: Option<(i64, i32, DateTime<Utc>)> = sqlx::query_as(SQL_FIND_IDEMPOTENCY)
+) -> Result<Option<AllocateE2eeMessageResult>, AppError>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let row: Option<(Uuid, i64, i32, DateTime<Utc>)> = sqlx::query_as(SQL_FIND_IDEMPOTENCY)
         .bind(conversation_id)
         .bind(sender_user_id)
         .bind(client_msg_id)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await
         .map_err(map_sqlx_error)?;
     Ok(row.map(
-        |(seq_id, timeline_epoch, created_at)| AllocateE2eeMessageResult {
+        |(server_msg_id, seq_id, timeline_epoch, created_at)| AllocateE2eeMessageResult {
+            server_msg_id,
             seq_id,
             timeline_epoch,
             created_at,

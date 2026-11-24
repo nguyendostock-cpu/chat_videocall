@@ -14,9 +14,10 @@ use chat_proto::v1 as proto;
 
 use super::{
     EDIT_CURSOR_LOOKBACK_MS, MAX_DELTA_PAGE_LIMIT, MAX_INLINE_HOT_ROOMS, MAX_WATERMARK_ROOMS,
-    SQL_FETCH_EDITED_MESSAGES_SINCE, SQL_FETCH_INLINE_MESSAGES_LATERAL, SQL_FETCH_TOMBSTONES_SINCE,
-    SQL_UPDATE_MEMBER_READ_CURSOR, WatermarkSyncService, classify_room_sync,
-    compute_edit_lookback_ms, normalize_delta_limit, prepare_sorted_read_cursors,
+    SQL_FETCH_DELTA_RANGE, SQL_FETCH_EDITED_MESSAGES_SINCE, SQL_FETCH_INLINE_MESSAGES_LATERAL,
+    SQL_FETCH_TOMBSTONES_SINCE, SQL_UPDATE_MEMBER_READ_CURSOR, WatermarkSyncService,
+    classify_room_sync, compute_edit_lookback_ms, normalize_delta_limit,
+    prepare_sorted_read_cursors, stored_row_to_proto_message,
 };
 use fixtures::{
     MockWatermarkStore, build_15_hot_rooms, build_lookback_store, delta_req, make_conv_state,
@@ -305,7 +306,27 @@ fn domain_bounds_and_sql_contracts_match_design_spec() {
     assert_eq!(normalize_delta_limit(999), 200);
     assert!(prepare_sorted_read_cursors(&[]).unwrap().is_empty());
     assert!(SQL_FETCH_INLINE_MESSAGES_LATERAL.contains("JOIN LATERAL"));
+    assert!(SQL_FETCH_INLINE_MESSAGES_LATERAL.contains("m.e2ee_ciphertext"));
+    assert!(SQL_FETCH_INLINE_MESSAGES_LATERAL.contains("msg.e2ee_ciphertext"));
     assert!(SQL_FETCH_TOMBSTONES_SINCE.contains("AND id > $2"));
     assert!(SQL_FETCH_EDITED_MESSAGES_SINCE.contains("edited_at IS NOT NULL"));
+    assert!(SQL_FETCH_EDITED_MESSAGES_SINCE.contains("m.e2ee_ciphertext"));
+    assert!(SQL_FETCH_DELTA_RANGE.contains("m.e2ee_ciphertext"));
     assert!(SQL_UPDATE_MEMBER_READ_CURSOR.contains("last_read_epoch < $3"));
+}
+
+#[test]
+fn stored_row_mapper_preserves_e2ee_ciphertext_and_clears_when_revoked() {
+    let now = Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap();
+    let mut row = make_message_row(Uuid::now_v7(), 1, 7, now, None);
+    row.body_text = None;
+    row.e2ee_ciphertext = Some(vec![0xDE, 0xAD, 0xBE, 0xEF]);
+
+    let active = stored_row_to_proto_message(&row).unwrap();
+    assert!(active.body_text.is_empty());
+    assert_eq!(active.e2ee_ciphertext, vec![0xDE, 0xAD, 0xBE, 0xEF]);
+
+    row.revoked_at = Some(now + Duration::seconds(5));
+    let revoked = stored_row_to_proto_message(&row).unwrap();
+    assert!(revoked.e2ee_ciphertext.is_empty());
 }

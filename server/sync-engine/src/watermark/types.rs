@@ -66,6 +66,7 @@ pub struct StoredMessageRow {
     pub sender_id: Uuid,
     pub msg_type: String,
     pub body_text: Option<String>,
+    pub e2ee_ciphertext: Option<Vec<u8>>,
     pub media_id: Option<Uuid>,
     pub reply_to_msg_id: Option<Uuid>,
     pub metadata_json: String,

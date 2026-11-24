@@ -364,6 +364,7 @@ impl E2eeRepository for InMemoryE2eeRepository {
         *seq = seq.saturating_add(1);
         let assigned = *seq;
         let result = AllocateE2eeMessageResult {
+            server_msg_id: Uuid::now_v7(),
             seq_id: assigned,
             timeline_epoch: 1,
             created_at: input.now,

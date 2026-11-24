@@ -45,7 +45,11 @@ pub fn stored_row_to_proto_message(row: &StoredMessageRow) -> Result<proto::Mess
         created_at_ms: row.created_at.timestamp_millis(),
         edited_at_ms: row.edited_at.map_or(0, |ts| ts.timestamp_millis()),
         revoked_at_ms: row.revoked_at.map_or(0, |ts| ts.timestamp_millis()),
-        e2ee_ciphertext: Vec::new(),
+        e2ee_ciphertext: if is_revoked {
+            Vec::new()
+        } else {
+            row.e2ee_ciphertext.clone().unwrap_or_default()
+        },
         system_event,
     })
 }
