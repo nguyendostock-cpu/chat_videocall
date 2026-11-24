@@ -11,6 +11,7 @@ class SfuJoinInfo {
     this.expiresInSecs = 300,
     this.canPublish = true,
     this.canScreenShare = true,
+    this.sframeRequired = false,
   });
 
   final String callId;
@@ -21,6 +22,7 @@ class SfuJoinInfo {
   final int expiresInSecs;
   final bool canPublish;
   final bool canScreenShare;
+  final bool sframeRequired;
 }
 
 /// Normalized SFU signaling event pushed from `core-sdk` (wired in Wave 3 `WP-28b`).

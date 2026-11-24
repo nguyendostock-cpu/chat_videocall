@@ -121,6 +121,25 @@ class E2eeKeyChangeNotice {
   final String newFingerprint;
 }
 
+/// Derived SFrame media encryption key material for an SFU room and key epoch (`US-033`).
+class SframeKeyMaterial {
+  const SframeKeyMaterial({
+    required this.roomId,
+    required this.epoch,
+    required this.keyId,
+    required this.keyB64,
+  });
+
+  final String roomId;
+  final int epoch;
+  final int keyId;
+  final String keyB64;
+
+  @override
+  String toString() =>
+      'SframeKeyMaterial(roomId: $roomId, epoch: $epoch, keyId: $keyId, keyB64: [REDACTED])';
+}
+
 /// Complete E2EE and SFrame security state for a conversation (`US-033`).
 class ConversationE2eeState {
   const ConversationE2eeState({

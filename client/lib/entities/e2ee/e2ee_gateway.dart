@@ -31,6 +31,12 @@ abstract interface class E2eeGateway {
   });
 
   Future<int> ingestIosNseSpool();
+
+  Future<SframeKeyMaterial?> deriveSframeKey({
+    required String roomId,
+    required String conversationId,
+    required int keyEpoch,
+  });
 }
 
 /// Default standalone Wave 2 fallback until Wave 3 (`WP-40`) wires FRB v2 E2EE APIs.
@@ -94,6 +100,14 @@ class FallbackE2eeGateway implements E2eeGateway {
 
   @override
   Future<int> ingestIosNseSpool() async => 0;
+
+  @override
+  Future<SframeKeyMaterial?> deriveSframeKey({
+    required String roomId,
+    required String conversationId,
+    required int keyEpoch,
+  }) async =>
+      null;
 }
 
 /// Riverpod provider exposing [E2eeGateway]; overridden by `WP-40` and unit/widget tests.

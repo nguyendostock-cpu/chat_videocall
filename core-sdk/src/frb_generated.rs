@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
                     default_rust_auto_opaque = RustAutoOpaqueMoi,
                 );
                 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-                pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1118023684;
+                pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1183039365;
             
 
 // Section: executor
@@ -569,6 +569,15 @@ let api_passphrase = <String>::sse_decode(&mut deserializer);deserializer.end();
             let api_session_id = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
                     transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
                          let output_ok = crate::api::phase4_backup::lan_transfer_cancel(api_session_id).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
+                } })
+            }fn wire__crate__api__phase4_backup__lan_transfer_get_sender_status_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "lan_transfer_get_sender_status", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, crate::api::error::CoreError>((move || async move {
+                         let output_ok = crate::api::phase4_backup::lan_transfer_get_sender_status().await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__phase4_backup__lan_transfer_prepare_receiver_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
@@ -1941,42 +1950,43 @@ return crate::api::dto_auth::UserProfileDto{id: var_id, username: var_username, 
 52 => wire__crate__api__phase4_e2ee__ingest_ios_nse_spool_impl(port, ptr, rust_vec_len, data_len),
 53 => wire__crate__api__system__init_core_sdk_impl(port, ptr, rust_vec_len, data_len),
 54 => wire__crate__api__phase4_backup__lan_transfer_cancel_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__phase4_backup__lan_transfer_prepare_receiver_impl(port, ptr, rust_vec_len, data_len),
-56 => wire__crate__api__phase4_backup__lan_transfer_resume_impl(port, ptr, rust_vec_len, data_len),
-57 => wire__crate__api__phase4_backup__lan_transfer_start_receiver_impl(port, ptr, rust_vec_len, data_len),
-58 => wire__crate__api__phase4_backup__lan_transfer_start_sender_impl(port, ptr, rust_vec_len, data_len),
-59 => wire__crate__api__contacts__list_blocked_users_impl(port, ptr, rust_vec_len, data_len),
-60 => wire__crate__api__conversations__list_conversations_impl(port, ptr, rust_vec_len, data_len),
-61 => wire__crate__api__auth__list_devices_impl(port, ptr, rust_vec_len, data_len),
-62 => wire__crate__api__messages__mark_conversation_read_impl(port, ptr, rust_vec_len, data_len),
-63 => wire__crate__api__system__on_app_lifecycle_changed_impl(port, ptr, rust_vec_len, data_len),
-64 => wire__crate__api__system__on_network_changed_impl(port, ptr, rust_vec_len, data_len),
-65 => wire__crate__api__contacts__redeem_invite_impl(port, ptr, rust_vec_len, data_len),
-66 => wire__crate__api__conversations__remove_member_impl(port, ptr, rust_vec_len, data_len),
-67 => wire__crate__api__contacts__report_abuse_impl(port, ptr, rust_vec_len, data_len),
-68 => wire__crate__api__messages__retry_outbox_message_impl(port, ptr, rust_vec_len, data_len),
-69 => wire__crate__api__auth__revoke_device_impl(port, ptr, rust_vec_len, data_len),
-70 => wire__crate__api__messages__revoke_message_impl(port, ptr, rust_vec_len, data_len),
-71 => wire__crate__api__system__run_idle_maintenance_impl(port, ptr, rust_vec_len, data_len),
-72 => wire__crate__api__messages__search_messages_fts_impl(port, ptr, rust_vec_len, data_len),
-73 => wire__crate__api__contacts__search_users_impl(port, ptr, rust_vec_len, data_len),
-74 => wire__crate__api__media__send_media_file_impl(port, ptr, rust_vec_len, data_len),
-75 => wire__crate__api__messages__send_text_message_impl(port, ptr, rust_vec_len, data_len),
-76 => wire__crate__api__system__set_mobile_secret_tokens_impl(port, ptr, rust_vec_len, data_len),
-77 => wire__crate__api__phase4_telemetry__set_preferred_media_region_impl(port, ptr, rust_vec_len, data_len),
-78 => wire__crate__api__phase4_telemetry__set_telemetry_opt_in_impl(port, ptr, rust_vec_len, data_len),
-79 => wire__crate__api__calls__sfu_close_producer_impl(port, ptr, rust_vec_len, data_len),
-80 => wire__crate__api__calls__sfu_send_control_impl(port, ptr, rust_vec_len, data_len),
-81 => wire__crate__api__calls__sfu_update_viewport_impl(port, ptr, rust_vec_len, data_len),
-82 => wire__crate__api__system__shutdown_core_sdk_impl(port, ptr, rust_vec_len, data_len),
-83 => wire__crate__api__system__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
-84 => wire__crate__api__contacts__unblock_user_impl(port, ptr, rust_vec_len, data_len),
-85 => wire__crate__api__phase4_storage__unlock_encrypted_db_impl(port, ptr, rust_vec_len, data_len),
-86 => wire__crate__api__conversations__update_conversation_impl(port, ptr, rust_vec_len, data_len),
-87 => wire__crate__api__conversations__update_member_role_impl(port, ptr, rust_vec_len, data_len),
-88 => wire__crate__api__contacts__update_my_profile_impl(port, ptr, rust_vec_len, data_len),
-89 => wire__crate__api__auth__update_push_tokens_impl(port, ptr, rust_vec_len, data_len),
-90 => wire__crate__api__phase4_storage__verify_local_db_integrity_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__phase4_backup__lan_transfer_get_sender_status_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__phase4_backup__lan_transfer_prepare_receiver_impl(port, ptr, rust_vec_len, data_len),
+57 => wire__crate__api__phase4_backup__lan_transfer_resume_impl(port, ptr, rust_vec_len, data_len),
+58 => wire__crate__api__phase4_backup__lan_transfer_start_receiver_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__phase4_backup__lan_transfer_start_sender_impl(port, ptr, rust_vec_len, data_len),
+60 => wire__crate__api__contacts__list_blocked_users_impl(port, ptr, rust_vec_len, data_len),
+61 => wire__crate__api__conversations__list_conversations_impl(port, ptr, rust_vec_len, data_len),
+62 => wire__crate__api__auth__list_devices_impl(port, ptr, rust_vec_len, data_len),
+63 => wire__crate__api__messages__mark_conversation_read_impl(port, ptr, rust_vec_len, data_len),
+64 => wire__crate__api__system__on_app_lifecycle_changed_impl(port, ptr, rust_vec_len, data_len),
+65 => wire__crate__api__system__on_network_changed_impl(port, ptr, rust_vec_len, data_len),
+66 => wire__crate__api__contacts__redeem_invite_impl(port, ptr, rust_vec_len, data_len),
+67 => wire__crate__api__conversations__remove_member_impl(port, ptr, rust_vec_len, data_len),
+68 => wire__crate__api__contacts__report_abuse_impl(port, ptr, rust_vec_len, data_len),
+69 => wire__crate__api__messages__retry_outbox_message_impl(port, ptr, rust_vec_len, data_len),
+70 => wire__crate__api__auth__revoke_device_impl(port, ptr, rust_vec_len, data_len),
+71 => wire__crate__api__messages__revoke_message_impl(port, ptr, rust_vec_len, data_len),
+72 => wire__crate__api__system__run_idle_maintenance_impl(port, ptr, rust_vec_len, data_len),
+73 => wire__crate__api__messages__search_messages_fts_impl(port, ptr, rust_vec_len, data_len),
+74 => wire__crate__api__contacts__search_users_impl(port, ptr, rust_vec_len, data_len),
+75 => wire__crate__api__media__send_media_file_impl(port, ptr, rust_vec_len, data_len),
+76 => wire__crate__api__messages__send_text_message_impl(port, ptr, rust_vec_len, data_len),
+77 => wire__crate__api__system__set_mobile_secret_tokens_impl(port, ptr, rust_vec_len, data_len),
+78 => wire__crate__api__phase4_telemetry__set_preferred_media_region_impl(port, ptr, rust_vec_len, data_len),
+79 => wire__crate__api__phase4_telemetry__set_telemetry_opt_in_impl(port, ptr, rust_vec_len, data_len),
+80 => wire__crate__api__calls__sfu_close_producer_impl(port, ptr, rust_vec_len, data_len),
+81 => wire__crate__api__calls__sfu_send_control_impl(port, ptr, rust_vec_len, data_len),
+82 => wire__crate__api__calls__sfu_update_viewport_impl(port, ptr, rust_vec_len, data_len),
+83 => wire__crate__api__system__shutdown_core_sdk_impl(port, ptr, rust_vec_len, data_len),
+84 => wire__crate__api__system__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
+85 => wire__crate__api__contacts__unblock_user_impl(port, ptr, rust_vec_len, data_len),
+86 => wire__crate__api__phase4_storage__unlock_encrypted_db_impl(port, ptr, rust_vec_len, data_len),
+87 => wire__crate__api__conversations__update_conversation_impl(port, ptr, rust_vec_len, data_len),
+88 => wire__crate__api__conversations__update_member_role_impl(port, ptr, rust_vec_len, data_len),
+89 => wire__crate__api__contacts__update_my_profile_impl(port, ptr, rust_vec_len, data_len),
+90 => wire__crate__api__auth__update_push_tokens_impl(port, ptr, rust_vec_len, data_len),
+91 => wire__crate__api__phase4_storage__verify_local_db_integrity_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
                 }

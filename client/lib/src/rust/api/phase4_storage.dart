@@ -8,7 +8,7 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `count_local_messages`, `derive_db_recovery_key_hex`, `inspect_db_pages_and_integrity`, `resolve_or_generate_db_key`, `resolve_unlock_key_hex`, `sum_ready_media_cache_bytes`
+// These functions are ignored because they are not marked as `pub`: `count_local_messages`, `derive_db_recovery_key_hex`, `inspect_db_pages_and_integrity`, `resolve_or_generate_db_key`, `resolve_unlock_key_hex`, `seed_disk_probe_cache`, `sum_ready_media_cache_bytes`
 
 /// Returns the current Pure-Rust Encrypting `SQLite` VFS encryption status (`US-032`).
 Future<DbEncryptionStatusDto> getLocalDbEncryptionStatus() =>
@@ -34,7 +34,8 @@ Future<bool> verifyLocalDbIntegrity() =>
 Future<StoragePressureReportDto> checkStoragePressure({required BigInt availableBytes}) =>
     RustLib.instance.api.crateApiPhase4StorageCheckStoragePressure(availableBytes: availableBytes);
 
-/// Returns current storage health, reclaimable media cache size, and `< 50 MiB` pressure status.
+/// Returns current storage health by probing real OS free space (`15s` cache), automatically
+/// triggering `< 50 MiB` LRU media cache eviction when low (`HRK-G3-P4-02`, `US-031` AC#3).
 Future<StoragePressureReportDto> getStorageHealth() =>
     RustLib.instance.api.crateApiPhase4StorageGetStorageHealth();
 

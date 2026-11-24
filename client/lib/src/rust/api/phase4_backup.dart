@@ -8,7 +8,7 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `derive_lan_sas_via_x25519`, `map_lan_outcome`, `resolve_qr_payload`, `run_receiver_attempt`
+// These functions are ignored because they are not marked as `pub`: `map_lan_outcome`, `resolve_qr_payload`, `run_receiver_attempt`, `run_sender_accept_loop`
 
 /// Exports local chat history to a `64 KiB`-chunked AEAD backup file (`US-032` AC#2).
 Future<BackupExportReportDto> exportEncryptedBackup(
@@ -22,11 +22,18 @@ Future<BackupImportReportDto> importEncryptedBackup(
     RustLib.instance.api
         .crateApiPhase4BackupImportEncryptedBackup(srcPath: srcPath, passphrase: passphrase);
 
-/// Starts a LAN QR Transfer sender on Device A and returns the QR URI + 6-digit preview SAS (`US-032`).
+/// Starts a LAN QR Transfer sender on Device A bound to `0.0.0.0:<port>` with auto-detected LAN
+/// IPv4 address (`BLK-G3-P4-02`). `sas_code` remains empty until Device B scans and probes X25519.
 Future<LanTransferSessionDto> lanTransferStartSender({int? bindPort}) =>
     RustLib.instance.api.crateApiPhase4BackupLanTransferStartSender(bindPort: bindPort);
 
-/// Parses and validates a scanned LAN QR pairing URI on Device B before SAS confirmation (`US-032`).
+/// Returns Device A's live LAN QR sender status including the real X25519-derived 6-digit SAS
+/// once Device B scans the QR code, plus chunk transfer progress (`BLK-G3-P4-02`).
+Future<LanTransferProgressDto> lanTransferGetSenderStatus() =>
+    RustLib.instance.api.crateApiPhase4BackupLanTransferGetSenderStatus();
+
+/// Parses a scanned LAN QR URI on Device B, sends Device B's ephemeral X25519 public key to
+/// Device A via lightweight SAS probe, and returns the exact matching 6-digit SAS (`BLK-G3-P4-02`).
 Future<LanTransferSessionDto> lanTransferPrepareReceiver({required String qrPayload}) =>
     RustLib.instance.api.crateApiPhase4BackupLanTransferPrepareReceiver(qrPayload: qrPayload);
 

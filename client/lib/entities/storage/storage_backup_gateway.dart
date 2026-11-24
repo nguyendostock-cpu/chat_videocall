@@ -21,6 +21,8 @@ abstract interface class StorageBackupGateway {
 
   Future<LanTransferSessionState> startLanTransferSender();
 
+  Future<LanTransferSessionState> getLanTransferSenderStatus();
+
   Future<LanTransferSessionState> connectLanTransferReceiver({required String pairingUri});
 
   Stream<LanTransferSessionState> confirmLanSasAndTransfer({required bool accepted});
@@ -79,6 +81,13 @@ class FallbackStorageBackupGateway implements StorageBackupGateway {
   Future<LanTransferSessionState> startLanTransferSender() {
     return Future<LanTransferSessionState>.error(
       UnimplementedError('startLanTransferSender requires Wave 3 WP-40 FRB wiring.'),
+    );
+  }
+
+  @override
+  Future<LanTransferSessionState> getLanTransferSenderStatus() {
+    return Future<LanTransferSessionState>.error(
+      UnimplementedError('getLanTransferSenderStatus requires Wave 3 WP-40 FRB wiring.'),
     );
   }
 

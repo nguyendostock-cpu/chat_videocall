@@ -8,12 +8,14 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-/// Generates/initializes local E2EE Identity, Signed `PreKey`, and One-Time `PreKeys` (`OsRng`).
+/// Generates/restores persisted E2EE Identity, Signed `PreKey`, and One-Time `PreKeys` (`OsRng`)
+/// and triggers background `PreKeyBundle` sync to server when authenticated (`BLK-G3-P4-01`).
 Future<E2eeDeviceKeysStatusDto> e2EeInitializeDeviceKeys({required int oneTimePrekeyCount}) =>
     RustLib.instance.api
         .crateApiPhase4E2EeE2EeInitializeDeviceKeys(oneTimePrekeyCount: oneTimePrekeyCount);
 
-/// Enables or disables E2EE (and optional `SFrame` media encryption) for a conversation (`US-033`).
+/// Enables or disables E2EE (and optional `SFrame` media encryption) for a conversation, syncing
+/// `PreKeyBundle` and distributing Group Sender Keys to room members when online (`BLK-G3-P4-01`).
 Future<ConversationE2eeStatusDto> e2EeSetConversationEnabled(
         {required String convId, required bool enabled, required bool enableSframe}) =>
     RustLib.instance.api.crateApiPhase4E2EeE2EeSetConversationEnabled(
@@ -40,15 +42,13 @@ Future<void> e2EeAcknowledgeKeyChange(
     RustLib.instance.api.crateApiPhase4E2EeE2EeAcknowledgeKeyChange(
         convId: convId, peerUserId: peerUserId, peerDeviceId: peerDeviceId);
 
-/// Recovers a `DecryptionDesync` session or message by re-establishing key state (`US-033` AC#4).
+/// Recovers a `DecryptionDesync` session or message by rotating the local Sender Key and
+/// spawning async key re-sync (`fetch_sender_keys` + peer `PreKeyBundle` + distribute, `BLK-G3-P4-01`).
 Future<bool> e2EeRecoverDesyncSession({required String convId, required String messageOrPeerId}) =>
     RustLib.instance.api.crateApiPhase4E2EeE2EeRecoverDesyncSession(
         convId: convId, messageOrPeerId: messageOrPeerId);
 
 /// Derives `SFrame` symmetric key material for SFU E2EE media encryption (`US-033`, `SEC-G4-H01`).
-///
-/// Backed by a CSPRNG `SenderKeyState` (`ring::rand::SystemRandom` 256-bit chain key) inside
-/// [`crate::e2ee::GroupSenderKeyStore`] — never derived from public room/conversation/user IDs.
 Future<SframeKeyMaterialDto> e2EeDeriveSframeKey(
         {required String roomId, required String convId, required int epoch}) =>
     RustLib.instance.api

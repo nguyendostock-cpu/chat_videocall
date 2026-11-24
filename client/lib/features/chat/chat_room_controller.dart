@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:chat_client/entities/message/message_timeline.dart';
+import 'package:chat_client/entities/storage/storage_backup_gateway.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
@@ -155,6 +156,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       if (!ref.mounted) return null;
       final nextPaths = Map<String, String>.of(state.downloadedMediaPaths)..[mediaId] = localPath;
       state = state.copyWith(downloadedMediaPaths: nextPaths, clearError: true);
+      unawaited(_probeStorageHealthBestEffort());
       return localPath;
     } on CoreError catch (error) {
       if (!ref.mounted) return null;
@@ -291,6 +293,14 @@ class ChatRoomController extends Notifier<ChatRoomState> {
           );
     } on Object {
       // Non-fatal background ack.
+    }
+  }
+
+  Future<void> _probeStorageHealthBestEffort() async {
+    try {
+      await ref.read(storageBackupGatewayProvider).getStorageHealth();
+    } on Object {
+      // Non-blocking LRU storage check; never fail media downloads or unstubbed mocks.
     }
   }
 }

@@ -202,6 +202,9 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     if (mediaId == null) return;
     final localPath = await ref.read(chatRoomProvider(_args).notifier).downloadMedia(mediaId);
     if (!mounted) return;
+    if (localPath != null) {
+      unawaited(ref.read(storagePressureControllerProvider.notifier).refresh());
+    }
     final isExpired = ref.read(chatRoomProvider(_args)).mediaExpiredIds.contains(mediaId);
     await showMediaViewerDialog(
       context: context,

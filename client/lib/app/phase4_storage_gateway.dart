@@ -120,6 +120,12 @@ class FrbStorageBackupGateway implements StorageBackupGateway {
   }
 
   @override
+  Future<LanTransferSessionState> getLanTransferSenderStatus() async {
+    final progress = await _sdk.lanTransferGetSenderStatus();
+    return _mapLanSenderStatus(progress);
+  }
+
+  @override
   Future<LanTransferSessionState> connectLanTransferReceiver({required String pairingUri}) async {
     final session = await _sdk.lanTransferPrepareReceiver(qrPayload: pairingUri);
     _activeLanSessionId = session.sessionId;
@@ -149,6 +155,11 @@ class FrbStorageBackupGateway implements StorageBackupGateway {
             pairingUri: _activeLanQrPayload,
           ),
         );
+        return;
+      }
+      if (_activeLanRole == LanTransferRole.sender) {
+        final progress = await _sdk.lanTransferGetSenderStatus();
+        emit(_mapLanSenderStatus(progress));
         return;
       }
       emit(
@@ -238,6 +249,36 @@ class FrbStorageBackupGateway implements StorageBackupGateway {
       migrationPercent: dto.isEncrypted ? 100 : 0,
       messageCount: dto.messageCount,
       fts5Preserved: dto.keymetaVerified || !dto.isEncrypted,
+    );
+  }
+
+  LanTransferSessionState _mapLanSenderStatus(LanTransferProgressDto dto) {
+    final upper = dto.state.toUpperCase();
+    final percent = dto.totalChunks > 0
+        ? ((dto.completedChunks * 100) ~/ dto.totalChunks).clamp(0, 100)
+        : (upper == 'COMPLETED' ? 100 : 0);
+    final phase = switch (upper) {
+      'WAITING_FOR_PEER' || 'PAIRED' => LanTransferPhase.awaitingSasConfirm,
+      'IN_PROGRESS' => LanTransferPhase.transferring,
+      'COMPLETED' || 'CANCELED' => LanTransferPhase.completed,
+      'PAUSED' => LanTransferPhase.interrupted,
+      'FAILED' => LanTransferPhase.error,
+      _ => LanTransferPhase.awaitingSasConfirm,
+    };
+    final qr =
+        _activeLanQrPayload.isNotEmpty ? QrMatrixView.deterministic(_activeLanQrPayload) : null;
+    return LanTransferSessionState(
+      phase: phase,
+      pairingUri: _activeLanQrPayload,
+      qrMatrixSize: qr?.size ?? 0,
+      qrModules: qr?.modules ?? const <bool>[],
+      sasCode: dto.sasCode,
+      percent: percent,
+      doneChunks: dto.completedChunks,
+      totalChunks: dto.totalChunks,
+      mergedMessages: dto.mergedMessages,
+      deduplicatedMessages: dto.deduplicatedMessages,
+      tombstonesApplied: dto.tombstonesApplied,
     );
   }
 

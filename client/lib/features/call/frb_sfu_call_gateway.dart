@@ -112,6 +112,7 @@ class FrbSfuCallGateway implements SfuCallGateway {
       expiresInSecs: dto.expiresInSecs,
       canPublish: dto.canPublish,
       canScreenShare: dto.canScreenShare,
+      sframeRequired: dto.sframeRequired,
     );
   }
 

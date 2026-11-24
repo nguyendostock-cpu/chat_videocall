@@ -4,6 +4,7 @@ import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
+import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/frb_sfu_call_gateway.dart';
@@ -50,6 +51,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
         androidCall: ref.read(androidCallBridgeProvider),
         sorter: _sorter,
         transportSession: _transportSession,
+        e2eeGateway: ref.read(e2eeGatewayProvider),
       );
 
   GroupCallLocalMediaActions get _mediaActions => GroupCallLocalMediaActions(
@@ -86,6 +88,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
         onRollback: _rollbackUpgrade,
         cancelViewportSync: _viewportDebouncer.cancel,
         onMarkPendingP2pCutover: (p2pId) => _pendingCutoverP2pCallId = p2pId,
+        e2eeGateway: ref.read(e2eeGatewayProvider),
       );
 
   @override
@@ -218,6 +221,7 @@ class GroupCallController extends Notifier<GroupCallSessionState> {
       sorter: _sorter,
       gateway: ref.read(resolvedSfuCallGatewayProvider),
       transportSession: _transportSession,
+      e2eeGateway: ref.read(e2eeGatewayProvider),
     );
     final outcome = await handler.applyEvent(
       current: state,

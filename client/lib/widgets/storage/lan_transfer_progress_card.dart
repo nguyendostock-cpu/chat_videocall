@@ -130,7 +130,7 @@ class _LanTransferProgressCardState extends State<LanTransferProgressCard> {
           QrMatrixSurface(
             matrixSize: s.qrMatrixSize,
             modules: s.qrModules,
-            semanticLabel: 'LAN QR ${s.sasCode}',
+            semanticLabel: s.sasCode.isNotEmpty ? 'LAN QR ${s.sasCode}' : 'LAN QR',
           ),
           const SizedBox(height: AppSpacing.md),
         ],
