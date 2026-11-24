@@ -18,7 +18,7 @@ use crate::ws::codec::{
 };
 
 use super::frame_io::{ErrorCloseSpec, send_close_best_effort, send_error_and_close_best_effort};
-use super::revocation::AuthenticatedSession;
+use super::revocation::{AuthenticatedSession, SessionCapabilities};
 use super::{WsFrameTransport, WsSessionDeps, WsStreamFrame};
 
 /// Mandatory timeout to receive `ClientHello` after WebSocket upgrade (5 seconds, `api-design.md` §2.1).
@@ -201,6 +201,7 @@ async fn validate_client_hello_and_reply<T: WsFrameTransport>(
 
     let platform =
         proto::Platform::try_from(hello.platform).unwrap_or(proto::Platform::Unspecified);
+    let capabilities = SessionCapabilities::from_wire(&hello.capabilities);
     Some(AuthenticatedSession {
         conn_id,
         user_id: claims.sub,
@@ -210,6 +211,7 @@ async fn validate_client_hello_and_reply<T: WsFrameTransport>(
         protocol_version: CURRENT_PROTOCOL_VERSION,
         platform,
         app_version: hello.app_version,
+        capabilities,
     })
 }
 

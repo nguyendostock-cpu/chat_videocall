@@ -87,7 +87,9 @@ pub async fn create_conversation(
     Ok((status, Json(outcome.conversation)))
 }
 
-/// `GET /api/v1/conversations/{conversation_id}`
+/// `GET /api/v1/conversations/{conversation_id}` — coalesces concurrent hot-room DB reads
+/// (`500 -> 1`) via [`chat_sync_engine::coalescer::SingleflightCoalescer`] and enforces
+/// per-caller membership in memory (`US-043`, anti-IDOR).
 pub async fn get_conversation(
     State(state): State<ConversationsState>,
     principal: AuthPrincipal,
@@ -99,11 +101,37 @@ pub async fn get_conversation(
         .check_user(RateLimitBucket::GeneralUser, principal.user_id)
         .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
-    let detail = state
-        .repo
-        .get_detail(principal.user_id, conversation_id)
+    let key = chat_sync_engine::coalescer::RoomReadKey {
+        conversation_id,
+        epoch: 0,
+        from_seq: 0,
+        limit: 0,
+    };
+    let repo = std::sync::Arc::clone(&state.repo);
+    let outcome = state
+        .detail_coalescer
+        .execute(key, move || async move {
+            repo.fetch_detail_unscoped(conversation_id).await
+        })
         .await
-        .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let Some(detail) = outcome.value else {
+        return Err(HttpError::with_request_id(
+            chat_common::error::AppError::Forbidden,
+            req_id.0,
+        ));
+    };
+    if !detail
+        .members
+        .iter()
+        .any(|member| member.user_id == principal.user_id)
+    {
+        return Err(HttpError::with_request_id(
+            chat_common::error::AppError::Forbidden,
+            req_id.0,
+        ));
+    }
 
     Ok((StatusCode::OK, Json(detail)))
 }

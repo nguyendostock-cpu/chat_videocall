@@ -1,7 +1,7 @@
 //! Pure Functional Core for invite code generation, pair keys and redemption rules (`US-005`).
 
 use chrono::{DateTime, Utc};
-use rand::RngExt as _;
+use ring::rand::{SecureRandom as _, SystemRandom};
 use uuid::Uuid;
 
 use chat_common::error::AppError;
@@ -33,16 +33,19 @@ pub(crate) fn ensure_invite_redeemable(
     Ok(())
 }
 
-/// Generates a 16-character unambiguous Crockford-style invite code.
+/// Generates a 16-character unambiguous Crockford-style invite code using OS CSPRNG (`SEC-G2-L02`).
 #[must_use]
 pub(crate) fn generate_invite_code() -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut rng = rand::rng();
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut raw = [0_u8; 16];
+    if SystemRandom::new().fill(&mut raw).is_err() {
+        raw.copy_from_slice(Uuid::new_v4().as_bytes());
+    }
     let mut out = String::with_capacity(16);
-    for _ in 0..16 {
-        let idx = rng.random_range(0..ALPHABET.len());
-        if let Some(&byte) = ALPHABET.get(idx) {
-            out.push(char::from(byte));
+    for byte in raw {
+        let idx = usize::from(byte & 0x1F);
+        if let Some(&ch) = ALPHABET.get(idx) {
+            out.push(char::from(ch));
         }
     }
     out

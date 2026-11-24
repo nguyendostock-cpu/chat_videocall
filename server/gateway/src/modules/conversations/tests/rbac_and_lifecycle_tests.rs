@@ -260,6 +260,7 @@ async fn remove_member_triggers_sfu_kick_hook_only_on_authorized_removal() -> Te
         broker: Arc::clone(&broker) as Arc<_>,
         clock: Arc::clone(&clock_dyn),
         sfu_kick_hook: Some(Arc::clone(&hook) as Arc<dyn ConversationSfuKickHook>),
+        detail_coalescer: Arc::new(chat_sync_engine::coalescer::SingleflightCoalescer::default()),
     };
     let app = router().with_state(TestState {
         conversations,

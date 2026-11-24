@@ -75,6 +75,7 @@ pub(super) fn build_harness() -> Result<Harness, String> {
         broker: Arc::clone(&broker) as Arc<_>,
         clock: Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
         sfu_kick_hook: None,
+        detail_coalescer: Arc::new(chat_sync_engine::coalescer::SingleflightCoalescer::default()),
     };
     let app = router().with_state(TestState {
         conversations,

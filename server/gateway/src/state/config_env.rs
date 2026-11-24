@@ -3,11 +3,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rand::Rng as _;
-
 use chat_common::config::{
-    PushDispatchConfig, RuntimeConfig, SfuConfig, TurnServerConfig, parse_bool_lookup,
-    parse_first_lookup, parse_lookup, required_lookup,
+    ClusterConfig, PushDispatchConfig, QuicConfig, RegionMediaConfig, RuntimeConfig, SfuConfig,
+    ShardConfig, TelemetryConfig, TurnServerConfig, parse_bool_lookup, parse_first_lookup,
+    parse_lookup, required_lookup,
 };
 use chat_common::error::AppError;
 use chat_common::security::Redacted;
@@ -22,7 +21,7 @@ use crate::ws::DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT;
 
 use super::config::{
     DEFAULT_DB_MAX_CONNECTIONS, DEFAULT_HTTP_BIND_ADDR, DEFAULT_JWT_AUDIENCE, DEFAULT_JWT_ISSUER,
-    DEFAULT_METRICS_BIND_ADDR, DEFAULT_TTL_GC_INTERVAL, GatewayConfig,
+    DEFAULT_METRICS_BIND_ADDR, DEFAULT_TTL_GC_INTERVAL, GatewayConfig, fill_os_random,
 };
 
 type JwtKeyTuple = (
@@ -74,6 +73,11 @@ where
         turn: TurnServerConfig::from_lookup(lookup)?,
         push: PushDispatchConfig::from_lookup(lookup),
         sfu: SfuConfig::from_lookup(lookup)?,
+        cluster: ClusterConfig::from_lookup(lookup)?,
+        shard: ShardConfig::from_lookup(lookup)?,
+        region_media: RegionMediaConfig::from_lookup(lookup)?,
+        quic: QuicConfig::from_lookup(lookup)?,
+        telemetry: TelemetryConfig::from_lookup(lookup)?,
         ttl_gc_interval,
         graceful_shutdown_timeout,
         run_migrations: parse_bool_lookup(lookup, "RUN_MIGRATIONS", true),
@@ -154,7 +158,7 @@ where
         )?));
     }
     let mut salt = [0_u8; 32];
-    rand::rng().fill_bytes(&mut salt);
+    fill_os_random(&mut salt);
     Ok(Redacted::new(salt))
 }
 

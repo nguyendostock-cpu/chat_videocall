@@ -1,6 +1,7 @@
 //! Modular monolith application composition: routers, middleware, migrations & lifecycle (`WP-09`).
 
 mod lifecycle;
+mod phase4_lifecycle;
 mod router;
 mod routes_ops;
 mod routes_v1;

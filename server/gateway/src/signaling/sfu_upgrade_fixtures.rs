@@ -96,6 +96,7 @@ pub(super) fn session_for(user_id: Uuid, device_id: Uuid) -> AuthenticatedSessio
         protocol_version: 1,
         platform: proto::Platform::Linux,
         app_version: "0.3.0".to_owned(),
+        capabilities: crate::ws::session::SessionCapabilities::default(),
     }
 }
 

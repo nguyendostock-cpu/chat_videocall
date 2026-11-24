@@ -22,11 +22,12 @@ pub const DEFAULT_MAX_TRACKED_KEYS: usize = 50_000;
 /// Background cleanup interval for expired GCRA state keys (`tech-stack-decision.md` §3.1).
 pub const DEFAULT_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Key identifying a rate-limited actor (client IP or authenticated user).
+/// Key identifying a rate-limited actor (client IP, authenticated user, or device).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RateLimitKey {
     Ip(IpAddr),
     User(Uuid),
+    Device(Uuid),
 }
 
 /// Endpoint rate-limit buckets aligned with `api-design.md` §3.2.
@@ -56,6 +57,14 @@ pub enum RateLimitBucket {
     CallInitiateUser,
     /// `POST /api/v1/calls/{call_id}/sfu-token` (`<= 20/min/user`, `US-025`, `WP-22`).
     SfuTokenUser,
+    /// `PUT /api/v1/e2ee/keys/prekey-bundle` (`<= 20/min/user`, `US-033`, `WP-37`).
+    E2eeKeysUser,
+    /// `GET /api/v1/e2ee/users/{user_id}/prekey-bundle` (`<= 60/min/user`, `US-033`, `WP-37`).
+    E2eeBundleFetchUser,
+    /// `POST /api/v1/e2ee/conversations/{id}/sender-keys` (`<= 30/min/user`, `US-033`, `WP-37`).
+    E2eeSenderKeysUser,
+    /// `POST /api/v1/telemetry/client-events` (`<= 12/min/device`, `US-043`, `WP-37`).
+    TelemetryDevice,
 }
 
 impl RateLimitBucket {
@@ -75,6 +84,10 @@ impl RateLimitBucket {
             Self::IceServersUser => "ice_servers_user",
             Self::CallInitiateUser => "call_initiate_user",
             Self::SfuTokenUser => "sfu_token_user",
+            Self::E2eeKeysUser => "e2ee_keys_user",
+            Self::E2eeBundleFetchUser => "e2ee_bundle_fetch_user",
+            Self::E2eeSenderKeysUser => "e2ee_sender_keys_user",
+            Self::TelemetryDevice => "telemetry_device",
         }
     }
 }
@@ -158,6 +171,10 @@ pub struct RateLimitState<C: GovernorClock = DefaultClock> {
     ice_servers_user: BoundedBucket<C>,
     call_initiate_user: BoundedBucket<C>,
     sfu_token_user: BoundedBucket<C>,
+    e2ee_keys_user: BoundedBucket<C>,
+    e2ee_bundle_fetch_user: BoundedBucket<C>,
+    e2ee_sender_keys_user: BoundedBucket<C>,
+    telemetry_device: BoundedBucket<C>,
 }
 
 impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
@@ -174,6 +191,16 @@ impl<C: GovernorClock> fmt::Debug for RateLimitState<C> {
             .field("ice_servers_user_keys", &self.ice_servers_user.len())
             .field("call_initiate_user_keys", &self.call_initiate_user.len())
             .field("sfu_token_user_keys", &self.sfu_token_user.len())
+            .field("e2ee_keys_user_keys", &self.e2ee_keys_user.len())
+            .field(
+                "e2ee_bundle_fetch_user_keys",
+                &self.e2ee_bundle_fetch_user.len(),
+            )
+            .field(
+                "e2ee_sender_keys_user_keys",
+                &self.e2ee_sender_keys_user.len(),
+            )
+            .field("telemetry_device_keys", &self.telemetry_device.len())
             .finish_non_exhaustive()
     }
 }
@@ -211,6 +238,10 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             ice_servers_user: mk(per_minute_quota(10)),
             call_initiate_user: mk(per_minute_quota(5)),
             sfu_token_user: mk(per_minute_quota(20)),
+            e2ee_keys_user: mk(per_minute_quota(20)),
+            e2ee_bundle_fetch_user: mk(per_minute_quota(60)),
+            e2ee_sender_keys_user: mk(per_minute_quota(30)),
+            telemetry_device: mk(per_minute_quota(12)),
             clock,
         }
     }
@@ -224,6 +255,12 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
     pub fn check_user(&self, bucket: RateLimitBucket, user_id: Uuid) -> Result<(), AppError> {
         self.bucket(bucket)
             .check(RateLimitKey::User(user_id), bucket)
+    }
+
+    /// Checks and consumes 1 token for `device_id` against `bucket`.
+    pub fn check_device(&self, bucket: RateLimitBucket, device_id: Uuid) -> Result<(), AppError> {
+        self.bucket(bucket)
+            .check(RateLimitKey::Device(device_id), bucket)
     }
 
     /// Evicts expired GCRA entries and shrinks backing hash maps across all buckets.
@@ -245,7 +282,7 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
         &self.clock
     }
 
-    const fn all_buckets(&self) -> [&BoundedBucket<C>; 12] {
+    const fn all_buckets(&self) -> [&BoundedBucket<C>; 16] {
         [
             &self.auth_config_ip,
             &self.auth_strict_ip,
@@ -259,6 +296,10 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             &self.ice_servers_user,
             &self.call_initiate_user,
             &self.sfu_token_user,
+            &self.e2ee_keys_user,
+            &self.e2ee_bundle_fetch_user,
+            &self.e2ee_sender_keys_user,
+            &self.telemetry_device,
         ]
     }
 
@@ -276,6 +317,10 @@ impl<C: GovernorClock + Clone> RateLimitState<C> {
             RateLimitBucket::IceServersUser => &self.ice_servers_user,
             RateLimitBucket::CallInitiateUser => &self.call_initiate_user,
             RateLimitBucket::SfuTokenUser => &self.sfu_token_user,
+            RateLimitBucket::E2eeKeysUser => &self.e2ee_keys_user,
+            RateLimitBucket::E2eeBundleFetchUser => &self.e2ee_bundle_fetch_user,
+            RateLimitBucket::E2eeSenderKeysUser => &self.e2ee_sender_keys_user,
+            RateLimitBucket::TelemetryDevice => &self.telemetry_device,
         }
     }
 }

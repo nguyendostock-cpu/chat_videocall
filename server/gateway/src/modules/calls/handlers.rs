@@ -1,29 +1,36 @@
-//! HTTP handlers and router for `/api/v1/calls/*` (`US-018`, `US-025`, `US-037`, `WP-14`, `WP-24`).
+//! HTTP handlers and router for `/api/v1/calls/*` (`US-018`, `US-025`, `US-037`, `US-044`, `WP-37`).
 
 use std::sync::Arc;
 
-use axum::extract::{FromRef, Path, State};
+use axum::extract::{FromRef, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use tracing::info;
 
 use chat_common::clock::Clock;
-use chat_common::config::{MAX_SFU_PARTICIPANTS_PER_ROOM, SfuConfig, TurnServerConfig};
+use chat_common::config::{
+    MAX_SFU_PARTICIPANTS_PER_ROOM, RegionMediaConfig, SfuConfig, TurnServerConfig,
+};
 use chat_common::error::AppError;
+use chat_sfu_node::region::{RegionMediaDirectory, RegionSelection};
 use chat_sfu_node::{SfuMediaBackend, SfuRoomSpec};
 
 use crate::middleware::auth_jwt::{AuthJwtState, AuthPrincipal, HttpError, RequestId};
 use crate::middleware::rate_limit::{RateLimitBucket, RateLimitState};
+use crate::middleware::real_ip::ClientIp;
 
-use super::domain::build_ice_servers_response;
+use super::domain::{build_ice_servers_with_options, build_media_regions_response};
 use super::repo::CallMembershipChecker;
 use super::sfu_token::{
     CallJoinTokenSigner, SignCallJoinTokenParams, is_room_id_scoped_to_conversation,
     validate_sfu_token_request,
 };
-use super::types::{IssueSfuTokenRequest, IssueSfuTokenResponse, ValidatedSfuTokenInput};
+use super::types::{
+    FallbackSfuEndpoint, IssueSfuTokenRequest, IssueSfuTokenResponse, RegionQuery,
+    ValidatedSfuTokenInput,
+};
 
 /// Shared state for `/api/v1/calls/*` routes.
 #[derive(Debug, Clone)]
@@ -35,13 +42,12 @@ pub struct CallsState {
     pub membership_checker: Option<Arc<dyn CallMembershipChecker>>,
     pub sfu_backend: Option<Arc<dyn SfuMediaBackend>>,
     pub join_token_signer: Option<Arc<CallJoinTokenSigner>>,
+    pub region_config: Arc<RegionMediaConfig>,
+    pub region_directory: Option<Arc<RegionMediaDirectory>>,
 }
 
 impl CallsState {
     /// Creates [`CallsState`] from TURN config, GCRA rate limiter, and clock.
-    ///
-    /// Preserves the Phase 2 constructor signature so Wave 1 compiles cleanly before `WP-28a`
-    /// attaches SFU dependencies via [`Self::with_sfu`].
     #[must_use]
     pub fn new(
         turn_config: Arc<TurnServerConfig>,
@@ -56,6 +62,8 @@ impl CallsState {
             membership_checker: None,
             sfu_backend: None,
             join_token_signer: None,
+            region_config: Arc::new(RegionMediaConfig::default()),
+            region_directory: None,
         }
     }
 
@@ -74,35 +82,84 @@ impl CallsState {
         self.join_token_signer = Some(join_token_signer);
         self
     }
+
+    /// Attaches Phase 4 Geo-Region routing directory & TURN IP-binding config (`US-044`).
+    #[must_use]
+    pub fn with_regions(
+        mut self,
+        region_config: Arc<RegionMediaConfig>,
+        region_directory: Option<Arc<RegionMediaDirectory>>,
+    ) -> Self {
+        self.region_config = region_config;
+        self.region_directory = region_directory;
+        self
+    }
 }
 
-/// `GET /api/v1/calls/ice-servers` (`<= 10/min/user` GCRA, `api-design.md` §3.2 F).
-pub async fn get_ice_servers(
+/// `GET /api/v1/calls/regions` — lists configured Geo-SFU / TURN regions (`US-044`).
+pub async fn list_media_regions(
     State(state): State<CallsState>,
     principal: AuthPrincipal,
     req_id: RequestId,
 ) -> Result<impl IntoResponse, HttpError> {
     state
         .rate_limiter
+        .check_user(RateLimitBucket::GeneralUser, principal.user_id)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
+
+    let endpoints = state
+        .region_directory
+        .as_ref()
+        .map(|dir| dir.list_regions())
+        .unwrap_or_default();
+    let default_region = if endpoints.is_empty() && !state.region_config.multi_region_enabled {
+        None
+    } else {
+        Some(state.region_config.local_region.clone())
+    };
+    Ok((
+        StatusCode::OK,
+        Json(build_media_regions_response(&endpoints, default_region)),
+    ))
+}
+
+/// `GET /api/v1/calls/ice-servers[?region=]` (`<= 10/min/user` GCRA, `US-037`, `US-044`, `SEC-G2-L01`).
+pub async fn get_ice_servers(
+    State(state): State<CallsState>,
+    principal: AuthPrincipal,
+    req_id: RequestId,
+    Query(query): Query<RegionQuery>,
+    client_ip: Option<Extension<ClientIp>>,
+) -> Result<impl IntoResponse, HttpError> {
+    state
+        .rate_limiter
         .check_user(RateLimitBucket::IceServersUser, principal.user_id)
         .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
-    let payload = build_ice_servers_response(
+    let now_unix_secs = state.clock.now_unix_secs();
+    let selection = select_region_if_active(&state, query.region.as_deref(), now_unix_secs)
+        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+
+    let payload = build_ice_servers_with_options(
         &state.turn_config,
         principal.user_id,
-        state.clock.now_unix_secs(),
+        now_unix_secs,
+        client_ip.map(|Extension(ip)| ip.0),
+        &state.region_config,
+        selection.as_ref(),
     )
     .map_err(|err| HttpError::with_request_id(err, req_id.0))?;
 
     Ok((StatusCode::OK, Json(payload)))
 }
 
-/// `POST /api/v1/calls/{call_id}/sfu-token` (`<= 20/min/user` GCRA, `US-025`, `api-design.md` §3.2 F).
+/// `POST /api/v1/calls/{call_id}/sfu-token[?region=]` (`<= 20/min/user` GCRA, `US-025`, `US-044`).
 pub async fn issue_sfu_token(
     State(state): State<CallsState>,
     principal: AuthPrincipal,
     req_id: RequestId,
     Path(call_id): Path<String>,
+    Query(query): Query<RegionQuery>,
     Json(body): Json<IssueSfuTokenRequest>,
 ) -> Result<impl IntoResponse, HttpError> {
     state
@@ -110,7 +167,8 @@ pub async fn issue_sfu_token(
         .check_user(RateLimitBucket::SfuTokenUser, principal.user_id)
         .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
-    let resp = issue_sfu_token_inner(&state, principal, &call_id, &body)
+    let preferred_region = query.region.as_deref().or(body.preferred_region.as_deref());
+    let resp = issue_sfu_token_inner(&state, principal, &call_id, &body, preferred_region)
         .await
         .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
@@ -118,6 +176,9 @@ pub async fn issue_sfu_token(
         service = "gateway",
         request_id = %req_id.0,
         room_id = %resp.room_id,
+        region = ?resp.region,
+        failover_applied = resp.failover_applied,
+        sframe_required = resp.sframe_required,
         expires_in_secs = resp.expires_in_secs,
         "issued SFU CallJoinToken"
     );
@@ -130,6 +191,7 @@ async fn issue_sfu_token_inner(
     principal: AuthPrincipal,
     raw_call_id: &str,
     body: &IssueSfuTokenRequest,
+    preferred_region: Option<&str>,
 ) -> Result<IssueSfuTokenResponse, AppError> {
     if !state.sfu_config.enabled {
         return Err(AppError::ExternalUnavailable {
@@ -151,11 +213,13 @@ async fn issue_sfu_token_inner(
             service: "sfu_token_signer",
         })?;
 
-    let _membership = checker
+    let membership = checker
         .verify_conversation_member(principal.user_id, validated.conversation_id)
         .await?;
 
     let now_unix_secs = state.clock.now_unix_secs();
+    let selection = select_region_if_active(state, preferred_region, now_unix_secs)?;
+
     if let Some(ref backend) = state.sfu_backend {
         ensure_sfu_room_capacity(
             backend.as_ref(),
@@ -177,12 +241,70 @@ async fn issue_sfu_token_inner(
         ttl_secs: validated.ttl_secs,
     })?;
 
-    Ok(IssueSfuTokenResponse {
+    Ok(assemble_sfu_token_response(
+        &state.sfu_config.signaling_endpoint,
+        validated,
+        join_token.expose().clone(),
+        selection,
+        membership.sframe_required,
+    ))
+}
+
+fn assemble_sfu_token_response(
+    default_endpoint: &str,
+    validated: ValidatedSfuTokenInput,
+    call_join_token: String,
+    selection: Option<RegionSelection>,
+    sframe_required: bool,
+) -> IssueSfuTokenResponse {
+    let (sfu_endpoint, region, failover_applied, fallback_sfu_endpoints) = match selection {
+        Some(sel) => (
+            sel.selected.sfu_signaling_endpoint,
+            Some(sel.selected.region_code),
+            sel.failover_applied,
+            sel.fallback_regions
+                .into_iter()
+                .map(|r| FallbackSfuEndpoint {
+                    region: r.region_code,
+                    sfu_endpoint: r.sfu_signaling_endpoint,
+                })
+                .collect(),
+        ),
+        None => (default_endpoint.to_owned(), None, false, Vec::new()),
+    };
+    IssueSfuTokenResponse {
         room_id: validated.room_id,
-        sfu_endpoint: state.sfu_config.signaling_endpoint.clone(),
-        call_join_token: join_token.expose().clone(),
+        sfu_endpoint,
+        call_join_token,
         expires_in_secs: validated.ttl_secs,
-    })
+        can_publish: Some(validated.can_publish),
+        can_screen_share: Some(validated.can_screen_share),
+        region,
+        failover_applied,
+        fallback_sfu_endpoints,
+        sframe_required,
+    }
+}
+
+fn select_region_if_active(
+    state: &CallsState,
+    preferred_region: Option<&str>,
+    now_unix_secs: i64,
+) -> Result<Option<RegionSelection>, AppError> {
+    let Some(dir) = state.region_directory.as_ref() else {
+        return Ok(None);
+    };
+    let has_regions = !dir.list_regions().is_empty();
+    if !state.region_config.multi_region_enabled && preferred_region.is_none() {
+        return Ok(None);
+    }
+    if !has_regions && !state.region_config.multi_region_enabled {
+        return Ok(None);
+    }
+    let _timed_out = dir.evaluate_health_timeouts(now_unix_secs);
+    dir.select_region(preferred_region, now_unix_secs)
+        .map(Some)
+        .map_err(AppError::from)
 }
 
 async fn ensure_sfu_room_capacity(
@@ -228,7 +350,7 @@ async fn ensure_sfu_room_capacity(
     Ok(())
 }
 
-/// Mounts `GET /api/v1/calls/ice-servers` and `POST /api/v1/calls/{call_id}/sfu-token`.
+/// Mounts `/api/v1/calls/{regions,ice-servers,{call_id}/sfu-token}`.
 pub fn router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -236,6 +358,7 @@ where
     AuthJwtState: FromRef<S>,
 {
     Router::new()
+        .route("/api/v1/calls/regions", get(list_media_regions))
         .route("/api/v1/calls/ice-servers", get(get_ice_servers))
         .route("/api/v1/calls/{call_id}/sfu-token", post(issue_sfu_token))
 }

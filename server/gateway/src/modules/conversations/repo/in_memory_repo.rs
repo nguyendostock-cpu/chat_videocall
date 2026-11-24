@@ -277,6 +277,17 @@ impl ConversationsRepository for InMemoryConversationsRepository {
         Ok(build_in_memory_detail(conv, &guard.users))
     }
 
+    async fn fetch_detail_unscoped(
+        &self,
+        conversation_id: Uuid,
+    ) -> Result<Option<ConversationDetailDto>, AppError> {
+        let guard = self.inner.lock().await;
+        Ok(guard
+            .conversations
+            .get(&conversation_id)
+            .map(|conv| build_in_memory_detail(conv, &guard.users)))
+    }
+
     async fn check_send_permission(
         &self,
         sender_id: Uuid,

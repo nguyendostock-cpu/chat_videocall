@@ -248,6 +248,20 @@ pub(super) async fn get_detail(
     Ok(detail)
 }
 
+pub(super) async fn fetch_detail_unscoped(
+    pool: &PgPool,
+    conversation_id: Uuid,
+) -> Result<Option<ConversationDetailDto>, AppError> {
+    let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
+    let detail = match pg_fetch_detail_in_tx(&mut tx, conversation_id).await {
+        Ok(d) => Some(d),
+        Err(AppError::NotFound) => None,
+        Err(err) => return Err(err),
+    };
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(detail)
+}
+
 pub(super) async fn update_group(
     pool: &PgPool,
     caller_id: Uuid,

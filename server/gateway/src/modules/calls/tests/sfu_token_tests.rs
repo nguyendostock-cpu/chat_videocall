@@ -70,11 +70,21 @@ async fn issue_sfu_token_verifies_membership_signs_eddsa_claims_and_redacts_debu
     assert!(!claims.can_screen_share);
     assert_eq!(claims.exp - claims.iat, 300);
 
+    assert_join_token_debug_redacted(expected_room, join_token);
+}
+
+fn assert_join_token_debug_redacted(room_id: String, join_token: &str) {
     let dto = IssueSfuTokenResponse {
-        room_id: expected_room,
+        room_id,
         sfu_endpoint: "wss://chat.example.com/v1/ws".to_owned(),
         call_join_token: join_token.to_owned(),
         expires_in_secs: 300,
+        can_publish: Some(true),
+        can_screen_share: Some(false),
+        region: None,
+        failover_applied: false,
+        fallback_sfu_endpoints: Vec::new(),
+        sframe_required: false,
     };
     let dbg = format!("{dto:?}");
     assert!(!dbg.contains(join_token));

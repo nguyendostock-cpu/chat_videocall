@@ -75,7 +75,7 @@ pub(super) fn build_message_item(
     }
 }
 
-fn build_media_metadata(record: &MediaObjectRecord) -> proto::MediaMetadata {
+pub(super) fn build_media_metadata(record: &MediaObjectRecord) -> proto::MediaMetadata {
     let raw_size = record
         .actual_size_bytes
         .unwrap_or(record.declared_size_bytes);

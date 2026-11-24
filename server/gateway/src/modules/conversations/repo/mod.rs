@@ -59,6 +59,14 @@ pub trait ConversationsRepository: Send + Sync + fmt::Debug {
         conversation_id: Uuid,
     ) -> Result<ConversationDetailDto, AppError>;
 
+    /// Fetches conversation details + member list without per-caller filtering so
+    /// [`chat_sync_engine::coalescer::SingleflightCoalescer`] can coalesce concurrent readers
+    /// (`500 -> 1` DB query) while callers enforce membership in memory (anti-IDOR).
+    async fn fetch_detail_unscoped(
+        &self,
+        conversation_id: Uuid,
+    ) -> Result<Option<ConversationDetailDto>, AppError>;
+
     /// Verifies `sender_id` is a member of `conversation_id` and (for `DIRECT` rooms) not
     /// blocked in either direction in a single lock-free roundtrip (else `403`).
     async fn check_send_permission(
@@ -121,13 +129,28 @@ pub trait ConversationsRepository: Send + Sync + fmt::Debug {
 #[derive(Debug, Clone)]
 pub struct PgConversationsRepository {
     pool: PgPool,
+    read_pool: Option<PgPool>,
 }
 
 impl PgConversationsRepository {
     /// Creates a new `PostgreSQL` conversations repository.
     #[must_use]
     pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            read_pool: None,
+        }
+    }
+
+    /// Attaches an optional read-replica pool used for coalesced read-only queries (`US-044`).
+    #[must_use]
+    pub fn with_read_pool(mut self, read_pool: Option<PgPool>) -> Self {
+        self.read_pool = read_pool;
+        self
+    }
+
+    fn effective_read_pool(&self) -> &PgPool {
+        self.read_pool.as_ref().unwrap_or(&self.pool)
     }
 }
 
@@ -166,7 +189,14 @@ impl ConversationsRepository for PgConversationsRepository {
         caller_id: Uuid,
         conversation_id: Uuid,
     ) -> Result<ConversationDetailDto, AppError> {
-        conv_repo::get_detail(&self.pool, caller_id, conversation_id).await
+        conv_repo::get_detail(self.effective_read_pool(), caller_id, conversation_id).await
+    }
+
+    async fn fetch_detail_unscoped(
+        &self,
+        conversation_id: Uuid,
+    ) -> Result<Option<ConversationDetailDto>, AppError> {
+        conv_repo::fetch_detail_unscoped(self.effective_read_pool(), conversation_id).await
     }
 
     async fn check_send_permission(
