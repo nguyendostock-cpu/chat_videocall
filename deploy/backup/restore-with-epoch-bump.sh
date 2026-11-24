@@ -2,10 +2,10 @@
 set -euo pipefail
 
 # =============================================================================
-# Encrypted Backup Restore + Mandatory Timeline Epoch Bump (US-042 AC#2)
+# AEAD Backup Restore + Mandatory Timeline Epoch Bump (US-042 AC#2, SEC-G2-L03)
 # Spec: docs/03-system-design/database-design.md (§1.5)
-#       docs/03-system-design/architecture-decision-record.md (ADR-007)
-#       docs/04-sprint-management/sprint-backlog.md (WP-05)
+#       docs/03-system-design/architecture-decision-record.md (ADR-007, ADR-010)
+#       docs/04-sprint-management/sprint-backlog.md (WP-05, WP-38)
 #
 # CRITICAL INVARIANT:
 #   Must run BEFORE reopening traffic to `chat-gateway` so every client sees
@@ -32,6 +32,7 @@ PGHOST="${PGHOST:-127.0.0.1}"
 PGPORT="${PGPORT:-5432}"
 DOCKER_CONTAINER="${POSTGRES_CONTAINER:-}"
 BACKUP_ENCRYPTION_PASSPHRASE="${BACKUP_ENCRYPTION_PASSPHRASE:-}"
+CHAT_ADMIN_CLI_BIN="${CHAT_ADMIN_CLI_BIN:-chat-admin-cli}"
 ALERT_WEBHOOK_URL="${ALERT_WEBHOOK_URL:-}"
 
 ALERT_SENT="false"
@@ -79,7 +80,6 @@ fail_with_alert() {
 on_err() {
   local exit_code=$?
   local line_no="${1:-unknown}"
-  unset CHAT_BACKUP_PASS || true
   if [[ "$ALERT_SENT" != "true" ]]; then
     ALERT_SENT="true"
     send_alert "$ALERT_SEVERITY" "Restore failed for db=${POSTGRES_DB} dry_run=${DRY_RUN} at stage=${CURRENT_STAGE} line=${line_no} exit=${exit_code}"
@@ -87,8 +87,21 @@ on_err() {
 }
 
 cleanup() {
-  unset CHAT_BACKUP_PASS || true
   rm -f "${RAW_DUMP:-}"
+}
+
+resolve_admin_cli() {
+  if command -v "$CHAT_ADMIN_CLI_BIN" >/dev/null 2>&1; then
+    command -v "$CHAT_ADMIN_CLI_BIN"
+    return 0
+  fi
+  for cand in /usr/local/bin/chat-admin-cli ./target/release/chat-admin-cli ./target/debug/chat-admin-cli; do
+    if [[ -x "$cand" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
 }
 
 trap cleanup EXIT
@@ -114,6 +127,10 @@ if [[ -z "$BACKUP_ENCRYPTION_PASSPHRASE" ]]; then
     "BACKUP_ENCRYPTION_PASSPHRASE must be set."
 fi
 
+ADMIN_CLI="$(resolve_admin_cli)" || fail_with_alert "$ALERT_SEVERITY" \
+  "Restore aborted for db=${POSTGRES_DB} at stage=cli_lookup (chat-admin-cli missing)" \
+  "chat-admin-cli binary not found (set CHAT_ADMIN_CLI_BIN or install chat-admin-cli)."
+
 CURRENT_STAGE="checksum_verify"
 echo "[restore] Verifying SHA-256 checksum..."
 (
@@ -123,14 +140,13 @@ echo "[restore] Verifying SHA-256 checksum..."
 
 RAW_DUMP="$(mktemp "/tmp/chat_restore.dump.XXXXXX")"
 
-CURRENT_STAGE="decrypt"
-echo "[restore] Decrypting backup archive..."
-export CHAT_BACKUP_PASS="$BACKUP_ENCRYPTION_PASSPHRASE"
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
-  -in "$ENC_ARCHIVE" \
-  -out "$RAW_DUMP" \
-  -pass env:CHAT_BACKUP_PASS
-unset CHAT_BACKUP_PASS
+CURRENT_STAGE="aead_open"
+echo "[restore] Verifying AEAD tags & decrypting backup archive via chat-admin-cli backup-open..."
+BACKUP_ENCRYPTION_PASSPHRASE="$BACKUP_ENCRYPTION_PASSPHRASE" \
+  "$ADMIN_CLI" backup-open \
+    --input "$ENC_ARCHIVE" \
+    --output "$RAW_DUMP" \
+    --passphrase-env BACKUP_ENCRYPTION_PASSPHRASE
 
 if [[ ! -s "$RAW_DUMP" ]]; then
   fail_with_alert "$ALERT_SEVERITY" \
@@ -170,7 +186,7 @@ SELECT COUNT(*) AS conversations_count,
 EOSQL
 
 if [[ "$DRY_RUN" == "true" ]]; then
-  echo "[restore][dry-run] Checksum, decryption, and pg_restore --list succeeded."
+  echo "[restore][dry-run] Checksum, AEAD verification, decryption, and pg_restore --list succeeded."
   echo "[restore][dry-run] Mandatory epoch-bump SQL (not executed):"
   printf '%s\n' "$EPOCH_BUMP_SQL"
   exit 0
@@ -225,4 +241,4 @@ else
       --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" <<< "$EPOCH_BUMP_SQL"
 fi
 
-echo "[restore] Completed restore + timeline_epoch bump. Safe to start chat-gateway."
+echo "[restore] Completed AEAD restore + timeline_epoch bump. Safe to start chat-gateway."

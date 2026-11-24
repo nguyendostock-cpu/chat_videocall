@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX v4 MSI Packaging Manifest for Chat & Video Call (Windows x64 <= 45 MB, US-030) -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Chat &amp; Video Call"
+    Manufacturer="Chat &amp; Video Call Team"
+    Version="$(var.AppVersion)"
+    UpgradeCode="9F4E2D1A-8B7C-4A6D-9E2F-1C3B5A7D8E90"
+    Scope="perMachine">
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of Chat &amp; Video Call is already installed."
+      Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ChatVideoCall" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Chat &amp; Video Call" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="4A7C9E12-3B5D-4F8A-8C1E-2D4F6A8B9C01">
+      <Shortcut
+        Id="StartMenuShortcut"
+        Name="Chat &amp; Video Call"
+        Description="Secure Local-First Chat &amp; Video Call Client"
+        Target="[INSTALLFOLDER]chat_client.exe"
+        WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="CleanAppProgramsFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKLM"
+        Key="Software\ChatVideoCall\Client"
+        Name="Installed"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <!-- Windows Firewall Rule (Install & Clean Uninstall; user DB in %LOCALAPPDATA%\ChatVideoCall untouched) -->
+    <CustomAction
+      Id="AddFirewallRule"
+      Directory="INSTALLFOLDER"
+      ExeCommand='netsh advfirewall firewall add rule name="Chat &amp; Video Call (Inbound)" dir=in action=allow program="[INSTALLFOLDER]chat_client.exe" enable=yes profile=any'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="RemoveFirewallRule"
+      Directory="INSTALLFOLDER"
+      ExeCommand='netsh advfirewall firewall delete rule name="Chat &amp; Video Call (Inbound)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="AddFirewallRule" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="RemoveFirewallRule" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="Chat &amp; Video Call" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Package>
+</Wix>

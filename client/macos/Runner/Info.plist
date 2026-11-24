@@ -12,5 +12,9 @@
   <string>Chat &amp; Video Call requires microphone access for voice and video calls.</string>
   <key>NSCameraUsageDescription</key>
   <string>Chat &amp; Video Call requires camera access for video calls.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Chat &amp; Video Call uses local network discovery for encrypted LAN history transfer.</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.social-networking</string>
 </dict>
 </plist>

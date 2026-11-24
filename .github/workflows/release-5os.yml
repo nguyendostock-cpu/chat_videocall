@@ -1,0 +1,148 @@
+name: Release 5-OS Packaging & Budget Gate
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release semantic version (without leading v)"
+        required: true
+        default: "0.4.0"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package-windows:
+    name: Windows Installer (<= 45 MB)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust 1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          target: x86_64-pc-windows-msvc
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
+        with:
+          channel: stable
+          cache: true
+      - name: Build & Package Windows (.exe/.msi)
+        shell: pwsh
+        run: |
+          $ver = "${{ github.event.inputs.version || github.ref_name }}".TrimStart('v')
+          ./scripts/packaging/package-windows.ps1 -Version $ver -Format both
+      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+        with:
+          name: windows-package
+          path: dist/packages/windows/*
+
+  package-macos:
+    name: macOS Single-Arch DMG (<= 45 MB, Hardened Runtime)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust 1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          target: aarch64-apple-darwin
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
+        with:
+          channel: stable
+          cache: true
+      - name: Build & Package macOS (.dmg)
+        run: |
+          ver="${{ github.event.inputs.version || github.ref_name }}"
+          bash scripts/packaging/package-macos.sh --version "${ver#v}" --arch arm64
+      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+        with:
+          name: macos-package
+          path: dist/packages/macos/*
+
+  package-linux-desktop:
+    name: Linux .deb (<= 45 MB) & AppImage (<= 75 MB, Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Linux desktop build & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libsecret-1-dev patchelf dpkg-dev desktop-file-utils
+      - name: Install Rust 1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          target: x86_64-unknown-linux-gnu
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
+        with:
+          channel: stable
+          cache: true
+      - name: Build & Package Linux .deb and AppImage
+        run: |
+          ver="${{ github.event.inputs.version || github.ref_name }}"
+          bash scripts/packaging/package-linux-deb.sh --version "${ver#v}" --arch amd64
+          bash scripts/packaging/package-linux-appimage.sh --version "${ver#v}" --arch x86_64 --skip-build
+      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+        with:
+          name: linux-packages
+          path: dist/packages/linux/*
+
+  package-android:
+    name: Android Split-ABI APK & AAB (<= 35 MB/ABI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust 1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          target: aarch64-linux-android, armv7-linux-androideabi
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
+        with:
+          channel: stable
+          cache: true
+      - name: Build & Package Android split-per-abi
+        run: bash scripts/packaging/package-mobile.sh --target android
+      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+        with:
+          name: android-packages
+          path: dist/packages/mobile/android/*
+
+  package-ios:
+    name: iOS IPA (<= 35 MB) & NSE 0-WAL Guard
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust 1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          target: aarch64-apple-ios
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
+        with:
+          channel: stable
+          cache: true
+      - name: Build & Package iOS .ipa
+        run: bash scripts/packaging/package-mobile.sh --target ios
+      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+        with:
+          name: ios-package
+          path: dist/packages/mobile/ios/*
