@@ -46,11 +46,8 @@ where
         let conv_state = e2ee
             .get_conversation_e2ee_state(input.conversation_id)
             .await?;
-        let is_text =
-            proto::MessageType::try_from(req.msg_type).ok() == Some(proto::MessageType::Text);
         validate_e2ee_message_constraints(
             conv_state.e2ee_enabled,
-            is_text,
             input.body_text.as_deref().unwrap_or(""),
             &[],
         )?;

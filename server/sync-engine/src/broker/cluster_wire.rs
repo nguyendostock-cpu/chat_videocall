@@ -1,5 +1,5 @@
-//! Length-prefixed binary wire codec and optional HMAC-SHA256 authenticator for `ClusterBroker`
-//! inter-node TCP Pub/Sub (`US-043`, `ADR-010`).
+//! Length-prefixed binary wire codec and mandatory HMAC-SHA256 authenticator with anti-replay
+//! timestamp validation for `ClusterBroker` inter-node TCP Pub/Sub (`US-043`, `ADR-010`, `SEC-G4-M02`).
 
 use bytes::{BufMut as _, Bytes, BytesMut};
 use prost::Message as _;
@@ -14,6 +14,10 @@ use super::domain::{BrokerEvent, BrokerTopic, SessionRevokedSignal};
 
 /// Maximum framed payload accepted on a `ClusterBroker` TCP stream (`256 KiB`).
 pub const MAX_CLUSTER_FRAME_BYTES: usize = 256 * 1024;
+/// Minimum required byte length of `CLUSTER_SHARED_SECRET` (`SEC-G4-M02`).
+pub(super) const MIN_CLUSTER_SECRET_BYTES: usize = 32;
+/// Maximum allowed clock skew / replay window in milliseconds (`<= 60_000 ms`, `SEC-G4-M02`).
+pub(super) const MAX_CLUSTER_FRAME_SKEW_MS: u64 = 60_000;
 
 const WIRE_VERSION_1: u8 = 1;
 const FLAG_HMAC_SHA256: u8 = 0x01;
@@ -41,11 +45,33 @@ pub(super) struct ClusterWireFrame {
     pub(super) event: BrokerEvent,
 }
 
-/// Encodes `frame` into a length-prefixed (`u32 BE`) TCP payload with optional HMAC-SHA256 tag.
+/// Validates that a cluster HMAC shared secret is present, `>= 32` chars, and not a placeholder.
+pub(super) fn require_valid_cluster_secret(
+    shared_secret: Option<&Redacted<String>>,
+) -> Result<&[u8], AppError> {
+    let Some(secret) = shared_secret else {
+        return Err(wire_err(
+            "cluster shared_secret is required for HMAC-SHA256 authentication",
+        ));
+    };
+    let raw = secret.expose();
+    if raw.trim().len() < MIN_CLUSTER_SECRET_BYTES {
+        return Err(wire_err("cluster shared_secret must be at least 32 bytes"));
+    }
+    if raw.to_ascii_uppercase().contains("CHANGE_ME") {
+        return Err(wire_err(
+            "cluster shared_secret must not contain placeholder 'CHANGE_ME'",
+        ));
+    }
+    Ok(raw.as_bytes())
+}
+
+/// Encodes `frame` into a length-prefixed (`u32 BE`) TCP payload with mandatory HMAC-SHA256 tag.
 pub(super) fn encode_wire_frame(
     frame: &ClusterWireFrame,
     shared_secret: Option<&Redacted<String>>,
 ) -> Result<Bytes, AppError> {
+    let secret = require_valid_cluster_secret(shared_secret)?;
     let origin_bytes = frame.origin_node_id.as_bytes();
     let origin_len = u16::try_from(origin_bytes.len()).map_err(|_| AppError::InvalidInput {
         message: "cluster origin_node_id exceeds u16::MAX".to_owned(),
@@ -55,11 +81,9 @@ pub(super) fn encode_wire_frame(
         message: "cluster event payload exceeds u32::MAX".to_owned(),
     })?;
 
-    let has_secret = shared_secret.is_some_and(|s| !s.expose().is_empty());
-    let flags = if has_secret { FLAG_HMAC_SHA256 } else { 0 };
     let mut body = BytesMut::with_capacity(64 + origin_bytes.len() + event_payload.len());
     body.put_u8(WIRE_VERSION_1);
-    body.put_u8(flags);
+    body.put_u8(FLAG_HMAC_SHA256);
     body.put_u16(origin_len);
     body.put_slice(origin_bytes);
     body.put_i64(frame.published_at_ms);
@@ -68,10 +92,8 @@ pub(super) fn encode_wire_frame(
     body.put_u32(event_len);
     body.put_slice(&event_payload);
 
-    if let Some(secret) = shared_secret.filter(|s| !s.expose().is_empty()) {
-        let tag = compute_hmac_sha256(secret.expose().as_bytes(), &body);
-        body.put_slice(&tag);
-    }
+    let tag = compute_hmac_sha256(secret, &body);
+    body.put_slice(&tag);
 
     if body.len() > MAX_CLUSTER_FRAME_BYTES {
         return Err(AppError::PayloadTooLarge {
@@ -88,30 +110,24 @@ pub(super) fn encode_wire_frame(
     Ok(framed.freeze())
 }
 
-/// Decodes and authenticates a single frame body (without the 4-byte TCP length prefix).
-pub(super) fn decode_wire_body(
+/// Decodes, authenticates (mandatory HMAC-SHA256), and checks the `<= 60_000 ms` replay window
+/// for a single frame body (without the 4-byte TCP length prefix).
+pub(super) fn decode_wire_body_at(
     raw: &[u8],
     shared_secret: Option<&Redacted<String>>,
+    now_ms: i64,
 ) -> Result<ClusterWireFrame, AppError> {
+    let secret = require_valid_cluster_secret(shared_secret)?;
     let mut cursor = SliceCursor::new(raw);
     let version = cursor.read_u8()?;
     if version != WIRE_VERSION_1 {
         return Err(wire_err("unsupported cluster wire version"));
     }
     let flags = cursor.read_u8()?;
-    let has_hmac = (flags & FLAG_HMAC_SHA256) != 0;
-    let secret = shared_secret.filter(|s| !s.expose().is_empty());
-
-    let payload_slice = match (secret, has_hmac) {
-        (Some(sec), true) => verify_and_strip_hmac(raw, sec.expose().as_bytes())?,
-        (Some(_), false) => return Err(wire_err("missing cluster HMAC signature")),
-        (None, true) => raw
-            .len()
-            .checked_sub(HMAC_TAG_LEN)
-            .and_then(|end| raw.get(..end))
-            .ok_or_else(|| wire_err("truncated cluster HMAC trailer"))?,
-        (None, false) => raw,
-    };
+    if (flags & FLAG_HMAC_SHA256) == 0 {
+        return Err(wire_err("missing cluster HMAC signature"));
+    }
+    let payload_slice = verify_and_strip_hmac(raw, secret)?;
 
     let mut body = SliceCursor::new(payload_slice);
     let _ = body.read_u8()?;
@@ -122,6 +138,11 @@ pub(super) fn decode_wire_body(
         .map_err(|_| wire_err("cluster origin_node_id must be valid UTF-8"))?
         .to_owned();
     let published_at_ms = body.read_i64()?;
+    if published_at_ms.abs_diff(now_ms) > MAX_CLUSTER_FRAME_SKEW_MS {
+        return Err(wire_err(
+            "cluster frame timestamp outside 60000ms replay window",
+        ));
+    }
     let topic = decode_topic(&mut body)?;
     let event_tag = body.read_u8()?;
     let event_len =

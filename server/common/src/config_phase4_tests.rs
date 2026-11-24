@@ -90,7 +90,10 @@ fn cluster_and_shard_configs_parse_clamp_and_redact_secrets() {
         ("CLUSTER_NODE_ID", "gw-ap-1"),
         ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
         ("CLUSTER_BROKER_PEERS", "127.0.0.1:7423, 127.0.0.1:7424"),
-        ("CLUSTER_SHARED_SECRET", "CLUSTER_SUPER_SECRET_123"),
+        (
+            "CLUSTER_SHARED_SECRET",
+            "CLUSTER_SUPER_SECRET_KEY_0123456789ABCDEF",
+        ),
         ("CLUSTER_SINGLEFLIGHT_MAX_WAITERS", "99999"),
         ("SHARDING_ENABLED", "true"),
         ("SHARD_DEFAULT_ID", "2"),
@@ -114,7 +117,7 @@ fn cluster_and_shard_configs_parse_clamp_and_redact_secrets() {
         vec!["127.0.0.1:7423", "127.0.0.1:7424"]
     );
     assert_eq!(cluster.singleflight_max_waiters, 8_192);
-    assert!(!cluster_dbg.contains("CLUSTER_SUPER_SECRET_123"));
+    assert!(!cluster_dbg.contains("CLUSTER_SUPER_SECRET_KEY_0123456789ABCDEF"));
     assert!(cluster_dbg.contains("[REDACTED]"));
 
     assert!(shard.sharding_enabled);
@@ -165,4 +168,52 @@ fn region_quic_and_telemetry_configs_redact_secrets_and_reject_invalid_inputs() 
     assert!(!combined_dbg.contains("SECRET_PRIVKEY"));
     assert!(!combined_dbg.contains("TELEMETRY_SECRET_TOKEN"));
     assert_eq!(combined_dbg.matches("[REDACTED]").count(), 3);
+}
+
+#[test]
+fn cluster_config_rejects_missing_short_or_placeholder_shared_secret() {
+    // Arrange
+    let missing_secret = env_lookup(&[
+        ("CLUSTER_ENABLED", "true"),
+        ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
+    ]);
+    let short_secret = env_lookup(&[
+        ("CLUSTER_ENABLED", "true"),
+        ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
+        ("CLUSTER_SHARED_SECRET", "only-31-chars-short-secret-1234"),
+    ]);
+    let padded_short = env_lookup(&[
+        ("CLUSTER_ENABLED", "true"),
+        ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
+        ("CLUSTER_SHARED_SECRET", "   too-short-after-trim   "),
+    ]);
+    let placeholder_upper = env_lookup(&[
+        ("CLUSTER_ENABLED", "true"),
+        ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
+        (
+            "CLUSTER_SHARED_SECRET",
+            "CHANGE_ME_CLUSTER_SECRET_0123456789ABCDEF",
+        ),
+    ]);
+    let placeholder_lower = env_lookup(&[
+        ("CLUSTER_ENABLED", "true"),
+        ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
+        (
+            "CLUSTER_SHARED_SECRET",
+            "prefix_change_me_cluster_secret_0123456789",
+        ),
+    ]);
+    let valid_secret = env_lookup(&[
+        ("CLUSTER_ENABLED", "true"),
+        ("CLUSTER_BROKER_LISTEN_ADDR", "127.0.0.1:7422"),
+        ("CLUSTER_SHARED_SECRET", "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"),
+    ]);
+
+    // Act & Assert
+    assert!(ClusterConfig::from_lookup(&missing_secret).is_err());
+    assert!(ClusterConfig::from_lookup(&short_secret).is_err());
+    assert!(ClusterConfig::from_lookup(&padded_short).is_err());
+    assert!(ClusterConfig::from_lookup(&placeholder_upper).is_err());
+    assert!(ClusterConfig::from_lookup(&placeholder_lower).is_err());
+    assert!(ClusterConfig::from_lookup(&valid_secret).is_ok());
 }
