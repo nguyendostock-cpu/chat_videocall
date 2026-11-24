@@ -256,7 +256,7 @@ async def probe_cross_node_ws_fanout(
 
         t0 = time.perf_counter()
         msg_body = hc.encode_send_message_request(conv_id, str(uuid.uuid4()), "phase4-cluster-ping")
-        await hc.send_ws_frame(w_a, lock_a, hc.build_ws_frame(2, hc.encode_envelope(10, 10, msg_body)))
+        await hc.send_ws_frame(w_a, lock_a, hc.build_ws_frame(2, hc.encode_envelope(10, 24, msg_body)))
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             frame = await asyncio.wait_for(hc.read_ws_frame(r_b), timeout=max(0.1, deadline - time.monotonic()))
@@ -264,7 +264,7 @@ async def probe_cross_node_ws_fanout(
                 break
             if frame[1] == 2:
                 _, body_field, _ = hc.decode_envelope(frame[2])
-                if body_field == 12:  # MessageDelivered
+                if body_field == 26:  # MessageDeliver
                     return round((time.perf_counter() - t0) * 1000.0, 2)
         raise RuntimeError("timed out waiting for cross-node MessageDelivered")
     finally:
@@ -296,7 +296,7 @@ def main(argv: list[str]) -> int:
             run_telemetry_and_regions_probe(nodes[0], targets[0], args.telemetry_batches, args.insecure, report)
             report.ws_fanout_ms = asyncio.run(probe_cross_node_ws_fanout(nodes, targets, conv_id, args.insecure))
         except Exception as exc:
-            report.errors.append(str(exc))
+            report.errors.append(str(exc) or type(exc).__name__)
 
     payload = {**report.__dict__, "passed": report.passed()}
     rendered = json.dumps(payload, indent=2)
