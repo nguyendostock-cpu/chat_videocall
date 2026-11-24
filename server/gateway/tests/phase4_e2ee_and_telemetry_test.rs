@@ -232,6 +232,20 @@ async fn verify_ws_ciphertext(gw: &LiveGw, cid: Uuid, alice: &(Uuid, Uuid, Strin
     )
     .await;
 
+    let media_caption = proto::SendMessageRequest {
+        conversation_id: cid.to_string(),
+        client_msg_id: Uuid::now_v7().to_string(),
+        msg_type: proto::MessageType::Media as i32,
+        media_id: Uuid::now_v7().to_string(),
+        body_text: "forbidden plaintext media caption".to_owned(),
+        ..Default::default()
+    };
+    ws.send(2, Body::SendMessageRequest(media_caption)).await;
+    ws.wait(
+        |_, b| matches!(b, Body::ErrorFrame(e) if e.code == proto::ErrorCode::InvalidInput as i32),
+    )
+    .await;
+
     let ct = b"X3DH_V1_OPAQUE_CIPHERTEXT_PAYLOAD".to_vec();
     let enc = proto::SendMessageRequest {
         conversation_id: cid.to_string(),
@@ -241,7 +255,7 @@ async fn verify_ws_ciphertext(gw: &LiveGw, cid: Uuid, alice: &(Uuid, Uuid, Strin
         e2ee_ciphertext: ct.clone(),
         ..Default::default()
     };
-    ws.send(2, Body::SendMessageRequest(enc)).await;
+    ws.send(3, Body::SendMessageRequest(enc)).await;
     let mut seq = 0_u64;
     ws.wait(|_, b| matches!(b, Body::SendMessageAck(a) if { seq = a.seq_id; true }))
         .await;
@@ -292,13 +306,19 @@ async fn verify_block_and_telemetry(gw: &LiveGw, alice: Uuid, a_tok: &str, bob: 
         (202, Some(2), Some(0))
     );
 
-    tokio::time::sleep(Duration::from_millis(120)).await;
     let sql = "SELECT COUNT(*) FROM telemetry_client_events WHERE app_version=$1";
-    let (cnt,): (i64,) = sqlx::query_as(sql)
-        .bind(&ver)
-        .fetch_one(&gw.running.state.pool)
-        .await
-        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(2_000);
+    let cnt = loop {
+        let (found,): (i64,) = sqlx::query_as(sql)
+            .bind(&ver)
+            .fetch_one(&gw.running.state.pool)
+            .await
+            .unwrap();
+        if found == 2 || tokio::time::Instant::now() >= deadline {
+            break found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert_eq!(cnt, 2);
 }
 

@@ -165,15 +165,15 @@ pub fn clamp_sender_key_limit(raw: Option<u32>) -> i64 {
     i64::try_from(bounded).unwrap_or(100)
 }
 
-/// Enforces E2EE message send constraints (`api-design.md` §3.2 G, `WP-37`).
+/// Enforces E2EE message send constraints (`api-design.md` §3.2 G, `WP-37`, `SEC-G4-L01`).
 ///
 /// - When `e2ee_ciphertext` is non-empty: `body_text` MUST be empty (`400 INVALID_INPUT`),
 ///   and ciphertext MUST be `<= 32_768` bytes (`413 PAYLOAD_TOO_LARGE`).
-/// - When `conversation_e2ee_enabled == true`: plaintext `TEXT` messages with non-empty
-///   `body_text` and empty `e2ee_ciphertext` are rejected (`400 INVALID_INPUT`).
+/// - When `conversation_e2ee_enabled == true` and `e2ee_ciphertext` is empty: any non-empty
+///   plaintext `body_text` is rejected (`400 INVALID_INPUT`) across all `MessageType` variants
+///   (including `TEXT` and `MEDIA` captions).
 pub fn validate_e2ee_message_constraints(
     conversation_e2ee_enabled: bool,
-    is_text_message: bool,
     body_text: &str,
     e2ee_ciphertext: &[u8],
 ) -> Result<(), AppError> {
@@ -190,9 +190,9 @@ pub fn validate_e2ee_message_constraints(
         }
         return Ok(());
     }
-    if conversation_e2ee_enabled && is_text_message && !body_text.is_empty() {
+    if conversation_e2ee_enabled && !body_text.is_empty() {
         return Err(invalid(
-            "plaintext TEXT body_text is forbidden in an E2EE-enabled conversation",
+            "plaintext body_text is forbidden in an E2EE-enabled conversation",
         ));
     }
     Ok(())

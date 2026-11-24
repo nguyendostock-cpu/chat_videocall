@@ -21,7 +21,7 @@ use chat_common::security::Redacted;
 use super::cluster_peer::{
     InboundLoopContext, OutboundPeerContext, run_accept_loop, run_outbound_peer_loop,
 };
-use super::cluster_wire::{ClusterWireFrame, encode_wire_frame};
+use super::cluster_wire::{ClusterWireFrame, encode_wire_frame, require_valid_cluster_secret};
 use super::domain::{
     BrokerEvent, BrokerSubscription, BrokerTopic, DEFAULT_TOPIC_CAPACITY, MessageBroker,
 };
@@ -135,6 +135,7 @@ impl ClusterBroker {
                 message: "cluster node_id must not be empty".to_owned(),
             });
         }
+        let _ = require_valid_cluster_secret(config.shared_secret.as_ref())?;
         let listener = TcpListener::bind(config.listen_addr)
             .await
             .map_err(|err| AppError::Storage(Box::new(err)))?;

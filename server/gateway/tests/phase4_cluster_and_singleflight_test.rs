@@ -292,7 +292,7 @@ async fn cluster_broker_fanout_singleflight_500_coalescing_and_admin_status() {
         pick_free_loopback_addr().await,
         pick_free_loopback_addr().await,
     );
-    let secret = "phase4-cluster-test-secret-01";
+    let secret = "phase4-cluster-test-secret-01-valid-32b";
     let node_a = spawn_cluster_node(&db_url, "node-a", addr_a, addr_b, secret).await;
     let node_b = spawn_cluster_node(&db_url, "node-b", addr_b, addr_a, secret).await;
     wait_for_peer_connected(&node_a).await;

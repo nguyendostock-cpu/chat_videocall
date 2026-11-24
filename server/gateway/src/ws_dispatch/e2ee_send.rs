@@ -39,7 +39,7 @@ where
     Tb: TombstoneStore + 'static,
     F: GroupFanoutStore + 'static,
 {
-    validate_e2ee_message_constraints(true, true, &req.body_text, &req.e2ee_ciphertext)?;
+    validate_e2ee_message_constraints(true, &req.body_text, &req.e2ee_ciphertext)?;
 
     let conversation_id = parse_uuid(&req.conversation_id, "conversation_id")?;
     let client_msg_id = parse_uuid(&req.client_msg_id, "client_msg_id")?;

@@ -299,10 +299,13 @@ async fn fetch_bundle_claims_opk_once_blocks_peer_and_distributes_sender_keys() 
 
 #[test]
 fn message_e2ee_constraints_enforce_ciphertext_and_reject_plaintext_when_enabled() {
-    assert!(validate_e2ee_message_constraints(true, true, "", &[1, 2, 3]).is_ok());
-    assert!(validate_e2ee_message_constraints(true, true, "leak", &[1, 2, 3]).is_err());
-    assert!(validate_e2ee_message_constraints(true, true, "plaintext", &[]).is_err());
-    assert!(validate_e2ee_message_constraints(false, true, "plaintext", &[]).is_ok());
+    assert!(validate_e2ee_message_constraints(true, "", &[1, 2, 3]).is_ok());
+    assert!(validate_e2ee_message_constraints(true, "leak", &[1, 2, 3]).is_err());
+    // Rejects plaintext body_text in E2EE rooms across all message types (TEXT and MEDIA captions)
+    assert!(validate_e2ee_message_constraints(true, "plaintext", &[]).is_err());
+    assert!(validate_e2ee_message_constraints(true, "media caption", &[]).is_err());
+    assert!(validate_e2ee_message_constraints(true, "", &[]).is_ok());
+    assert!(validate_e2ee_message_constraints(false, "plaintext", &[]).is_ok());
     let oversized = vec![0xAB; MAX_E2EE_CIPHERTEXT_BYTES + 1];
-    assert!(validate_e2ee_message_constraints(true, true, "", &oversized).is_err());
+    assert!(validate_e2ee_message_constraints(true, "", &oversized).is_err());
 }

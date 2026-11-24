@@ -15,7 +15,7 @@ use chat_common::clock::Clock;
 use chat_common::security::Redacted;
 
 use super::cluster_wire::{
-    ClusterWireFrame, decode_wire_body, read_framed_body, write_framed_bytes,
+    ClusterWireFrame, decode_wire_body_at, read_framed_body, write_framed_bytes,
 };
 use super::in_process::InProcessBroker;
 
@@ -134,7 +134,8 @@ async fn read_next_body(
 }
 
 fn dispatch_inbound_body(body: &[u8], ctx: &InboundLoopContext) {
-    match decode_wire_body(body, ctx.shared_secret.as_ref()) {
+    let now_ms = ctx.clock.now_unix_millis();
+    match decode_wire_body_at(body, ctx.shared_secret.as_ref(), now_ms) {
         Ok(frame) => deliver_remote_frame(frame, ctx),
         Err(err) => {
             warn!(

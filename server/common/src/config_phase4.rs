@@ -13,6 +13,8 @@ use crate::security::Redacted;
 
 /// Default node identifier in a multi-node `ClusterBroker` topology (`US-043`).
 pub const DEFAULT_CLUSTER_NODE_ID: &str = "node-1";
+/// Minimum required length (bytes/chars after trim) for `CLUSTER_SHARED_SECRET` (`SEC-G4-M02`).
+pub const MIN_CLUSTER_SHARED_SECRET_LEN: usize = 32;
 /// Default max concurrent waiters per `SingleflightCoalescer` key (`US-043`).
 pub const DEFAULT_SINGLEFLIGHT_MAX_WAITERS: usize = 1_024;
 /// Default `SingleflightCoalescer` timeout in milliseconds (`US-043`).
@@ -39,7 +41,8 @@ pub struct ClusterConfig {
     pub broker_listen_addr: Option<String>,
     /// Comma-separated peer broker endpoints (`CLUSTER_BROKER_PEERS`).
     pub broker_peers: Vec<String>,
-    /// Optional shared HMAC/auth secret protecting cluster frames (`CLUSTER_SHARED_SECRET`).
+    /// Shared HMAC-SHA256 secret protecting cluster frames (`CLUSTER_SHARED_SECRET`, required
+    /// `>= 32` chars without `CHANGE_ME` when `CLUSTER_ENABLED=true`, `SEC-G4-M02`).
     pub shared_secret: Option<Redacted<String>>,
     /// Bounded waiter cap per singleflight key (`CLUSTER_SINGLEFLIGHT_MAX_WAITERS`, `16..=8192`).
     pub singleflight_max_waiters: usize,
@@ -103,11 +106,14 @@ impl ClusterConfig {
                 message: "CLUSTER_NODE_ID must not be empty".to_owned(),
             });
         }
-        if self.enabled && self.broker_listen_addr.is_none() {
-            return Err(AppError::InvalidInput {
-                message: "CLUSTER_BROKER_LISTEN_ADDR is required when CLUSTER_ENABLED=true"
-                    .to_owned(),
-            });
+        if self.enabled {
+            if self.broker_listen_addr.is_none() {
+                return Err(AppError::InvalidInput {
+                    message: "CLUSTER_BROKER_LISTEN_ADDR is required when CLUSTER_ENABLED=true"
+                        .to_owned(),
+                });
+            }
+            validate_cluster_shared_secret(self.shared_secret.as_ref())?;
         }
         Ok(())
     }
@@ -267,6 +273,28 @@ impl RegionMediaConfig {
         }
         Ok(())
     }
+}
+
+fn validate_cluster_shared_secret(secret: Option<&Redacted<String>>) -> Result<(), AppError> {
+    let Some(secret) = secret else {
+        return Err(AppError::InvalidInput {
+            message: "CLUSTER_SHARED_SECRET is required when CLUSTER_ENABLED=true".to_owned(),
+        });
+    };
+    let raw = secret.expose();
+    if raw.trim().len() < MIN_CLUSTER_SHARED_SECRET_LEN {
+        return Err(AppError::InvalidInput {
+            message: format!(
+                "CLUSTER_SHARED_SECRET must be at least {MIN_CLUSTER_SHARED_SECRET_LEN} characters when CLUSTER_ENABLED=true"
+            ),
+        });
+    }
+    if raw.to_ascii_uppercase().contains("CHANGE_ME") {
+        return Err(AppError::InvalidInput {
+            message: "CLUSTER_SHARED_SECRET must not contain placeholder 'CHANGE_ME'".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn parse_csv_list(raw: Option<String>) -> Vec<String> {

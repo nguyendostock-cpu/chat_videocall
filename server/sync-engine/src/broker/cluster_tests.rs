@@ -7,10 +7,14 @@ use uuid::Uuid;
 use chat_common::security::Redacted;
 use chat_proto::v1 as proto;
 
+use super::cluster_wire::{ClusterWireFrame, decode_wire_body_at, encode_wire_frame};
 use super::{
     BrokerEvent, BrokerSubscription, BrokerTopic, ClusterBroker, ClusterBrokerConfig,
     MessageBroker as _, SessionRevokedSignal,
 };
+
+const VALID_CLUSTER_SECRET: &str = "cluster-mesh-secret-key-2026-0123456789abcdef";
+const VALID_CLUSTER_SECRET_ALT: &str = "cluster-mesh-other-key-2026-fedcba9876543210";
 
 fn loopback_ephemeral() -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)
@@ -67,7 +71,7 @@ async fn measure_cross_node_p95_ms(
 #[tokio::test]
 async fn cluster_broker_delivers_messages_and_session_revocations_cross_node_under_200ms_p95() {
     // Arrange
-    let secret = Redacted::new("cluster-mesh-secret-key-2026".to_owned());
+    let secret = Redacted::new(VALID_CLUSTER_SECRET.to_owned());
     let mut cfg_b = ClusterBrokerConfig::new("node-b", loopback_ephemeral(), Vec::new());
     cfg_b.shared_secret = Some(secret.clone());
     let node_b = ClusterBroker::bind(cfg_b).await.unwrap();
@@ -119,12 +123,12 @@ async fn cluster_broker_delivers_messages_and_session_revocations_cross_node_und
 async fn cluster_broker_rejects_mismatched_hmac_secret_and_avoids_self_echo() {
     // Arrange
     let mut cfg_b = ClusterBrokerConfig::new("node-b", loopback_ephemeral(), Vec::new());
-    cfg_b.shared_secret = Some(Redacted::new("secret-b".to_owned()));
+    cfg_b.shared_secret = Some(Redacted::new(VALID_CLUSTER_SECRET_ALT.to_owned()));
     let node_b = ClusterBroker::bind(cfg_b).await.unwrap();
 
     let mut cfg_a =
         ClusterBrokerConfig::new("node-a", loopback_ephemeral(), vec![node_b.local_addr()]);
-    cfg_a.shared_secret = Some(Redacted::new("secret-a".to_owned()));
+    cfg_a.shared_secret = Some(Redacted::new(VALID_CLUSTER_SECRET.to_owned()));
     let node_a = ClusterBroker::bind(cfg_a).await.unwrap();
     wait_until_connected(&node_a, 1).await;
 
@@ -162,6 +166,7 @@ async fn cluster_broker_reconnects_with_backoff_when_peer_starts_after_client() 
     drop(probe);
 
     let mut cfg_a = ClusterBrokerConfig::new("node-a", loopback_ephemeral(), vec![target_addr]);
+    cfg_a.shared_secret = Some(Redacted::new(VALID_CLUSTER_SECRET.to_owned()));
     cfg_a.initial_backoff = Duration::from_millis(20);
     cfg_a.max_backoff = Duration::from_millis(100);
     let node_a = ClusterBroker::bind(cfg_a).await.unwrap();
@@ -169,7 +174,8 @@ async fn cluster_broker_reconnects_with_backoff_when_peer_starts_after_client() 
 
     // Act
     tokio::time::sleep(Duration::from_millis(45)).await;
-    let cfg_b = ClusterBrokerConfig::new("node-b", target_addr, Vec::new());
+    let mut cfg_b = ClusterBrokerConfig::new("node-b", target_addr, Vec::new());
+    cfg_b.shared_secret = Some(Redacted::new(VALID_CLUSTER_SECRET.to_owned()));
     let node_b = ClusterBroker::bind(cfg_b).await.unwrap();
     wait_until_connected(&node_a, 1).await;
 
@@ -203,4 +209,63 @@ async fn cluster_broker_reconnects_with_backoff_when_peer_starts_after_client() 
     ));
     node_a.shutdown();
     node_b.shutdown();
+}
+
+#[tokio::test]
+async fn cluster_broker_bind_rejects_missing_short_or_placeholder_secret() {
+    // Arrange
+    let missing_cfg = ClusterBrokerConfig::new("node-x", loopback_ephemeral(), Vec::new());
+    let mut short_cfg = ClusterBrokerConfig::new("node-x", loopback_ephemeral(), Vec::new());
+    short_cfg.shared_secret = Some(Redacted::new("too-short-secret-31-bytes-12345".to_owned()));
+    let mut placeholder_cfg = ClusterBrokerConfig::new("node-x", loopback_ephemeral(), Vec::new());
+    placeholder_cfg.shared_secret = Some(Redacted::new(
+        "CHANGE_ME_CLUSTER_SECRET_0123456789ABCDEF".to_owned(),
+    ));
+
+    // Act & Assert
+    assert!(ClusterBroker::bind(missing_cfg).await.is_err());
+    assert!(ClusterBroker::bind(short_cfg).await.is_err());
+    assert!(ClusterBroker::bind(placeholder_cfg).await.is_err());
+}
+
+#[test]
+fn cluster_wire_rejects_unsigned_frames_missing_secret_and_replay_skew() {
+    // Arrange
+    let secret = Redacted::new(VALID_CLUSTER_SECRET.to_owned());
+    let short_secret = Redacted::new("short-secret".to_owned());
+    let published_at_ms = 1_760_000_000_000_i64;
+    let frame = ClusterWireFrame {
+        origin_node_id: "node-a".to_owned(),
+        published_at_ms,
+        topic: BrokerTopic::SessionRevocations,
+        event: BrokerEvent::SessionRevoked(SessionRevokedSignal {
+            user_id: Uuid::now_v7(),
+            device_id: Uuid::now_v7(),
+            revoked_session_ver: 2,
+            reason: "REPLAY_TEST".to_owned(),
+        }),
+    };
+
+    // Act
+    assert!(encode_wire_frame(&frame, None).is_err());
+    assert!(encode_wire_frame(&frame, Some(&short_secret)).is_err());
+    let framed = encode_wire_frame(&frame, Some(&secret)).unwrap();
+    let signed_body = &framed[4..];
+
+    // Strip HMAC flag and trailer to craft an unauthenticated wire frame
+    let mut unsigned_body = signed_body[..signed_body.len() - 32].to_vec();
+    unsigned_body[1] = 0x00;
+
+    // Assert: missing/short secret and unsigned frames are always rejected
+    assert!(decode_wire_body_at(signed_body, None, published_at_ms).is_err());
+    assert!(decode_wire_body_at(signed_body, Some(&short_secret), published_at_ms).is_err());
+    assert!(decode_wire_body_at(&unsigned_body, Some(&secret), published_at_ms).is_err());
+    assert!(decode_wire_body_at(&unsigned_body, None, published_at_ms).is_err());
+
+    // Assert: <= 60_000 ms accepted; > 60_000 ms (past replay or future skew) rejected
+    assert!(decode_wire_body_at(signed_body, Some(&secret), published_at_ms).is_ok());
+    assert!(decode_wire_body_at(signed_body, Some(&secret), published_at_ms + 60_000).is_ok());
+    assert!(decode_wire_body_at(signed_body, Some(&secret), published_at_ms - 60_000).is_ok());
+    assert!(decode_wire_body_at(signed_body, Some(&secret), published_at_ms + 60_001).is_err());
+    assert!(decode_wire_body_at(signed_body, Some(&secret), published_at_ms - 60_001).is_err());
 }
