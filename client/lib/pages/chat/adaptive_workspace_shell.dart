@@ -2,18 +2,23 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
+import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
+import 'package:chat_client/features/settings/telemetry_transport_controller.dart';
+import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/pages/chat/adaptive_workspace_layouts.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
+import 'package:chat_client/pages/storage/storage_security_page.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/conversation_master_pane.dart';
+import 'package:chat_client/widgets/storage/low_storage_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -149,6 +154,10 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationListProvider);
     final connectionState = ref.watch(connectionStateProvider);
+    final storageHealth = ref.watch(storagePressureControllerProvider);
+    final transportStatus = ref.watch(
+      telemetryTransportControllerProvider.select((s) => s.transport),
+    );
     final selectedId = _selectedConversationId;
     final recentMedia = selectedId == null
         ? const <MessageDto>[]
@@ -161,9 +170,54 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     return LayoutBuilder(
       builder: (context, constraints) {
         final sizeClass = AppBreakpoints.fromWidth(constraints.maxWidth);
-        final masterPane = _buildMasterPane(conversationsAsync, connectionState);
+        final masterPane = _buildMasterPane(
+          conversationsAsync,
+          connectionState,
+          transportStatus,
+        );
         final searchPane = _buildSearchPane();
         final quickSearchPane = _buildSearchPane(quickSearch: true);
+
+        final shellLayout = sizeClass == WindowSizeClass.compact
+            ? AdaptiveCompactWorkspaceLayout(
+                navIndex: _navIndex,
+                quickSearchOpen: _quickSearchOpen,
+                selectedConversationId: _selectedConversationId,
+                selectedAnchorRowId: _selectedAnchorRowId,
+                selectedIsGroup: _selectedIsGroup,
+                masterPane: masterPane,
+                searchPane: searchPane,
+                quickSearchPane: quickSearchPane,
+                onStartGroupSfuCall: widget.onStartGroupSfuCall,
+                onSelectNavIndex: (idx) => setState(() => _navIndex = idx),
+                onBackFromRoom: () => setState(() => _selectedConversationId = null),
+                onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
+              )
+            : AdaptiveMultiPaneWorkspaceLayout(
+                sizeClass: sizeClass,
+                navIndex: _navIndex,
+                quickSearchOpen: _quickSearchOpen,
+                inspectorOpen: _inspectorOpen,
+                selectedConversationId: _selectedConversationId,
+                selectedAnchorRowId: _selectedAnchorRowId,
+                selectedIsGroup: _selectedIsGroup,
+                recentMediaMessages: recentMedia,
+                masterPane: masterPane,
+                searchPane: searchPane,
+                quickSearchPane: quickSearchPane,
+                onStartGroupSfuCall: widget.onStartGroupSfuCall,
+                onSelectNavIndex: (idx) => setState(() {
+                  _navIndex = idx;
+                  _quickSearchOpen = false;
+                }),
+                onToggleInspector: () => setState(() => _inspectorOpen = !_inspectorOpen),
+                onCloseInspector: () => setState(() => _inspectorOpen = false),
+                onLeaveGroupCompleted: () => setState(() {
+                  _inspectorOpen = false;
+                  _selectedConversationId = null;
+                }),
+                onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
+              );
 
         return CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
@@ -176,46 +230,29 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
           child: Focus(
             focusNode: _shellFocusNode,
             autofocus: true,
-            child: sizeClass == WindowSizeClass.compact
-                ? AdaptiveCompactWorkspaceLayout(
-                    navIndex: _navIndex,
-                    quickSearchOpen: _quickSearchOpen,
-                    selectedConversationId: _selectedConversationId,
-                    selectedAnchorRowId: _selectedAnchorRowId,
-                    selectedIsGroup: _selectedIsGroup,
-                    masterPane: masterPane,
-                    searchPane: searchPane,
-                    quickSearchPane: quickSearchPane,
-                    onStartGroupSfuCall: widget.onStartGroupSfuCall,
-                    onSelectNavIndex: (idx) => setState(() => _navIndex = idx),
-                    onBackFromRoom: () => setState(() => _selectedConversationId = null),
-                    onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
+            child: storageHealth.isLowStorage
+                ? Column(
+                    children: <Widget>[
+                      LowStorageBanner(
+                        health: storageHealth,
+                        onQuickClearMediaCache: () => unawaited(
+                          ref
+                              .read(storagePressureControllerProvider.notifier)
+                              .quickClearMediaCache(),
+                        ),
+                        onRefresh: () => unawaited(
+                          ref.read(storagePressureControllerProvider.notifier).refresh(),
+                        ),
+                        onOpenStorageDetails: () => unawaited(
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => const StorageSecurityPage()),
+                          ),
+                        ),
+                      ),
+                      Expanded(child: shellLayout),
+                    ],
                   )
-                : AdaptiveMultiPaneWorkspaceLayout(
-                    sizeClass: sizeClass,
-                    navIndex: _navIndex,
-                    quickSearchOpen: _quickSearchOpen,
-                    inspectorOpen: _inspectorOpen,
-                    selectedConversationId: _selectedConversationId,
-                    selectedAnchorRowId: _selectedAnchorRowId,
-                    selectedIsGroup: _selectedIsGroup,
-                    recentMediaMessages: recentMedia,
-                    masterPane: masterPane,
-                    searchPane: searchPane,
-                    quickSearchPane: quickSearchPane,
-                    onStartGroupSfuCall: widget.onStartGroupSfuCall,
-                    onSelectNavIndex: (idx) => setState(() {
-                      _navIndex = idx;
-                      _quickSearchOpen = false;
-                    }),
-                    onToggleInspector: () => setState(() => _inspectorOpen = !_inspectorOpen),
-                    onCloseInspector: () => setState(() => _inspectorOpen = false),
-                    onLeaveGroupCompleted: () => setState(() {
-                      _inspectorOpen = false;
-                      _selectedConversationId = null;
-                    }),
-                    onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
-                  ),
+                : shellLayout,
           ),
         );
       },
@@ -225,10 +262,12 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
   Widget _buildMasterPane(
     AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
     ConnectionStateDto connectionState,
+    TransportRegionStatus transportStatus,
   ) {
     return ConversationMasterPane(
       conversationsAsync: conversationsAsync,
       connectionState: connectionState,
+      transportStatus: transportStatus,
       selectedConversationId: _selectedConversationId,
       searchFocusNode: _searchFocusNode,
       searchController: _searchController,

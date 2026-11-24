@@ -1,8 +1,11 @@
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
+import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/widgets/e2ee/e2ee_badge.dart';
+import 'package:chat_client/widgets/settings/transport_region_chip.dart';
 import 'package:flutter/material.dart';
 
-/// Top AppBar for `GroupCallPage` displaying room title, `N/16` tabular count, and sidebar toggle.
+/// Top AppBar for `GroupCallPage` displaying room title, `[🔒 SFrame]`, geo-region, `N/16`, and sidebar toggle.
 class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
   const GroupCallAppBar({
     required this.roomTitle,
@@ -11,6 +14,9 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.isExpanded,
     required this.locale,
     required this.onToggleSidebar,
+    this.e2eeSframeEnabled = false,
+    this.onTapSframe,
+    this.transportStatus,
     super.key,
   });
 
@@ -20,6 +26,9 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool isExpanded;
   final String locale;
   final VoidCallback onToggleSidebar;
+  final bool e2eeSframeEnabled;
+  final VoidCallback? onTapSframe;
+  final TransportRegionStatus? transportStatus;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -35,8 +44,29 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
       title: Row(
         children: <Widget>[
           Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)),
-          const SizedBox(width: 8),
+          if (e2eeSframeEnabled) ...<Widget>[
+            const SizedBox(width: 4),
+            SframeStageChip(locale: locale, onTap: onTapSframe),
+          ],
+          if (transportStatus != null) ...<Widget>[
+            const SizedBox(width: 4),
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 108),
+                child: TransportRegionChip(
+                  status: transportStatus!,
+                  locale: locale,
+                  showProtocol: false,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
           Chip(
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
             label: Text(
               '$participantCount/$kMaxSfuParticipants',
               style: const TextStyle(fontFeatures: <FontFeature>[FontFeature.tabularFigures()]),

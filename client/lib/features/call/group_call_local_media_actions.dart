@@ -50,13 +50,22 @@ class GroupCallLocalMediaActions {
     final enabled = !current.localControls.cameraEnabled;
     await webRtc.setCameraEnabled(callId: readMediaId(), enabled: enabled);
     if (!isMounted()) return;
+    if (!enabled && current.roomId.isNotEmpty) {
+      final localParticipant = current.participants.where((p) => p.isLocal).firstOrNull;
+      final camProducerId =
+          transportSession.takeLocalCameraProducerId() ?? localParticipant?.producerId;
+      if (camProducerId != null && camProducerId.isNotEmpty) {
+        await _closeProducerBestEffort(roomId: current.roomId, producerId: camProducerId);
+      }
+    }
+    if (!isMounted()) return;
     final latest = readState();
     writeState(
       latest.copyWith(
         localControls: latest.localControls.copyWith(cameraEnabled: enabled),
         participants: <SfuParticipantView>[
           for (final p in latest.participants)
-            if (p.isLocal) p.copyWith(cameraEnabled: enabled) else p,
+            if (p.isLocal) p.copyWith(cameraEnabled: enabled, clearProducerId: !enabled) else p,
         ],
       ),
     );
@@ -127,11 +136,12 @@ class GroupCallLocalMediaActions {
     await _syncSfuScreenShareMediaState(roomId: roomId, active: true);
   }
 
-  /// Clears local screen share, drops tracked producer ID, and syncs stop state to `core-sdk`.
+  /// Clears local screen share, closes SFU producer (`CLOSE_PRODUCER`), and syncs stop state.
   Future<void> clearLocalScreenShare({String? noticeKey}) async {
     final current = readState();
-    final hadProducer = transportSession.takeLocalScreenShareProducerId() != null;
-    if (!hadProducer &&
+    final trackedProducerId = transportSession.takeLocalScreenShareProducerId();
+    final producerId = trackedProducerId ?? current.activeScreenShare?.producerId;
+    if (trackedProducerId == null &&
         current.activeScreenShare == null &&
         !current.localControls.screenShareActive) {
       return;
@@ -151,8 +161,22 @@ class GroupCallLocalMediaActions {
       ),
     );
     onScheduleViewportSync();
+    if (roomId.isNotEmpty && producerId != null && producerId.isNotEmpty) {
+      await _closeProducerBestEffort(roomId: roomId, producerId: producerId);
+    }
     if (roomId.isNotEmpty) {
       await _syncSfuScreenShareMediaState(roomId: roomId, active: false);
+    }
+  }
+
+  Future<void> _closeProducerBestEffort({
+    required String roomId,
+    required String producerId,
+  }) async {
+    try {
+      await gateway.closeProducer(roomId: roomId, producerId: producerId);
+    } on Object {
+      // Best-effort CLOSE_PRODUCER; never interrupt call teardown/local toggle on transient error.
     }
   }
 

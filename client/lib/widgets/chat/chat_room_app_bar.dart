@@ -1,8 +1,9 @@
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/e2ee/e2ee_badge.dart';
 import 'package:flutter/material.dart';
 
-/// Adaptive `AppBar` for `ChatRoomPage` supporting 1-1 P2P calls, SFU group calls, and tools.
+/// Adaptive `AppBar` for `ChatRoomPage` supporting 1-1 P2P calls, SFU group calls, and E2EE badge.
 class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
   const ChatRoomAppBar({
     required this.roomTitle,
@@ -18,6 +19,9 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onOpenSearch,
     required this.onOpenReport,
     required this.onToggleInspector,
+    this.e2eeEnabled = false,
+    this.hasKeyChangeWarning = false,
+    this.onOpenSafetyNumber,
     this.onBackPressed,
     super.key,
   });
@@ -35,6 +39,9 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenReport;
   final VoidCallback onToggleInspector;
+  final bool e2eeEnabled;
+  final bool hasKeyChangeWarning;
+  final VoidCallback? onOpenSafetyNumber;
   final VoidCallback? onBackPressed;
 
   @override
@@ -54,13 +61,27 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
               icon: Icon(isCompactApple ? Icons.arrow_back_ios_new : Icons.arrow_back),
             )
           : null,
-      title: Tooltip(
-        message: roomTitle,
-        child: Text(
-          roomTitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+      title: Row(
+        children: <Widget>[
+          Flexible(
+            child: Tooltip(
+              message: roomTitle,
+              child: Text(
+                roomTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          if (e2eeEnabled) ...<Widget>[
+            const SizedBox(width: AppSpacing.xs),
+            E2eeBadge(
+              hasKeyWarning: hasKeyChangeWarning,
+              compact: !showFullGroupCallLabel,
+              onTap: onOpenSafetyNumber,
+            ),
+          ],
+        ],
       ),
       actions: <Widget>[
         if (isGroup)

@@ -9,7 +9,10 @@ import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
+import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
+import 'package:chat_client/features/storage/storage_pressure_controller.dart';
+import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
@@ -20,7 +23,9 @@ import 'package:chat_client/widgets/chat/chat_room_app_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
 import 'package:chat_client/widgets/chat/message_composer_bar.dart';
+import 'package:chat_client/widgets/e2ee/e2ee_key_change_banner.dart';
 import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
+import 'package:chat_client/widgets/storage/low_storage_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -35,6 +40,7 @@ class ChatRoomPage extends ConsumerStatefulWidget {
     this.onOpenSearch,
     this.onBackPressed,
     this.embeddedMode = false,
+    this.showLowStorageBanner = true,
     super.key,
   });
 
@@ -46,6 +52,7 @@ class ChatRoomPage extends ConsumerStatefulWidget {
   final VoidCallback? onOpenSearch;
   final VoidCallback? onBackPressed;
   final bool embeddedMode;
+  final bool showLowStorageBanner;
 
   @override
   ConsumerState<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -219,6 +226,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final connectionState = ref.watch(connectionStateProvider);
     final roomTitle = ref.watch(conversationListProvider.select(_resolveConversationTitle));
     final myRole = ref.watch(conversationListProvider.select((v) => _findConversation(v)?.myRole));
+    final e2eeState = ref.watch(e2eeControllerProvider(widget.conversationId));
+    final storageHealth = ref.watch(storagePressureControllerProvider);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -235,6 +244,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
             showFullGroupCallLabel: showFullGroupCallLabel,
             conversationRemoved: conversationRemoved,
             connectionState: connectionState,
+            e2eeEnabled: e2eeState.enabled,
+            hasKeyChangeWarning: e2eeState.hasUnverifiedKeyChange,
+            onOpenSafetyNumber: () => unawaited(
+              showSafetyNumberDialog(context: context, conversationId: widget.conversationId),
+            ),
             onBackPressed: widget.onBackPressed,
             onStartGroupSfuCall: () => unawaited(_handleGroupSfuCall(roomTitle)),
             onStartAudioCall: () => unawaited(_startCall(CallMediaKind.audio, roomTitle)),
@@ -249,6 +263,32 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           ),
           body: Column(
             children: <Widget>[
+              if (widget.showLowStorageBanner && storageHealth.isLowStorage)
+                LowStorageBanner(
+                  health: storageHealth,
+                  onQuickClearMediaCache: () => unawaited(
+                    ref.read(storagePressureControllerProvider.notifier).quickClearMediaCache(),
+                  ),
+                  onRefresh: () => unawaited(
+                    ref.read(storagePressureControllerProvider.notifier).refresh(),
+                  ),
+                ),
+              if (e2eeState.activeKeyChanges.isNotEmpty)
+                E2eeKeyChangeBanner(
+                  notice: e2eeState.activeKeyChanges.first,
+                  onVerifySafetyNumber: () => unawaited(
+                    showSafetyNumberDialog(
+                      context: context,
+                      conversationId: widget.conversationId,
+                      peerUserId: e2eeState.activeKeyChanges.first.peerUserId,
+                    ),
+                  ),
+                  onAcceptNewKey: () => unawaited(
+                    ref
+                        .read(e2eeControllerProvider(widget.conversationId).notifier)
+                        .acceptKeyChange(e2eeState.activeKeyChanges.first.peerUserId),
+                  ),
+                ),
               if (conversationRemoved)
                 MaterialBanner(
                   content: const Text('Bạn không còn là thành viên của cuộc trò chuyện này.'),
@@ -281,6 +321,13 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                         mediaExpiredIds: mediaExpiredIds,
                         hasMoreOlder: hasMoreOlder,
                         isLoadingMore: isLoadingMore,
+                        desyncMessageIds: e2eeState.desyncMessageIds,
+                        resyncingMessageIds: e2eeState.resyncingMessageIds,
+                        onRetryDesync: (msgId) => unawaited(
+                          ref
+                              .read(e2eeControllerProvider(widget.conversationId).notifier)
+                              .requestResync(msgId),
+                        ),
                         onLoadOlder: () =>
                             unawaited(ref.read(provider.notifier).loadOlderMessages()),
                         onRetryOutbox: (clientMsgId) =>

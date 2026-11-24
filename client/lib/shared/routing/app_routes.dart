@@ -7,11 +7,14 @@ abstract final class AppRoutes {
   static const String resetPassword = '/reset-password';
   static const String chatRoom = '/conversations/:conversationId';
   static const String groupDetails = '/conversations/:conversationId/details';
+  static const String conversationSecurity = '/conversations/:conversationId/security';
   static const String search = '/search';
   static const String contacts = '/contacts';
   static const String settings = '/settings';
   static const String changePassword = '/settings/change-password';
   static const String devices = '/settings/devices';
+  static const String storageSecurity = '/settings/storage-security';
+  static const String lanTransfer = '/settings/lan-transfer';
   static const String call = '/calls/:callId';
 
   static String callPath(String callId) {
@@ -36,6 +39,10 @@ abstract final class AppRoutes {
 
   static String groupDetailsPath(String conversationId) {
     return '/conversations/${Uri.encodeComponent(conversationId)}/details';
+  }
+
+  static String conversationSecurityPath(String conversationId) {
+    return '/conversations/${Uri.encodeComponent(conversationId)}/security';
   }
 
   static String searchPath({String? conversationId}) {

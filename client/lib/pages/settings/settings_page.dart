@@ -5,6 +5,9 @@ import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/features/settings/permission_health_controller.dart';
 import 'package:chat_client/features/settings/settings_controller.dart';
+import 'package:chat_client/features/settings/telemetry_transport_controller.dart';
+import 'package:chat_client/pages/storage/lan_qr_transfer_page.dart';
+import 'package:chat_client/pages/storage/storage_security_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
@@ -12,6 +15,8 @@ import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
 import 'package:chat_client/widgets/safety/delete_account_dialog.dart';
+import 'package:chat_client/widgets/settings/telemetry_opt_in_card.dart';
+import 'package:chat_client/widgets/settings/transport_diagnostics_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -60,6 +65,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  void _openStorageSecurity(BuildContext context) {
+    if (GoRouter.maybeOf(context) != null) {
+      unawaited(context.push(AppRoutes.storageSecurity));
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const StorageSecurityPage()),
+      ),
+    );
+  }
+
+  void _openLanTransfer(BuildContext context) {
+    if (GoRouter.maybeOf(context) != null) {
+      unawaited(context.push(AppRoutes.lanTransfer));
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const LanQrTransferPage()),
+      ),
+    );
+  }
+
+  Future<void> _previewTelemetrySample(BuildContext context) async {
+    final sample =
+        await ref.read(telemetryTransportControllerProvider.notifier).loadSamplePreview();
+    if (!context.mounted || sample == null) return;
+    await showTelemetrySamplePreviewDialog(context: context, jsonSample: sample);
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
@@ -79,6 +115,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final errorMessage = ref.watch(
       settingsControllerProvider.select((s) => s.errorMessage),
     );
+    final telemetryTransport = ref.watch(telemetryTransportControllerProvider);
+    final telemetryNotifier = ref.read(telemetryTransportControllerProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(
@@ -161,6 +199,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         leading: const Icon(Icons.contacts),
                         title: const Text('Hồ sơ, Danh bạ & Chặn'),
                         onTap: () => context.push(AppRoutes.contacts),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.enhanced_encryption),
+                        title: Text(L10nKeys.resolve(L10nKeys.storageSecurityTitle)),
+                        onTap: () => _openStorageSecurity(context),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.qr_code_2),
+                        title: Text(L10nKeys.resolve(L10nKeys.lanTransferTitle)),
+                        onTap: () => _openLanTransfer(context),
                       ),
                       const Divider(height: AppSpacing.xxl),
                       Text(
@@ -261,6 +309,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           },
                         ),
                       ],
+                      const SizedBox(height: AppSpacing.xxl),
+                      TelemetryOptInCard(
+                        telemetry: telemetryTransport.telemetry,
+                        onToggleOptIn: (enabled) => unawaited(
+                          telemetryNotifier.setTelemetryOptIn(enabled),
+                        ),
+                        onPreviewSample: () => unawaited(_previewTelemetrySample(context)),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      TransportDiagnosticsCard(
+                        status: telemetryTransport.transport,
+                        onSelectRegion: (regionId) => unawaited(
+                          telemetryNotifier.setPreferredMediaRegion(regionId),
+                        ),
+                        onRefresh: () => unawaited(telemetryNotifier.refresh()),
+                      ),
                       const SizedBox(height: AppSpacing.xxl),
                       OutlinedButton.icon(
                         onPressed: _logout,

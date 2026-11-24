@@ -118,12 +118,14 @@ class SfuMediaTransportSession {
   String _roomId = '';
   String? _recvTransportId;
   String? _sendTransportId;
+  String? _localCameraProducerId;
   String? _localScreenShareProducerId;
   final Map<String, String> _producerToConsumer = <String, String>{};
   final Map<String, SfuTrackSource> _producerSources = <String, SfuTrackSource>{};
 
   String? get recvTransportId => _recvTransportId;
   String? get sendTransportId => _sendTransportId;
+  String? get localCameraProducerId => _localCameraProducerId;
   String? get localScreenShareProducerId => _localScreenShareProducerId;
 
   SfuTrackSource? trackSourceForProducer(String producerId) => _producerSources[producerId];
@@ -138,6 +140,7 @@ class SfuMediaTransportSession {
     _roomId = '';
     _recvTransportId = null;
     _sendTransportId = null;
+    _localCameraProducerId = null;
     _localScreenShareProducerId = null;
     _producerToConsumer.clear();
     _producerSources.clear();
@@ -147,6 +150,22 @@ class SfuMediaTransportSession {
     if (producerId.isNotEmpty) {
       _producerSources[producerId] = source;
     }
+  }
+
+  void setLocalCameraProducerId(String? producerId) {
+    _localCameraProducerId = producerId;
+    if (producerId != null && producerId.isNotEmpty) {
+      _producerSources[producerId] = SfuTrackSource.camera;
+    }
+  }
+
+  String? takeLocalCameraProducerId() {
+    final existing = _localCameraProducerId;
+    _localCameraProducerId = null;
+    if (existing != null) {
+      _producerSources.remove(existing);
+    }
+    return existing;
   }
 
   void forgetProducer(String producerId) {
