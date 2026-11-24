@@ -2,8 +2,8 @@
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
-- **Cập nhật lần cuối**: 2026-11-23
-- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 3 (GĐ3: Group Call 3–16 SFU, Screen Share 5 OS, Adaptive UI UI-D1 & AppSec M01..M02)`
+- **Cập nhật lần cuối**: 2026-11-24
+- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 4 (GĐ4: 5-OS Packaging, Encrypted SQLite/LAN, E2EE/SFrame, QUIC/Smart Heartbeat & 100k+ Cluster Scale)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -13,7 +13,8 @@
 | **Gate 2** | Tech Stack, Architecture, Contracts & Sprint Plan | `APPROVED (2026-11-22)` | Người dùng đã duyệt Gate 2 & 5 Đánh đổi Chiến lược (`G2-D1`..`G2-D3`); `agile-critic` chấm `[APPROVED FOR GATE]` (10/10 phát hiện đã đóng) |
 | **Gate 3 (GĐ1)** | Phase 1: MVP Core Chat & Ops Day-1 (`23 US / 103 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ1 & 5 Đánh đổi Chiến lược (`G3-P1-D1`, `main @ 805c590`); QA **`[PASS - ĐẠT DoD]`** & Critic **`[APPROVED FOR GATE]`**, `256/256` tests xanh |
 | **Gate 3 (GĐ2)** | Phase 2: 1-1 P2P Call, TURN L4 SNI, Store Safety & 5-OS Lifecycle (`10 US / 62 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ2 & 3 Đánh đổi Chiến lược (`G3-P2-D1`, `main @ 856111e`); AppSec **`[SECURITY PASS]`**, QA Vòng 3 **`[PASS - ĐẠT DoD]`** (`377/377` tests, Load `2k WS + 30 Calls`, `502,96 MiB`), Critic Vòng 2 **`[APPROVED FOR GATE]`** |
-| **Gate 3 (GĐ3)** | Phase 3: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02` (`5 US / 40 SP`) | `READY_FOR_USER_APPROVAL (Wave 4 PASS — Chờ Người dùng duyệt Gate 3 GĐ3)` | Hoàn tất **Wave 0 → Wave 4** trên `main @ 1578936`: **`514/514`** tests PASS (`0` failed), Load VPS 4 GB `Peak RSS = 1.121,98 MiB <= 3.000 MB`, `0` tệp `> 400` dòng (`842` tệp git-tracked), `FRB_DRIFT = 0`; `WP-29` **`[SECURITY PASS]`**, `WP-30` Vòng 2 **`[PASS - ĐẠT DoD]`**, `WP-31` Vòng 2 **`[APPROVED FOR GATE]`** |
+| **Gate 3 (GĐ3)** | Phase 3: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02` (`5 US / 40 SP`) | `APPROVED (2026-11-24)` | Người dùng đã duyệt Gate 3 GĐ3 & 3 Đánh đổi Chiến lược (`G3-P3-D1`, `G3-P3-D2`, `main @ 9f6ab6a`); AppSec **`[SECURITY PASS]`**, QA V2 **`[PASS - ĐẠT DoD]`** (`514/514` tests, VPS 4 GB `1.121,98 MiB`), Critic V2 **`[APPROVED FOR GATE]`** |
+| **Gate 3 (GĐ4)** | Phase 4: Đóng gói 5 OS, SQLCipher/LAN Transfer, E2EE/SFrame/iOS NSE Spool, Scale 100k+, Geo-SFU, QUIC & Đóng nợ AppSec (`7 US / 53 SP`) | `IN_PROGRESS (Wave 0: Architecture, Contracts & Sprint Plan)` | Khởi động theo **`G3-P3-D2`** (`main @ 9f6ab6a`): giữ `0` OpenSSL, dùng `100%` crate sẵn trong `Cargo.lock`, trần `<= 400` dòng toàn kho & đóng `SEC-G2-L01..L03` + `CLOSE_PRODUCER` |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -136,6 +137,16 @@
 | `dev-fix-server-p3` | `agile-developer` (Lõi) | `gemini-4-carbon-high` | `share` | `DONE (Wave 4C.1, ecb8397 -> 5922baf, killed)` | Sửa `gateway/` + `sfu-node/`: backfill `call_join_token`, `CallRegistry::release_upgraded_call`, 3s WS disconnect grace cleanup, `PRODUCER_CLOSED`, khóa `sfu_active_rooms` (`156+20+11+16` PASS) |
 | `qa-wp30-r2` | `agile-qa` | `gemini-4-carbon-medium` | `inherit` | `DONE (Wave 4B.2 WP-30 V2, 0783791, killed)` | Tái kiểm định QA Vòng 2 **`[PASS - ĐẠT DoD]`** trên `5922baf`: **`514/514`** tests PASS, Load VPS 4 GB `Peak RSS = 1.121,98 MiB`, `sfu_active_rooms = 8`, `0%` PII |
 
+### 3d. Danh sách Swarm Workers & Model Ghim Đơn Pha (Chặng 3 — Phase 4)
+
+| Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `monitor-g4` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `STARTING (Wave 0..4)` | Giám sát liên tục tiến độ Swarm Giai đoạn 4 (`Wave 0..Wave 4`) |
+| `tech-lead-p4` | `agile-tech-lead` | `gemini-4-neon-high` | `share` | `STARTING (Wave 0A)` | Soạn **`ADR-010`** (Pure-Rust Encrypting SQLite VFS, X3DH/DR/SFrame/iOS Spool, `ClusterBroker`, Sharding/Replica, QUIC/Smart Heartbeat, 5-OS Packaging) & cập nhật `tech-stack-decision.md` |
+| `architect-p4` | `agile-architect` | `gemini-4-neon-xhigh` | `share` | `STARTING (Wave 0A)` | Cập nhật `api-design.md`, `database-design.md`, `system-architecture.md` cho GĐ4 (`CLOSE_PRODUCER`, migration `000004`, SQLite `v2`, `ClusterBroker`, Geo-SFU/TURN) |
+| `ui-ux-p4` | `agile-ui-ux` | `gemini-4-neon-high` | `share` | `STARTING (Wave 0A)` | Cập nhật `ui-ux-design-system.md` & `screen-specs.md` cho E2EE (Safety Number 60 số, Key Change, Desync), Backup/QR LAN Transfer, Low Storage `< 50 MB`, Telemetry Opt-in |
+| `scrum-master-p4` | `agile-scrum-master` | `gemini-4-neon-medium` | `share` | `STARTING (Wave 0A)` | Bổ sung Mục 9 (`WP-32`..`WP-43`, DAG & ma trận 0% xung đột) trong `sprint-backlog.md` |
+
 ## 4. Nhật ký Dự Án
 
 - **2026-11-21 (Chặng 1 → Gate 1)**: Hoàn thành 8 tài liệu Discovery & Product Backlog (9 Epics, 45 Stories, 258 SP); Người dùng phê duyệt Gate 1 (`G1-D1`..`G1-D4`).
@@ -223,4 +234,7 @@
     - **`WP-30` V1 → `WP-31` V1 (`5bd176f`) → Wave 4C.1 (`53fb080`, `7e1187a`, `ecb8397` → `5922baf`)**: Khắc phục thực chất `6/6` phát hiện Phản biện V1 (`BLK-G3-P3-01..03`, `HRK-G3-P3-01`, `MED-G3-P3-01`, `OBS-P3-001`) qua 3 nhánh cô lập (`dev-fix-flutter-p3`, `dev-fix-sdk-p3`, `dev-fix-server-p3`), giữ `0` xung đột và `0` tệp `> 400` dòng.
     - **`WP-30` V2 (`qa-wp30-r2` `0783791`) → `WP-31` V2 (`critic-wp31` `1578936`)**: Đạt **`[PASS - ĐẠT DoD]`** (`514/514` tests PASS, Load Test VPS 4 GB `5.000` WS + `40` P2P + `8` SFU × `16` peers `Peak RSS = 1.121,98 MiB <= 3.000 MB`, `sfu_join_p95 = 375,37–633,36 ms <= 2.000 ms`, `sfu_active_rooms = 8`, `errors = 0`, `pii_leak_count = 0`) và **`[APPROVED FOR GATE]`** (`6/6` đóng hoàn toàn).
     - **Kiểm chứng cuối cùng của Coordinator trên `main @ 1578936` (`task-1896`, `task-1902`, `task-1907`)**: `0` thay đổi trên hợp đồng đóng băng từ `4b8967e`; `scripts/check-dependency-policy.ps1` `PASSED (0 violations)`; `OVER_400 = []` / `JUNK = []` / `INLINE_MOD_TESTS = []` / `CR = []` (`842` tệp git-tracked); `cargo fmt --check` PASS; `clippy` `0` warnings; `cargo test --workspace --lib --bins` **`351/351`** + `chat-sfu-node --tests` **`11/11`** + Live PG18 GĐ3 **`12/12`** + `nginx -t` PASS; Docker `chat-flutter-sdk:local` xác nhận `FRB_DRIFT = 0`, `dart format` (`184` tệp `0` đổi), `flutter analyze` `No issues found!`, `flutter test` **`108/108` passed**.
-    - Đã đóng toàn bộ Swarm workers (`0` worker hoạt động, `1` worktree chính sạch) và sẵn sàng trình Người dùng phê duyệt đóng **Gate 3 (GĐ3)** kèm 3 đánh đổi chiến lược tại Mục 5 `gate-3-phase-3-critique.md`.
+    - Đã đóng toàn bộ Swarm workers (`0` worker hoạt động, `1` worktree chính sạch) và trình Người dùng phê duyệt đóng **Gate 3 (GĐ3)**.
+- **2026-11-24 (Gate 3 GĐ3 APPROVED → Mở khóa Giai đoạn 4 `US-030`..`US-033`, `US-043`..`US-045` — `53 SP`)**:
+  - Người dùng phê duyệt đóng **Gate 3 (GĐ3)** kèm 3 đánh đổi chiến lược (`G3-P3-D1`) và chỉ thị khởi động **Giai đoạn 4 (`GĐ4` — `G3-P3-D2`)** trên `main @ 9f6ab6a`.
+  - Khởi tạo **Wave 0A (`tech-lead-p4`, `architect-p4`, `ui-ux-p4`, `scrum-master-p4`)** & `monitor-g4` với `0` OpenSSL, `100%` crate sẵn trong `Cargo.lock` (`ring`, `chacha20`, `hkdf`, `curve25519-dalek`, `ed25519-dalek`, `quinn`) và trần `<= 400` dòng toàn kho.
