@@ -7,6 +7,7 @@ export 'package:chat_client/shared/sdk/sdk_call_interface.dart';
 export 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 export 'package:chat_client/shared/sdk/sdk_errors.dart';
 export 'package:chat_client/shared/sdk/sdk_events.dart';
+export 'package:chat_client/shared/sdk/sdk_phase4_interface.dart';
 export 'package:chat_client/shared/sdk/sdk_sfu_types.dart';
 export 'package:chat_client/shared/sdk/sdk_types.dart';
 
@@ -31,28 +32,16 @@ abstract interface class ChatCoreSdk {
     required String displayName,
     String? inviteCode,
   });
-  Future<AuthSessionDto> authLogin({
-    required String identifier,
-    required String password,
-  });
+  Future<AuthSessionDto> authLogin({required String identifier, required String password});
   Future<AuthSessionDto?> authRestoreSession();
   Future<void> authLogout();
-  Future<void> authChangePassword({
-    required String currentPassword,
-    required String newPassword,
-  });
+  Future<void> authChangePassword({required String currentPassword, required String newPassword});
   Future<void> authForgotPassword(String email);
-  Future<void> authResetPassword({
-    required String resetToken,
-    required String newPassword,
-  });
+  Future<void> authResetPassword({required String resetToken, required String newPassword});
   Future<List<DeviceDto>> listDevices();
   Future<void> revokeDevice(String deviceId);
   Future<UserProfileDto> getMyProfile();
-  Future<UserProfileDto> updateMyProfile({
-    String? displayName,
-    String? avatarFilePath,
-  });
+  Future<UserProfileDto> updateMyProfile({String? displayName, String? avatarFilePath});
   Future<List<UserProfileDto>> searchUsers(String usernameQuery);
   Future<List<BlockedUserDto>> listBlockedUsers();
   Future<void> blockUser(String userId);
@@ -66,10 +55,7 @@ abstract interface class ChatCoreSdk {
   Future<ConversationSummaryDto> redeemInvite(String code);
 
   // 3. Conversations, Messaging, Outbox & FTS5 Vietnamese Search
-  Future<List<ConversationSummaryDto>> listConversations({
-    required int limit,
-    int? beforeMs,
-  });
+  Future<List<ConversationSummaryDto>> listConversations({required int limit, int? beforeMs});
   Future<ConversationSummaryDto> createConversation({
     required bool isGroup,
     required List<String> memberUserIds,
@@ -112,14 +98,8 @@ abstract interface class ChatCoreSdk {
     required String serverMsgId,
     required String newBody,
   });
-  Future<void> revokeMessage({
-    required String conversationId,
-    required String serverMsgId,
-  });
-  Future<void> markConversationRead({
-    required String conversationId,
-    required int seqId,
-  });
+  Future<void> revokeMessage({required String conversationId, required String serverMsgId});
+  Future<void> markConversationRead({required String conversationId, required int seqId});
   Future<List<FtsSearchHitDto>> searchMessagesFts({
     required String query,
     required int limit,

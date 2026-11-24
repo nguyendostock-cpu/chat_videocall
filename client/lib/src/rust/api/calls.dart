@@ -81,11 +81,15 @@ Future<SfuJoinInfoDto> callUpgradeToSfu(
     RustLib.instance.api
         .crateApiCallsCallUpgradeToSfu(callId: callId, inviteUserIds: inviteUserIds);
 
-/// Sends a mediasoup-rs SFU control plane action (`JOIN`, `PRODUCE`, `CONSUME`, `LEAVE`, `US-025`).
+/// Sends a mediasoup-rs SFU control plane action (`JOIN` .. `CLOSE_PRODUCER`, `US-025`, `LOW-G3-P3-01`).
 Future<String> sfuSendControl(
         {required String roomId, required String action, required String jsonParams}) =>
     RustLib.instance.api
         .crateApiCallsSfuSendControl(roomId: roomId, action: action, jsonParams: jsonParams);
+
+/// Closes a single local SFU producer mid-call (`CLOSE_PRODUCER`) without leaving the room (`LOW-G3-P3-01`).
+Future<void> sfuCloseProducer({required String roomId, required String producerId}) =>
+    RustLib.instance.api.crateApiCallsSfuCloseProducer(roomId: roomId, producerId: producerId);
 
 /// Updates visible producer IDs with `250 ms` debounce for Viewport-aware SFU subscription (`US-027`).
 Future<void> sfuUpdateViewport(

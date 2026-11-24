@@ -18,6 +18,7 @@ use super::call_state::CallRuntimeState;
 use super::dto::{AppLifecyclePhase, CoreInitConfig, NetworkStatus};
 use super::error::CoreError;
 pub(super) use super::event_bridge::{publish_event, subscribe_event_bus};
+use super::phase4_state::Phase4RuntimeState;
 #[cfg(test)]
 pub(super) use super::runtime_bootstrap::init_runtime_with_volatile_secrets;
 pub(super) use super::runtime_bootstrap::{
@@ -42,6 +43,7 @@ pub(super) struct CoreRuntimeParts {
     pub(super) media: MediaTransferService,
     pub(super) ack_batcher: AsyncReadAckBatcher,
     pub(super) call_state: CallRuntimeState,
+    pub(super) phase4: Arc<Phase4RuntimeState>,
     pub(super) heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
     pub(super) ws: AsyncRwLock<Option<WsClientHandle>>,
     pub(super) ws_supervisor: WsSupervisorState,
@@ -63,6 +65,7 @@ pub(super) struct CoreRuntime {
     media: MediaTransferService,
     ack_batcher: AsyncReadAckBatcher,
     call_state: CallRuntimeState,
+    phase4: Arc<Phase4RuntimeState>,
     heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
     ws: AsyncRwLock<Option<WsClientHandle>>,
     ws_supervisor: WsSupervisorState,
@@ -95,6 +98,7 @@ impl CoreRuntime {
             media: parts.media,
             ack_batcher: parts.ack_batcher,
             call_state: parts.call_state,
+            phase4: parts.phase4,
             heartbeat_tracker: parts.heartbeat_tracker,
             ws: parts.ws,
             ws_supervisor: parts.ws_supervisor,
@@ -143,6 +147,24 @@ impl CoreRuntime {
     #[must_use]
     pub(super) const fn call_state(&self) -> &CallRuntimeState {
         &self.call_state
+    }
+
+    #[must_use]
+    pub(super) fn phase4(&self) -> &Phase4RuntimeState {
+        &self.phase4
+    }
+
+    #[must_use]
+    pub(super) fn phase4_arc(&self) -> Arc<Phase4RuntimeState> {
+        Arc::clone(&self.phase4)
+    }
+
+    pub(super) fn read_secret(&self, key: &str) -> Result<Option<SecretString>, CoreError> {
+        Ok(self.secret_store.get_secret(key)?)
+    }
+
+    pub(super) fn store_secret(&self, key: &str, value: &SecretString) -> Result<(), CoreError> {
+        Ok(self.secret_store.set_secret(key, value)?)
     }
 
     #[must_use]

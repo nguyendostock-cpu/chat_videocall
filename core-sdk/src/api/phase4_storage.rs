@@ -1,0 +1,244 @@
+//! Phase 4 Encrypted `SQLite` VFS (`ChaCha20` + `HKDF` + `.keymeta`), Encrypt-in-Place migration,
+//! recovery unlock, and Low-Storage `< 50 MiB` LRU media eviction FRB v2 APIs (`US-031`, `US-032`).
+// FRB v2 requires owned parameters at the FFI boundary.
+#![allow(clippy::needless_pass_by_value)]
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use crate::secrets::SecretString;
+use crate::storage::{
+    CURRENT_SCHEMA_VERSION, DbConnectionFactory, LOW_DISK_THRESHOLD_BYTES, LowDiskPolicy,
+    MasterDbKey, evict_lru_media_if_low_disk, keymeta_path_for,
+};
+
+use super::dto_phase4::{
+    DbEncryptionMigrationReportDto, DbEncryptionStatusDto, StoragePressureReportDto,
+};
+use super::error::{CoreError, CoreErrorCode};
+use super::phase4_state::{KEY_LOCAL_DB_MASTER_HEX, parse_or_derive_secret_key32};
+use super::runtime::{CoreRuntime, get_runtime};
+use super::runtime_bootstrap::reopen_runtime_with_encryption_key;
+
+const VFS_SCHEME_PLAINTEXT: &str = "PLAINTEXT";
+const VFS_SCHEME_CHACHA20: &str = "CHACHA20_HKDF_VFS_V1";
+
+/// Returns the current Pure-Rust Encrypting `SQLite` VFS encryption status (`US-032`).
+pub async fn get_local_db_encryption_status() -> Result<DbEncryptionStatusDto, CoreError> {
+    let rt = get_runtime()?;
+    let db_path = PathBuf::from(&rt.config().db_dir_path).join("chat_core.db");
+    let keymeta_exists = keymeta_path_for(&db_path).exists();
+    let is_plaintext = DbConnectionFactory::is_plaintext_sqlite_header(&db_path).unwrap_or(true);
+    let is_encrypted = keymeta_exists && !is_plaintext;
+    let has_key = rt.phase4().has_db_key();
+    let message_count = count_local_messages(&rt).await.unwrap_or(0);
+
+    Ok(DbEncryptionStatusDto {
+        is_encrypted,
+        vfs_scheme: if is_encrypted {
+            VFS_SCHEME_CHACHA20.to_owned()
+        } else {
+            VFS_SCHEME_PLAINTEXT.to_owned()
+        },
+        schema_version: CURRENT_SCHEMA_VERSION,
+        keymeta_verified: is_encrypted && has_key,
+        is_locked: is_encrypted && !has_key,
+        message_count,
+    })
+}
+
+/// Performs atomic Encrypt-in-Place migration from plaintext `SQLite` to `chat_chacha20_vfs` (`US-032`).
+pub async fn enable_encrypted_db(
+    key_hex: Option<String>,
+) -> Result<DbEncryptionMigrationReportDto, CoreError> {
+    let started = Instant::now();
+    let resolved_key = {
+        let rt = get_runtime()?;
+        resolve_or_generate_db_key(&rt, key_hex)?
+    };
+    let migrated_from_plaintext = reopen_runtime_with_encryption_key(resolved_key).await?;
+
+    let updated_rt = get_runtime()?;
+    let (total_pages, integrity_ok) = inspect_db_pages_and_integrity(&updated_rt).await?;
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+
+    Ok(DbEncryptionMigrationReportDto {
+        migrated_from_plaintext,
+        pages_encrypted: total_pages,
+        total_pages,
+        integrity_ok,
+        duration_ms,
+    })
+}
+
+/// Unlocks an encrypted local database using a 64-hex key or recovery passphrase (`US-032`).
+pub async fn unlock_encrypted_db(
+    recovery_passphrase: Option<String>,
+) -> Result<DbEncryptionStatusDto, CoreError> {
+    let key_hex = {
+        let rt = get_runtime()?;
+        match recovery_passphrase {
+            Some(raw) if !raw.trim().is_empty() => {
+                let trimmed = raw.trim();
+                if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    trimmed.to_owned()
+                } else {
+                    let derived = parse_or_derive_secret_key32(trimmed)?;
+                    hex::encode(derived.as_bytes())
+                }
+            }
+            _ => rt
+                .read_secret(KEY_LOCAL_DB_MASTER_HEX)?
+                .map(|s| s.expose().to_owned())
+                .or_else(|| rt.phase4().db_key_hex().map(|s| s.expose().to_owned()))
+                .ok_or_else(|| CoreError::from_code(CoreErrorCode::Unauthenticated))?,
+        }
+    };
+
+    let _ = reopen_runtime_with_encryption_key(key_hex).await?;
+    get_local_db_encryption_status().await
+}
+
+/// Runs `PRAGMA integrity_check` on the local `SQLite` database (`US-032`).
+pub async fn verify_local_db_integrity() -> Result<bool, CoreError> {
+    let rt = get_runtime()?;
+    let (_, ok) = inspect_db_pages_and_integrity(&rt).await?;
+    Ok(ok)
+}
+
+/// Checks available disk space against `< 50 MiB` (`52_428_800` B); if low, automatically evicts
+/// oldest LRU temporary media/thumbnails while preserving 100% of text messages (`US-031` AC#3).
+pub async fn check_storage_pressure(
+    available_bytes: u64,
+) -> Result<StoragePressureReportDto, CoreError> {
+    let rt = get_runtime()?;
+    let policy = LowDiskPolicy::default();
+    let warning = evict_lru_media_if_low_disk(rt.storage(), available_bytes, policy).await?;
+    let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
+
+    let (after_bytes, freed_bytes, low_active) = match warning {
+        Some(w) => (w.available_bytes_after, w.freed_bytes, w.still_low),
+        None => (
+            available_bytes,
+            0,
+            available_bytes < LOW_DISK_THRESHOLD_BYTES,
+        ),
+    };
+    rt.phase4()
+        .set_storage_pressure_stats(after_bytes, freed_bytes);
+
+    Ok(StoragePressureReportDto {
+        available_bytes: after_bytes,
+        threshold_bytes: LOW_DISK_THRESHOLD_BYTES,
+        low_storage_active: low_active,
+        freed_bytes,
+        remaining_cache_bytes,
+        text_messages_preserved: true,
+    })
+}
+
+/// Returns current storage health, reclaimable media cache size, and `< 50 MiB` pressure status.
+pub async fn get_storage_health() -> Result<StoragePressureReportDto, CoreError> {
+    let rt = get_runtime()?;
+    let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
+    let available_bytes = rt.phase4().available_bytes();
+
+    Ok(StoragePressureReportDto {
+        available_bytes,
+        threshold_bytes: LOW_DISK_THRESHOLD_BYTES,
+        low_storage_active: rt.phase4().is_low_storage_active(),
+        freed_bytes: rt.phase4().last_freed_bytes(),
+        remaining_cache_bytes,
+        text_messages_preserved: true,
+    })
+}
+
+/// Manually evicts LRU cached media/thumbnails and returns updated storage health (`US-031` AC#3).
+pub async fn evict_media_cache_for_low_storage() -> Result<StoragePressureReportDto, CoreError> {
+    let rt = get_runtime()?;
+    let before = rt.phase4().available_bytes();
+    let probe_bytes = before.min(LOW_DISK_THRESHOLD_BYTES.saturating_sub(1));
+    let policy = LowDiskPolicy::default();
+    let warning = evict_lru_media_if_low_disk(rt.storage(), probe_bytes, policy).await?;
+    let freed_bytes = warning.map_or(0, |w| w.freed_bytes);
+    let after_bytes = before.saturating_add(freed_bytes);
+    let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
+
+    rt.phase4()
+        .set_storage_pressure_stats(after_bytes, freed_bytes);
+
+    Ok(StoragePressureReportDto {
+        available_bytes: after_bytes,
+        threshold_bytes: LOW_DISK_THRESHOLD_BYTES,
+        low_storage_active: after_bytes < LOW_DISK_THRESHOLD_BYTES,
+        freed_bytes,
+        remaining_cache_bytes,
+        text_messages_preserved: true,
+    })
+}
+
+fn resolve_or_generate_db_key(
+    rt: &CoreRuntime,
+    supplied_hex: Option<String>,
+) -> Result<String, CoreError> {
+    if let Some(raw) = supplied_hex {
+        let trimmed = raw.trim();
+        let _ = MasterDbKey::from_hex(trimmed)?;
+        let secret = SecretString::new(trimmed.to_owned());
+        let _ = rt.store_secret(KEY_LOCAL_DB_MASTER_HEX, &secret);
+        return Ok(trimmed.to_owned());
+    }
+    if let Some(existing) = rt.phase4().db_key_hex() {
+        return Ok(existing.expose().to_owned());
+    }
+    if let Ok(Some(stored)) = rt.read_secret(KEY_LOCAL_DB_MASTER_HEX) {
+        return Ok(stored.expose().to_owned());
+    }
+    let generated = MasterDbKey::generate_random_hex()?;
+    let _ = rt.store_secret(KEY_LOCAL_DB_MASTER_HEX, &generated);
+    Ok(generated.expose().to_owned())
+}
+
+async fn count_local_messages(rt: &CoreRuntime) -> Result<u64, CoreError> {
+    let count = rt
+        .storage()
+        .reader()
+        .execute(|conn| {
+            let n: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+            Ok(u64::try_from(n.max(0)).unwrap_or(0))
+        })
+        .await?;
+    Ok(count)
+}
+
+async fn sum_ready_media_cache_bytes(rt: &CoreRuntime) -> Result<u64, CoreError> {
+    let total = rt
+        .storage()
+        .reader()
+        .execute(|conn| {
+            let n: i64 = conn.query_row(
+                "SELECT COALESCE(SUM(size_bytes), 0) FROM media_cache WHERE download_status = 'READY'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(u64::try_from(n.max(0)).unwrap_or(0))
+        })
+        .await?;
+    Ok(total)
+}
+
+async fn inspect_db_pages_and_integrity(rt: &CoreRuntime) -> Result<(u64, bool), CoreError> {
+    let res = rt
+        .storage()
+        .reader()
+        .execute(|conn| {
+            let pages: i64 = conn.pragma_query_value(None, "page_count", |r| r.get(0))?;
+            let status: String = conn.pragma_query_value(None, "integrity_check", |r| r.get(0))?;
+            Ok((
+                u64::try_from(pages.max(0)).unwrap_or(0),
+                status.eq_ignore_ascii_case("ok"),
+            ))
+        })
+        .await?;
+    Ok(res)
+}

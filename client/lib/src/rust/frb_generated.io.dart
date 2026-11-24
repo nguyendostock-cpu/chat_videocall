@@ -12,9 +12,14 @@ import 'api/dto_auth.dart';
 import 'api/dto_calls.dart';
 import 'api/dto_chat.dart';
 import 'api/dto_events.dart';
+import 'api/dto_phase4.dart';
 import 'api/error.dart';
 import 'api/media.dart';
 import 'api/messages.dart';
+import 'api/phase4_backup.dart';
+import 'api/phase4_e2ee.dart';
+import 'api/phase4_storage.dart';
+import 'api/phase4_telemetry.dart';
 import 'api/system.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -50,6 +55,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AuthSessionDto dco_decode_auth_session_dto(dynamic raw);
+
+  @protected
+  BackupExportReportDto dco_decode_backup_export_report_dto(dynamic raw);
+
+  @protected
+  BackupImportReportDto dco_decode_backup_import_report_dto(dynamic raw);
 
   @protected
   BlockedUserDto dco_decode_blocked_user_dto(dynamic raw);
@@ -118,6 +129,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TimelineMarkerKindDto dco_decode_box_autoadd_timeline_marker_kind_dto(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -140,6 +154,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationDetailDto dco_decode_conversation_detail_dto(dynamic raw);
+
+  @protected
+  ConversationE2eeStatusDto dco_decode_conversation_e_2_ee_status_dto(dynamic raw);
 
   @protected
   ConversationEventDto dco_decode_conversation_event_dto(dynamic raw);
@@ -172,7 +189,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateInviteInput dco_decode_create_invite_input(dynamic raw);
 
   @protected
+  DbEncryptionMigrationReportDto dco_decode_db_encryption_migration_report_dto(dynamic raw);
+
+  @protected
+  DbEncryptionStatusDto dco_decode_db_encryption_status_dto(dynamic raw);
+
+  @protected
   DeviceDto dco_decode_device_dto(dynamic raw);
+
+  @protected
+  E2eeDeviceKeysStatusDto dco_decode_e_2_ee_device_keys_status_dto(dynamic raw);
+
+  @protected
+  E2eeKeyChangeNoticeDto dco_decode_e_2_ee_key_change_notice_dto(dynamic raw);
 
   @protected
   FtsSearchHitDto dco_decode_fts_search_hit_dto(dynamic raw);
@@ -199,6 +228,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InviteTypeDto dco_decode_invite_type_dto(dynamic raw);
 
   @protected
+  LanTransferProgressDto dco_decode_lan_transfer_progress_dto(dynamic raw);
+
+  @protected
+  LanTransferSessionDto dco_decode_lan_transfer_session_dto(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -214,16 +249,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DeviceDto> dco_decode_list_device_dto(dynamic raw);
 
   @protected
+  List<E2eeKeyChangeNoticeDto> dco_decode_list_e_2_ee_key_change_notice_dto(dynamic raw);
+
+  @protected
   List<FtsSearchHitDto> dco_decode_list_fts_search_hit_dto(dynamic raw);
 
   @protected
   List<IceServerDto> dco_decode_list_ice_server_dto(dynamic raw);
 
   @protected
+  List<MediaRegionOptionDto> dco_decode_list_media_region_option_dto(dynamic raw);
+
+  @protected
   List<MessageDto> dco_decode_list_message_dto(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<SafetyNumberDto> dco_decode_list_safety_number_dto(dynamic raw);
 
   @protected
   List<UserProfileDto> dco_decode_list_user_profile_dto(dynamic raw);
@@ -236,6 +280,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaMetadataDto dco_decode_media_metadata_dto(dynamic raw);
+
+  @protected
+  MediaRegionOptionDto dco_decode_media_region_option_dto(dynamic raw);
+
+  @protected
+  MediaRegionStatusDto dco_decode_media_region_status_dto(dynamic raw);
 
   @protected
   MediaTransferStateDto dco_decode_media_transfer_state_dto(dynamic raw);
@@ -251,6 +301,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NetworkStatus dco_decode_network_status(dynamic raw);
+
+  @protected
+  NseSpoolIngestReportDto dco_decode_nse_spool_ingest_report_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -292,6 +345,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TimelineMarkerKindDto? dco_decode_opt_box_autoadd_timeline_marker_kind_dto(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -304,10 +360,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RegisterInput dco_decode_register_input(dynamic raw);
 
   @protected
+  SafetyNumberDto dco_decode_safety_number_dto(dynamic raw);
+
+  @protected
+  SframeKeyMaterialDto dco_decode_sframe_key_material_dto(dynamic raw);
+
+  @protected
   SfuJoinInfoDto dco_decode_sfu_join_info_dto(dynamic raw);
 
   @protected
+  StoragePressureReportDto dco_decode_storage_pressure_report_dto(dynamic raw);
+
+  @protected
+  TelemetryStatusDto dco_decode_telemetry_status_dto(dynamic raw);
+
+  @protected
   TimelineMarkerKindDto dco_decode_timeline_marker_kind_dto(dynamic raw);
+
+  @protected
+  TransportDiagnosticsDto dco_decode_transport_diagnostics_dto(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -345,6 +419,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AuthSessionDto sse_decode_auth_session_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupExportReportDto sse_decode_backup_export_report_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupImportReportDto sse_decode_backup_import_report_dto(SseDeserializer deserializer);
 
   @protected
   BlockedUserDto sse_decode_blocked_user_dto(SseDeserializer deserializer);
@@ -417,6 +497,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -439,6 +522,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationDetailDto sse_decode_conversation_detail_dto(SseDeserializer deserializer);
+
+  @protected
+  ConversationE2eeStatusDto sse_decode_conversation_e_2_ee_status_dto(SseDeserializer deserializer);
 
   @protected
   ConversationEventDto sse_decode_conversation_event_dto(SseDeserializer deserializer);
@@ -471,7 +557,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateInviteInput sse_decode_create_invite_input(SseDeserializer deserializer);
 
   @protected
+  DbEncryptionMigrationReportDto sse_decode_db_encryption_migration_report_dto(
+      SseDeserializer deserializer);
+
+  @protected
+  DbEncryptionStatusDto sse_decode_db_encryption_status_dto(SseDeserializer deserializer);
+
+  @protected
   DeviceDto sse_decode_device_dto(SseDeserializer deserializer);
+
+  @protected
+  E2eeDeviceKeysStatusDto sse_decode_e_2_ee_device_keys_status_dto(SseDeserializer deserializer);
+
+  @protected
+  E2eeKeyChangeNoticeDto sse_decode_e_2_ee_key_change_notice_dto(SseDeserializer deserializer);
 
   @protected
   FtsSearchHitDto sse_decode_fts_search_hit_dto(SseDeserializer deserializer);
@@ -498,6 +597,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InviteTypeDto sse_decode_invite_type_dto(SseDeserializer deserializer);
 
   @protected
+  LanTransferProgressDto sse_decode_lan_transfer_progress_dto(SseDeserializer deserializer);
+
+  @protected
+  LanTransferSessionDto sse_decode_lan_transfer_session_dto(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -514,16 +619,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DeviceDto> sse_decode_list_device_dto(SseDeserializer deserializer);
 
   @protected
+  List<E2eeKeyChangeNoticeDto> sse_decode_list_e_2_ee_key_change_notice_dto(
+      SseDeserializer deserializer);
+
+  @protected
   List<FtsSearchHitDto> sse_decode_list_fts_search_hit_dto(SseDeserializer deserializer);
 
   @protected
   List<IceServerDto> sse_decode_list_ice_server_dto(SseDeserializer deserializer);
 
   @protected
+  List<MediaRegionOptionDto> sse_decode_list_media_region_option_dto(SseDeserializer deserializer);
+
+  @protected
   List<MessageDto> sse_decode_list_message_dto(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<SafetyNumberDto> sse_decode_list_safety_number_dto(SseDeserializer deserializer);
 
   @protected
   List<UserProfileDto> sse_decode_list_user_profile_dto(SseDeserializer deserializer);
@@ -536,6 +651,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaMetadataDto sse_decode_media_metadata_dto(SseDeserializer deserializer);
+
+  @protected
+  MediaRegionOptionDto sse_decode_media_region_option_dto(SseDeserializer deserializer);
+
+  @protected
+  MediaRegionStatusDto sse_decode_media_region_status_dto(SseDeserializer deserializer);
 
   @protected
   MediaTransferStateDto sse_decode_media_transfer_state_dto(SseDeserializer deserializer);
@@ -551,6 +672,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NetworkStatus sse_decode_network_status(SseDeserializer deserializer);
+
+  @protected
+  NseSpoolIngestReportDto sse_decode_nse_spool_ingest_report_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -597,6 +721,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -609,10 +736,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RegisterInput sse_decode_register_input(SseDeserializer deserializer);
 
   @protected
+  SafetyNumberDto sse_decode_safety_number_dto(SseDeserializer deserializer);
+
+  @protected
+  SframeKeyMaterialDto sse_decode_sframe_key_material_dto(SseDeserializer deserializer);
+
+  @protected
   SfuJoinInfoDto sse_decode_sfu_join_info_dto(SseDeserializer deserializer);
 
   @protected
+  StoragePressureReportDto sse_decode_storage_pressure_report_dto(SseDeserializer deserializer);
+
+  @protected
+  TelemetryStatusDto sse_decode_telemetry_status_dto(SseDeserializer deserializer);
+
+  @protected
   TimelineMarkerKindDto sse_decode_timeline_marker_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  TransportDiagnosticsDto sse_decode_transport_diagnostics_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -650,6 +795,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_auth_session_dto(AuthSessionDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_backup_export_report_dto(BackupExportReportDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_backup_import_report_dto(BackupImportReportDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_blocked_user_dto(BlockedUserDto self, SseSerializer serializer);
@@ -726,6 +877,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       TimelineMarkerKindDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
@@ -748,6 +902,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_conversation_detail_dto(ConversationDetailDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_conversation_e_2_ee_status_dto(
+      ConversationE2eeStatusDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_conversation_event_dto(ConversationEventDto self, SseSerializer serializer);
@@ -780,7 +938,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_create_invite_input(CreateInviteInput self, SseSerializer serializer);
 
   @protected
+  void sse_encode_db_encryption_migration_report_dto(
+      DbEncryptionMigrationReportDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_db_encryption_status_dto(DbEncryptionStatusDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_device_dto(DeviceDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_e_2_ee_device_keys_status_dto(
+      E2eeDeviceKeysStatusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_e_2_ee_key_change_notice_dto(
+      E2eeKeyChangeNoticeDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_fts_search_hit_dto(FtsSearchHitDto self, SseSerializer serializer);
@@ -807,6 +980,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_invite_type_dto(InviteTypeDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_lan_transfer_progress_dto(LanTransferProgressDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lan_transfer_session_dto(LanTransferSessionDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -824,16 +1003,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_device_dto(List<DeviceDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_e_2_ee_key_change_notice_dto(
+      List<E2eeKeyChangeNoticeDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_fts_search_hit_dto(List<FtsSearchHitDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_ice_server_dto(List<IceServerDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_media_region_option_dto(
+      List<MediaRegionOptionDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_message_dto(List<MessageDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(Uint8List self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_safety_number_dto(List<SafetyNumberDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_user_profile_dto(List<UserProfileDto> self, SseSerializer serializer);
@@ -846,6 +1036,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_media_metadata_dto(MediaMetadataDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_media_region_option_dto(MediaRegionOptionDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_media_region_status_dto(MediaRegionStatusDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_media_transfer_state_dto(MediaTransferStateDto self, SseSerializer serializer);
@@ -861,6 +1057,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_network_status(NetworkStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_nse_spool_ingest_report_dto(
+      NseSpoolIngestReportDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
@@ -909,6 +1109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       TimelineMarkerKindDto? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -921,10 +1124,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_register_input(RegisterInput self, SseSerializer serializer);
 
   @protected
+  void sse_encode_safety_number_dto(SafetyNumberDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sframe_key_material_dto(SframeKeyMaterialDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_sfu_join_info_dto(SfuJoinInfoDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_storage_pressure_report_dto(
+      StoragePressureReportDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_telemetry_status_dto(TelemetryStatusDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_timeline_marker_kind_dto(TimelineMarkerKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transport_diagnostics_dto(TransportDiagnosticsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

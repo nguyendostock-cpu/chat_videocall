@@ -16,7 +16,10 @@ import 'package:chat_client/pages/chat/conversation_list_page.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
 import 'package:chat_client/pages/chat/group_details_page.dart';
 import 'package:chat_client/pages/contacts/contacts_page.dart';
+import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/pages/settings/settings_page.dart';
+import 'package:chat_client/pages/storage/lan_qr_transfer_page.dart';
+import 'package:chat_client/pages/storage/storage_security_page.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
@@ -125,6 +128,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             },
           ),
           GoRoute(
+            path: AppRoutes.conversationSecurity,
+            name: 'conversationSecurity',
+            builder: (context, state) {
+              final convId = state.pathParameters['conversationId'] ?? '';
+              final peerId = state.uri.queryParameters['peerUserId'];
+              return SafetyNumberViewPage(conversationId: convId, initialPeerUserId: peerId);
+            },
+          ),
+          GoRoute(
             path: AppRoutes.search,
             name: 'search',
             builder: (context, state) {
@@ -153,6 +165,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const DeviceManagementPage(),
           ),
           GoRoute(
+            path: AppRoutes.storageSecurity,
+            name: 'storageSecurity',
+            builder: (context, state) => const StorageSecurityPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.lanTransfer,
+            name: 'lanTransfer',
+            builder: (context, state) => const LanQrTransferPage(),
+          ),
+          GoRoute(
             path: AppRoutes.call,
             name: 'call',
             builder: (context, state) {
@@ -176,10 +198,7 @@ bool _useAdaptiveShellWidth(double width) {
 }
 
 class _AdaptiveCallRouteView extends ConsumerWidget {
-  const _AdaptiveCallRouteView({
-    required this.callId,
-    this.forceGroup = false,
-  });
+  const _AdaptiveCallRouteView({required this.callId, this.forceGroup = false});
 
   final String callId;
   final bool forceGroup;

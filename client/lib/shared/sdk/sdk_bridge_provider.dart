@@ -5,6 +5,7 @@ import 'package:chat_client/shared/sdk/sdk_bridge_calls_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_chat_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_events.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_mappers.dart';
+import 'package:chat_client/shared/sdk/sdk_bridge_phase4_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/src/rust/api/dto_events.dart' as frb_events;
 import 'package:chat_client/src/rust/frb_generated.dart' as frb_gen;
@@ -19,8 +20,12 @@ export 'package:chat_client/shared/sdk/sdk_bridge_events.dart'
 /// Accepts an optional [frb_gen.RustLibApi] so unit tests can inject a mock API directly without
 /// loading the native dynamic library (or initialize via `RustLib.initMock(api: ...)`).
 class FrbChatCoreSdk
-    with FrbAuthAndContactsMixin, FrbChatOperationsMixin, FrbCallOperationsMixin
-    implements ChatCoreSdk, ChatCallSdk {
+    with
+        FrbAuthAndContactsMixin,
+        FrbChatOperationsMixin,
+        FrbCallOperationsMixin,
+        FrbPhase4OperationsMixin
+    implements ChatCoreSdk, ChatCallSdk, ChatPhase4Sdk {
   FrbChatCoreSdk({
     frb_gen.RustLibApi? api,
     void Function(String? refreshToken)? onSecretStoreSaveRequested,

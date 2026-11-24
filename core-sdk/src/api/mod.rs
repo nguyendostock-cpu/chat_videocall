@@ -9,9 +9,14 @@ pub mod dto_auth;
 pub mod dto_calls;
 pub mod dto_chat;
 pub mod dto_events;
+pub mod dto_phase4;
 pub mod error;
 pub mod media;
 pub mod messages;
+pub mod phase4_backup;
+pub mod phase4_e2ee;
+pub mod phase4_storage;
+pub mod phase4_telemetry;
 pub mod system;
 
 /// flutter_rust_bridge:ignore
@@ -28,6 +33,10 @@ mod event_queries;
 mod mappers;
 /// flutter_rust_bridge:ignore
 mod mappers_chat;
+/// flutter_rust_bridge:ignore
+mod phase4_e2ee_ops;
+/// flutter_rust_bridge:ignore
+mod phase4_state;
 /// flutter_rust_bridge:ignore
 mod runtime;
 /// flutter_rust_bridge:ignore
@@ -69,6 +78,13 @@ pub use dto_chat::{
     MessageTypeDto, PageDirectionDto,
 };
 pub use dto_events::{CoreEventEnvelope, CoreEventKind};
+pub use dto_phase4::{
+    BackupExportReportDto, BackupImportReportDto, ConversationE2eeStatusDto,
+    DbEncryptionMigrationReportDto, DbEncryptionStatusDto, E2eeDeviceKeysStatusDto,
+    E2eeKeyChangeNoticeDto, LanTransferProgressDto, LanTransferSessionDto, MediaRegionOptionDto,
+    MediaRegionStatusDto, NseSpoolIngestReportDto, SafetyNumberDto, SframeKeyMaterialDto,
+    StoragePressureReportDto, TelemetryStatusDto, TransportDiagnosticsDto,
+};
 pub use error::{CoreError, CoreErrorCode};
 
 #[cfg(test)]
@@ -80,6 +96,9 @@ mod phase2_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod phase3_sfu_tests;
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod phase4_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod resilience_tests;

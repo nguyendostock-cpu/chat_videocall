@@ -1,0 +1,304 @@
+//! Phase 4 Encrypted Local Backup (AEAD) and LAN QR Resumable Transfer (`60%` resume + rollback)
+//! FRB v2 APIs (`US-032`, `ADR-010`, `api-design.md` §4.2).
+// FRB v2 requires owned parameters at the FFI boundary.
+#![allow(clippy::needless_pass_by_value)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use chrono::Utc;
+use sha2::{Digest as _, Sha256};
+
+use crate::backup_transfer::{
+    BackupKdfParams, LAN_TRANSFER_CHUNK_SIZE_BYTES, LanReceiveOptions, LanReceiveOutcome,
+    LanTransferSender, QrPairingPayload, cancel_and_rollback_lan_transfer,
+    export_encrypted_backup as core_export_backup, import_encrypted_backup as core_import_backup,
+    receive_lan_transfer,
+};
+use crate::secrets::SecretString;
+
+use super::dto_phase4::{
+    BackupExportReportDto, BackupImportReportDto, LanTransferProgressDto, LanTransferSessionDto,
+};
+use super::error::{CoreError, CoreErrorCode};
+use super::runtime::get_runtime;
+
+/// Exports local chat history to a `64 KiB`-chunked AEAD backup file (`US-032` AC#2).
+pub async fn export_encrypted_backup(
+    dest_path: String,
+    passphrase: String,
+) -> Result<BackupExportReportDto, CoreError> {
+    if dest_path.trim().is_empty() || passphrase.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    let factory = rt.phase4().build_db_factory(rt.config());
+    let output_path = PathBuf::from(&dest_path);
+    let secret = SecretString::new(passphrase);
+    let now_ms = Utc::now().timestamp_millis();
+
+    let summary = tokio::task::spawn_blocking(move || {
+        core_export_backup(
+            &factory,
+            &output_path,
+            &secret,
+            BackupKdfParams::default(),
+            now_ms,
+        )
+    })
+    .await
+    .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))??;
+
+    Ok(BackupExportReportDto {
+        archive_path: dest_path,
+        archive_size_bytes: summary.encrypted_file_bytes,
+        message_count: u64::try_from(summary.messages_exported).unwrap_or(0),
+        sha256_hex: summary.archive_sha256_hex,
+    })
+}
+
+/// Verifies integrity, decrypts, and idempotently merges an AEAD backup with `FTS5` rebuild (`US-032`).
+pub async fn import_encrypted_backup(
+    src_path: String,
+    passphrase: String,
+) -> Result<BackupImportReportDto, CoreError> {
+    if src_path.trim().is_empty() || passphrase.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    let factory = rt.phase4().build_db_factory(rt.config());
+    let input_path = PathBuf::from(&src_path);
+    let secret = SecretString::new(passphrase);
+
+    let report = tokio::task::spawn_blocking(move || {
+        core_import_backup(&factory, &input_path, &secret, &[])
+    })
+    .await
+    .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))??;
+
+    Ok(BackupImportReportDto {
+        imported_messages: u64::try_from(report.messages_inserted).unwrap_or(0),
+        deduplicated_messages: u64::try_from(report.messages_deduplicated).unwrap_or(0),
+        tombstones_applied: u64::try_from(report.tombstones_applied).unwrap_or(0),
+        fts_reindexed: report.fts_reindexed,
+    })
+}
+
+/// Starts a LAN QR Transfer sender on Device A and returns the QR URI + 6-digit preview SAS (`US-032`).
+pub async fn lan_transfer_start_sender(
+    bind_port: Option<u16>,
+) -> Result<LanTransferSessionDto, CoreError> {
+    let rt = get_runtime()?;
+    let factory = rt.phase4().build_db_factory(rt.config());
+    let bind_addr = format!("127.0.0.1:{}", bind_port.unwrap_or(0));
+    let now_ms = Utc::now().timestamp_millis();
+
+    let sender = Arc::new(
+        LanTransferSender::bind_and_prepare(
+            &factory,
+            &bind_addr,
+            LAN_TRANSFER_CHUNK_SIZE_BYTES,
+            now_ms,
+        )
+        .await?,
+    );
+    let qr = sender.qr_payload().clone();
+    let qr_uri = qr.to_qr_uri()?;
+    let preview_sas = derive_preview_sas(&qr);
+    let listen_addr = sender.local_addr().to_string();
+
+    {
+        let mut lan = rt.phase4().lan_transfer().lock().await;
+        lan.sender = Some(Arc::clone(&sender));
+        lan.active_session_id = Some(qr.session_id.clone());
+        lan.active_qr = Some(qr.clone());
+        lan.pending_sas = Some(preview_sas.clone());
+    }
+
+    // Serve incoming receiver connection(s) in the background (supports resume reconnect).
+    tokio::spawn(async move {
+        for _ in 0..4 {
+            match sender.serve_next_connection().await {
+                Ok(outcome) if outcome.completed => break,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(LanTransferSessionDto {
+        session_id: qr.session_id,
+        qr_payload: qr_uri,
+        sas_code: preview_sas,
+        listen_addr,
+        total_chunks: qr.total_chunks,
+        total_bytes: qr.total_bytes,
+    })
+}
+
+/// Parses and validates a scanned LAN QR pairing URI on Device B before SAS confirmation (`US-032`).
+pub async fn lan_transfer_prepare_receiver(
+    qr_payload: String,
+) -> Result<LanTransferSessionDto, CoreError> {
+    if qr_payload.trim().is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let rt = get_runtime()?;
+    let qr = QrPairingPayload::from_qr_uri(qr_payload.trim())?;
+    let sas_code = derive_preview_sas(&qr);
+
+    let mut lan = rt.phase4().lan_transfer().lock().await;
+    lan.active_session_id = Some(qr.session_id.clone());
+    lan.active_qr = Some(qr.clone());
+    lan.pending_sas = Some(sas_code.clone());
+
+    Ok(LanTransferSessionDto {
+        session_id: qr.session_id,
+        qr_payload: qr_payload.trim().to_owned(),
+        sas_code,
+        listen_addr: qr.lan_addr,
+        total_chunks: qr.total_chunks,
+        total_bytes: qr.total_bytes,
+    })
+}
+
+/// Connects to Device A using `qr_payload`, transfers AEAD chunks, and merges atomically (`US-032`).
+pub async fn lan_transfer_start_receiver(
+    qr_payload: String,
+) -> Result<LanTransferProgressDto, CoreError> {
+    let qr = resolve_qr_payload(&qr_payload).await?;
+    run_receiver_attempt(&qr).await
+}
+
+/// Resumes an interrupted LAN transfer (e.g. from `60%` checkpoint) using persisted state (`US-032`).
+pub async fn lan_transfer_resume(
+    session_id: String,
+    qr_payload: String,
+) -> Result<LanTransferProgressDto, CoreError> {
+    let qr = resolve_qr_payload(&qr_payload).await?;
+    if !session_id.trim().is_empty() && qr.session_id != session_id.trim() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    run_receiver_attempt(&qr).await
+}
+
+/// Cancels an active/paused LAN transfer and deletes staging files cleanly without touching DB (`US-032`).
+pub async fn lan_transfer_cancel(session_id: String) -> Result<(), CoreError> {
+    let rt = get_runtime()?;
+    let resolved_sid = {
+        let mut lan = rt.phase4().lan_transfer().lock().await;
+        lan.sender = None;
+        let active = lan.active_session_id.take();
+        lan.active_qr = None;
+        lan.pending_sas = None;
+        if session_id.trim().is_empty() {
+            active.unwrap_or_default()
+        } else {
+            session_id.trim().to_owned()
+        }
+    };
+    if resolved_sid.is_empty() {
+        return Ok(());
+    }
+    let factory = rt.phase4().build_db_factory(rt.config());
+    let now_ms = Utc::now().timestamp_millis();
+    tokio::task::spawn_blocking(move || {
+        cancel_and_rollback_lan_transfer(&factory, &resolved_sid, now_ms)
+    })
+    .await
+    .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))??;
+    Ok(())
+}
+
+async fn resolve_qr_payload(raw: &str) -> Result<QrPairingPayload, CoreError> {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() {
+        return Ok(QrPairingPayload::from_qr_uri(trimmed)?);
+    }
+    let rt = get_runtime()?;
+    let lan = rt.phase4().lan_transfer().lock().await;
+    lan.active_qr
+        .clone()
+        .ok_or_else(|| CoreError::invalid_input("error.common.invalid_input"))
+}
+
+async fn run_receiver_attempt(qr: &QrPairingPayload) -> Result<LanTransferProgressDto, CoreError> {
+    let rt = get_runtime()?;
+    let factory = rt.phase4().build_db_factory(rt.config());
+    let qr_owned = qr.clone();
+    let options = LanReceiveOptions {
+        extra_tombstones: Vec::new(),
+        max_chunks_this_attempt: None,
+        now_ms: Utc::now().timestamp_millis(),
+    };
+    let outcome = tokio::task::spawn_blocking(move || {
+        let local_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
+        local_rt
+            .block_on(receive_lan_transfer(&factory, &qr_owned, &options))
+            .map_err(CoreError::from)
+    })
+    .await
+    .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))??;
+    Ok(map_lan_outcome(qr, outcome))
+}
+
+fn map_lan_outcome(qr: &QrPairingPayload, outcome: LanReceiveOutcome) -> LanTransferProgressDto {
+    match outcome {
+        LanReceiveOutcome::Completed {
+            sas_code, report, ..
+        } => LanTransferProgressDto {
+            session_id: qr.session_id.clone(),
+            direction: "LAN_RECV".to_owned(),
+            sas_code,
+            completed_chunks: qr.total_chunks,
+            total_chunks: qr.total_chunks,
+            bytes_transferred: qr.total_bytes,
+            total_bytes: qr.total_bytes,
+            state: "COMPLETED".to_owned(),
+            merged_messages: u64::try_from(report.messages_inserted).unwrap_or(0),
+            deduplicated_messages: u64::try_from(report.messages_deduplicated).unwrap_or(0),
+            tombstones_applied: u64::try_from(report.tombstones_applied).unwrap_or(0),
+        },
+        LanReceiveOutcome::PausedAtCheckpoint {
+            sas_code,
+            completed_chunks,
+            total_chunks,
+            ..
+        } => {
+            let bytes = u64::from(completed_chunks)
+                .saturating_mul(u64::from(qr.chunk_size_bytes))
+                .min(qr.total_bytes);
+            LanTransferProgressDto {
+                session_id: qr.session_id.clone(),
+                direction: "LAN_RECV".to_owned(),
+                sas_code,
+                completed_chunks,
+                total_chunks,
+                bytes_transferred: bytes,
+                total_bytes: qr.total_bytes,
+                state: "PAUSED".to_owned(),
+                merged_messages: 0,
+                deduplicated_messages: 0,
+                tombstones_applied: 0,
+            }
+        }
+    }
+}
+
+fn derive_preview_sas(qr: &QrPairingPayload) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"chat-lan-preview-sas-v1|");
+    hasher.update(qr.session_id.as_bytes());
+    hasher.update(qr.session_nonce_hex.as_bytes());
+    hasher.update(qr.sender_x25519_pub_hex.as_bytes());
+    let digest = hasher.finalize();
+    let mut num_bytes = [0_u8; 4];
+    if let Some(first_four) = digest.get(0..4) {
+        num_bytes.copy_from_slice(first_four);
+    }
+    let code = u32::from_be_bytes(num_bytes) % 1_000_000;
+    format!("{:03}-{:03}", code / 1000, code % 1000)
+}

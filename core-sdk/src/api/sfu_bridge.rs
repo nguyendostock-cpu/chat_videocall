@@ -32,6 +32,10 @@ use super::sfu_media_sync::{
     consume_active_producers, has_valid_uuid_consumer_id, observe_produce_response,
     send_control_wire, send_transport_or_consume_control,
 };
+use super::sfu_wire_parser::{
+    WIRE_ACTION_CLOSE_PRODUCER, extract_control_result_text, parse_close_producer_id,
+    parse_sfu_control_action,
+};
 use super::ws_connector::sync_ws_lifecycle;
 
 #[must_use]
@@ -151,6 +155,9 @@ pub(super) async fn send_control(
     if room_id.trim().is_empty() || action.trim().is_empty() || json_params.trim().is_empty() {
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
+    if parse_sfu_control_action(&action) == Some(proto::SfuControlAction::CloseProducer) {
+        return send_close_producer_control(&room_id, &json_params).await;
+    }
     let kind = SfuControlActionKind::from_wire_str(&action)
         .ok_or_else(|| CoreError::invalid_input("error.common.invalid_input"))?;
     let rt = get_runtime()?;
@@ -195,6 +202,51 @@ pub(super) async fn send_control(
         _ => {}
     }
     Ok(text)
+}
+
+pub(super) async fn close_producer(room_id: String, producer_id: String) -> Result<(), CoreError> {
+    let trimmed_room = room_id.trim();
+    let trimmed_pid = producer_id.trim();
+    if trimmed_room.is_empty() || trimmed_pid.is_empty() {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let params = serde_json::json!({ "producer_id": trimmed_pid }).to_string();
+    let _ = send_close_producer_control(trimmed_room, &params).await?;
+    Ok(())
+}
+
+async fn send_close_producer_control(
+    room_id: &str,
+    json_params: &str,
+) -> Result<String, CoreError> {
+    let producer_id = parse_close_producer_id(json_params)
+        .ok_or_else(|| CoreError::invalid_input("error.common.invalid_input"))?;
+    let rt = get_runtime()?;
+    if rt.call_state().sfu().is_kicked_room(room_id) {
+        return Err(CoreError::from_code(CoreErrorCode::Forbidden));
+    }
+    if !rt.call_state().sfu().has_matching_room(room_id) {
+        return Err(CoreError::from_code(CoreErrorCode::Conflict));
+    }
+    let ws = require_active_ws(&rt).await?;
+    let canonical_params = serde_json::json!({ "producer_id": producer_id }).to_string();
+    let req = proto::SfuControlRequest {
+        room_id: room_id.to_owned(),
+        action: WIRE_ACTION_CLOSE_PRODUCER.to_owned(),
+        call_join_token: String::new(),
+        json_params: canonical_params.into_bytes(),
+    };
+    let resp = ws
+        .send_request(proto::WirePayload {
+            body: Some(wire_payload::Body::SfuControlRequest(req)),
+        })
+        .await?;
+    if let Ok(mut ms) = rt.call_state().sfu().media_state.lock()
+        && ms.local_screen_producer_id.as_deref() == Some(producer_id.as_str())
+    {
+        ms.local_screen_producer_id = None;
+    }
+    Ok(extract_control_result_text(resp))
 }
 
 pub(super) async fn leave_group_sfu(room_id: String) -> Result<(), CoreError> {
