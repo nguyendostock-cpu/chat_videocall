@@ -27,8 +27,10 @@ pub use lan_crypto::{
 };
 pub use lan_transfer::{
     LanReceiveOptions, LanReceiveOutcome, LanSendOutcome, LanTransferSender,
-    cancel_and_rollback_lan_transfer, receive_lan_transfer, receive_lan_transfer_with_keypair,
+    cancel_and_rollback_lan_transfer, detect_local_lan_ipv4, probe_lan_transfer_sas,
+    receive_lan_transfer, receive_lan_transfer_with_keypair,
 };
+pub use lan_wire::LAN_SAS_PROBE_SENTINEL;
 pub use local_backup::{
     BackupExportSummary, BackupKdfParams, export_encrypted_backup, import_encrypted_backup,
 };

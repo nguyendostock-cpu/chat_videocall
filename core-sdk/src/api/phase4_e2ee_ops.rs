@@ -7,6 +7,8 @@ use std::path::{Component, Path, PathBuf};
 
 use chrono::Utc;
 
+use zeroize::Zeroize as _;
+
 use crate::e2ee::crypto::decode_b64_fixed;
 use crate::e2ee::{
     PeerIdentityRecord, PeerIdentityTrustStatus, PreKeyBundle, SecretKey32, SignedPreKeyPublic,
@@ -15,7 +17,7 @@ use crate::transport::DevicePrekeyBundleDto;
 
 use super::dto_phase4::{ConversationE2eeStatusDto, E2eeKeyChangeNoticeDto, SafetyNumberDto};
 use super::error::{CoreError, CoreErrorCode};
-use super::phase4_state::{KEY_IOS_NSE_SPOOL_HEX, parse_hex_secret_key32};
+use super::phase4_state::KEY_IOS_NSE_SPOOL_HEX;
 use super::runtime::CoreRuntime;
 
 const SPOOL_SUBDIR_NAME: &str = "ios_nse_spool";
@@ -216,7 +218,9 @@ async fn fetch_and_observe_peer_identity(
     })
 }
 
-fn decode_and_verify_device_bundle(dto: &DevicePrekeyBundleDto) -> Result<PreKeyBundle, CoreError> {
+pub(super) fn decode_and_verify_device_bundle(
+    dto: &DevicePrekeyBundleDto,
+) -> Result<PreKeyBundle, CoreError> {
     let device_id = dto.device_id.trim();
     if device_id.is_empty() || dto.registration_id == 0 {
         return Err(CoreError::invalid_input(
@@ -297,4 +301,23 @@ async fn lookup_user_labels(rt: &CoreRuntime, user_id: &str) -> (String, String)
         return (user.display_name, user.username);
     }
     (user_id.to_owned(), user_id.to_owned())
+}
+
+fn parse_hex_secret_key32(raw: &str) -> Result<SecretKey32, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    let mut bytes =
+        hex::decode(trimmed).map_err(|_| CoreError::invalid_input("error.common.invalid_input"))?;
+    let mut arr = [0_u8; 32];
+    if bytes.len() != 32 {
+        bytes.zeroize();
+        return Err(CoreError::invalid_input("error.common.invalid_input"));
+    }
+    arr.copy_from_slice(&bytes);
+    bytes.zeroize();
+    let key = SecretKey32::from_bytes(arr);
+    arr.zeroize();
+    Ok(key)
 }

@@ -9,19 +9,20 @@ use tracing::{debug, warn};
 
 use crate::secrets::SecretString;
 use crate::transport::{
-    CoreErrorCode as TransportCode, ExponentialBackoff, WsClientConfig, WsClientHandle,
-    WsLifecycleState, WsPushEvent,
+    ActiveTransportHandle, CoreErrorCode as TransportCode, ExponentialBackoff, TransportConnector,
+    WsClientConfig, WsLifecycleState, WsPushEvent,
 };
 
 use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, NetworkStatus};
 use super::error::CoreErrorCode;
 use super::event_bridge::run_ws_push_consumer;
 use super::mappers::to_proto_platform;
+use super::phase4_transport_bridge::{build_quic_config_for_ws_url, record_transport_outcome};
 use super::runtime::{CoreRuntime, publish_event};
 pub(super) use super::ws_supervisor::WsSupervisorState;
 
 enum AttemptOutcome {
-    Connected(WsClientHandle, mpsc::Receiver<WsPushEvent>),
+    Connected(ActiveTransportHandle, mpsc::Receiver<WsPushEvent>),
     RetryAfterBackoff,
     Stop,
 }
@@ -131,7 +132,7 @@ async fn run_ws_reconnect_supervisor(runtime: Arc<CoreRuntime>) {
 
 async fn supervisor_connect_loop(
     runtime: &Arc<CoreRuntime>,
-) -> Option<(WsClientHandle, mpsc::Receiver<WsPushEvent>)> {
+) -> Option<(ActiveTransportHandle, mpsc::Receiver<WsPushEvent>)> {
     let mut backoff = ExponentialBackoff::new(runtime.ws_supervisor().backoff_config());
     let mut shutdown_rx = runtime.subscribe_shutdown();
 
@@ -198,17 +199,37 @@ async fn connect_with_token(
     access_token: SecretString,
     device_id: String,
 ) -> AttemptOutcome {
+    let platform = to_proto_platform(runtime.config().platform);
+    let smart_hb = runtime.phase4().smart_heartbeat();
     let mut ws_cfg = WsClientConfig::new(
         runtime.config().ws_url.clone(),
-        access_token,
-        device_id,
-        to_proto_platform(runtime.config().platform),
+        access_token.clone(),
+        device_id.clone(),
+        platform,
         runtime.config().app_version.clone(),
     );
     ws_cfg.heartbeat_tracker = Some(runtime.heartbeat_tracker());
     ws_cfg.adaptive_heartbeat = runtime.ws_supervisor().heartbeat_override();
-    match WsClientHandle::connect(ws_cfg).await {
-        Ok((handle, push_rx)) => AttemptOutcome::Connected(handle, push_rx),
+    ws_cfg.smart_heartbeat_tracker = Some(Arc::clone(&smart_hb));
+
+    let quic_cfg = build_quic_config_for_ws_url(
+        &runtime.config().ws_url,
+        access_token,
+        device_id,
+        platform,
+        runtime.config().app_version.clone(),
+        smart_hb,
+    )
+    .await;
+
+    match TransportConnector::default()
+        .connect(quic_cfg, ws_cfg)
+        .await
+    {
+        Ok(outcome) => {
+            record_transport_outcome(runtime, &outcome.diagnostics);
+            AttemptOutcome::Connected(outcome.handle, outcome.push_rx)
+        }
         Err(err) => classify_ws_connect_error(runtime, err.code()).await,
     }
 }
@@ -268,7 +289,7 @@ async fn handle_terminal_auth_failure(runtime: &Arc<CoreRuntime>, code: Transpor
 
 async fn finish_ws_connected(
     runtime: &Arc<CoreRuntime>,
-    handle: WsClientHandle,
+    handle: ActiveTransportHandle,
     push_rx: mpsc::Receiver<WsPushEvent>,
 ) {
     publish_event(CoreEvent::ConnectionStateChanged {
@@ -284,7 +305,7 @@ async fn finish_ws_connected(
     run_initial_sync_and_outbox(runtime, &handle).await;
 }
 
-async fn sync_background_lifecycle(runtime: &Arc<CoreRuntime>, handle: &WsClientHandle) {
+async fn sync_background_lifecycle(runtime: &Arc<CoreRuntime>, handle: &ActiveTransportHandle) {
     if runtime.config().platform.is_mobile()
         && runtime.lifecycle_phase() == AppLifecyclePhase::Background
     {
@@ -297,7 +318,7 @@ async fn sync_background_lifecycle(runtime: &Arc<CoreRuntime>, handle: &WsClient
     }
 }
 
-async fn run_initial_sync_and_outbox(runtime: &Arc<CoreRuntime>, handle: &WsClientHandle) {
+async fn run_initial_sync_and_outbox(runtime: &Arc<CoreRuntime>, handle: &ActiveTransportHandle) {
     let now_ms = Utc::now().timestamp_millis();
     if let Err(err) = runtime.sync().sync_all(handle, now_ms).await {
         log_connector_warning("initial watermark sync failed", err.code().as_str());

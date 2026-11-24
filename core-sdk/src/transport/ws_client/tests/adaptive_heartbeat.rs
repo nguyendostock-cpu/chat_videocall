@@ -67,6 +67,7 @@ async fn ws_io_loop_sends_keepalive_pings_and_closes_on_heartbeat_timeout() {
         supports_zstd: true,
         heartbeat_config: hb_cfg,
         heartbeat_tracker: Arc::clone(&hb_tracker),
+        smart_heartbeat_tracker: None,
     };
 
     // Act

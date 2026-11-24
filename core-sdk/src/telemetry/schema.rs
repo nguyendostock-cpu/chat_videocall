@@ -167,6 +167,38 @@ impl TelemetryEvent {
         }
     }
 
+    /// Builds an anonymous low-storage `< 50 MiB` LRU cache eviction event.
+    #[must_use]
+    pub const fn storage_eviction(recorded_at_ms: i64) -> Self {
+        Self {
+            event_kind: TelemetryEventKind::StorageEviction,
+            recorded_at_ms,
+            crash_free: None,
+            cold_start_ms: None,
+            sqlite_busy_count: None,
+            wal_size_bytes: None,
+            fts_p95_ms: None,
+            quic_fallback_ms: None,
+            smart_heartbeat_secs: None,
+        }
+    }
+
+    /// Builds an anonymous E2EE session desync recovery counter event.
+    #[must_use]
+    pub const fn e2ee_desync_recovery(recorded_at_ms: i64) -> Self {
+        Self {
+            event_kind: TelemetryEventKind::E2eeDesyncRecovery,
+            recorded_at_ms,
+            crash_free: None,
+            cold_start_ms: None,
+            sqlite_busy_count: None,
+            wal_size_bytes: None,
+            fts_p95_ms: None,
+            quic_fallback_ms: None,
+            smart_heartbeat_secs: None,
+        }
+    }
+
     /// Validates numeric bounds against `telemetry_client_events` CHECK constraints.
     pub fn validate(&self) -> Result<(), TransportError> {
         if self.recorded_at_ms <= 0 {

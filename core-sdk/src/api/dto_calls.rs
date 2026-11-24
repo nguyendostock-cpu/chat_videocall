@@ -76,6 +76,7 @@ pub struct SfuJoinInfoDto {
     pub participant_user_ids: Vec<String>,
     pub can_publish: bool,
     pub can_screen_share: bool,
+    pub sframe_required: bool,
 }
 
 impl fmt::Debug for SfuJoinInfoDto {
@@ -89,6 +90,7 @@ impl fmt::Debug for SfuJoinInfoDto {
             .field("participant_count", &self.participant_user_ids.len())
             .field("can_publish", &self.can_publish)
             .field("can_screen_share", &self.can_screen_share)
+            .field("sframe_required", &self.sframe_required)
             .finish()
     }
 }

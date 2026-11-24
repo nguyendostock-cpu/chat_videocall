@@ -10,7 +10,9 @@ mod live_events;
 mod repo;
 
 use std::fmt;
+use std::sync::Arc;
 
+use async_trait::async_trait;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use tokio::sync::mpsc;
@@ -24,17 +26,34 @@ pub use domain::{
     META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
 };
 
+/// Result of decrypting an incoming E2EE `MessageItem` (`BLK-G3-P4-01`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboundDecryptResult {
+    /// Authenticated UTF-8 plaintext ready for local `SQLite` & `FTS5` indexing.
+    Plaintext(String),
+    /// Structured decryption failure (`DecryptionDesync`): store `body_text = None` + `e2ee_desync` flag.
+    Desync { reason: String },
+}
+
+/// Optional inbound E2EE decryption hook wired by `CoreRuntime` (defaults to no-op in unit tests).
+#[async_trait]
+pub trait InboundE2eeDecryptor: Send + Sync + fmt::Debug {
+    async fn decrypt_incoming(&self, item: &proto::MessageItem) -> InboundDecryptResult;
+}
+
 /// Client-side Batched Watermark Sync Engine (`US-011`, `US-013`, `US-014`).
 #[derive(Clone)]
 pub struct WatermarkSyncEngine {
     pub(super) storage: LocalStorage,
     event_tx: Option<mpsc::Sender<SdkEvent>>,
+    pub(super) e2ee_decryptor: Option<Arc<dyn InboundE2eeDecryptor>>,
 }
 
 impl fmt::Debug for WatermarkSyncEngine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WatermarkSyncEngine")
             .field("has_event_sink", &self.event_tx.is_some())
+            .field("has_e2ee_decryptor", &self.e2ee_decryptor.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -43,7 +62,18 @@ impl WatermarkSyncEngine {
     /// Creates a new watermark sync engine backed by `storage`.
     #[must_use]
     pub const fn new(storage: LocalStorage, event_tx: Option<mpsc::Sender<SdkEvent>>) -> Self {
-        Self { storage, event_tx }
+        Self {
+            storage,
+            event_tx,
+            e2ee_decryptor: None,
+        }
+    }
+
+    /// Attaches an inbound E2EE decryption hook for incoming encrypted `MessageItem`s.
+    #[must_use]
+    pub fn with_e2ee_decryptor(mut self, decryptor: Arc<dyn InboundE2eeDecryptor>) -> Self {
+        self.e2ee_decryptor = Some(decryptor);
+        self
     }
 
     /// Reads all local room watermarks + `last_tombstone_id` + `last_edit_cursor_ms` from `SQLite`

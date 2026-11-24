@@ -32,14 +32,15 @@ impl OutboxDispatcher {
 
         let client_msg_id = Uuid::now_v7().to_string();
         let current_epoch = self.current_room_epoch(&conv_id).await?;
+        let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &body).await?;
         let req = proto::SendMessageRequest {
             conversation_id: conv_id.clone(),
             client_msg_id: client_msg_id.clone(),
             msg_type: proto::MessageType::Text as i32,
-            body_text: body.clone(),
+            body_text: wire_body,
             media_id: String::new(),
             reply_to_msg_id: reply_to_msg_id.clone().unwrap_or_default(),
-            e2ee_ciphertext: Vec::new(),
+            e2ee_ciphertext: wire_ciphertext,
         };
         let msg = optimistic_message(
             &conv_id,
@@ -80,14 +81,16 @@ impl OutboxDispatcher {
 
         let client_msg_id = Uuid::now_v7().to_string();
         let current_epoch = self.current_room_epoch(&conv_id).await?;
+        let raw_caption = caption.clone().unwrap_or_default();
+        let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &raw_caption).await?;
         let req = proto::SendMessageRequest {
             conversation_id: conv_id.clone(),
             client_msg_id: client_msg_id.clone(),
             msg_type: proto::MessageType::Media as i32,
-            body_text: caption.clone().unwrap_or_default(),
+            body_text: wire_body,
             media_id: media.clone(),
             reply_to_msg_id: reply_to_msg_id.clone().unwrap_or_default(),
-            e2ee_ciphertext: Vec::new(),
+            e2ee_ciphertext: wire_ciphertext,
         };
         let msg = optimistic_message(
             &conv_id,
@@ -258,6 +261,21 @@ impl OutboxDispatcher {
             })
             .await?;
         Ok(op_id)
+    }
+
+    async fn prepare_wire_body(
+        &self,
+        conversation_id: &str,
+        plaintext: &str,
+    ) -> Result<(String, Vec<u8>), TransportError> {
+        if let Some(ref encryptor) = self.e2ee_encryptor
+            && let Some(ciphertext) = encryptor
+                .encrypt_for_wire(conversation_id, plaintext)
+                .await?
+        {
+            return Ok((String::new(), ciphertext));
+        }
+        Ok((plaintext.to_owned(), Vec::new()))
     }
 }
 

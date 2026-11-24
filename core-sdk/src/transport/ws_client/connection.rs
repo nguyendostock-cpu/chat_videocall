@@ -15,6 +15,7 @@ use tokio::time::timeout;
 use tracing::info;
 
 use crate::secrets::SecretString;
+use crate::transport::smart_heartbeat::SmartHeartbeatTracker;
 use crate::transport::{CoreErrorCode, TransportError};
 
 use super::adaptive_heartbeat::{
@@ -49,6 +50,7 @@ pub struct WsClientConfig {
     pub event_channel_capacity: usize,
     pub adaptive_heartbeat: Option<AdaptiveHeartbeatConfig>,
     pub heartbeat_tracker: Option<Arc<AdaptiveHeartbeatTracker>>,
+    pub smart_heartbeat_tracker: Option<Arc<SmartHeartbeatTracker>>,
 }
 
 impl fmt::Debug for WsClientConfig {
@@ -91,6 +93,7 @@ impl WsClientConfig {
             event_channel_capacity: DEFAULT_PUSH_CHANNEL_CAP,
             adaptive_heartbeat: None,
             heartbeat_tracker: None,
+            smart_heartbeat_tracker: None,
         }
     }
 }
@@ -221,6 +224,7 @@ impl WsClientHandle {
             supports_zstd: config.supports_zstd,
             heartbeat_config,
             heartbeat_tracker: Arc::clone(&heartbeat_tracker),
+            smart_heartbeat_tracker: config.smart_heartbeat_tracker,
         };
         tokio::spawn(run_ws_io_loop(ws_stream, outbound_rx, loop_ctx));
 

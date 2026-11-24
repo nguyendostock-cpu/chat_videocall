@@ -67,6 +67,28 @@ impl IdentityKeyPair {
     pub fn diffie_hellman(&self, peer_public: &[u8; 32]) -> Result<SecretKey32, E2eeError> {
         self.dh.diffie_hellman(peer_public)
     }
+
+    pub(super) const fn signing_secret_bytes(&self) -> &[u8; 32] {
+        self.signing.secret().as_bytes()
+    }
+
+    pub(super) const fn dh_secret_bytes(&self) -> &[u8; 32] {
+        self.dh.secret().as_bytes()
+    }
+
+    pub(super) const fn from_persisted_parts(
+        signing: Ed25519KeyPair,
+        dh: X25519KeyPair,
+        registration_id: u32,
+        key_version: u32,
+    ) -> Self {
+        Self {
+            signing,
+            dh,
+            registration_id,
+            key_version,
+        }
+    }
 }
 
 /// Public view of a Signed `PreKey` published to the server.
@@ -276,6 +298,46 @@ impl DeviceKeyStore {
     /// Removes and returns a One-Time `PreKey` by `key_id` so it can never be reused.
     pub fn take_one_time_prekey(&mut self, key_id: u32) -> Option<OneTimePreKeyPair> {
         self.one_time_prekeys.remove(&key_id)
+    }
+
+    /// Exports all currently available One-Time `PreKey` public records for server upload.
+    #[must_use]
+    pub fn one_time_prekeys_public(&self, limit: usize) -> Vec<OneTimePreKeyPublic> {
+        self.one_time_prekeys
+            .values()
+            .take(limit)
+            .map(OneTimePreKeyPair::public_record)
+            .collect()
+    }
+
+    pub(super) fn one_time_prekey_pairs(&self) -> impl Iterator<Item = &OneTimePreKeyPair> {
+        self.one_time_prekeys.values()
+    }
+
+    pub(super) const fn next_spk_id(&self) -> u32 {
+        self.next_spk_id
+    }
+
+    pub(super) const fn next_opk_id(&self) -> u32 {
+        self.next_opk_id
+    }
+
+    pub(super) const fn from_persisted_parts(
+        device_id: String,
+        identity: IdentityKeyPair,
+        signed_prekey: SignedPreKeyPair,
+        one_time_prekeys: BTreeMap<u32, OneTimePreKeyPair>,
+        next_signed_id: u32,
+        next_one_time_id: u32,
+    ) -> Self {
+        Self {
+            device_id,
+            identity,
+            signed_prekey,
+            one_time_prekeys,
+            next_spk_id: next_signed_id,
+            next_opk_id: next_one_time_id,
+        }
     }
 }
 

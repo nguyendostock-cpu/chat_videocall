@@ -18,6 +18,7 @@ use super::dto_calls::{
     CallMediaKindDto, CallMediaStateDto, IceCandidateDto, IceServersConfigDto, SfuJoinInfoDto,
 };
 use super::error::{CoreError, CoreErrorCode};
+use super::phase4_telemetry::hydrate_preferred_region_meta;
 use super::runtime::get_runtime;
 use super::sfu_bridge;
 use super::ws_connector::sync_ws_lifecycle;
@@ -25,17 +26,29 @@ use super::ws_connector::sync_ws_lifecycle;
 const PENDING_WS_OFFER_SENTINEL: &str = "pending-ws-offer";
 
 /// Fetches ephemeral STUN/TURN HMAC ICE server credentials with proactive `80%` TTL cache
-/// auto-refresh (`GET /api/v1/calls/ice-servers`, `US-018`, `US-037`).
+/// auto-refresh (`GET /api/v1/calls/ice-servers[?region=]`, `US-018`, `US-037`, `US-044`).
 pub async fn get_ice_servers() -> Result<IceServersConfigDto, CoreError> {
     let rt = get_runtime()?;
+    hydrate_preferred_region_meta(&rt).await;
+    let preferred_region = rt.phase4().preferred_region();
     let now_ms = Utc::now().timestamp_millis();
     let (cached, needs_refresh) = rt.call_state().inspect_ice_cache(now_ms)?;
     if !needs_refresh && let Some(valid) = cached {
         return Ok(valid);
     }
 
-    match rt.http().get_ice_servers().await {
-        Ok(resp) => rt.call_state().store_ice_servers(resp, now_ms),
+    match rt
+        .http()
+        .get_ice_servers_for_region(preferred_region.as_deref())
+        .await
+    {
+        Ok(resp) => {
+            if let Some(ref active) = resp.selected_region {
+                rt.phase4()
+                    .record_active_media_region(active.clone(), resp.failover_applied);
+            }
+            rt.call_state().store_ice_servers(resp, now_ms)
+        }
         Err(err) => {
             if let Some(valid) = cached {
                 return Ok(valid);
@@ -333,7 +346,7 @@ pub async fn sfu_update_viewport(
 
 pub(super) async fn require_active_ws(
     rt: &super::runtime::CoreRuntime,
-) -> Result<crate::transport::WsClientHandle, CoreError> {
+) -> Result<crate::transport::ActiveTransportHandle, CoreError> {
     rt.current_ws()
         .await
         .ok_or_else(|| CoreError::from_code(CoreErrorCode::ServiceUnavailable))

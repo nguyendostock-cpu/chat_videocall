@@ -8,6 +8,7 @@ pub mod crypto;
 pub mod envelope;
 pub mod error;
 pub mod identity;
+mod key_storage;
 pub mod nse_spool;
 pub mod prekeys;
 pub mod ratchet;

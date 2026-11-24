@@ -171,6 +171,21 @@ impl CallRuntimeState {
         Ok(dto)
     }
 
+    pub(super) fn clear_ice_cache(&self) {
+        if let Ok(mut guard) = self.ice_cache.lock() {
+            guard.clear();
+        }
+    }
+
+    #[must_use]
+    pub(super) fn active_p2p_conversation_id(&self, call_id: &str) -> Option<String> {
+        self.fsm.lock().ok().and_then(|g| {
+            g.session()
+                .filter(|s| s.call_id == call_id)
+                .map(|s| s.conversation_id.clone())
+        })
+    }
+
     pub(super) fn active_p2p_peer(&self, call_id: &str) -> Result<(String, CallState), CoreError> {
         let guard = self
             .fsm

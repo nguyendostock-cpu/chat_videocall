@@ -6,7 +6,7 @@ mod domain;
 mod enqueue;
 mod repo;
 
-pub use dispatcher::OutboxDispatcher;
+pub use dispatcher::{OutboxDispatcher, OutboxE2eeEncryptor};
 pub use domain::{
     EnqueuedMessage, MAX_TEXT_MESSAGE_BYTES, OUTBOX_STATUS_FAILED_PERMANENT,
     OUTBOX_STATUS_IN_FLIGHT, OUTBOX_STATUS_PENDING, OutboxDrainReport,

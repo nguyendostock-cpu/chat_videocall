@@ -9,7 +9,7 @@ use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 
 use crate::call_fsm::{CallCommand, CallEffect};
-use crate::transport::{WsClientHandle, WsTransport as _};
+use crate::transport::{ActiveTransportHandle, WsTransport as _};
 
 use super::call_event_handlers::{handle_call_terminal_payload, handle_ws_invite};
 use super::dto::CoreEvent;
@@ -31,7 +31,7 @@ pub(super) fn publish_call_signal(call_id: String, event_type: &str, payload: &V
 
 /// Dispatches all outbound [`CallEffect::SendSignal`] frames produced by `CallFsm` over WS.
 pub(super) async fn execute_outbound_call_effects(
-    ws: &WsClientHandle,
+    ws: &ActiveTransportHandle,
     effects: Vec<CallEffect>,
 ) -> Result<(), CoreError> {
     for effect in effects {
