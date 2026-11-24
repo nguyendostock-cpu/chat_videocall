@@ -1,16 +1,16 @@
 # Đặc Tả Hợp Đồng Giao Tiếp & Mã Lỗi Thống Nhất (`api-design.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Chặng**: Chặng 2 — Tech Stack, Kiến trúc, Contracts & Kế hoạch Sprint
+- **Chặng**: Chặng 2–3 — Hợp Đồng Khóa Cứng GĐ1–GĐ4 *(Cập nhật Wave 0A — Giai đoạn 4, tương thích 100% GĐ1–GĐ3)*
 - **Vai trò sở hữu**: `agile-architect` (Principal Solution Architect)
-- **Cập nhật lần cuối**: 2026-11-21
-- **Căn cứ bắt buộc**: `US-001`..`US-045` ([product-backlog.md](file:///D:/Project/Idea/chat_videocall/docs/02-product-planning/product-backlog.md)), `G1-D1`..`G1-D4`, `ADR-003`..`ADR-008`, [coding-standards.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/coding-standards.md) §2 & §4, [database-design.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/database-design.md).
+- **Cập nhật lần cuối**: 2026-11-24
+- **Căn cứ bắt buộc**: `US-001`..`US-045` ([product-backlog.md](file:///D:/Project/Idea/chat_videocall/docs/02-product-planning/product-backlog.md)), `G1-D1`..`G1-D4`, `G3-P3-D2`, `ADR-003`..`ADR-010`, `SEC-G2-L01`..`SEC-G2-L03`, [coding-standards.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/coding-standards.md) §2 & §4, [database-design.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/database-design.md).
 
 ---
 
 ## 1. Ma Trận Truy Vết Hợp Đồng (`US-001`..`US-045`)
 
-Mọi User Story trong Backlog đều được khóa chặt tới Hợp đồng tương ứng (Protobuf WSS, HTTP/2 REST, FRB v2, Admin CLI / Native Bridge):
+Mọi User Story trong Backlog đều được khóa chặt tới Hợp đồng tương ứng (Protobuf WSS/QUIC, HTTP/2 REST, FRB v2, Admin CLI / Native Bridge):
 
 | Nhóm / User Stories | Hợp Đồng Chính |
 | :--- | :--- |
@@ -25,12 +25,13 @@ Mọi User Story trong Backlog đều được khóa chặt tới Hợp đồng 
 | **`US-011`** (Edit/Revoke + Revocation Tombstone 90–180d) | WSS `EditMessageRequest`, `RevokeMessageRequest`, `MessageEditedEvent`, `MessageRevokedEvent`, `RevocationTombstone` + FRB `edit_message`, `revoke_message` |
 | **`US-012`**, **`US-035`** (S3/R2 Presigned Media ≤ 25 MB, Image Bomb, Quota 100 MB/d, Rate Limits) | REST `POST /api/v1/media/presign-upload`, `POST /api/v1/media/{id}/complete`, `GET /api/v1/media/{id}/download-url` (+ `LocalFsStorage` stream) + FRB `send_media_file`, `download_media_file` |
 | **`US-013`**, **`US-014`** (Batched Watermark Sync, Gap-Fill, `SYNC_GAP_EXPIRED`, `TIMELINE_EPOCH_RESET`) | WSS `SyncWatermarksRequest`, `SyncWatermarksResponse`, `FetchDeltaRangeRequest`, `DeltaBatch`, `BatchReadAck` + FRB `mark_conversation_read` |
-| **`US-017`..`US-020`**, **`US-037`** (1-1 P2P Call, Glare, Audio-First Fallback, ICE Restart, TURN HMAC L4 SNI) | REST `GET /api/v1/calls/ice-servers` + WSS `CallInvite`..`CallIceRestart` + `CallMediaStateUpdate` + FRB `call_*` |
+| **`US-017`..`US-020`**, **`US-037`** (1-1 P2P Call, Glare, Audio-First Fallback, ICE Restart, TURN HMAC L4 SNI) | REST `GET /api/v1/calls/ice-servers[?region=]` + WSS `CallInvite`..`CallIceRestart` + `CallMediaStateUpdate` + FRB `call_*` |
 | **`US-021`..`US-024`** (5 OS Call Lifecycle, PushKit/FCM, Wayland, Adaptive Heartbeat) | REST `PUT /api/v1/devices/current/push-token` + WSS `Ping`/`Pong` + FRB `on_app_lifecycle_changed`, `handle_incoming_call_push` |
-| **`US-025`..`US-029`** (GĐ3 SFU 3–16, Make-Before-Break, VP9 SVC Viewport, Screen Share 5 OS) | REST `POST /api/v1/calls/{id}/sfu-token` + WSS `CallUpgradeToSfu`, `Sfu*`, `ReconnectMedia` + FRB `call_upgrade_to_sfu`, `sfu_update_viewport` |
-| **`US-030`..`US-033`** (GĐ4 Packaging, SQLCipher, LAN History Transfer, E2EE/SFrame) | FRB `export_encrypted_backup`, `import_encrypted_backup`, `enable_conversation_e2ee` + `SendMessageRequest.e2ee_payload` |
-| **`US-036`**, **`US-038`..`US-042`** (Zero-PII Logs, TTL GC, Slow-Consumer, Drain, Probes, Admin CLI) | REST `GET /healthz`, `GET /readyz`, `GET /metrics` (loopback) + WSS `ServerDraining` + Unix Socket `/admin/v1/*` + `SIGHUP` |
-| **`US-043`..`US-045`** (GĐ4 Scale 100k+, Telemetry Collector, QUIC/WebTransport) | REST `POST /api/v1/telemetry/client-events` (tách cụm) + `ClientHello.capabilities` (`QUIC_WEBTRANSPORT`, `SMART_HEARTBEAT`) |
+| **`US-025`..`US-029`** (GĐ3 SFU 3–16, Make-Before-Break, VP9 SVC Viewport, Screen Share 5 OS & GĐ4 `CLOSE_PRODUCER`) | REST `POST /api/v1/calls/{id}/sfu-token[?region=]` + WSS `CallUpgradeToSfu`, `SfuControlRequest` (10 lệnh gồm `CLOSE_PRODUCER`), `SfuEvent`, `ReconnectMedia` + FRB `call_upgrade_to_sfu`, `sfu_update_viewport`, `sfu_close_producer` |
+| **`US-030`..`US-032`** (GĐ4 5-OS Packaging, Low-Disk `< 50 MB` LRU Evict, Encrypted VFS `ChaCha20`, Backup AEAD & LAN QR Transfer) | FRB `get_local_db_encryption_status`, `enable_encrypted_db`, `export_encrypted_backup`, `import_encrypted_backup`, `lan_transfer_*`, `evict_media_cache_lru`, `check_storage_pressure` |
+| **`US-033`** (GĐ4 E2EE X3DH/Double Ratchet/Sender Keys, Safety Number, SFrame & iOS NSE AEAD Spool) | REST `PUT /api/v1/e2ee/keys/prekey-bundle`, `GET /api/v1/e2ee/users/{user_id}/prekey-bundle`, `POST`/`GET /api/v1/e2ee/conversations/{id}/sender-keys` + WSS `SendMessageRequest.e2ee_ciphertext` / `MessageItem.e2ee_ciphertext` + `ClientHello.capabilities` (`"E2EE_V1"`) + FRB `e2ee_*`, `ingest_ios_nse_spool` |
+| **`US-036`**, **`US-038`..`US-042`** (Zero-PII Logs, TTL GC, Slow-Consumer, Drain, Probes, Admin CLI & AEAD Backup) | REST `GET /healthz`, `GET /readyz`, `GET /metrics` (loopback) + WSS `ServerDraining` + Unix Socket `/admin/v1/*` + Admin CLI `backup-seal`/`backup-open` (`SEC-G2-L03`) + `SIGHUP` |
+| **`US-043`..`US-045`** (GĐ4 Cluster Scale 100k+, Zero-PII Telemetry, Geo-SFU/TURN Failover `<= 30s`, QUIC & Smart Heartbeat) | REST `POST /api/v1/telemetry/client-events` (tách cụm, Opt-in Zero-PII) + `GET /api/v1/calls/ice-servers?region=` + `POST /api/v1/calls/{id}/sfu-token?region=` + `ClientHello.capabilities` (`"QUIC_WEBTRANSPORT"`, `"SMART_HEARTBEAT"`) + FRB `set_telemetry_opt_in`, `set_preferred_media_region`, `get_transport_diagnostics` |
 
 ---
 
@@ -190,13 +191,13 @@ message WirePayload {
 }
 
 message ClientHello {
-  uint32 protocol_version = 1;  // Hiện tại = 1 (US-007 AC#3)
+  uint32 protocol_version = 1;  // Hiện tại = 1 (US-007 AC#3 — giữ nguyên ở GĐ4 để tương thích ngược 100%)
   string access_token = 2;      // Ed25519 JWT ngắn hạn 15 phút
   string device_id = 3;         // UUID thiết bị
   Platform platform = 4;
   string app_version = 5;
   bool supports_zstd = 6;
-  repeated string capabilities = 7; // Dự phòng GĐ4: "E2EE_V1", "SMART_HEARTBEAT"
+  repeated string capabilities = 7; // GĐ4 chuẩn hóa: "E2EE_V1", "QUIC_WEBTRANSPORT", "SMART_HEARTBEAT"
 }
 
 message ServerHello {
@@ -545,9 +546,9 @@ message CallUpgradeToSfu {
 
 message SfuControlRequest {
   string room_id = 1;
-  string action = 2;              // JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE
+  string action = 2;              // 10 lệnh: JOIN, CREATE_TRANSPORT, CONNECT_TRANSPORT, PRODUCE, CONSUME, PAUSE_CONSUMER, RESUME_CONSUMER, SET_LAYERS, LEAVE, CLOSE_PRODUCER (GĐ4)
   string call_join_token = 3;     // Bắt buộc trên JOIN
-  bytes json_params = 4;          // Tham số RTP/DTLS chuẩn mediasoup (SDP/RTP capabilities gọn)
+  bytes json_params = 4;          // Tham số JSON chuẩn (trần cứng <= 16 KiB theo SEC-G3-L02)
 }
 
 message SfuControlResponse {
@@ -566,9 +567,37 @@ message SfuEvent {
 message ReconnectMedia {
   string room_id = 1;
   uint32 jitter_ms = 2;
-  string reason = 3;              // SFU_WORKER_RESTART, SERVER_DRAINING
+  string reason = 3;              // SFU_WORKER_RESTART, SERVER_DRAINING, REGION_FAILOVER
 }
 ```
+
+### 2.3. Hợp Đồng Mở Rộng Wire Giai Đoạn 4 (Tương Thích Ngược 100% GĐ1–GĐ3)
+
+Giai đoạn 4 giữ nguyên `protocol_version = 1` và toàn bộ tag Protobuf hiện hữu (`0` breaking change đối với Client GĐ1–GĐ3), chỉ chuẩn hóa 3 hợp đồng mở rộng sau:
+
+1. **Lệnh thứ 10 `CLOSE_PRODUCER` trong `SfuControlAction` (`proto/v1/signaling.proto` & `chat-sfu-node`)**:
+   - **Động lực**: Đóng giới hạn kiến trúc `LOW-G3-P3-01` (tắt chia sẻ màn hình hoặc tắt camera giữa cuộc họp nhóm mà không phải `LEAVE` phòng). Vì `SfuControlRequest.action` là chuỗi trên wire, bổ sung `SfuControlAction::CloseProducer` (`"CLOSE_PRODUCER"`) tương thích 100% với mã hóa Protobuf hiện có.
+   - **Request `json_params`** (`<= 16 KiB`):
+     ```json
+     {
+       "producer_id": "019a0c8b-4f10-7b2a-8c3d-5f6a7b8c9d0e"
+     }
+     ```
+   - **Kiểm soát BOLA & Hành vi Server**:
+     - Xác minh phiên đã `JOIN` vào `room_id`, không nằm trong `kicked_users`, và **`producer.user_id == session.user_id`** (nếu peer cố đóng producer của thành viên khác → từ chối `403 FORBIDDEN`).
+     - Xóa producer khỏi `RoomRecord.producers`, hủy mọi consumer đăng ký `producer_id` đó cùng route UDP forwarding tương ứng trong `UdpForwardingPool`.
+     - Trả `SfuControlResponse.json_result`: `{ "producer_id": "<uuid>", "closed": true, "kind": "audio|video", "source_kind": "microphone|camera|screen_share" }` (nếu producer đã đóng trước đó hoặc không tồn tại thuộc quyền sở hữu, trả `404 NOT_FOUND`).
+     - Phát tức thì `SfuEvent(event_type="PRODUCER_CLOSED", peer_user_id=<owner>, json_payload={"producer_id", "user_id", "kind", "source_kind"})` tới toàn bộ peer còn lại trong phòng để đóng ngay `ScreenShareStage` / video tile liên quan.
+2. **Đàm phán năng lực `ClientHello.capabilities` (`proto/v1/wire.proto` tag 7)**:
+   - `"E2EE_V1"`: Khai báo Client hỗ trợ X3DH + Double Ratchet + Sender Keys (truyền bản mã qua `SendMessageRequest.e2ee_ciphertext` tag 7 và nhận qua `MessageItem.e2ee_ciphertext` tag 14) + SFrame media trên SFU.
+   - `"QUIC_WEBTRANSPORT"`: Khai báo Client hỗ trợ vận chuyển khung `WireEnvelope` (đóng khung length-prefixed `u32 BE + WireEnvelope` trên bidirectional QUIC stream, ALPN `chat-v1-quic`) qua `quinn` (`UDP 443` / `8444`) với fallback tự động sang WSS TLS 1.3 trong `<= 2.000 ms` (`US-045`).
+   - `"SMART_HEARTBEAT"`: Khai báo Client bật thuật toán Smart Heartbeat mô hình WeChat Mars (`45s..300s`, tự học NAT timeout theo mạng và lùi tức thì về `30s` khi thăm dò timeout); Server tôn trọng khoảng idle timeout lên đến `330s` cho phiên đã đàm phán capability này.
+   - Server bỏ qua an toàn các capability lạ (forward-compatible) và giữ nguyên hành vi GĐ1–GĐ3 cho Client không gửi `capabilities`.
+3. **Khung tải E2EE (`SendMessageRequest.e2ee_ciphertext` & `MessageItem.e2ee_ciphertext`, `US-033`)**:
+   - Khi gửi tin E2EE: bắt buộc `body_text = ""` (rỗng) và `0 < e2ee_ciphertext.len() <= 32.768` bytes (`32 KiB` — đủ cho bản mã tin `<= 16 KiB` + header X3DH/Double Ratchet/Sender Key + AEAD tag `16 B`). Vượt `32 KiB` → `ERROR_CODE_PAYLOAD_TOO_LARGE`.
+   - Cấu trúc nhị phân `E2eeCipherEnvelopeV1` đóng gói bên trong `e2ee_ciphertext` (Server coi là opaque bytes, `0%` giải mã, lưu nguyên trạng vào cột `messages.e2ee_ciphertext`):
+     `{ "v": 1, "scheme": "X3DH_PREKEY"|"DOUBLE_RATCHET"|"SENDER_KEY", "sender_device_id": "<uuid>", "key_gen": 1, "ratchet_pub_b64": "...", "counter": 0, "prev_chain_len": 0, "opk_id": null, "nonce_b64": "<12B>", "ct_b64": "<ChaCha20-Poly1305 ciphertext+16B tag>" }`.
+   - Với phòng đã bật `conversation_e2ee_state.e2ee_enabled = true`, Server từ chối tin `TEXT` có `body_text` không rỗng (`400 INVALID_INPUT`) để ngăn hạ cấp plaintext ngoài ý muốn.
 
 ---
 
@@ -581,7 +610,8 @@ message ReconnectMedia {
   1. `RealIpLayer` (trích xuất IP thật qua PROXY protocol từ Nginx `127.0.0.1`).
   2. `GovernorRateLimitLayer` (Token Bucket / GCRA theo IP hoặc `user_id`, giới hạn bộ nhớ).
   3. `Ed25519JwtAuthLayer` (khóa cứng `Algorithm::EdDSA`, từ chối mọi thuật toán khác).
-  4. **`RevokedSessionGuardLayer` (`moka` RAM, TTL 15 phút)**: kiểm tra `(claims.did, claims.sver)` trên **100% HTTP REST API** (bao gồm tải tệp, đổi mật khẩu, lấy danh sách phòng, cấp TURN/SFU token) — đóng kín cửa sổ mù 15 phút của JWT (`US-002`, `ADR-004`).
+  4. **`RevokedSessionGuardLayer` (`moka` RAM, TTL 15 phút)**: kiểm tra `(claims.did, claims.sver)` trên **100% HTTP REST API** (bao gồm tải tệp, đổi mật khẩu, lấy danh sách phòng, cấp TURN/SFU token, E2EE PreKeys/SenderKeys và Telemetry) — đóng kín cửa sổ mù 15 phút của JWT (`US-002`, `ADR-004`).
+  5. **`RouteBodyLimitLayer` (`SEC-G2-M01`)**: Khóa cứng **`64 KiB`** mặc định cho toàn bộ JSON REST API (`/api/v1/*`) và chỉ mở **`26 MiB`** độc quyền cho `PUT /api/v1/media/{media_id}/upload-stream`.
 - **Headers Chuẩn**:
   - Request: `Authorization: Bearer <jwt>`, `X-Request-Id: <uuid>` (tùy chọn), `Idempotency-Key: <uuidv7>` (bắt buộc với các `POST` tạo tài nguyên).
   - Response: `X-Request-Id`, `Retry-After` (khi `429`/`503`).
@@ -655,22 +685,33 @@ message ReconnectMedia {
 | `GET /api/v1/media/{media_id}/download-url` | JWT + `revoked_sessions` + RBAC phòng *(hoặc mọi user đã đăng nhập nếu `AVATAR`)* | Kiểm tra quyền thành viên & `status == 'READY'` (nếu hết TTL/Early Eviction/Revoked → **`410 GONE` với `error_code: "MEDIA_EXPIRED"`**).<br>**Res `200 OK`**: `{ download_url (Presigned GET TTL 5m), thumbnail_download_url?, detected_mime, file_name, actual_size_bytes, expires_at }`. **Chuẩn AWS S3 SigV4 (`HRK-G2-01`)**: Presigned GET **chỉ** ký `response-content-disposition=attachment; filename="..."` (hoặc `inline` chỉ cho whitelist `image/jpeg`, `image/png`, `image/webp`) và `response-content-type` (không nhét `X-Content-Type-Options` vào chuỗi ký SigV4 tránh `403 SignatureDoesNotMatch`; header `X-Content-Type-Options: nosniff` cấu hình tại Bucket/Domain Response Header Rule của R2/MinIO và trên `LocalFsStorage`). **Client bắt buộc kiểm tra `image::image_dimensions()` (`≤ 8192×8192` ảnh, `≤ 1024×1024` thumbnail) trước khi decode mọi ảnh tải về!** |
 | `GET /api/v1/media/{media_id}/stream` | *(Chỉ bật khi `LocalFsStorage`)* JWT + `revoked_sessions` + RBAC phòng | HTTP/2 Streaming đọc từ đĩa theo khối ≤ 64 KiB + `X-Content-Type-Options: nosniff` + `Content-Disposition: attachment` (trừ whitelist ảnh an toàn) + hỗ trợ `Range`. |
 
-#### F. Cuộc Gọi: TURN Ephemeral HMAC & SFU Join Token (`US-018`, `US-025`, `US-037`)
+#### F. Cuộc Gọi: TURN Ephemeral HMAC, Geo-Region Routing & Multi-Region SFU Failover (`US-018`, `US-025`, `US-037`, `US-044`, `SEC-G2-L01`)
 
-| Method & Path | Auth & Quyền | Request / Response |
+| Method & Path | Auth & Quyền | Request / Response & Quy Tắc Đa Vùng (GĐ4) |
 | :--- | :--- | :--- |
-| `GET /api/v1/calls/ice-servers` | JWT + `revoked_sessions`; `≤ 10/phút/user` | `200 OK`: `{ ttl_secs: 43200, ice_servers: [{ urls: ["stun:turn.<domain>:3478"] }, { urls: ["turn:turn.<domain>:3478?transport=udp", "turn:turn.<domain>:3478?transport=tcp", "turns:turn.<domain>:443?transport=tcp"], username: "<unix_exp>:<user_id>", credential: "<base64_hmac_sha1>" }] }`. |
-| `POST /api/v1/calls/{call_id}/sfu-token` | *(GĐ3)* JWT + `revoked_sessions` + RBAC phòng | Kiểm tra sức chứa ≤ 16 người (`409 ROOM_CAPACITY_REACHED`).<br>**Res `200 OK`**: `{ room_id, sfu_endpoint, call_join_token (Ed25519 JWT, exp <= 300s, claims: { room_id, user_id, device_id, can_publish, can_screen_share }), expires_in_secs: 300 }`. |
+| `GET /api/v1/calls/ice-servers?region=<code?>` | JWT + `revoked_sessions`; `≤ 10/phút/user` | **Query tùy chọn GĐ4**: `?region=` (`^[a-z0-9-]{2,32}$`, mặc định `"auto"`).<br>**Res `200 OK`** *(tương thích ngược 100% GĐ2–GĐ3 + metadata đa vùng GĐ4)*:<br>`{ ttl_secs: 43200, ice_servers: [{ urls: ["stun:turn.<region>.<domain>:3478"] }, { urls: ["turn:...:3478?transport=udp", "turn:...:3478?transport=tcp", "turns:...:443?transport=tcp"], username: "<unix_exp>:<user_id>:<ip_hash_8hex>", credential: "<base64_hmac_sha1>" }], selected_region: "ap-southeast", failover_applied: false, fallback_regions: ["eu-west", "us-east"], turn_client_ip_bound: true }`.<br>• **Failover `<= 30s` (`US-044`)**: Nếu `region` yêu cầu đang `UNHEALTHY`/`DRAINING` trong `RegionMediaDirectory`, Server tự chọn vùng khỏe ưu tiên kế tiếp và gắn `failover_applied: true`.<br>• **Đóng `SEC-G2-L01`**: `username` TURN gắn dấu vết băm ngắn IP/subnet nguồn từ `RealIpLayer` (`ip_hash_8hex` không chứa IP thô, Zero-PII) kết hợp giới hạn allocation theo nguồn để ngăn phát tán lại chứng chỉ TURN chéo mạng. |
+| `POST /api/v1/calls/{call_id}/sfu-token?region=<code?>` | *(GĐ3+)* JWT + `revoked_sessions` + RBAC phòng (`conversation_members`); `≤ 20/phút/user`; body `≤ 64 KiB` | **Query / Body tùy chọn GĐ4**: chấp nhận `?region=<code?>` hoặc `preferred_region?: string` trong `IssueSfuTokenRequest` (giữ nguyên các trường GĐ3 `conversation_id`, `room_id`, `can_publish`, `can_screen_share`, `ttl_secs`). Kiểm tra sức chứa `<= 16` người (`409 ROOM_CAPACITY_REACHED`), chống pre-squat `sfu-{conversation_id}` và thu hồi `330s` (`SEC-G3-H01`).<br>**Res `200 OK`**: `{ room_id, sfu_endpoint, call_join_token (Ed25519 JWT exp <= 300s, claims: { room_id, sub, did, can_publish, can_screen_share, region }), expires_in_secs: 300, region: "ap-southeast", failover_applied: false, fallback_sfu_endpoints: [{ region: "eu-west", sfu_endpoint: "wss://sfu-eu.<domain>/v1/ws" }], sframe_required: false }`.<br>• Khi cụm SFU vùng yêu cầu báo lỗi healthcheck hoặc `cpu_core_pct > 70%`, `RegionMediaDirectory` tự chuyển vùng dự phòng lành mạnh trong `<= 30s` (`failover_applied: true`). Khi hội thoại đã bật E2EE, `sframe_required: true` yêu cầu Client bật SFrame media encryption trước khi `PRODUCE`. |
 
-#### G. Probes, Observability & Admin CLI Unix Socket (`US-041`, `US-042`, `US-043`)
+#### G. Mã Hóa Đầu Cuối E2EE: PreKey Bundle & Phân Phối Sender Keys (`US-033` — GĐ4)
 
-| Giao Diện / Endpoint | Mạng Tiếp Cận | Hành Vi & Phản Hồi |
+Toàn bộ nhóm `/api/v1/e2ee/*` áp dụng chuỗi Middleware bắt buộc (`RealIpLayer` → `GovernorRateLimitLayer` → `Ed25519JwtAuthLayer` → `RevokedSessionGuardLayer`), khóa trần HTTP body **`64 KiB`** (`SEC-G2-M01`) và **`0%` giải mã hay ghi log vật liệu khóa** (`Zero-PII`).
+
+| Method & Path | Auth, Quyền & Rate Limit | Request / Response & Quy Tắc Xác Thực |
+| :--- | :--- | :--- |
+| `PUT /api/v1/e2ee/keys/prekey-bundle` | JWT + `revoked_sessions`; `≤ 20/phút/user` (`E2eeKeysUser`); gắn chặt `claims.did` | **Req**: `{ identity_key_pub_b64 (32B Ed25519), identity_dh_pub_b64 (32B X25519), registration_id (u32 > 0), signed_prekey: { key_id (u32), public_key_b64 (32B X25519), signature_b64 (64B Ed25519) }, one_time_prekeys: [{ key_id (u32), public_key_b64 (32B) }] (0..=100 khóa/lần) }`.<br>**Validation**: Bắt buộc xác minh chữ ký Ed25519 `signature_b64` trên `signed_prekey.public_key_b64` bằng `identity_key_pub_b64` (`400 INVALID_INPUT` nếu sai); tổng OPK chưa tiêu thụ tối đa `200`/thiết bị. Nếu `identity_key_pub_b64` hoặc `identity_dh_pub_b64` khác bản ghi trước của `(claims.sub, claims.did)` → tăng `key_version`, ghi `audit_logs` (`E2EE_IDENTITY_KEY_CHANGED`).<br>**Res `200 OK`**: `{ device_id, identity_key_version, signed_prekey_id, available_one_time_prekeys, updated_at }`. |
+| `GET /api/v1/e2ee/users/{user_id}/prekey-bundle?device_id=<uuid?>` | JWT + `revoked_sessions`; `≤ 60/phút/user` (`E2eeBundleFetchUser`) | Kiểm tra chặn hai chiều `user_blocks` (`403 FORBIDDEN` nếu bị chặn); chỉ trả các thiết bị chưa bị thu hồi (`revoked_at IS NULL`). Với mỗi thiết bị đích, cấp phát **nguyên tử** tối đa 1 OPK bằng `FOR UPDATE SKIP LOCKED LIMIT 1` (`claimed_at = NOW()`, `claimed_by_user_id = claims.sub`); nếu cạn OPK vẫn trả `one_time_prekey: null` (X3DH 3-DH fallback an toàn).<br>**Res `200 OK`**: `{ user_id, devices: [{ device_id, registration_id, identity_key_pub_b64, identity_dh_pub_b64, identity_key_version, signed_prekey: { key_id, public_key_b64, signature_b64 }, one_time_prekey?: { key_id, public_key_b64 } }] }`. |
+| `POST /api/v1/e2ee/conversations/{conversation_id}/sender-keys` | JWT + `revoked_sessions` + RBAC thành viên (`conversation_members`) + `Idempotency-Key`; `≤ 30/phút/user` | **Req**: `{ key_generation (u32 >= 1), sframe_epoch (u32 >= 1), enable_e2ee (bool), enable_sframe (bool), distributions: [{ recipient_user_id, recipient_device_id, encrypted_sender_key_b64 (<= 4096 B raw) }] (1..=256) }`.<br>**Validation**: Xác minh `claims.sub` và **100% `recipient_user_id`** đều thuộc `conversation_members` của `conversation_id` (chống BOLA `403 FORBIDDEN`), `recipient_device_id` thuộc đúng `recipient_user_id` và đang active. Server lưu bản mã nguyên trạng vào `e2ee_sender_key_distributions`, cập nhật `conversation_e2ee_state`, và phát sự kiện thông báo qua `ClusterBroker`/`MessageBroker` tới thiết bị đích online.<br>**Res `201 Created`**: `{ conversation_id, sender_device_id, key_generation, sframe_epoch, stored_count, created_at }`. |
+| `GET /api/v1/e2ee/conversations/{conversation_id}/sender-keys?since_id=<u64?>&limit=100` | JWT + `revoked_sessions` + RBAC thành viên (`conversation_members`) | Cho phép thiết bị mới mở máy kéo các bản phân phối Sender Key đang chờ **chỉ dành riêng cho chính `(claims.sub, claims.did)`** (`limit` kẹp `1..=200`).<br>**Res `200 OK`**: `{ conversation_id, e2ee_enabled, sframe_enabled, current_sframe_epoch, distributions: [{ id, sender_user_id, sender_device_id, key_generation, sframe_epoch, encrypted_sender_key_b64, created_at }], next_since_id }`. |
+
+#### H. Probes, Remote Client Telemetry Tách Cụm (`US-043`) & Admin CLI Unix Socket (`US-041`, `US-042`, `SEC-G2-L03`)
+
+| Giao Diện / Endpoint | Mạng Tiếp Cận & Kiểm Soát | Hành Vi, Schema & Phản Hồi |
 | :--- | :--- | :--- |
 | `GET /healthz` | Public / LB (không cần JWT) | `200 OK` `< 50 ms`: `{ "status": "ok" }` (Liveness event loop). |
-| `GET /readyz` | LB / Ops (không cần JWT) | Kiểm tra `sqlx` DB pool ping + SFU worker (GĐ3+) + `!is_draining`. Trả `200 OK` hoặc **`503 Service Unavailable`** ngay khi nhận `SIGTERM` (`SERVER_DRAINING`). |
-| `GET /metrics` | **CHỈ `127.0.0.1:9091`** (Nginx chặn cứng `403`/`404` từ Internet) | Chuẩn OpenMetrics text (`global_ws_send_buffer_bytes`, `active_ws_connections`, `slow_consumer_drops_total`, `sync_gap_expired_total`, `timeline_epoch_reset_total`, `ttl_partition_drop_duration_ms`, `media_disk_usage_pct`, `early_eviction_total`, `turn_relay_ratio`...). |
-| `POST /api/v1/telemetry/client-events` | *(GĐ4 — tách cụm Telemetry, `US-043`)* JWT + Opt-in | Nhận batch metrics ẩn danh Zero-PII (`crash_free`, `cold_start_ms`, `sqlite_busy_count`, `wal_size_bytes`). |
-| **Admin Unix Socket** `/run/chat-server/admin.sock` (`chmod 0660`, không mở TCP!) | **Chỉ tiến trình cục bộ qua `chat-admin-cli`** | • `GET /admin/v1/stats`: Trả JSON thống kê sống (WS, Global buffer, hot rooms, DB pool, media disk/quota, SFU rooms).<br>• `POST /admin/v1/users/{user_id}/kick`: Khóa/ngắt toàn bộ thiết bị user → `revoked_sessions` + `FORCE_LOGOUT` ≤ 3s + Audit Log.<br>• `POST /admin/v1/devices/{device_id}/revoke`: Thu hồi 1 thiết bị + Audit Log.<br>• `POST /admin/v1/users/{user_id}/reset-password-token`: Sinh mã đặt lại mật khẩu 1 lần (15p) cho self-host (`US-003` AC#2).<br>• `POST /admin/v1/config/reload`: Tương đương tín hiệu `SIGHUP` — nạp lại `ArcSwap<RuntimeConfig>` (TTL 7–30 ngày, rate limits, `ALLOW_PUBLIC_SIGNUP`, bật/tắt Drain). |
+| `GET /readyz` | LB / Ops (không cần JWT) | Kiểm tra `sqlx` DB pool ping + SFU worker (GĐ3+) + `ClusterBroker` health (GĐ4) + `!is_draining`. Trả `200 OK` hoặc **`503 Service Unavailable`** ngay khi nhận `SIGTERM` (`SERVER_DRAINING`). |
+| `GET /metrics` | **CHỈ `127.0.0.1:9091`** (Nginx chặn cứng `403`/`404` từ Internet) | Chuẩn OpenMetrics text (`global_ws_send_buffer_bytes`, `active_ws_connections`, `slow_consumer_drops_total`, `sync_gap_expired_total`, `timeline_epoch_reset_total`, `ttl_partition_drop_duration_ms`, `media_disk_usage_pct`, `early_eviction_total`, `turn_relay_ratio`, `sfu_active_rooms`, `singleflight_coalesced_requests_total`, `cluster_broker_fanout_latency_ms`, `quic_active_connections`, `quic_wss_fallback_total`, `region_failover_total`). |
+| `POST /api/v1/telemetry/client-events` | *(GĐ4 — tách cụm Telemetry Collector, `US-043`)* JWT + `revoked_sessions`; `≤ 12/phút/device` (`TelemetryDevice`); body `≤ 64 KiB`; `<= 50` events/batch | **Opt-in & Sampled (mặc định tắt ở Client) — Zero-PII tuyệt đối**:<br>• **Req** (`#[serde(deny_unknown_fields)]`, cấm mọi trường định danh cá nhân `user_id`, `device_id`, `conversation_id`, `email`, `ip`, `body_text`, `file_path`):<br>`{ schema_version: 1, sample_rate_bps: 1000, platform: "WINDOWS|MACOS|LINUX|ANDROID|IOS", app_version: "0.1.0", region_hint: "ap-southeast", transport_mode: "QUIC|WSS_FALLBACK|WSS_ONLY", events: [{ event_kind: "APP_SESSION_SUMMARY|COLD_START|SQLITE_HEALTH|TRANSPORT_FALLBACK|STORAGE_EVICTION|E2EE_DESYNC_RECOVERY", recorded_at_ms, crash_free?, cold_start_ms?, sqlite_busy_count?, wal_size_bytes?, fts_p95_ms?, quic_fallback_ms?, smart_heartbeat_secs? }] }`.<br>• Server xác thực dải giá trị hợp lệ (từ chối `400 INVALID_INPUT` nếu có trường lạ hoặc dữ liệu ngoài biên), đẩy vào hàng đợi bounded riêng ghi bảng phân vùng tháng `telemetry_client_events` (**0 cột PII/ID thô**); khi hàng đợi đầy trả `202` kèm `dropped_count > 0` để không bao giờ ảnh hưởng luồng chat chính.<br>• **Res `202 Accepted`**: `{ accepted_count, dropped_count }`. |
+| **Admin Unix Socket** `/run/chat-server/admin.sock` (`chmod 0660`, không mở TCP!) & `chat-admin-cli` | **Chỉ tiến trình cục bộ qua `chat-admin-cli`** | • `GET /admin/v1/stats`: Thống kê sống (WS/QUIC, Global buffer, hot rooms, DB pool, media disk/quota, SFU rooms, `SingleflightCoalescer` ratio).<br>• `GET /admin/v1/cluster/status` *(GĐ4)*: Trạng thái `ClusterBroker` peers, `ShardRouter` shard map, `ReadReplicaSelector` health và `RegionMediaDirectory` regions.<br>• `POST /admin/v1/users/{user_id}/kick`: Khóa/ngắt toàn bộ thiết bị user → `revoked_sessions` + `ClusterBroker` `SessionRevocations` + `FORCE_LOGOUT` ≤ 3s + Audit Log.<br>• `POST /admin/v1/devices/{device_id}/revoke`: Thu hồi 1 thiết bị + Audit Log.<br>• `POST /admin/v1/users/{user_id}/reset-password-token`: Sinh mã đặt lại mật khẩu 1 lần (15p) cho self-host (`US-003` AC#2).<br>• `POST /admin/v1/config/reload`: Tương đương `SIGHUP` — nạp lại `ArcSwap<RuntimeConfig>` (TTL 7–30 ngày, rate limits, `ALLOW_PUBLIC_SIGNUP`, Drain).<br>• **CLI Offline `chat-admin-cli backup-seal` & `backup-open`** *(GĐ4 — đóng `SEC-G2-L03`)*: Mã hóa/giải mã luồng AEAD (`Argon2id` + `ring::aead::CHACHA20_POLY1305` chunk `64 KiB`, `0` OpenSSL) thay thế `openssl enc -aes-256-cbc` cho `deploy/backup/backup-persistent.sh` và `wal-archive-s3.sh`. |
 
 ---
 
@@ -694,7 +735,7 @@ pub struct CoreInitConfig {
     pub platform: ClientPlatform,
     pub app_version: String,
     pub device_name: String,
-    pub mobile_db_key_hex: Option<String>, // GĐ4 SQLCipher từ Android Keystore / iOS Keychain
+    pub mobile_db_key_hex: Option<String>, // GĐ4 Pure-Rust Encrypting VFS (encrypted_vfs.rs, ChaCha20+HKDF+.keymeta, 0 OpenSSL) từ Android Keystore / iOS Keychain
 }
 
 pub struct CoreError {
@@ -704,15 +745,14 @@ pub struct CoreError {
     pub user_hint_key: String,        // Khóa i18n, vd: "error.auth.session_revoked"
 }
 
-// 1. Khởi tạo, Vòng đời OS & Bảo trì SQLite (US-007, US-008, US-016, US-024)
-pub async fn init_core_sdk(
-    config: CoreInitConfig,
-    event_sink: StreamSink<CoreEvent>,
-) -> Result<(), CoreError>;
-pub async fn set_mobile_secret_tokens(refresh_token: Option<String>) -> Result<(), CoreError>;
-pub async fn on_app_lifecycle_changed(state: AppLifecycleState) -> Result<(), CoreError>;
+// 1. Khởi tạo, Luồng Sự kiện, Vòng đời OS & Bảo trì SQLite (US-007, US-008, US-016, US-024)
+pub async fn init_core_sdk(config: CoreInitConfig) -> Result<(), CoreError>;
+pub async fn shutdown_core_sdk() -> Result<(), CoreError>;
+pub async fn subscribe_events(sink: StreamSink<CoreEventEnvelope>) -> Result<(), CoreError>;
+pub fn set_mobile_secret_tokens(refresh_token: Option<String>) -> Result<(), CoreError>;
+pub async fn on_app_lifecycle_changed(state: AppLifecyclePhase) -> Result<(), CoreError>;
 pub async fn on_network_changed(status: NetworkStatus) -> Result<(), CoreError>;
-pub async fn run_idle_maintenance() -> Result<MaintenanceReport, CoreError>;
+pub async fn run_idle_maintenance() -> Result<MaintenanceReportDto, CoreError>;
 pub async fn export_diagnostic_logs(dest_path: String) -> Result<String, CoreError>;
 
 // 2. Xác thực, Cấu hình Đăng ký, Thiết bị, Hồ sơ, Mã mời & An toàn Tài khoản (US-001..US-003, US-005, US-006, HRK-G2-03)
@@ -781,7 +821,8 @@ pub async fn search_messages_fts(
     offset: u32,
 ) -> Result<Vec<FtsSearchHitDto>, CoreError>;
 
-// 4. Media Streaming qua Đường dẫn Tệp (US-012 — Không copy 25 MB qua FFI; kiểm tra image_dimensions cả 2 đầu!)
+// 4. Media Streaming qua Đường dẫn Tệp & Dọn Cache Low-Disk < 50 MB (US-012, US-031 AC#3)
+// Không copy 25 MB qua FFI; kiểm tra image_dimensions cả 2 đầu; LRU giữ nguyên 100% tin nhắn text!
 pub async fn send_media_file(
     conv_id: String,
     local_file_path: String,
@@ -789,9 +830,11 @@ pub async fn send_media_file(
 ) -> Result<MessageDto, CoreError>;
 pub async fn download_media_file(media_id: String) -> Result<String, CoreError>;
 pub async fn evict_media_cache_lru(target_free_bytes: u64) -> Result<u64, CoreError>;
+pub async fn check_storage_pressure(available_bytes: u64) -> Result<StoragePressureReportDto, CoreError>;
 
-// 5. Call Signaling FSM & SFU Control (GĐ2-GĐ3: US-017..US-029)
+// 5. Call Signaling FSM, SFU Control (10 lệnh gồm CLOSE_PRODUCER) & Geo-Region (GĐ2-GĐ4: US-017..US-029, US-044)
 pub async fn get_ice_servers() -> Result<IceServersConfigDto, CoreError>;
+pub async fn get_ice_servers_for_region(preferred_region: Option<String>) -> Result<IceServersConfigDto, CoreError>;
 pub async fn call_start_1to1(conv_id: String, media_kind: CallMediaKindDto, sdp_offer: String) -> Result<String, CoreError>;
 pub async fn call_answer(call_id: String, sdp_answer: String) -> Result<(), CoreError>;
 pub async fn call_reject(call_id: String, reason: String) -> Result<(), CoreError>;
@@ -799,9 +842,75 @@ pub async fn call_hangup(call_id: String, reason: String) -> Result<(), CoreErro
 pub async fn call_send_ice_candidate(call_id: String, candidate: IceCandidateDto) -> Result<(), CoreError>;
 pub async fn call_send_ice_restart(call_id: String, sdp: String, is_answer: bool) -> Result<(), CoreError>;
 pub async fn call_update_media_state(call_id: String, state: CallMediaStateDto) -> Result<(), CoreError>;
+pub async fn call_join_group_sfu(conversation_id: String, video_enabled: bool) -> Result<SfuJoinInfoDto, CoreError>;
+pub async fn call_join_group_sfu_in_region(
+    conversation_id: String,
+    video_enabled: bool,
+    preferred_region: Option<String>,
+) -> Result<SfuJoinInfoDto, CoreError>;
+pub async fn call_leave_group_sfu(room_id: String) -> Result<(), CoreError>;
 pub async fn call_upgrade_to_sfu(call_id: String, invite_user_ids: Vec<String>) -> Result<SfuJoinInfoDto, CoreError>;
 pub async fn sfu_send_control(room_id: String, action: String, json_params: String) -> Result<String, CoreError>;
+pub async fn sfu_close_producer(room_id: String, producer_id: String) -> Result<(), CoreError>;
 pub async fn sfu_update_viewport(room_id: String, visible_producer_ids: Vec<String>, is_app_minimized: bool) -> Result<(), CoreError>;
+
+// 6. Encrypted SQLite VFS (ChaCha20 + HKDF + .keymeta, 0 OpenSSL), AEAD Backup & LAN QR Transfer (GĐ4: US-032)
+// Đặt tại `core-sdk/src/api/storage_security.rs` & `core-sdk/src/api/backup_transfer.rs` (<= 400 dòng/file)
+pub async fn get_local_db_encryption_status() -> Result<DbEncryptionStatusDto, CoreError>;
+pub async fn enable_encrypted_db(key_hex: Option<String>) -> Result<DbEncryptionMigrationReportDto, CoreError>;
+pub async fn verify_local_db_integrity() -> Result<bool, CoreError>;
+pub async fn export_encrypted_backup(
+    dest_path: String,
+    passphrase: String,
+) -> Result<BackupExportReportDto, CoreError>;
+pub async fn import_encrypted_backup(
+    src_path: String,
+    passphrase: String,
+) -> Result<BackupImportReportDto, CoreError>;
+pub async fn lan_transfer_start_sender(bind_port: Option<u16>) -> Result<LanTransferSessionDto, CoreError>;
+pub async fn lan_transfer_start_receiver(qr_payload: String) -> Result<LanTransferProgressDto, CoreError>;
+pub async fn lan_transfer_resume(
+    session_id: String,
+    qr_payload: String,
+) -> Result<LanTransferProgressDto, CoreError>;
+pub async fn lan_transfer_cancel(session_id: String) -> Result<(), CoreError>;
+
+// 7. E2EE (X3DH + Double Ratchet + Sender Keys), Safety Number 60 số, Key Change, Desync, SFrame & iOS NSE Spool (GĐ4: US-033)
+// Đặt tại `core-sdk/src/api/e2ee.rs` (<= 400 dòng/file; mọi khóa bọc SecretString/Zeroize, Debug = "[REDACTED]")
+pub async fn e2ee_initialize_device_keys(one_time_prekey_count: u32) -> Result<E2eeDeviceKeysStatusDto, CoreError>;
+pub async fn e2ee_enable_conversation(
+    conv_id: String,
+    enable_sframe: bool,
+) -> Result<ConversationE2eeStatusDto, CoreError>;
+pub async fn e2ee_get_conversation_status(conv_id: String) -> Result<ConversationE2eeStatusDto, CoreError>;
+pub async fn e2ee_get_safety_number(peer_user_id: String) -> Result<SafetyNumberDto, CoreError>;
+pub async fn e2ee_mark_identity_verified(
+    peer_user_id: String,
+    fingerprint_hex: String,
+) -> Result<(), CoreError>;
+pub async fn e2ee_acknowledge_key_change(
+    peer_user_id: String,
+    peer_device_id: String,
+) -> Result<(), CoreError>;
+pub async fn e2ee_recover_desync_session(
+    conv_id: String,
+    peer_user_id: String,
+) -> Result<(), CoreError>;
+pub async fn e2ee_derive_sframe_key(
+    room_id: String,
+    conv_id: String,
+    epoch: u32,
+) -> Result<SframeKeyMaterialDto, CoreError>;
+// Duy nhất `core-sdk` Single-Writer đọc *.spool.enc AEAD từ App Group của iOS NSE, giải mã + hợp nhất SQLite + xóa spool
+pub async fn ingest_ios_nse_spool(spool_dir_path: String) -> Result<NseSpoolIngestReportDto, CoreError>;
+
+// 8. Opt-in Remote Telemetry (Zero-PII), Geo-Region & QUIC / Smart Heartbeat Diagnostics (GĐ4: US-043..US-045)
+// Đặt tại `core-sdk/src/api/telemetry.rs` (<= 400 dòng/file)
+pub async fn set_telemetry_opt_in(enabled: bool) -> Result<(), CoreError>;
+pub async fn get_telemetry_status() -> Result<TelemetryStatusDto, CoreError>;
+pub async fn flush_telemetry_now() -> Result<u32, CoreError>;
+pub async fn set_preferred_media_region(region: Option<String>) -> Result<MediaRegionStatusDto, CoreError>;
+pub async fn get_transport_diagnostics() -> Result<TransportDiagnosticsDto, CoreError>;
 
 // DTO bổ sung cho nhóm Auth Config, Blocks, Invites & Group Details (HRK-G2-03)
 pub struct AuthConfigDto {
@@ -836,7 +945,127 @@ pub struct ConversationDetailDto {
     pub members: Vec<ConversationMemberDto>,
 }
 
-// Luồng sự kiện đẩy bất đồng bộ từ `core-sdk` -> Flutter Riverpod qua StreamSink
+// DTO Giai đoạn 4 (Flat structs, zero-freezed, Zero-PII Debug cho mọi trường nhạy cảm)
+pub struct StoragePressureReportDto {
+    pub low_storage_active: bool,     // true khi available_bytes < 50 MiB (52_428_800)
+    pub freed_bytes: u64,
+    pub remaining_cache_bytes: u64,
+}
+
+pub struct DbEncryptionStatusDto {
+    pub is_encrypted: bool,
+    pub vfs_scheme: String,           // "PLAINTEXT" | "CHACHA20_HKDF_VFS_V1"
+    pub schema_version: u32,          // 2 ở GĐ4
+    pub keymeta_verified: bool,
+}
+
+pub struct DbEncryptionMigrationReportDto {
+    pub migrated_from_plaintext: bool,
+    pub pages_encrypted: u64,
+    pub integrity_ok: bool,
+    pub duration_ms: u64,
+}
+
+pub struct BackupExportReportDto {
+    pub archive_path: String,
+    pub archive_size_bytes: u64,
+    pub message_count: u64,
+    pub sha256_hex: String,
+}
+
+pub struct BackupImportReportDto {
+    pub imported_messages: u64,
+    pub deduplicated_messages: u64,
+    pub tombstones_applied: u64,
+    pub fts_reindexed: bool,
+}
+
+pub struct LanTransferSessionDto {
+    pub session_id: String,
+    pub qr_payload: String,           // Chứa IP LAN + port + X25519 ephem pubkey + session_id (không chứa DB key!)
+    pub sas_code: String,             // Mã đối chiếu 6 chữ số xác thực trực quan giữa 2 máy
+    pub listen_addr: String,
+    pub total_chunks: u32,
+    pub total_bytes: u64,
+}
+
+pub struct LanTransferProgressDto {
+    pub session_id: String,
+    pub direction: String,            // "LAN_SEND" | "LAN_RECV"
+    pub completed_chunks: u32,
+    pub total_chunks: u32,
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+    pub state: String,                // "IN_PROGRESS" | "PAUSED" | "COMPLETED" | "FAILED" | "CANCELED"
+}
+
+pub struct E2eeDeviceKeysStatusDto {
+    pub device_id: String,
+    pub identity_key_version: u32,
+    pub signed_prekey_id: u32,
+    pub available_one_time_prekeys: u32,
+}
+
+pub struct ConversationE2eeStatusDto {
+    pub conversation_id: String,
+    pub e2ee_enabled: bool,
+    pub sframe_enabled: bool,
+    pub current_sframe_epoch: u32,
+    pub has_unacked_key_change: bool,
+    pub has_desynced_sessions: bool,
+}
+
+pub struct SafetyNumberDto {
+    pub peer_user_id: String,
+    pub numeric_60_digits: String,    // 12 nhóm 5 chữ số phân tách bởi khoảng trắng (vd: "12345 67890 ...")
+    pub fingerprint_hex: String,      // SHA-256 hex chuẩn để đối chiếu QR
+    pub is_verified: bool,
+    pub verified_at_ms: Option<i64>,
+}
+
+pub struct SframeKeyMaterialDto {
+    pub room_id: String,
+    pub epoch: u32,
+    pub key_id: u32,
+    pub key_b64: String,              // 32-byte SFrame symmetric key (Zero-PII Debug: "[REDACTED]")
+}
+
+pub struct NseSpoolIngestReportDto {
+    pub files_scanned: u32,
+    pub messages_ingested: u32,
+    pub duplicates_skipped: u32,
+    pub files_deleted: u32,
+}
+
+pub struct TelemetryStatusDto {
+    pub opt_in_enabled: bool,         // Mặc định false
+    pub sample_rate_bps: u32,         // vd: 1000 = 10%
+    pub queued_events: u32,
+    pub last_flushed_at_ms: Option<i64>,
+}
+
+pub struct MediaRegionStatusDto {
+    pub preferred_region: Option<String>,
+    pub active_region: String,
+    pub failover_applied: bool,
+    pub fallback_regions: Vec<String>,
+}
+
+pub struct TransportDiagnosticsDto {
+    pub active_transport: String,     // "QUIC" | "WSS_FALLBACK" | "WSS_ONLY"
+    pub quic_fallback_ms: Option<u64>,
+    pub smart_heartbeat_secs: u32,    // 30..=300s (Mars)
+    pub active_media_region: String,
+}
+
+// Mở rộng tương thích ngược trên các DTO hiện hữu (mọi trường mới đều Option / default an toàn):
+// - `IceServersConfigDto`: bổ sung `selected_region: Option<String>`, `failover_applied: bool`, `fallback_regions: Vec<String>`, `turn_client_ip_bound: bool`
+// - `SfuJoinInfoDto`: bổ sung `region: Option<String>`, `failover_applied: bool`, `sframe_required: bool`
+// - `MessageDto`: bổ sung `is_e2ee: bool`, `e2ee_state: String` ("PLAINTEXT" | "DECRYPTED" | "DECRYPTION_DESYNC" | "PENDING_KEY")
+// - `ConversationSummaryDto`: bổ sung `e2ee_enabled: bool`
+
+// Luồng sự kiện đẩy bất đồng bộ từ `core-sdk` -> Flutter Riverpod qua `subscribe_events(StreamSink<CoreEventEnvelope>)`
+// (Flat Zero-freezed `CoreEventEnvelope` phân nhánh bằng `CoreEventKind`, giữ 100% tương thích GĐ1–GĐ3)
 pub enum CoreEvent {
     ConnectionStateChanged { state: ConnectionStateDto }, // CONNECTING | CONNECTED | OFFLINE | DRAINING
     ForceLoggedOut { code: CoreErrorCode, user_hint_key: String },
@@ -849,8 +1078,14 @@ pub enum CoreEvent {
     ReadReceiptUpdated { conversation_id: String, user_id: String, last_read_seq_id: u64 },
     MediaTransferProgress { media_id: String, transferred_bytes: u64, total_bytes: u64, state: MediaTransferStateDto, local_path: Option<String> },
     CallSignalReceived { event: CallSignalEventDto },
-    SfuEventReceived { room_id: String, event_type: String, json_payload: String },
+    SfuEventReceived { room_id: String, event_type: String, peer_user_id: String, json_payload: String },
     SecretStoreSaveRequested { refresh_token: Option<String> }, // Dành cho Mobile Keychain/Keystore
+    // --- Bổ sung Giai đoạn 4 (mọi trường tương ứng trên CoreEventEnvelope đều Option<...>) ---
+    E2eeKeyChanged { conversation_id: String, peer_user_id: String, peer_device_id: String, new_fingerprint_hex: String },
+    E2eeSessionDesynced { conversation_id: String, peer_user_id: String, server_msg_id: Option<String> },
+    BackupTransferProgress { progress: LanTransferProgressDto },
+    LowStorageWarning { available_bytes: u64, freed_cache_bytes: u64 },
+    TransportModeChanged { diagnostics: TransportDiagnosticsDto },
 }
 ```
 
@@ -879,3 +1114,10 @@ Khớp chính xác **100% (17/17 mã)** với `enum ErrorCode` trong [coding-sta
 | 15 | `RoomCapacityReached` | `ERROR_CODE_ROOM_CAPACITY_REACHED` (`15`) | `409` `"ROOM_CAPACITY_REACHED"` | Không | `error.call.room_capacity_reached` (đủ 16 người gọi nhóm SFU). |
 | 16 | `ServiceUnavailable` | `ERROR_CODE_SERVICE_UNAVAILABLE` (`16`) | `503` `"SERVICE_UNAVAILABLE"` | **Có** | `error.common.service_unavailable` (server draining, Argon2id quá tải, DB/S3 tạm lỗi). Retry theo Exponential Backoff + Full Jitter. |
 | 17 | `Internal` | `ERROR_CODE_INTERNAL` (`17`) | `500` `"INTERNAL"` | **Có** *(giới hạn)* | `error.common.internal`. Không bao giờ lộ chi tiết SQL/stack trace; đính kèm `request_id` để tra cứu log JSON. |
+
+> **Ánh xạ Giai đoạn 4 vào đúng 17 `ErrorCode` hiện hữu (0 thay đổi `chat.v1.ErrorCode`)**:
+> - `InvalidInput` (`1` / `400`): chữ ký Signed PreKey sai (`error.e2ee.invalid_prekey_signature`), mật khẩu giải mã backup sai hoặc chunk AEAD hỏng (`error.backup.invalid_passphrase` / `error.backup.corrupted_chunk`), mã QR LAN không hợp lệ (`error.transfer.invalid_qr`), sự kiện telemetry chứa trường lạ/PII (`error.telemetry.invalid_schema`), `?region=` sai định dạng (`error.call.invalid_region`).
+> - `Forbidden` (`5` / `403`): kéo PreKey của người đã chặn mình, phân phối Sender Key ngoài thành viên phòng, đóng `producer_id` không thuộc quyền sở hữu trên `CLOSE_PRODUCER`, gọi `flush_telemetry_now` khi chưa bật Opt-in (`error.telemetry.disabled`).
+> - `Conflict` (`7` / `409`): gửi tin E2EE khi chưa xác nhận cảnh báo đổi khóa (`error.e2ee.key_change_unacknowledged`), lệch phiên giải mã cần tái lập khóa (`error.e2ee.decryption_desync`), phiên LAN Transfer đang chạy song song (`error.transfer.already_active`).
+> - `QuotaExceeded` (`10` / `429`): ổ đĩa thiết bị dưới `50 MB` sau khi đã dọn cache LRU (`error.storage.low_disk`), vượt trần `200` One-Time PreKeys/thiết bị (`error.e2ee.opk_quota_exceeded`).
+> - `ServiceUnavailable` (`16` / `503`): mọi vùng SFU/TURN trong `RegionMediaDirectory` đều không khỏe mạnh (`error.call.no_healthy_region`), bộ đệm Telemetry Collector quá tải.

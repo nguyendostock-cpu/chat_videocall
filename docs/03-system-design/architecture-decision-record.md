@@ -1,9 +1,9 @@
 # Sổ Quyết Định Kiến Trúc & Công Nghệ (`architecture-decision-record.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Chặng**: Chặng 2–3 — Tech Stack, Kiến trúc, Contracts & Sprint Delta (GĐ1–GĐ3)
+- **Chặng**: Chặng 2–3 — Tech Stack, Kiến trúc, Contracts & Sprint Delta (GĐ1–GĐ4)
 - **Vai trò sở hữu**: `agile-tech-lead`
-- **Cập nhật lần cuối**: 2026-11-23
+- **Cập nhật lần cuối**: 2026-11-24
 - **Tham chiếu liên quan**: [tech-stack-decision.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/tech-stack-decision.md), [coding-standards.md](file:///D:/Project/Idea/chat_videocall/docs/03-system-design/coding-standards.md), [agile-state.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/agile-state.md)
 
 ---
@@ -13,7 +13,7 @@
 | Mã ADR | Tiêu đề Quyết định | Trạng thái | Quyết định/NFR liên kết |
 | :--- | :--- | :---: | :--- |
 | **`ADR-001`** | Modular Monolith Rust Backend (`tokio` + `axum` + `sqlx`) trên VPS Phân tầng 2 GB → 4 GB với Slow-Consumer Cap & Argon2id Semaphore | `ACCEPTED` | `A1`, `NFR-04`, `NFR-05`, `US-034`, `US-039`, `US-040` |
-| **`ADR-002`** | Local-First SQLite (`rusqlite` WAL Single-Writer + Read-Only Pool), Custom Rust FTS5 Vietnamese Tokenizer (`đ/Đ → d`), iOS Private Sandbox & `DbConnectionFactory` Sẵn sàng SQLCipher GĐ4 | `ACCEPTED` | `A2`, `G1-D4`, `NFR-01`, `US-008`, `US-015`, `US-021`, `US-032` |
+| **`ADR-002`** | Local-First SQLite (`rusqlite` WAL Single-Writer + Read-Only Pool), Custom Rust FTS5 Vietnamese Tokenizer (`đ/Đ → d`), iOS Private Sandbox & `DbConnectionFactory` Sẵn sàng Mã hóa GĐ4 *(tinh chỉnh thực thi mã hóa bởi `ADR-010`)* | `ACCEPTED` | `A2`, `G1-D4`, `NFR-01`, `US-008`, `US-015`, `US-021`, `US-032` |
 | **`ADR-003`** | Giao thức Nhị phân Protobuf (`prost` + `zstd`) qua WSS Tách biệt Hoàn toàn với Kênh Tải Tệp HTTP/2 Streaming & Object Storage S3/R2 Presigned URL qua trait `ObjectStorage` (`rusty-s3`) | `ACCEPTED` | `A2`, `G1-D2`, `NFR-04`, `NFR-05`, `US-007`, `US-012`, `US-038` |
 | **`ADR-004`** | Xác thực Ed25519 JWT Ngắn hạn (15m), Refresh Token Rotation & Bộ nhớ đệm `revoked_sessions` (`moka`, TTL 15m) Kiểm tra Đồng bộ Trên Cả WebSocket & HTTP REST | `ACCEPTED` | `G1-D3`, `NFR-05`, `US-001`, `US-002`, `US-003`, `US-042` |
 | **`ADR-005`** | Mạng 1 VPS 1 IPv4 — L4 TLS SNI Multiplexing Cổng `TCP 443` bằng Nginx `1.30.7+` (`stream ssl_preread`), `coturn` (GĐ2) & `mediasoup` Rust Crate Không Node.js (GĐ3) | `ACCEPTED` | `A1`, `A3`, `NFR-04`, `US-018`, `US-025`, `US-037` |
@@ -21,6 +21,7 @@
 | **`ADR-007`** | Mô hình Dữ liệu Server Tách Bảng Bền Vững khỏi Bảng Phân vùng TTL theo Ngày (`DROP PARTITION < 50 ms`), Khóa Điều kiện `SYNC_GAP_EXPIRED`, `timeline_epoch` & Revocation Tombstone (90–180 ngày) | `ACCEPTED` | `A2`, `G1-D2`, `NFR-02`, `US-011`, `US-013`, `US-014`, `US-038`, `US-042` |
 | **`ADR-008`** | Giám sát Siêu nhẹ Day-1 (`tracing` JSON Zero-PII + `metrics-exporter-prometheus` `/metrics` ≤ 80 MB RAM) & Nạp Cấu hình Động `SIGHUP` (`arc-swap`) + Admin CLI | `ACCEPTED` | `A1`, `NFR-05`, `US-036`, `US-041`, `US-042` |
 | **`ADR-009`** | `chat-sfu-node` Pure-Rust Zero-Decryption UDP RTP/SRTP Router (sau trait `SfuMediaBackend`), Cầu nối Screen Share 5 OS & Phân tách Giới hạn HTTP Body `64 KiB / 26 MiB` | `ACCEPTED` | `G3-P2-D2`, `UI-D1`, `NFR-03`, `NFR-04`, `NFR-05`, `US-025`..`US-029`, `SEC-G2-M01`, `SEC-G2-M02` |
+| **`ADR-010`** | GĐ4 `0` OpenSSL / `100%` Offline `Cargo.lock`, Pure-Rust Encrypting SQLite VFS Shim (`ChaCha20` + `HKDF` + `.keymeta`) & LAN Resumable Transfer, Safe-Rust E2EE (`X3DH`/`Double Ratchet`/`Sender Keys`/SFrame/iOS NSE Spool), `ClusterBroker`/`Singleflight`/`ShardRouter`/Geo-SFU `CLOSE_PRODUCER`, `quinn` QUIC/Smart Heartbeat, Đóng gói 5 OS & Đóng `SEC-G2-L01..L03` | `ACCEPTED` | `G3-P3-D2`, `A1`..`A4`, `NFR-01`..`NFR-05`, `US-030`..`US-033`, `US-043`..`US-045`, `SEC-G2-L01`..`L03`, `LOW-G3-P3-01` |
 
 ---
 
@@ -254,3 +255,89 @@
 - **Hệ quả (Consequences)**:
   - *(Tích cực)* Toàn bộ Rust workspace duy trì **100% Safe Rust (`#![forbid(unsafe_code)]`, trừ `fts_vi.rs`)**, **`0` OpenSSL**, **`0` crate Rust hay package Flutter mới**, biên dịch mượt trên Windows MSVC và cả 5 OS, vận hành gọn trong ngân sách **VPS 4 GB RAM (`Peak RSS <= 3.000 MB`, `SFU <= 650 MB`)**, định tuyến SRTP không giải mã sẵn sàng SFrame E2EE GĐ4, và đóng dứt điểm `SEC-G2-M01` + `SEC-G2-M02`.
   - *(Đánh đổi)* `SfuRouterBackend` chuyển tiếp UDP RTP/SRTP dựa trên header/extension metadata mà không chạy vòng lập trình mã hóa/giải mã WebRTC C++ trên server; các kịch bản sản xuất Linux chuyên sâu cần RTCP/GCC C++ của `mediasoup` sẽ cắm adapter IPC `mediasoup-worker` qua trait `SfuMediaBackend` mà không thay đổi kiến trúc gateway hay giao thức client. Tương tự, việc giữ `0` plugin Flutter mới đòi hỏi bảo trì parity cho kênh `chat.videocall/screen_share` trên đủ 5 thư mục native của `client/`.
+
+---
+
+## `ADR-010`: Kiến Trúc GĐ4 — `0` OpenSSL / `100%` Offline `Cargo.lock`, Pure-Rust Encrypting SQLite VFS Shim, Safe-Rust E2EE/SFrame/iOS NSE Spool, Mở Rộng Cụm `100k+`, `quinn` QUIC, Đóng Gói 5 OS & Đóng Nợ `SEC-G2-L01..L03`
+
+- **Trạng thái**: `ACCEPTED` (2026-11-24 — Mở khóa có kiểm soát GĐ4 theo `G3-P3-D2`; thay thế phần kích hoạt `bundled-sqlcipher-vendored-openssl` trong `ADR-002` §4 và mở rộng `ADR-001`, `ADR-003`, `ADR-004`, `ADR-008`, `ADR-009` cho quy mô Cluster 100k+, E2EE & Phát hành 5 OS)
+- **Truy vết & Liên kết**: `G3-P3-D2`, `A1`..`A4`, `NFR-01`..`NFR-05`, `US-030`, `US-031`, `US-032`, `US-033`, `US-043`, `US-044`, `US-045`, `SEC-G2-L01`, `SEC-G2-L02`, `SEC-G2-L03`, `LOW-G3-P3-01`
+- **Bối cảnh (Context)**:
+  Theo quyết định **`G3-P3-D2`** (khởi động Giai đoạn 4 từ `main @ 9f6ab6a`, `7 US / 53 SP`), hệ thống cần hoàn thiện đồng thời 6 năng lực cấp Production: (1) Đóng gói chuẩn & ký số 5 hệ điều hành kèm dọn đệm khi ổ đĩa `< 50 MB` (`US-030`, `US-031`); (2) Mã hóa toàn bộ CSDL SQLite cục bộ, Encrypt-in-Place migration từ DB GĐ1–GĐ3 và truyền/nhập lịch sử mã hóa vượt TTL qua LAN QR / Backup (`US-032`); (3) E2EE Chat (`X3DH` + `Double Ratchet` + `Sender Keys`), SFrame cho SFU và giải mã thông báo đẩy iOS NSE không chạm SQLite WAL (`US-033`); (4) Nhân bản Stateless Gateway `100k+` người dùng, Request Coalescing `500 -> 1` và Remote Client Telemetry ẩn danh (`US-043`); (5) Sharding theo `conversation_id`, Read Replicas, WAL Archiving `RPO <= 15m` và Geo-SFU/TURN Failover `<= 30s` (`US-044`); (6) Truyền tải QUIC + Fallback WSS `<= 2.000 ms` + Smart Heartbeat tự học NAT (`US-045`); đồng thời đóng triệt để `CLOSE_PRODUCER` (`LOW-G3-P3-01`) và nợ bảo mật `SEC-G2-L01..L03`.
+
+  Tuy nhiên, phương án dự kiến ban đầu từ Chặng 2 (`bundled-sqlcipher-vendored-openssl` trong `ADR-002` §4 và kéo thêm crate ngoài như `libsignal`/`async-nats`/`redis`) đụng trực diện 3 rào cản kỹ thuật và chuỗi cung ứng ở môi trường thực thi đa nền tảng:
+  1. **Xung đột tuyệt đối với chính sách `0` OpenSSL & Biên dịch chéo 5 OS**: `bundled-sqlcipher-vendored-openssl` kéo toàn bộ bộ biên dịch C/Perl OpenSSL vào `core-sdk`, vi phạm lệnh cấm `openssl`/`openssl-sys` của `scripts/check-dependency-policy.{ps1,sh}`, phình kích thước binary Mobile/Desktop và dễ gãy biên dịch chéo Windows MSVC / Android NDK / iOS / Linux AppImage.
+  2. **Ràng buộc `100%` Offline `Cargo.lock` & `0` sửa `client/pubspec.yaml`**: Toàn bộ cây phụ thuộc đã có sẵn đầy đủ các nguyên thủy mật mã & truyền tải chuẩn công nghiệp trong `Cargo.lock` (`ring 0.17.14`, `chacha20 0.10.2`, `hkdf 0.13.0`, `curve25519-dalek 5.0.0`, `ed25519-dalek 3.0.0`, `argon2 0.6.0`, `quinn 0.11.12`, `zeroize 1.9.2`, `rand 0.10.4`), cho phép dựng trọn vẹn GĐ4 với **`0` crate ngoài mới tải từ Internet** và **`0` package Flutter mới**.
+  3. **Bảo toàn tuyệt đối kiến trúc Local-First (`NFR-01`)**: Cơ chế mã hóa SQLite bắt buộc giữ nguyên chế độ `WAL`, `SqliteReadOnlyPool` (2–4 reader), custom tokenizer `FTS5` `vi_norm` (`đ/Đ -> d`, `P95 <= 30 ms` Desktop / `<= 60 ms` Mobile ở 100k tin) và không phá vỡ tính cô lập Private Sandbox trên iOS (`0` `0xdead10cc`).
+
+- **Các phương án xem xét (Options)**:
+  1. **Option A — `0` OpenSSL Vĩnh Viễn + `100%` Offline `Cargo.lock` (`ring`/`chacha20`/`hkdf`/`curve25519-dalek`/`ed25519-dalek`/`argon2`/`quinn`/`zeroize`/`rand`) + Pure-Rust Encrypting SQLite VFS Shim (`encrypted_vfs.rs` `<= 320` dòng) + Safe-Rust E2EE/SFrame/iOS NSE Spool + `ClusterBroker` TCP Pub/Sub / `Singleflight` / `ShardRouter` / Geo-SFU `CLOSE_PRODUCER`**: Kiểm soát 100% bề mặt mật mã & bộ nhớ bằng Rust thuần, `0` OpenSSL, `0` tải crate mới, biên dịch mượt trên 5 OS, đáp ứng trọn vẹn `US-030`..`US-033`, `US-043`..`US-045` & `SEC-G2-L01..L03`.
+  2. **Option B — Kích hoạt `rusqlite` `bundled-sqlcipher-vendored-openssl` + Kéo thêm `libsignal-protocol`, `async-nats`, `redis`, `age`**: Kéo OpenSSL C vào `core-sdk` (phá vỡ chính sách `0` OpenSSL và phình binary > ngân sách Mobile/Desktop), phá vỡ nguyên tắc `100%` offline `Cargo.lock` và bắt buộc dựng thêm tiến trình môi giới ngoài trong mọi bài kiểm thử cụm.
+  3. **Option C — Chỉ mã hóa từng cột `body_text` ở tầng ứng dụng (không mã hóa page SQLite) và giữ nguyên Single-Node WSS**: Không bảo vệ metadata bảng/chỉ mục `FTS5` trên đĩa khi bị sao chép file `.db` (không đạt `US-032` AC#1) và không đáp ứng mục tiêu mở rộng `100k+` / `QUIC` (`US-043`..`US-045`).
+
+- **Quyết định (Decision)**:
+  Chọn **Option A** với 6 trụ cột kỹ thuật bắt buộc xuyên suốt GĐ4 (`WP-32` → `WP-43`):
+
+  1. **Chính Sách `0` OpenSSL Vĩnh Viễn, `100%` Offline `Cargo.lock` & Khóa Hợp Đồng Tại `WP-32`**:
+     - **Cấm tuyệt đối `openssl`, `openssl-sys`, `native-tls` và `bundled-sqlcipher-vendored-openssl`** xuyên suốt mọi giai đoạn GĐ1–GĐ4; **giữ `0` thay đổi trên `client/pubspec.yaml` và `client/pubspec.lock`**.
+     - **Chỉ khai báo vào `[workspace.dependencies]` tại `WP-32` các crate đã có sẵn chính xác phiên bản trong `Cargo.lock`** (không tải thêm bất kỳ crate ngoài nào):
+       - `ring = "0.17.14"` (AEAD `ring::aead::CHACHA20_POLY1305` cho `.keymeta`, backup/LAN chunks, E2EE Double Ratchet / Sender Keys / SFrame, iOS NSE spool và `admin-cli backup-seal/open`; CSPRNG `SystemRandom`; backend TLS 1.3 cho `rustls`/`quinn`).
+       - `chacha20 = "0.10.2"` (mã hóa dòng theo trang `4096` byte trong `encrypted_vfs.rs`).
+       - `hkdf = "0.13.0"` (kết hợp `sha2 = "0.11.1"` / `hmac = "0.13.0"` cho `HKDF-SHA256` dẫn xuất khóa trang VFS, X3DH, Double Ratchet, Sender Keys, SFrame, LAN session key).
+       - `curve25519-dalek = "5.0.0"` (`X25519` Montgomery DH cho X3DH, Double Ratchet DH step và ghép đôi QR LAN Transfer).
+       - `ed25519-dalek = "3.0.0"` (Identity Key, ký Signed PreKey, EdDSA JWT).
+       - `argon2 = "0.6.0"` (`Argon2id` KDF cho mật khẩu khôi phục Backup cục bộ & băm mật khẩu người dùng).
+       - `quinn = "0.11.12"` (cùng `quinn-proto 0.11.19` + `quinn-udp 0.5.16` + `rustls 0.23.46` ring provider cho truyền tải QUIC ở `core-sdk` & `chat-gateway`).
+       - `zeroize = "1.9.2"` (xóa trắng tự động khóa DEK, ratchet state, prekey secret, passphrase ngay khi drop).
+       - `rand = "0.10.4"` (CSPRNG `OsRng` thống nhất cho mọi thao tác sinh khóa/nonce/salt).
+     - Sau mốc `WP-32`, khóa cứng `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `client/pubspec.yaml` cho toàn bộ Wave 1..Wave 4. Duy trì trần cứng **`<= 400` dòng/tệp** toàn kho (kể cả prod, test, script), `100% LF` (`CR = 0`), và `#![forbid(unsafe_code)]` trên toàn bộ crate `server/*` cũng như mọi module không-FFI của `core-sdk`.
+
+  2. **`US-032` — Pure-Rust Encrypting SQLite VFS Shim (`encrypted_vfs.rs`), Encrypt-in-Place & LAN Resumable Transfer**:
+     - **Pure-Rust Encrypting VFS Shim (`core-sdk/src/storage/encrypted_vfs.rs`, giới hạn cứng `<= 320` dòng)**:
+       - Giữ nguyên `rusqlite = "0.43.0"` với `features = ["bundled", "modern_sqlite", "limits"]` (`libsqlite3-sys 0.40.0`, `0` OpenSSL).
+       - Đăng ký VFS tùy biến bọc trên OS VFS mặc định (`sqlite3_vfs_find(NULL)` → `sqlite3_vfs_register`) để chặn trong suốt các lời gọi I/O ở mức trang **`4096` byte**: mã hóa toàn bộ **`MAIN_DB`** (`SQLITE_OPEN_MAIN_DB`), **payload `4096` byte của từng khung `-wal`** (`SQLITE_OPEN_WAL` — bảo toàn cấu trúc header WAL 32 byte & header khung 24 byte để SQLite WAL recovery/checksum vận hành nguyên vẹn) và **rollback journal** (`SQLITE_OPEN_MAIN_JOURNAL`).
+       - Dùng **`ChaCha20` (`chacha20 0.10.2`)** kết hợp **`HKDF-SHA256` (`hkdf 0.13.0`)** dẫn xuất `(page_key, page_nonce)` tách biệt theo `(db_salt, file_domain, page_no/frame_no)` từ khóa chủ 256-bit lưu trong OS Keychain/Keystore (`SecretStore`).
+       - Duy trì tệp sidecar **`.keymeta`** lưu phiên bản định dạng VFS, `page_size = 4096`, `db_salt` và bản kiểm tra khóa được niêm phong AEAD bằng **`ring::aead::CHACHA20_POLY1305`** (`ring 0.17.14`) — phát hiện ngay khóa sai hoặc giả mạo tệp trước khi SQLite đọc trang dữ liệu.
+       - Bảo toàn nguyên vẹn kiến trúc `WAL` Single-Writer + **`SqliteReadOnlyPool`** (2–4 reader) + **`FTS5` `vi_norm`** (`đ/Đ ↔ d`), giữ hiệu năng tìm kiếm 100.000 tin nhắn **`P95 <= 30 ms` (Desktop) / `<= 60 ms` (Mobile)** và `0` `SQLITE_BUSY`; file `.db` trên đĩa không còn header `"SQLite format 3\0"` và không thể mở bằng công cụ `sqlite3` thông thường.
+       - **Encrypt-in-Place Migration trong `DbConnectionFactory` (`core-sdk/src/storage/factory.rs`)**: Phát hiện DB bản rõ GĐ1–GĐ3 qua `is_plaintext_sqlite_header`, thực thi `PRAGMA wal_checkpoint(TRUNCATE)`, sao chép chuyển đổi toàn bộ sang tệp đích đã mã hóa qua VFS mới + ghi `.keymeta` niêm phong AEAD + `fsync` + hoán đổi nguyên tử (tự hồi phục nguyên vẹn nếu mất điện giữa chừng).
+       - **Đăng ký Ngoại lệ `unsafe` C-FFI Thứ Hai**: Tại `WP-32`, cập nhật `scripts/check-dependency-policy.{ps1,sh}` cho phép **`core-sdk/src/storage/encrypted_vfs.rs`** là ngoại lệ `unsafe` C-FFI thứ hai duy nhất bên cạnh `core-sdk/src/storage/fts_vi.rs` (và mã sinh tự động `frb_generated*.rs`), bắt buộc kèm bộ kiểm thử tách riêng (`encrypted_vfs_tests.rs` / `encrypted_db_and_transfer_test.rs`).
+     - **Encrypted Local Backup & LAN Resumable Transfer (`core-sdk/src/backup_transfer/`)**:
+       - **Backup cục bộ mã hóa**: Dẫn xuất khóa từ mật khẩu khôi phục qua **`Argon2id` (`argon2 0.6.0`)** + niêm phong từng khối **`64 KiB`** bằng **`ChaCha20-Poly1305` (`ring 0.17.14`)** kèm AAD gắn `chunk_index`/`backup_id`; nhập vào thiết bị mới hợp nhất không trùng lặp theo `server_msg_id` / `(conversation_id, timeline_epoch, seq_id)`, áp dụng Revocation Tombstone và tái lập chỉ mục FTS5.
+       - **LAN TCP Transfer có thể tiếp tục (Resumable Chunking)**: Ghép đôi hai thiết bị qua **QR chứa khóa công khai tạm thời `X25519` (`curve25519-dalek 5.0.0`) + session nonce + địa chỉ LAN** kèm xác nhận **SAS (Short Authentication String)** chống MITM; dẫn xuất khóa phiên bằng `HKDF-SHA256`; truyền theo khối **`64 KiB`** mã hóa AEAD `ChaCha20-Poly1305` hỗ trợ lệnh **`resume_from_chunk`** để khi đứt kết nối tại **`60%`** có thể nối tiếp chính xác từ khối đã xác thực cuối cùng (hoặc rollback sạch không hỏng DB Thiết bị B).
+
+  3. **`US-033` — Safe-Rust E2EE (`X3DH` + `Double Ratchet` + `Sender Keys`), SFrame Media & iOS NSE Spool**:
+     - **100% Safe Rust (`#![forbid(unsafe_code)]`) trong `core-sdk/src/e2ee/`**:
+       - **1-1 E2EE (`X3DH` + `Double Ratchet`)**: Cặp khóa định danh dài hạn `ed25519-dalek 3.0.0` + trao đổi khóa `X25519` (`curve25519-dalek 5.0.0`) với bộ PreKeys (`IdentityKey`, `SignedPreKey` có chữ ký Ed25519, `OneTimePreKeys`) công bố qua server; tiến hóa khóa phiên liên tục bằng `Double Ratchet` (`HKDF-SHA256` + `ChaCha20-Poly1305` `ring 0.17.14`, giới hạn số khóa tin nhắn bỏ qua `MAX_SKIP` chống DoS, tự động `Zeroize`).
+       - **Group E2EE (`Sender Keys`)**: Mỗi thành viên duy trì chuỗi `Sender Key` riêng ratcheted bằng `HKDF-SHA256`, phân phối `SenderKeyDistributionMessage` tới từng thành viên qua kênh Double Ratchet 1-1 và xoay vòng khóa ngay khi có thành viên bị xóa khỏi nhóm.
+       - **Xác minh & Phục hồi**: Sinh **Safety Number 60 chữ số** (12 nhóm 5 số từ băm SHA-256 chuẩn hóa khóa định danh hai đầu + QR), phát **Key-Change Warning** minh bạch khi khóa định danh đối phương đổi, và xử lý **Decryption Desync** bằng trạng thái chờ đồng bộ khóa kèm luồng tự tái thiết lập phiên (tuyệt đối không hiển thị ký tự rác).
+       - **SFrame Media Encryption cho SFU**: Mã hóa khung media ở tầng ứng dụng (**SFrame** dùng `ChaCha20-Poly1305` + `HKDF-SHA256` từ khóa phiên E2EE) nằm bên trong payload SRTP; **`chat-sfu-node` tiếp tục vận hành `0%` giải mã** (`ADR-009`), chỉ đọc header RTP 12 byte + Audio-Level + SVC descriptor để chuyển tiếp an toàn.
+     - **iOS `NotificationServiceExtension` (NSE) Append-Only Spool (`< 24 MB` RAM, `0` `0xdead10cc`)**:
+       - Tiến trình iOS NSE viết bằng Native Swift giới hạn bộ nhớ **`< 24 MB` RAM**, đọc khóa giải mã push từ **Keychain Access Group** và **CHỈ ghi bản tin vào các tệp hàng đợi phẳng độc lập (`append-only AEAD spool files`) trong App Group** — **`0` mở SQLite WAL** (triệt tiêu hoàn toàn nguy cơ crash `0xdead10cc` và Jetsam).
+       - Khi Main App mở lại, duy nhất Single-Writer của `core-sdk` chạy **`ingest_ios_nse_spool`** theo kiểu **idempotent** (xác thực AEAD, khử trùng theo `server_msg_id`/`seq_id`, ghi vào SQLite private sandbox + FTS5 rồi xóa sạch tệp spool đã xử lý).
+
+  4. **`US-043` / `US-044` / `LOW-G3-P3-01` — Mở Rộng Ngang `100k+`, Sharding/Replicas, Geo-SFU & Lệnh Thứ 10 `CLOSE_PRODUCER`**:
+     - **`ClusterBroker` TCP Pub/Sub (`server/sync-engine/src/broker/`)**: Cài đặt trực tiếp sau trait `MessageBroker` hiện có (100% Pure-Rust `tokio::net::TcpStream`, `0` crate ngoài mới, sẵn sàng thay cắm NATS JetStream / Redis Streams trong triển khai lớn mà không đổi code nghiệp vụ), định tuyến tin nhắn, báo hiệu cuộc gọi và `SessionRevoked` xuyên `2+` Stateless `chat-gateway` nodes với **`P95 <= 200 ms`**, sức chịu tải **`10.000–25.000 WS/node`** (2 vCPU / 2 GB RAM) và Rolling Drain Availability **`>= 99,9%`**.
+     - **`SingleflightCoalescer`**: Gộp đồng thời các yêu cầu đọc Snapshot/lịch sử phòng nóng (ví dụ **500 thành viên mở cùng lúc -> `1` truy vấn PostgreSQL duy nhất**), có trần hàng đợi và timeout tường minh.
+     - **Remote Client Telemetry Ingestion (`US-043`)**: Luồng thu thập ẩn danh Opt-in/Sampled (`crash_free`, `cold_start_ms`, `sqlite_busy`, `wal_size_bytes`) tách biệt khỏi đường nóng nhắn tin, khóa chặt Zero-PII và giới hạn tốc độ riêng.
+     - **`ShardRouter` + `ReadReplicaSelector` & WAL Archiving (`US-044`)**: Định tuyến phân mảnh nhất quán theo `conversation_id` kết hợp bộ chọn Read Replica có healthcheck fallback về Primary; tích hợp **`wal-archive-s3.sh`** lưu trữ liên tục WAL sang S3/R2 đạt **`RPO <= 15 phút`** cùng Media Lifecycle TTL (chi phí lưu trữ **`< 10%`** so với lưu vĩnh viễn).
+     - **Geo-SFU/TURN `RegionMediaDirectory`**: Bảng điều hướng cụm SFU/TURN theo vùng địa lý (`>= 2` vùng), ưu tiên cụm Edge độ trễ thấp nhất (`CPU/core SFU <= 70%`, thiết lập cuộc gọi `P95 <= 2.0 s`), tự động **failover sang vùng khỏe mạnh trong `<= 30s`** khi vùng hiện tại lỗi healthcheck.
+     - **`SfuControlAction::CloseProducer` (`CLOSE_PRODUCER` — lệnh thứ 10)**: Bổ sung lệnh thứ 10 vào `proto/v1/signaling.proto` & `chat-sfu-node` tại `WP-32`, giải quyết dứt điểm giới hạn `LOW-G3-P3-01` của GĐ3 để khi người dùng dừng chia sẻ màn hình hoặc tắt camera giữa phiên, SFU thu hồi ngay producer tương ứng và phát `PRODUCER_CLOSED(kind, source_kind)` tức thì tới phòng.
+
+  5. **`US-045` — Truyền Tải `quinn` QUIC, Fallback WSS `<= 2.000 ms` & Smart Heartbeat Mars (`45s..300s`)**:
+     - Sử dụng **`quinn = "0.11.12"`** (`rustls 0.23.46` ring provider, `0` OpenSSL) làm kênh truyền tải ưu tiên trên UDP ở cả `core-sdk` và `chat-gateway` QUIC listener, dùng chung khung nhị phân `chat-proto`, hỗ trợ **0-RTT reconnect** và loại bỏ TCP Head-of-Line Blocking.
+     - **Fallback WSS Tự Động `<= 2.000 ms`**: Nếu mạng doanh nghiệp/nhà mạng chặn UDP hoặc bắt tay QUIC vượt ngưỡng **`<= 2.000 ms`**, `core-sdk` chuyển mượt sang WSS/TLS 1.3 (`tokio-tungstenite`) mà không mất phiên hay rơi tin nhắn Outbox.
+     - **Smart Heartbeat Mô Hình WeChat Mars (`45s..300s`)**: Tự học chu kỳ NAT tối ưu theo từng hồ sơ mạng (Wi-Fi/4G/5G/SSID hash ẩn danh) bằng chiến lược bước nhảy thăm dò trong biên **`45s..300s`**; khi gói thăm dò timeout hoặc đổi mạng (ví dụ từ NAT 5 phút sang Wi-Fi công cộng 45 giây), lập tức hạ về chu kỳ an toàn **`30s`** và học lại để tối ưu pin di động.
+
+  6. **`US-030`..`US-031` Đóng Gói 5 OS, Low-Disk `< 50 MB` & Đóng Triệt Để `SEC-G2-L01..L03`**:
+     - **Đóng gói chuẩn 5 OS (`scripts/packaging/`, `.github/workflows/`)**:
+       - **Desktop (`US-030`)**: Windows `.msi`/`.exe` **`<= 45 MB`** (Authenticode signing, Windows Firewall rule, gỡ cài đặt sạch); macOS single-arch `.dmg` **`<= 45 MB`** (Hardened Runtime, Apple Notarization, entitlements `audio-input`/`camera`/`network.client`); Ubuntu/Debian `.deb` **`<= 45 MB`** (khai báo đủ `Depends:`); Linux **`AppImage` `<= 75 MB`** dựng trên Ubuntu `22.04` (`glibc 2.35`), gắn **`RPATH=$ORIGIN/lib`** cho `libcore_sdk.so` và **cấm tuyệt đối đóng gói cứng `libpipewire`, `libspa`, `libdbus`, `xdg-desktop-portal`** để không xung đột ABI host.
+       - **Mobile (`US-031`)**: Android `.apk`/`.aab` `--split-per-abi` (`arm64-v8a`, `armeabi-v7a`) & iOS `.ipa` **`<= 35 MB`** per-ABI (`--obfuscate --split-debug-info`, `--tree-shake-icons`), đáp ứng Store Policy Checklist (gồm `US-006` và iOS NSE `0` WAL).
+       - **Low-Disk Resilience (`< 50 MB`)**: Khi bộ nhớ thiết bị xuống dưới **`50 MB`**, `core-sdk` kích hoạt tự động **LRU eviction** giải phóng thumbnail/media cache tạm trong `media_cache`, **bảo toàn 100% tin nhắn văn bản** trong SQLite và phát cảnh báo tới UI không crash.
+     - **Đóng Triệt Để Nợ AppSec GĐ2–GĐ3 (`SEC-G2-L01..L03`)**:
+       - **`SEC-G2-L01`**: Hoàn tất 1/3 còn lại — ghim **SHA256 digest** cho mọi container image phát hành trong `deploy/docker-compose.yml` / release manifest, kết hợp ràng buộc **TURN IP-binding** tăng cường cho chứng chỉ TURN tạm thời.
+       - **`SEC-G2-L02`**: Khai báo quyền tối thiểu **`permissions: contents: read`**, ghim **commit SHA đầy đủ** cho mọi GitHub Action trong `.github/workflows/*.yml`, kích hoạt kiểm tra CVE/SCA tự động (`cargo-audit` / offline advisory check), và chuẩn hóa `OsRng` (`rand 0.10.4` / `ring::rand::SystemRandom`) cho mọi điểm sinh khóa mật mã.
+       - **`SEC-G2-L03`**: Hoàn tất phần Backup AEAD còn lại — bổ sung lệnh **`admin-cli backup-seal` / `backup-open`** (dùng Pure-Rust AEAD **`ChaCha20-Poly1305` `ring 0.17.14`** + `HKDF-SHA256` / `Argon2id`) tích hợp trực tiếp vào `backup-persistent.sh` thay cho cơ chế mã hóa cũ không xác thực, đồng thời duy trì kiểm thử biên/fuzzing cho parser RTP/SDP/E2EE.
+
+- **Hệ quả (Consequences)**:
+  - *(Tích cực)* Duy trì **`0` OpenSSL vĩnh viễn** trên toàn bộ 4 giai đoạn, **`100%` build offline từ `Cargo.lock` sẵn có**, **`0` thay đổi `client/pubspec.yaml`**, đạt đầy đủ SLO bảo mật/hiệu năng (`FTS5 100k <= 30/60 ms`, `Cluster P95 <= 200 ms`, `Failover <= 30s`, `QUIC->WSS <= 2s`, `RPO <= 15m`, `0` `0xdead10cc`, bộ cài `<= 35/45/75 MB`) và đóng sạch 100% nợ `SEC-G2-L01..L03` + `CLOSE_PRODUCER`.
+  - *(Đánh đổi)* `core-sdk/src/storage/encrypted_vfs.rs` (`<= 320` dòng) là module C-FFI `unsafe` thứ hai cần kiểm toán bảo mật và kiểm thử độ bền crash/WAL/sai khóa nghiêm ngặt ngang hàng `fts_vi.rs`; `ClusterBroker` TCP Pub/Sub đáp ứng đầy đủ cụm đa node và CI offline nhưng cụm quy mô triệu kết nối sau GĐ4 có thể cắm adapter NATS JetStream / Redis Streams qua đúng trait `MessageBroker` đã tách sẵn; bước ký số Authenticode / Apple Notarization thực tế phụ thuộc chứng chỉ tổ chức trên runner release chuyên dụng.

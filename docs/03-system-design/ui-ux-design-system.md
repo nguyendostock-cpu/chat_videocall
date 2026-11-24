@@ -1,13 +1,13 @@
 # Hệ Thống Thiết Kế Giao Diện & Quy Chuẩn Đa Nền Tảng (`ui-ux-design-system.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Ubuntu/Debian Linux, Android, iOS)
-- **Giai đoạn**: Giai đoạn 3 (`GĐ3` — Wave 0A: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**)
-- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`)
-- **Cập nhật lần cuối**: `2026-11-23`
+- **Giai đoạn**: Giai đoạn 3 (`GĐ3`: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**) & Giai đoạn 4 (`GĐ4` — Wave 0A: **E2EE/SFrame**, **Encrypted SQLite/Backup/QR LAN Transfer**, **Low Storage `< 50 MB`**, **Telemetry Opt-in & QUIC/Geo-Region**)
+- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`, `ui-ux-p4`)
+- **Cập nhật lần cuối**: `2026-11-24`
 - **Tài liệu & Mã nguồn Tham chiếu Bắt buộc**:
-  - [agile-state.md](../04-sprint-management/agile-state.md) (`UI-D1`, `G3-P2-D2`)
-  - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node` Pure-Rust `SfuRouterBackend`, `chat.videocall/screen_share` & `screen_share_events`, `UI-D1`)
-  - [product-backlog.md](../02-product-planning/product-backlog.md) (`US-025`..`US-029`)
+  - [agile-state.md](../04-sprint-management/agile-state.md) (`UI-D1`, `G3-P2-D2`, `G3-P3-D2`)
+  - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node` Pure-Rust `SfuRouterBackend`, `chat.videocall/screen_share` & `screen_share_events`, `UI-D1`; `ADR-010`: Pure-Rust Encrypting SQLite VFS `encrypted_vfs.rs`, X3DH/Double Ratchet/Sender Keys/SFrame/iOS NSE Spool, `quinn` QUIC + Smart Heartbeat, Geo-SFU/TURN & 5-OS Packaging)
+  - [product-backlog.md](../02-product-planning/product-backlog.md) (`US-025`..`US-033`, `US-043`..`US-045`)
   - [user-personas.md](../02-product-planning/user-personas.md) (`P-01`..`P-05`)
   - [system-architecture.md](./system-architecture.md) (FSD 6 tầng + `core-sdk` + `flutter_webrtc` Native `Texture`)
   - [coding-standards.md](./coding-standards.md) (§3.3 Flutter FSD, `<= 400` dòng/tệp, `<= 60` dòng/hàm, `ref.select()`, `.autoDispose`)
@@ -241,3 +241,97 @@ Tuân thủ 100% kiểm tra tự động của [check-dependency-policy.ps1](../
 - **Phạm vi `WP-27a` (`UI-D1` Adaptive Shell & Desktop Affordances)**: Sở hữu `client/lib/shared/ui/**`, `client/lib/widgets/chat/**`, `client/lib/pages/{chat,contacts,settings}/**` (cài đặt toàn bộ Design Tokens, Breakpoints `<720 / 720..1099 / >=1100`, `.adaptive` controls, Hover Toolbar, Context Menu chuột phải, `Ctrl/Cmd+K`, `Escape`, và nút `"Họp nhóm SFU"`).
 - **Phạm vi `WP-27b` (Group Call SFU 3–16, Make-Before-Break & Screen Share 5 OS)**: Sở hữu `client/lib/shared/platform/**`, `client/lib/shared/l10n/**`, `client/lib/entities/call/**`, `client/lib/features/call/**`, `client/lib/widgets/call/**`, `client/lib/pages/call/**` (tiêu thụ các Design Tokens từ `shared/ui/` do `WP-27a` chuẩn hóa hoặc khớp đúng chữ ký token đã khóa trong tài liệu này).
 - **Phạm vi `WP-28b` (Tích hợp Wave 3)**: Nối FRB v2 `client/lib/shared/sdk/**` (`call_upgrade_to_sfu`, `sfu_send_control`, `sfu_update_viewport`, `SfuEventReceived`) với `app/router.dart` & `app/app_call_coordinator.dart`.
+
+---
+
+## 8. Mở Rộng Hệ Thống Thiết Kế Cho Giai Đoạn 4 (`GĐ4` — E2EE/SFrame, Encrypted SQLite/LAN QR, Low Storage & QUIC/Telemetry)
+
+Giai đoạn 4 (`US-030`..`US-033`, `US-043`..`US-045`, `ADR-010`) giữ nguyên 100% nền tảng `UI-D1`, khóa cứng `client/pubspec.yaml` (**0 package UI/QR bên thứ 3 mới**), giữ nguyên trần `<= 400` dòng/tệp & `<= 60` dòng/hàm, và bổ sung các token/nguyên tử thiết kế chuyên biệt cho bảo mật đầu-cuối, mã hóa lưu trữ cục bộ, truyền LAN qua QR, cảnh báo đầy bộ nhớ `< 50 MB`, Telemetry tự nguyện Zero-PII và chỉ báo truyền tải `QUIC`/Geo-Region siêu gọn.
+
+### 8.1. Mở Rộng `AppSemanticColors` Cho GĐ4 (`client/lib/shared/ui/app_semantic_colors.dart`)
+
+> [!IMPORTANT]
+> **Tương thích ngược 100% với GĐ3**: Toàn bộ `14` trường hiện có trong [app_semantic_colors.dart](../../client/lib/shared/ui/app_semantic_colors.dart) giữ nguyên tên và giá trị. Bổ sung `13` trường GĐ4 (tổng `27` trường, tệp vẫn giữ `~230` dòng `<< 400` dòng trần) với sắc thái **emerald-teal** riêng cho bảo mật E2EE/SFrame để không bao giờ nhầm với màu xanh lá `activeSpeakerRing` (`#22C55E`) hay tím `screenShareAccent` (`#6D28D9`).
+
+| Token Mới (`AppSemanticColors`) | Light Value | Dark Value | Mục đích & Tỷ lệ Tương phản WCAG 2.2 AA |
+| :--- | :---: | :---: | :--- |
+| `e2eeVerifiedContainer` / `onE2eeVerifiedContainer` | `#D8F5EA` / `#0D6E52` | `#0D4A38` / `#B7F4DD` | Huy hiệu E2EE bật/đã xác minh Safety Number trong `ChatRoomAppBar`, `GroupInspector`, `SafetyNumberDialog`, thẻ SQLite đã mã hóa (`5.39 : 1` Light / `8.28 : 1` Dark). |
+| `e2eeStageAccent` | `#6EE7B7` | `#6EE7B7` | Biểu tượng khiên/ổ khóa **SFrame E2EE** trên nền tối `callStageSurface` (`#0F1419`) của `GroupCallPage` & `ScreenShareStage` (`12.14 : 1`, vượt xa `3.0 : 1` & `4.5 : 1`). |
+| `e2eeWarningContainer` / `onE2eeWarningContainer` | `#FFE4B5` / `#5C3000` | `#5C3400` / `#FFE4B5` | `E2eeKeyChangeBanner` khi thành viên đổi khóa định danh/cài lại app (`US-033` AC#3), cảnh báo Safety Number chưa đối chiếu, banner gián đoạn LAN Transfer ở `60%` (`9.06 : 1` Light / `8.74 : 1` Dark). |
+| `desyncSurface` / `onDesyncSurface` | `#E8EEF9` / `#2B3548` | `#232D3F` / `#DCE6FA` | Thẻ placeholder `E2eeDesyncMessageCard` (*"Đang đồng bộ lại khóa bảo mật..."*) dịu mắt, phân biệt rõ với tin nhắn lỗi đỏ (`errorContainer`) và bong bóng chat thường (`10.57 : 1` Light / `11.02 : 1` Dark). |
+| `storageCriticalContainer` / `onStorageCriticalContainer` | `#FFDAD6` / `#680008` | `#7A000C` / `#FFDAD6` | `LowStorageBanner` khi dung lượng trống `< 50 MB` (`US-031` AC#3), nhấn mạnh khẩn cấp nhưng tách biệt với lỗi phiên đăng nhập (`10.21 : 1` Light / `8.87 : 1` Dark). |
+| `transferAccent` / `onTransferAccent` | `#0369A1` / `#FFFFFF` | `#075985` / `#E0F2FE` | Thanh tiến trình chunk `64 KiB` của Backup AEAD & LAN QR Transfer, mã đối chiếu SAS 6 số và nút `"Nối lại từ 60%"` (`5.93 : 1` Light / `6.59 : 1` Dark). |
+| `transportBadgeContainer` / `onTransportBadgeContainer` | `#E0ECFF` / `#1E3A5F` | `#1C3554` / `#CFE2FF` | Pill siêu gọn (`height: 20–24dp`) hiển thị `QUIC` / `WSS` và mã vùng media (`ap-southeast`, `eu-central`, ...) không làm phình bố cục (`9.65 : 1` Light / `9.47 : 1` Dark). |
+
+> **Quy tắc Bất Biến Cho Khung Mã QR (Light & Dark Mode)**: Vùng vẽ mã QR (trong `SafetyNumberDialog` & `LanQrTransferPage`) **luôn** vẽ module tối `#0B0E14` trên nền trắng cố định `#FFFFFF` (**`19.32 : 1`**) kèm viền tĩnh (*quiet zone*) trắng tối thiểu **`16dp`** xung quanh ở **cả Light lẫn Dark Mode** để camera điện thoại luôn bắt nét và giải mã tức thì mà không bị đảo cực màu.
+
+### 8.2. Typography & Quy Chuẩn Hiển Thị Số Bảo Mật GĐ4
+
+| Thành phần Số / Mã GĐ4 | Cấu hình Typography Chuẩn | Quy tắc Bố cục Desktop & Mobile |
+| :--- | :--- | :--- |
+| **Safety Number 60 chữ số** (`US-033`) | `fontFamilyFallback: ['SF Mono', 'Consolas', 'Roboto Mono', 'monospace']`, `fontSize: 16–18dp`, `height: 1.5`, `fontWeight: w600`, `letterSpacing: 1.5`, `FontFeature.tabularFigures()` | Luôn chia đúng **12 nhóm 5 chữ số** (`4 hàng × 3 cột` trên Compact `< 720px`; `3 hàng × 4 cột` hoặc `4 × 3` căn giữa trên Medium/Expanded `>= 720px`), khoảng cách giữa các nhóm `12–16dp`, bọc `SelectionArea` / nút `Sao chép` để đối chiếu ngoài băng. |
+| **Mã Đối Chiếu SAS LAN Transfer** (`US-032`) | Monospace `24dp`, `w700`, `letterSpacing: 3.0`, `FontFeature.tabularFigures()` (định dạng `XXX-XXX`, ví dụ `482-917`) | Hiển thị nổi bật ngay dưới mã QR trên Thiết bị Gửi và màn hình xác nhận trên Thiết bị Nhận để người dùng đối chiếu mắt thường chống MITM trước khi bắt đầu bơm chunk `64 KiB`. |
+| **Chỉ Số Tiến Trình, Khối & Dung Lượng** | `labelMedium` / `bodySmall` kèm bắt buộc `FontFeature.tabularFigures()` | Áp dụng cho `%` tiến trình (`60.0%`), bộ đếm khối (`600 / 1.000 khối`), tốc độ truyền (`18.4 MB/s`), dung lượng trống (`42.3 MB`), số tin nhắn đã hợp nhất (`12.450 tin`), chu kỳ Smart Heartbeat (`180s`), và độ trễ vùng media (`24 ms`). |
+| **Pill Truyền Tải `QUIC` / `Geo-Region`** | `labelSmall` (`11dp`, `w600`, `maxLines: 1`, `overflow: TextOverflow.ellipsis`) | Chiều cao tối đa **`22dp`**, padding ngang `6dp`, chỉ hiện icon `12dp` + nhãn ngắn (`QUIC • ap-southeast` hoặc `WSS`), đặt gọn trong dòng phụ trạng thái kết nối hoặc `GroupCallAppBar` — **tuyệt đối không tạo hàng mới làm phình AppBar hay thu hẹp `SfuVideoGrid`**. |
+
+### 8.3. Nguyên Tắc QR `0` Package Ngoài & Platform-Adaptive Controls GĐ4
+
+1. **Vẽ & Đọc QR Không Sửa `client/pubspec.yaml`**:
+   - **Sinh mã QR**: Lõi Rust (`core-sdk`) chịu trách nhiệm mã hóa payload (Safety Number fingerprint / LAN X25519 pairing URI) thành ma trận nhị phân `QrMatrixDto { size: u8, modules: Vec<bool> }` qua FRB v2; Flutter vẽ bằng widget thuần Dart `QrMatrixPainter extends CustomPainter` (`<= 90` dòng tại `client/lib/shared/ui/qr_matrix_painter.dart`) với hiệu năng zero-allocation.
+   - **Quét / Đối chiếu QR Đa Nền Tảng (5 OS)**:
+     - **Android / iOS**: Mở trình quét bản địa qua platform channel mỏng (`QrScanBridge` hoặc chọn từ ảnh/camera) + luôn kèm tùy chọn dự phòng `"Nhập / Dán mã đối chiếu"` để không bị kẹt khi thiếu quyền camera.
+     - **Windows / macOS / Linux**: Mặc định ưu tiên luồng `"Dán mã ghép đôi LAN"` / `"Chọn ảnh QR"` + xác nhận 2 chiều bằng mã **SAS 6 số** (không bắt buộc máy Desktop phải có webcam).
+2. **Bắt Buộc Dùng `.adaptive` Controls Cho Mọi Luồng GĐ4**:
+   - **`SwitchListTile.adaptive` / `Switch.adaptive`**: (a) Công tắc bật E2EE cho hội thoại trong `GroupInspector`/`GroupDetailsPage`; (b) Công tắc **Opt-in Remote Telemetry Zero-PII** trong `SettingsPage` (mặc định **`false`**); (c) Công tắc kích hoạt mã hóa SQLite cục bộ.
+   - **`showAdaptiveConfirmDialog` / `AlertDialog.adaptive`**: (a) Xác nhận bật E2EE theo hội thoại; (b) Xác nhận chấp nhận khóa mới sau cảnh báo `Key Change`; (c) Xác nhận `Hủy & Khôi phục sạch (Rollback)` khi ngắt LAN Transfer ở `60%`; (d) Xác nhận dọn nhanh bộ đệm media tạm (`< 50 MB`).
+   - **`LinearProgressIndicator` + Văn bản `%` song hành**: Dùng thanh tiến trình xác định cho Encrypt-in-Place SQLite, Xuất/Nhập Backup AEAD và LAN Chunk Transfer (chuyển sang `CircularProgressIndicator.adaptive` chỉ ở pha chờ khởi tạo ngắn hoặc tái lập chỉ mục FTS5).
+
+### 8.4. Chuẩn Accessibility (WCAG 2.2 AA) & `Semantics` Labels Bắt Buộc GĐ4
+
+#### A. Ma Trận Kiểm Chứng Độ Tương Phản GĐ4 (Công thức Luminance WCAG 2.2)
+
+| Cặp Màu Kiểm Chứng GĐ4 | Chế độ | Foreground | Background | Tỷ lệ Đo Thực tế | Ngưỡng WCAG 2.2 AA | Kết luận |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Huy hiệu E2EE / SFrame trên `e2eeVerifiedContainer` | Light / Dark | `#0D6E52` / `#B7F4DD` | `#D8F5EA` / `#0D4A38` | **`5.39 : 1` / `8.28 : 1`** | `>= 4.5 : 1` | Đạt |
+| Icon khóa E2EE trực tiếp trên nền ứng dụng | Light / Dark | `#0D6E52` / `#6EE7B7` | `#F8F9FA` / `#111318` | **`5.91 : 1` / `12.19 : 1`** | `>= 3.0 : 1` / `4.5 : 1` | Đạt |
+| Biểu tượng SFrame trên sân khấu `callStageSurface` | Cả hai | `#6EE7B7` | `#0F1419` | **`12.14 : 1`** | `>= 4.5 : 1` | Đạt |
+| Banner cảnh báo `Key Change` / LAN gián đoạn `60%` | Light / Dark | `#5C3000` / `#FFE4B5` | `#FFE4B5` / `#5C3400` | **`9.06 : 1` / `8.74 : 1`** | `>= 4.5 : 1` | Đạt |
+| Placeholder lệch khóa `E2eeDesyncMessageCard` | Light / Dark | `#2B3548` / `#DCE6FA` | `#E8EEF9` / `#232D3F` | **`10.57 : 1` / `11.02 : 1`** | `>= 4.5 : 1` | Đạt |
+| Banner `LowStorageBanner` (`< 50 MB`) | Light / Dark | `#680008` / `#FFDAD6` | `#FFDAD6` / `#7A000C` | **`10.21 : 1` / `8.87 : 1`** | `>= 4.5 : 1` | Đạt |
+| Nút/thanh tiến trình `transferAccent` (Backup/LAN) | Light / Dark | `#FFFFFF` / `#E0F2FE` | `#0369A1` / `#075985` | **`5.93 : 1` / `6.59 : 1`** | `>= 4.5 : 1` | Đạt |
+| Pill truyền tải `QUIC`/`WSS` & `Geo-Region` | Light / Dark | `#1E3A5F` / `#CFE2FF` | `#E0ECFF` / `#1C3554` | **`9.65 : 1` / `9.47 : 1`** | `>= 4.5 : 1` | Đạt |
+| Mã QR (`qrForeground` trên `qrBackground` cố định) | Cả hai | `#0B0E14` | `#FFFFFF` | **`19.32 : 1`** | `>= 4.5 : 1` | Đạt |
+
+#### B. Không Dùng Màu Sắc Làm Tín Hiệu Duy Nhất (WCAG 1.4.1) & Phím Tắt
+- **E2EE / SFrame**: Màu `e2eeVerifiedContainer` **+** biểu tượng `Icons.lock` / `Icons.verified_user` **+** nhãn chữ `"E2EE"` / `"SFrame"`.
+- **Key Change Warning**: Màu `e2eeWarningContainer` **+** biểu tượng `Icons.gpp_maybe` **+** câu mô tả tên thành viên đã đổi khóa **+** nút hành động rõ chữ.
+- **Decryption Desync**: Màu `desyncSurface` + viền nét đứt/tinh tế `1dp` **+** biểu tượng `Icons.sync_lock` **+** chữ `"Đang đồng bộ lại khóa bảo mật..."` **+** nút `"Thử đồng bộ lại"`.
+- **Low Storage `< 50 MB`**: Màu `storageCriticalContainer` **+** biểu tượng `Icons.storage` **+** số MB trống + dòng khẳng định giữ nguyên 100% tin nhắn text **+** nút `"Dọn nhanh bộ đệm media"`.
+- **Điều hướng bàn phím**: `Tab` đi qua đầy đủ nút trong `E2eeKeyChangeBanner`, nút `"Thử đồng bộ lại"` trên tin nhắn Desync, công tắc Telemetry Opt-in, nút `"Dọn nhanh bộ đệm media"`, và nút `"Nối lại"` / `"Hủy & Khôi phục sạch"`. Phím `Escape` đóng `SafetyNumberDialog`, `EncryptedBackupWizard`, và hộp thoại xem mẫu JSON Telemetry (riêng lúc lõi đang ghi `Encrypt-in-Place` hoặc đang commit Backup/LAN, khóa `Escape`/`BarrierDismissible: false` để tránh hỏng tiến trình).
+
+#### C. Bảng `Semantics` Labels & `liveRegion` Bắt Buộc GĐ4 (Screen Reader VI + EN)
+
+| Thành phần Giao diện GĐ4 | Thuộc tính `Semantics` Bắt buộc | Mẫu Giá trị `label` (VI / EN) |
+| :--- | :--- | :--- |
+| **Lưới Safety Number 60 chữ số** | `container: true`, đọc tách từng nhóm 5 số (`readOnly: true`) | VI: `"Mã an toàn 60 chữ số gồm 12 nhóm: Nhóm 1: 1 2 3 4 5, Nhóm 2: ..."` *(chèn khoảng trắng hoặc đọc từng nhóm để Screen Reader không đọc thành số thập phân khổng lồ)*<br>EN: `"60-digit Safety Number in 12 groups: Group 1: 1 2 3 4 5, Group 2: ..."` |
+| **Mã QR Safety Number / LAN Pairing** | `image: true`, `label` mô tả ngữ cảnh | VI: `"Mã QR đối chiếu bảo mật E2EE"` / `"Mã QR ghép đôi chuyển lịch sử LAN kèm mã SAS 4 8 2 9 1 7"`<br>EN: `"E2EE verification QR code"` / `"LAN history transfer pairing QR code with SAS 4 8 2 9 1 7"` |
+| **`E2eeKeyChangeBanner`** | `liveRegion: true`, `container: true` | VI: `"Cảnh báo bảo mật: Khóa định danh của <Tên> đã thay đổi. Nhấn để xem và xác minh Safety Number."`<br>EN: `"Security warning: <Name>'s identity key changed. Activate to verify Safety Number."` |
+| **`E2eeDesyncMessageCard`** | `container: true`, nút con `button: true` | VI: `"Tin nhắn đang đồng bộ lại khóa bảo mật. Nhấn Thử đồng bộ lại để yêu cầu khóa phiên mới."`<br>EN: `"Message resynchronizing security keys. Activate Retry sync to request fresh session keys."` |
+| **Huy hiệu SFrame (`GroupCallPage`)** | `label`, `button: true` *(mở xem chi tiết SFrame/Safety Number)* | VI: `"Cuộc gọi nhóm đang bật mã hóa đầu cuối SFrame, máy chủ SFU không giải mã media"`<br>EN: `"Group call end-to-end encrypted with SFrame; SFU cannot decrypt media"` |
+| **Thanh tiến trình Backup / LAN / Encrypt-in-Place** | `liveRegion: true` *(cập nhật theo mốc 10% hoặc khi gián đoạn/hoàn tất)* | VI: `"Đang chuyển lịch sử LAN: 60 phần trăm, 600 trên 1000 khối"` / `"Kết nối LAN gián đoạn tại 60 phần trăm. Chọn Nối lại hoặc Hủy và khôi phục sạch."`<br>EN: `"Transferring LAN history: 60 percent, 600 of 1000 chunks"` / `"LAN transfer interrupted at 60 percent. Choose Resume or Cancel and clean rollback."` |
+| **`LowStorageBanner` (`< 50 MB`)** | `liveRegion: true`, `container: true` | VI: `"Cảnh báo bộ nhớ thiết bị còn dưới 50 megabyte. Dọn bộ đệm media tạm sẽ giữ nguyên 100 phần trăm tin nhắn văn bản."`<br>EN: `"Low storage warning: under 50 megabytes free. Clearing temporary media cache preserves 100 percent of text messages."` |
+| **Switch Opt-in Remote Telemetry** | `toggled: telemetryEnabled`, `label` rõ Zero-PII | VI: `"Chia sẻ chỉ số kỹ thuật ẩn danh Zero-PII, tự nguyện, đang tắt"` *(hoặc `"đang bật"`)<br>EN: `"Opt-in anonymous Zero-PII technical telemetry, currently off"` / `"on"` |
+| **Pill `QUIC` / `WSS` & `Geo-Region`** | `label` giải nghĩa đầy đủ chữ viết tắt | VI: `"Kết nối giao thức QUIC, vùng media ap-southeast"`<br>EN: `"Connected over QUIC transport, media region ap-southeast"` |
+
+### 8.5. Ánh Xạ Thành Phần GĐ4 Vào Kiến Trúc FSD 6 Tầng (`client/lib/` — Phạm Vi `WP-39` & `WP-40`)
+
+Tuân thủ nghiêm ngặt thứ tự 1 chiều `shared (1) < entities (2) < features (3) < widgets (4) < pages (5) < app (6)` của [check-dependency-policy.ps1](../../scripts/check-dependency-policy.ps1), trần `<= 400` dòng/tệp, không tạo tệp `utils`/`helpers`, và chỉ `shared/sdk/**` (`WP-40`) được phép import `src/rust/**`:
+
+| Tầng FSD | Tệp / Thư mục GĐ4 (`WP-39` Wave 2 & `WP-40` Wave 3) | Trách nhiệm Thiết kế & Ranh giới Sở hữu |
+| :--- | :--- | :--- |
+| **`1. shared/`** | `shared/ui/{app_semantic_colors,qr_matrix_painter}.dart`<br>`shared/l10n/{l10n_keys,l10n_phase4_messages}.dart`<br>`shared/routing/app_routes.dart`<br>`shared/sdk/**` *(riêng `WP-40`)* | `WP-39`: Mở rộng `AppSemanticColors` (+13 token GĐ4), pure-Dart `QrMatrixPainter`, khóa `L10nKeys` + `L10nPhase4Messages` (VI + EN), thêm đường dẫn `AppRoutes` GĐ4.<br>`WP-40`: Nối FRB v2 `core-sdk/src/api/**` (E2EE, Encrypted VFS, Backup, LAN Transfer, Storage Eviction, Telemetry, QUIC/Region, `sfu_close_producer`). |
+| **`2. entities/`** | `entities/e2ee/e2ee_entities.dart`<br>`entities/storage/storage_backup_entities.dart`<br>`entities/transport/transport_telemetry_entities.dart` | Mô hình bất biến UI cho `SafetyNumberView` (12 nhóm 5 số + `QrMatrixView`), `E2eeKeyChangeNotice`, `BackupTransferProgress`, `LanTransferSessionState` (kèm mốc `interruptedAtPercent` & `resumable`), `StorageHealthState` (`freeBytes < 50 MiB`), `TelemetryPreferenceState`, `TransportRegionStatus` (`quic`/`wss`, `regionId`). |
+| **`3. features/`** | `features/e2ee/e2ee_controller.dart`<br>`features/storage/{encrypted_db_controller,backup_transfer_controller,storage_pressure_controller}.dart`<br>`features/settings/telemetry_transport_controller.dart` | Điều phối trạng thái độc lập từng slice (không import chéo giữa các thư mục con `features/`): bật E2EE theo hội thoại, đối chiếu/xác minh Safety Number, chấp nhận Key Change, gửi yêu cầu đồng bộ lại Desync, chạy Encrypt-in-Place / Export-Import Backup / LAN Chunk Resume-Rollback, gọi `evict_media_cache_lru`, bật/tắt Telemetry Opt-in, và phát `CLOSE_PRODUCER` trong `features/call/`. |
+| **`4. widgets/`** | `widgets/e2ee/{e2ee_badge,safety_number_grid,e2ee_key_change_banner,e2ee_desync_message_card}.dart`<br>`widgets/storage/{low_storage_banner,encrypted_db_status_card,backup_password_form,lan_transfer_progress_card}.dart`<br>`widgets/settings/{telemetry_opt_in_card,transport_region_chip}.dart` | Các khối giao diện tái sử dụng theo Design System GĐ4, kết hợp nhiều slice an toàn ở tầng `widgets/`; bảo đảm hit targets `>= 48dp` Mobile / `>= 32dp` Desktop, `tabularFigures`, và `Semantics` đầy đủ. |
+| **`5. pages/`** | `pages/e2ee/safety_number_dialog.dart`<br>`pages/storage/{storage_security_page,encrypted_backup_wizard_page,lan_qr_transfer_page}.dart`<br>Cập nhật `pages/chat/chat_room_page.dart`, `pages/call/group_call_page.dart`, `pages/settings/settings_page.dart` | Lắp ghép luồng đầy đủ 5 trạng thái (`Loading / Empty / Populated / Partial / Error`), tích hợp `LowStorageBanner`, `E2eeKeyChangeBanner`, `E2eeDesyncMessageCard`, badge SFrame trên `GroupCallPage`, Switch Telemetry Opt-in và pill `QUIC`/`Geo-Region` không làm phình layout. |
+| **`6. app/`** | `app/{router,app_call_coordinator}.dart` *(riêng `WP-40`)* | Đăng ký các tuyến đường GĐ4 (`/conversations/:conversationId/security`, `/settings/storage-security`, `/settings/lan-transfer`) và nối luồng sự kiện `StoragePressureEvent`, `E2eeKeyChangedEvent`, `TransportChangedEvent` từ `core-sdk`. |

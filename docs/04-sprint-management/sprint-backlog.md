@@ -1190,3 +1190,357 @@ flowchart LR
 | **Wave 3.5** | `WP-28c`, `WP-28d`, `WP-28e`, `WP-28f` | Tách cứng 4 miền độc lập: `server/{common,sync-engine,sfu-node,admin-cli,gateway}/**` (`WP-28c`, trừ `Cargo.*`/`proto`/`migrations`) vs `core-sdk/{src,tests}/**` (`WP-28d`, trừ `frb_generated.rs` & `fts_vi.rs`) vs `client/{lib,test}/**` (`WP-28e`, trừ `src/rust/**`/`pubspec.*`) vs `client/{windows,macos,linux,android,ios}/**` + `scripts/load-test/**` (`WP-28f`). | **0% Xung đột** |
 | **Wave 4** | `WP-29` → `WP-30` → `WP-31` *(tuần tự)* | `WP-29` ghi `security-design.md`, `security-audit-report.md`, `phase3_appsec_abuse_test.rs`; `WP-30` ghi `test-reports/phase-3-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-31` ghi `critique-reviews/gate-3-phase-3-critique.md`. | **0% (Tuần tự)** |
 
+---
+
+## 9. Kế Hoạch Thực Thi Chi Tiết Giai Đoạn 4 (`WP-32` .. `WP-43`, Sprint 7–8 — 7 US / 53 SP + Đóng `SEC-G2-L01..L03` + `CLOSE_PRODUCER`)
+
+Mục này phân rã chi tiết **Giai đoạn 4 (`GĐ4`: Đóng gói 5 OS, Mã hóa SQLite VFS / LAN QR Transfer, E2EE / SFrame / iOS NSE Spool, Mở rộng Cụm 100k+ / Geo-SFU, QUIC / Smart Heartbeat & Đóng triệt để `SEC-G2-L01..L03` + `CLOSE_PRODUCER`)** được mở khóa theo quyết định **`G3-P3-D2`** (`agile-state.md` §1) trên nền tảng GĐ3 đã nghiệm thu tại `main @ 9f6ab6a`.
+
+### 9.1. Ràng Buộc Cứng Giai Đoạn 4 (Phase 4 Hard Guardrails)
+
+1. **Mở Khóa Có Kiểm Soát Tại Wave 0B (`WP-32`) & Đóng Băng Hợp Đồng Cho Wave 1..4**:
+   - Duy nhất **`WP-32` (Wave 0B)** được phép sửa `proto/v1/*.proto` (bổ sung `CLOSE_PRODUCER` vào `SfuControlAction` và khung E2EE PreKeys/SenderKeys/SFrame/Telemetry nếu cần), tạo PG18 migration `server/migrations/20261124000004_phase4_e2ee_telemetry_and_sharding.sql`, nối `[workspace.dependencies]` trong `Cargo.toml` / sub-crate `Cargo.toml` và cập nhật `scripts/check-dependency-policy.{ps1,sh}` cho `core-sdk/src/storage/encrypted_vfs.rs`.
+   - **0 OpenSSL & 100% Crate Sẵn Trong `Cargo.lock`**: `WP-32` chỉ được nối các crate đã khóa sẵn trong `Cargo.lock` (**`ring`**, **`chacha20`**, **`hkdf`**, **`curve25519-dalek`**, **`ed25519-dalek`**, **`quinn`**) — tuyệt đối **`0` `openssl`/`openssl-sys`**, không kéo crate ngoài mới chưa có trong `Cargo.lock`.
+   - **Khóa Cứng Sau `WP-32`**: Từ **Wave 1 đến hết Wave 4**, **NGHIÊM CẤM sửa** `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.toml`, `Cargo.lock`, `server/*/Cargo.toml`, `core-sdk/Cargo.toml`, `client/pubspec.yaml`, `client/pubspec.lock`.
+2. **Kỷ Luật Kiến Trúc 3 Cấp, Trần `<= 400` Dòng Toàn Kho & Ngoại Lệ `unsafe_code`**:
+   - **Trần cứng `<= 400` dòng toàn kho** áp dụng cho **100%** tệp mã nguồn production, tệp unit test, integration test và script mới ở GĐ4 (mục tiêu prod `150–300` dòng, test `<= 360` dòng; hàm `<= 60` dòng; **`Cognitive Complexity <= 15`**; độ sâu lồng nhau `<= 3`; miễn trừ duy nhất mã tự sinh `proto/src/generated/**`, `core-sdk/src/frb_generated.rs`, `client/lib/src/rust/**`).
+   - **Anti-Junk-Drawer & Tách Unit Tests**: **`0`** tệp/thư mục chứa `utils`/`util`/`helpers`/`helper`; **`0`** khối `mod tests {` nội tuyến trong tệp production Rust; **`0`** `unwrap_used`/`expect_used`; **`FRB_DRIFT = 0`**; **`CR = 0`** (`100% LF`).
+   - **Ngoại lệ `unsafe_code` duy nhất có kiểm soát**: Chỉ cho phép tại `core-sdk/src/storage/fts_vi.rs` và `core-sdk/src/storage/encrypted_vfs.rs` (bắt buộc comment `// SAFETY:` + tách `*_tests.rs`, kiểm soát bởi `scripts/check-dependency-policy.{ps1,sh}`), cùng `#[allow(unsafe_code)]` bọc `mod frb_generated;` trong `core-sdk/src/lib.rs`. Toàn bộ `server/**` giữ `#![forbid(unsafe_code)]` / `unsafe_code = "deny"`.
+   - **Backend VSA & Flutter FSD 6 Tầng**: Cửa ngõ `mod.rs` duy nhất mỗi miền (`0` `sqlx::query` ngoài `repo.rs`/`repo/*.rs`); Flutter 1 chiều `app -> pages -> widgets -> features -> entities -> shared` (chỉ `shared/sdk/**` import `src/rust/**`); **0** truy cập SQLite WAL từ iOS NSE (chỉ ghi append-only encrypted spool files trong App Group).
+3. **Ngân Sách Hiệu Năng, Đóng Gói 5 OS & Quy Mô Cụm 100k+ (`A1`, `NFR-01`..`NFR-05`)**:
+   - **Đóng gói 5 OS**: Windows `.msi`/`.exe` **`<= 45 MB`**, macOS single-arch `.dmg` (Hardened Runtime + Notarization) **`<= 45 MB`**, Ubuntu/Debian `.deb` **`<= 45 MB`**, Linux `AppImage` **`<= 75 MB`** (`RPATH=$ORIGIN/lib`, không bundle thư viện daemon xung đột ABI với host PipeWire / XDG Portal), Android `.apk`/`.aab` per-ABI **`<= 35 MB`**, iOS `.ipa` **`<= 35 MB`**.
+   - **Encrypted VFS & E2EE**: Giữ nguyên SLO `NFR-01` (Cold-start `<= 800 ms` Desktop / `<= 1.000 ms` Mobile; FTS5 100k `<= 30 ms` / `<= 60 ms`; `SQLITE_BUSY = 0`); iOS NSE `< 24 MB RAM`; LAN QR Transfer nối tiếp an toàn sau ngắt ở `60%`.
+   - **Cụm 100k+, Geo-SFU & QUIC**: Định tuyến liên node qua `ClusterBroker` **`P95 <= 200 ms`** (`10k–25k WS/node`); `SingleflightCoalescer` gộp **`500 -> 1`** truy vấn DB; WAL archiving đạt **`RPO <= 15 phút`**; Geo-SFU/TURN setup **`P95 <= 2,0 s`**, CPU/core SFU **`<= 70%`**, Region Failover **`<= 30s`**; QUIC 0-RTT fallback WSS **`<= 2s`**; Smart Heartbeat **`45s..300s`** (hạ về `30s` khi đổi mạng); **`0%` PII** trong log JSON & Telemetry.
+
+### 9.2. Ma Trận Truy Vết 100% Phạm Vi Giai Đoạn 4 (`US-030`..`US-033`, `US-043`..`US-045`, `SEC-G2-L01..L03`, `CLOSE_PRODUCER`)
+
+| Mã Phạm Vi | Phân Loại / Sprint | Nội Dung Cốt Lõi & Ngưỡng Nghiệm Thu | SP | Truy Vết NFR / Audit | Gói Công Việc Phụ Trách (`WP-32`..`WP-43`) |
+| :---: | :---: | :--- | :---: | :--- | :--- |
+| **`US-030`** | Functional (S7) | **Đóng gói & Ký số Bộ cài Chuẩn Desktop**: Windows `.msi`/`.exe` `<= 45 MB`, macOS single-arch `.dmg` Notarized + Hardened Runtime `<= 45 MB`, Ubuntu/Debian `.deb` `<= 45 MB`, Linux `AppImage` `<= 75 MB` (`RPATH=$ORIGIN/lib`, không xung đột ABI PipeWire / XDG Portal), bảo toàn DB khi cài đè nâng cấp. | `8` | `NFR-03`, `NFR-04` | `WP-33` (SQLite `v2` migration an toàn), `WP-38` (`scripts/packaging/**`, `.github/workflows/**`, `client/{windows,macos,linux}/**`, `docs/06-release-deployment/**`), `WP-42`..`WP-43` |
+| **`US-031`** | Functional (S7) | **Đóng gói & Tối ưu Bộ cài Mobile + Low Storage**: Android `.apk`/`.aab` split-ABI `<= 35 MB`, iOS `.ipa` `<= 35 MB`, Store Policy Checklist (Apple/Play), và xử lý **Low Device Storage `< 50 MB`** tự dọn LRU thumbnail/media tạm (giữ nguyên tin nhắn text) + cảnh báo không crash. | `5` | `NFR-03`, `NFR-04` | `WP-33` (Low-disk `< 50 MB` LRU evict), `WP-38` (`scripts/packaging/**`, `client/{android,ios}/**`, `docs/06-release-deployment/**`), `WP-39` (Low Storage banner UI), `WP-40` (FRB + E2E), `WP-42`..`WP-43` |
+| **`US-032`** | Functional (S7) | **Mã hóa Toàn bộ SQLite Cục bộ & Đồng bộ Lịch sử Vượt TTL**: Pure-Rust Encrypting VFS (`ChaCha20` + `HKDF` + `.keymeta`), Encrypt-in-Place migration từ DB GĐ1–GĐ3, SQLite `v2` (giữ SLO Cold-start/FTS5), Backup cục bộ AEAD bằng mật khẩu khôi phục, LAN QR Transfer resumable chunking (khôi phục sạch sau ngắt ở `60%`), dedup `server_msg_id`/`seq_id`, áp Revocation Tombstone & re-index FTS5. | `8` | `NFR-01`, `NFR-02`, `G1-D4` | `WP-32` (`Cargo.*`, policy whitelist `encrypted_vfs.rs`, `backup_transfer/mod.rs`), `WP-33` (`storage/**`, `backup_transfer/**`, `encrypted_db_and_transfer_test.rs`), `WP-39` (Backup & LAN QR UI), `WP-40` (FRB + E2E), `WP-41`..`WP-43` |
+| **`US-033`** | Functional (S7) | **E2EE Chat + iOS NSE Spool Files & SFrame cho SFU**: X3DH + Double Ratchet + Sender Keys + **Safety Number 60 chữ số** + Key Change Notification + Decryption Desync auto-recovery + SFrame cho SFU; iOS NSE (`< 24 MB` RAM, Keychain Group) ghi độc quyền **append-only encrypted spool files** trong App Group (`0` mở SQLite WAL) → `core-sdk` Single-Writer gọi `ingest_ios_nse_spool` hợp nhất và xóa spool. | `8` | `NFR-01`, `NFR-05`, `G1-D4` | `WP-32` (`.proto`, migration `000004`, `e2ee/mod.rs`), `WP-34` (`core-sdk/src/e2ee/**`), `WP-35` (HTTP E2EE PreKeys), `WP-37` (Gateway E2EE PreKeys endpoints + PG18 tests), `WP-38` (iOS NSE Swift `< 24 MB` spool), `WP-39` (E2EE/Safety Number/Key Change/Desync UI), `WP-40` (FRB + E2E), `WP-41`..`WP-43` |
+| **`US-043`** | Prod-Readiness (S8) | **Cụm Stateless Gateway Nodes, Request Coalescing & Remote Client Telemetry**: `ClusterBroker` TCP Pub/Sub liên thông 2+ Gateway Nodes (`P95 <= 200 ms`, `10k–25k WS/node`), `SingleflightCoalescer` gộp `500 -> 1` truy vấn DB mở phòng nóng, Remote Client Telemetry tách rời (opt-in/sampled, Zero-PII: Crash-free %, Cold-start P95, `SQLITE_BUSY`, `-wal` size), Rolling Deploy Availability `>= 99.9%`. | `8` | `A1`, `NFR-04` | `WP-32` (migration `000004`, `telemetry/mod.rs`), `WP-35` (`core-sdk/src/telemetry/**` + HTTP), `WP-36` (`ClusterBroker`, `SingleflightCoalescer`), `WP-37` (Gateway wiring + Telemetry Ingestion + `phase4_cluster_load_harness.py`), `WP-38` (multi-node Compose/deploy), `WP-39` (Telemetry Opt-in UI), `WP-40` (FRB + E2E), `WP-41`..`WP-43` |
+| **`US-044`** | Prod-Readiness (S8) | **Storage Sharding/Read Replicas (`RPO <= 15m`) & Multi-Region SFU/TURN Geo-Routing**: `ShardRouter` theo `conversation_id` + `ReadReplicaSelector`, `wal-archive-s3.sh` (`RPO <= 15m`, chi phí `< 10%`), `RegionMediaDirectory` Geo-Routing chọn Edge độ trễ thấp nhất (CPU/core SFU `<= 70%`, setup `P95 <= 2,0 s`), tự động failover sang vùng khác trong **`<= 30s`**. | `8` | `A1`, `A3`, `NFR-04` | `WP-32` (migration `000004` + config), `WP-35` (HTTP Region discovery), `WP-36` (`ShardRouter`, `ReadReplicaSelector`, `RegionMediaDirectory`), `WP-37` (Gateway wiring + PG18 tests + Cluster Load Harness), `WP-38` (`wal-archive-s3.sh` + multi-region runbook), `WP-41`..`WP-43` |
+| **`US-045`** | Prod-Readiness (S8) | **QUIC (`quinn`) + WSS Fallback `<= 2s` & Mars Smart Heartbeat**: Kết nối QUIC 0-RTT (không TCP Head-of-Line Blocking), fallback mượt sang WSS/TLS 1.3 trong **`<= 2s`** khi mạng chặn UDP; thuật toán **Mars Smart Heartbeat** (`45s..300s`) tự học chu kỳ NAT tối đa và hạ tức thì về **`30s`** khi chuyển hồ sơ mạng. | `8` | `A2`, `NFR-04` | `WP-32` (`quinn` sẵn trong `Cargo.lock`), `WP-35` (`core-sdk/src/transport/**`), `WP-37` (Gateway QUIC listener + PG18 tests), `WP-38` (Nginx/Docker UDP QUIC port), `WP-40` (FRB + E2E), `WP-41`..`WP-43` |
+| **`CLOSE_PRODUCER`** | Protocol (`LOW-G3-P3-01`) | **Đóng Producer Giữa Phiên Trong SFU**: Bổ sung lệnh `CLOSE_PRODUCER` vào `SfuControlAction` (`.proto`), giải phóng tức thì track/producer (vd: tắt Screen Share/Camera giữa phiên) và phát `PRODUCER_CLOSED` kèm `kind`/`source_kind` tới cả phòng. | `—` *(Tech)* | `ADR-009`, `gate-3-p3` §5 | `WP-32` (`.proto`), `WP-36` (`server/sfu-node`), `WP-37` (Gateway WS/SFU relay + PG18 test), `WP-39` (Group Call UI), `WP-40` (FRB + E2E), `WP-42`..`WP-43` |
+| **`SEC-G2-L01..L03`** | AppSec Low (Đóng nợ GĐ2) | **`SEC-G2-L01`**: TURN IP/ASN-binding + ghim SHA256 digest ảnh container.<br/>**`SEC-G2-L02`**: Chuẩn hóa CSPRNG `OsRng` sinh khóa E2EE/nhạy cảm + `permissions: contents: read`, ghim commit SHA GitHub Actions & job `cargo-audit` trên CI.<br/>**`SEC-G2-L03`**: Mã hóa sao lưu AEAD (`admin-cli backup-seal/open` + `backup-persistent.sh`) + kiểm thử fuzzing/property parser SDP/RTP. | `—` *(AppSec)* | `NFR-05`, `security-audit-report.md` §1 | `WP-34` (`OsRng`), `WP-36` (TURN IP-binding, `admin-cli backup-seal/open`, SDP/RTP fuzz), `WP-37` (Gateway TURN IP-binding + `OsRng`), `WP-38` (CI SHA-pinning + `cargo-audit` + container SHA256 digest + AEAD `backup-persistent.sh`), `WP-41` (AppSec verify `CLOSED`) |
+| **TỔNG** | **Sprint 7–8 (`GĐ4`)** | **7 User Stories (`US-030`..`US-033`, `US-043`..`US-045`) + `CLOSE_PRODUCER` + `SEC-G2-L01..L03`** | **53** | `NFR-01`..`05` | **`WP-32` .. `WP-43` (Wave 0B → Wave 4)** |
+
+### 9.3. Sơ Đồ Phụ Thuộc & Phân Đợt Thực Thi Song Song Giai Đoạn 4 (Wave 0B → Wave 4 DAG)
+
+> *Ghi chú tiền đề*: **Wave 0A** (`tech-lead-p4` soạn `ADR-010` + `tech-stack-decision.md`, `architect-p4` cập nhật `api-design.md`/`database-design.md`/`system-architecture.md`, `ui-ux-p4` cập nhật `ui-ux-design-system.md`/`screen-specs.md`, `scrum-master-p4` hoàn thiện Mục 9 `sprint-backlog.md`) hoàn tất trước khi mở khóa **Wave 0B (`WP-32`)**.
+
+```mermaid
+flowchart LR
+    subgraph W0B["Wave 0B - Contract, Migration & Deps Lock (Tuan tu)"]
+        WP32["WP-32: .proto (CLOSE_PRODUCER/E2EE),\nPG18 000004 migration, Cargo.toml (Cargo.lock only),\ncore-sdk stubs & policy whitelist encrypted_vfs.rs\n(dev-wp32: neon-high, share)"]
+    end
+
+    subgraph W1["Wave 1 - Core Storage, E2EE, QUIC & Cluster Engine (4 Workers song song)"]
+        WP33["WP-33: core-sdk storage/ + backup_transfer/\nEncrypted VFS ChaCha20+HKDF, SQLite v2,\nAEAD Backup, LAN QR 60% & Low-Disk <50MB\n(dev-wp33: neon-high, share)"]
+        WP34["WP-34: core-sdk e2ee/\nX3DH, Double Ratchet, Sender Keys, 60-digit Safety,\nKey Change, Desync, SFrame & ingest_ios_nse_spool\n(dev-wp34: neon-high, share)"]
+        WP35["WP-35: core-sdk transport/ + telemetry/\nquinn QUIC + WSS <=2s, Mars Smart Heartbeat\n45s-300s & HTTP E2EE/Telemetry/Region\n(dev-wp35: neon-high, share)"]
+        WP36["WP-36: server sync-engine/sfu-node/admin-cli/common\nClusterBroker TCP, Singleflight 500->1, ShardRouter,\nCLOSE_PRODUCER, RegionMedia, TURN IP & AEAD CLI\n(dev-wp36: neon-high, share)"]
+    end
+
+    subgraph W2["Wave 2 - Gateway Wiring, 5-OS Packaging/CI & Flutter UI (3 Workers song song)"]
+        WP37["WP-37: server/gateway + phase4_* PG18 tests\nQUIC Listener, Cluster/Telemetry/E2EE Wiring,\nphase4_cluster_load_harness.py & .sqlx\n(dev-wp37: neon-high, share)"]
+        WP38["WP-38: deploy/, .github/, scripts/packaging/,\nclient/{windows..ios}/, docs/06-release/\n5-OS <=35/45/75MB, iOS NSE <24MB, CI SHA, WAL S3\n(devops-wp38: hydrogen-high, share)"]
+        WP39["WP-39: Flutter FSD UI (trừ sdk/app/rust)\nE2EE Safety/KeyChange/Desync, Backup/QR LAN,\nLow Storage <50MB, Telemetry & CLOSE_PRODUCER\n(dev-wp39: hydrogen-high, share)"]
+    end
+
+    subgraph W3["Wave 3 - FRB v2 Codegen & Client E2E Wiring (Tuan tu)"]
+        WP40["WP-40: core-sdk/src/api/, frb_generated.rs,\nclient/lib/{src/rust,shared/sdk,app}/ &\nphase4_e2ee_backup_and_packaging_e2e_test.dart\n(dev-wp40: neon-high, share)"]
+    end
+
+    subgraph W4["Wave 4 - AppSec, QA Multi-Node Cluster & Critic Gate 3 (Tuan tu)"]
+        WP41["WP-41: Independent AppSec Audit\nDong SEC-G2-L01..L03, E2EE/VFS/NSE & Zero-PII\n(sec-audit-p4: carbon-high, inherit)"]
+        WP42["WP-42: Independent QA & Multi-Node Load\nClusterBroker, 500->1, Geo-SFU <=30s, 5-OS Size\n(qa-wp42: carbon-medium / argon-high, inherit)"]
+        WP43["WP-43: Independent Critique & Gate 3 GD4\n(critic-wp43: carbon-high, inherit)"]
+    end
+
+    WP32 --> WP33
+    WP32 --> WP34
+    WP32 --> WP35
+    WP32 --> WP36
+
+    WP36 --> WP37
+    WP32 --> WP38
+    WP33 --> WP39
+    WP34 --> WP39
+    WP35 --> WP39
+
+    WP33 --> WP40
+    WP34 --> WP40
+    WP35 --> WP40
+    WP38 --> WP40
+    WP39 --> WP40
+
+    WP37 --> WP41
+    WP38 --> WP41
+    WP40 --> WP41
+    WP41 --> WP42
+    WP42 --> WP43
+```
+
+### 9.4. Chi Tiết Các Gói Công Việc Giai Đoạn 4 (`WP-32` .. `WP-43`)
+
+---
+
+#### Wave 0B — Khóa Hợp Đồng `.proto`, Migration `000004`, Dependencies (`Cargo.lock`-Only) & Policy Gate *(Chạy tuần tự sau Wave 0A)*
+
+##### `WP-32`: Khóa `.proto` (`CLOSE_PRODUCER` & E2EE), PG18 Migration `000004`, Nối `[workspace.dependencies]` (`0` OpenSSL), Pre-Wired Stubs & Policy `encrypted_vfs.rs`
+- **Worker, Vai trò & Model**: `dev-wp32` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **Phạm vi đóng góp**: Nền móng hợp đồng, lược đồ DB, phụ thuộc và khung thư mục cho toàn bộ Wave 1–4. Sau khi `WP-32` merge lên `main`, **khóa cứng** `.proto`, `server/migrations/*.sql`, `Cargo.*` và `client/pubspec.*`.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `proto/**`: Cập nhật `proto/v1/signaling.proto` bổ sung **`CLOSE_PRODUCER`** trong `SfuControlAction` (đóng `LOW-G3-P3-01`), bổ sung thông điệp E2EE PreKeys / SenderKeys / SFrame / Telemetry trong `proto/v1/*.proto` khớp `api-design.md` (Wave 0A) và sinh lại `proto/src/generated/**`.
+  - `server/migrations/20261124000004_phase4_e2ee_telemetry_and_sharding.sql`: Tạo lược đồ PostgreSQL 18 cho E2EE Identity/SignedPreKeys/OneTimePreKeys/SenderKeyDistributions, Remote Client Telemetry Ingestion (`client_telemetry_events`, Zero-PII, partition/TTL), và bảng siêu dữ liệu Sharding / Region Media Directory khớp `database-design.md` (Wave 0A).
+  - `Cargo.toml`, `server/{common,sync-engine,sfu-node,gateway,admin-cli}/Cargo.toml`, `core-sdk/Cargo.toml`: Nối `[workspace.dependencies]` **chỉ sử dụng các crate đã có sẵn trong `Cargo.lock`** (**`ring`**, **`chacha20`**, **`hkdf`**, **`curve25519-dalek`**, **`ed25519-dalek`**, **`quinn`**) — **`0` OpenSSL**, không thêm crate mới ngoài `Cargo.lock`.
+  - **Pre-wired Stubs** (tách sạch để Wave 1 chạy 4 workers song song 0% xung đột): `core-sdk/src/lib.rs`, `core-sdk/src/{backup_transfer,e2ee,telemetry}/mod.rs`, `server/sync-engine/src/lib.rs`, `server/common/src/config*` (cấu hình Phase 4: `ClusterBroker`, `ShardRouter`, `ReadReplica`, `RegionMedia`, `QuicConfig`, `TelemetryConfig` bọc `Redacted<T>`).
+  - `scripts/check-dependency-policy.{ps1,sh}`: Mở rộng whitelist `unsafe_code` cho **`core-sdk/src/storage/encrypted_vfs.rs`** (song song với `core-sdk/src/storage/fts_vi.rs`), tiếp tục khóa cứng `<= 400` dòng toàn kho, `0` OpenSSL, `0` `utils`/`helpers`, `0` inline `mod tests {`.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.yaml`, `client/pubspec.lock`; `0` OpenSSL; `0` crate ngoài `Cargo.lock`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  SQLX_OFFLINE=true cargo check --workspace --all-targets
+  cargo test --workspace --lib --bins
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: Toàn workspace biên dịch & test xanh `0` warning; `Cargo.lock` không kéo `openssl`/`openssl-sys`; `check-dependency-policy.{ps1,sh}` exit code `0` và chỉ whitelist đúng `fts_vi.rs` + `encrypted_vfs.rs`; `<= 400` dòng/file; `CR = 0`.
+
+---
+
+#### Wave 1 — Core Storage/Transfer, E2EE/SFrame, QUIC/Telemetry & Cluster/SFU Engine *(4 Workers song song trên `workspace: "share"` — 0% File Collision)*
+
+##### `WP-33`: `core-sdk` Encrypted VFS (`ChaCha20` + `HKDF` + `.keymeta`), Encrypt-in-Place, SQLite `v2`, Backup AEAD, LAN QR Transfer (`60%`) & Low-Disk `< 50 MB`
+- **Worker, Vai trò & Model**: `dev-wp33` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-032` *(6/8 SP)*, `US-031` *(Low Storage `< 50 MB` LRU evict — 2/5 SP)*, `US-030` *(upgrade DB preservation — 1/8 SP)* — **9 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mọi file prod `<= 400` dòng, test `<= 360` dòng, tách riêng `tests.rs`/`*_tests.rs`)**:
+  - `core-sdk/src/storage/**`:
+    - `encrypted_vfs.rs` (+ `encrypted_vfs_tests.rs`): Pure-Rust Encrypting SQLite VFS dùng **`ChaCha20` + `HKDF` + `.keymeta`** (bảo vệ khóa trong `Zeroize` + `SecretStore`), kèm đầy đủ `// SAFETY:` comments cho ranh giới C-FFI VFS.
+    - **Encrypt-in-Place Migration & SQLite `v2`**: Nâng cấp an toàn từ DB plain-text GĐ1–GĐ3 sang DB mã hóa (không thể đọc bằng `sqlite3` thường khi sao chép file), nâng schema SQLite lên `v2` (bảng E2EE state/keys & transfer checkpoints) bảo toàn toàn vẹn lịch sử/phiên cũ và giữ nguyên SLO Cold-start / FTS5 (`NFR-01`, `SQLITE_BUSY = 0`).
+    - **Low-Disk `< 50 MB` LRU Eviction (`US-031` AC#3)**: Giám sát dung lượng trống thiết bị; khi `< 50 MB`, tự dọn bộ đệm thumbnail/media tạm theo LRU (tuyệt đối giữ nguyên tin nhắn text trong SQLite) và phát sự kiện cảnh báo lên UI thay vì crash.
+  - `core-sdk/src/backup_transfer/**`:
+    - **Encrypted Local Backup AEAD**: Xuất/nhập tệp backup cục bộ mã hóa AEAD bằng mật khẩu khôi phục (`HKDF` + `ChaCha20-Poly1305` / `ring`), kiểm tra toàn vẹn chống sửa đổi.
+    - **LAN QR Transfer Resumable (`60%`)**: Ghép đôi qua mã QR (khóa phiên tạm thời + địa chỉ LAN), truyền lịch sử theo khối có checkpoint (**resumable chunking**: đứt kết nối ở `60%` nối lại tiếp tục đúng khối hoặc rollback sạch không hỏng DB Thiết bị B), hợp nhất chống trùng theo `server_msg_id`/`seq_id`, áp dụng **Revocation Tombstone** hiện có và tự đánh chỉ mục lại **FTS5 `vi_norm`**.
+  - `core-sdk/tests/encrypted_db_and_transfer_test.rs` *(`<= 360` dòng — kiểm chứng Encrypt-in-Place, file ciphertext không đọc được bằng SQLite thường, FTS5 100k giữ SLO, LAN QR Transfer ngắt ở `60%` nối tiếp thành công + Tombstone + FTS5 re-index, và Low-disk `< 50 MB` LRU evict)*.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `core-sdk/src/{lib.rs,e2ee/**,transport/**,telemetry/**,api/**}`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib storage:: backup_transfer::
+  cargo test -p core-sdk --test encrypted_db_and_transfer_test
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `0` lỗi `SQLITE_BUSY`; file DB sau Encrypt-in-Place bị `sqlite3` thường từ chối; LAN Transfer phục hồi sạch từ `60%`; Low-disk `< 50 MB` giữ `100%` tin nhắn text; `<= 400` dòng toàn bộ file, `CR = 0`.
+
+##### `WP-34`: `core-sdk` E2EE Core — X3DH, Double Ratchet, Sender Keys, 60-Digit Safety Number, Key Change, Desync, SFrame & `ingest_ios_nse_spool`
+- **Worker, Vai trò & Model**: `dev-wp34` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-033` *(E2EE core + SFrame + spool ingest — 5/8 SP)* + phần client `OsRng` của **`SEC-G2-L02`** — **5 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mọi file prod `<= 400` dòng, test `<= 360` dòng)**:
+  - `core-sdk/src/e2ee/**`:
+    - **X3DH + Double Ratchet (`1-1`)**: Trao đổi khóa bất đồng bộ (Identity Key `ed25519-dalek` / `curve25519-dalek`, Signed PreKey, One-Time PreKeys, `hkdf`, `ring`/`chacha20`), sinh mọi khóa/nonce bằng CSPRNG **`OsRng`** (`SEC-G2-L02`), xóa trắng khóa tạm bằng `Zeroize`.
+    - **Sender Keys (`Nhóm`) & SFrame (`SFU`)**: Phân phối và xoay vòng Sender Key khi thành viên vào/rời/bị kick nhóm; khung **SFrame** (encrypt/decrypt media frame với key-id & counter chống replay) sao cho SFU chỉ định tuyến bản mã.
+    - **60-Digit Safety Number, Key Change & Decryption Desync**: Tính toán **Safety Number 60 chữ số** định danh ổn định giữa 2 bên; phát hiện đổi Identity Key phát sự kiện **Key Change Notification** minh bạch cho phòng; xử lý **Decryption Desync** (trả trạng thái chờ đồng bộ lại khóa + tự khởi tạo phiên mới, không bao giờ xuất ký tự rác).
+    - **`ingest_ios_nse_spool`**: Đọc các tệp hàng đợi phẳng mã hóa (`append-only encrypted spool files`) do iOS NSE ghi trong App Group, giải mã/xác thực, hợp nhất an toàn vào SQLite private sandbox thông qua `core-sdk` Single-Writer rồi xóa sạch tệp spool đã xử lý.
+  - `core-sdk/tests/e2ee_protocol_and_spool_test.rs` *(`<= 360` dòng — kiểm chứng X3DH + Double Ratchet gửi/nhận lệch thứ tự, Sender Keys xoay khóa khi kick, 60-digit Safety Number, Key Change, Desync auto-recovery, SFrame round-trip & chống replay, và `ingest_ios_nse_spool` không chạm WAL từ tiến trình ngoài)*.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `core-sdk/src/{lib.rs,storage/**,backup_transfer/**,transport/**,telemetry/**,api/**}`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib e2ee::
+  cargo test -p core-sdk --test e2ee_protocol_and_spool_test
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `0` `unsafe_code` trong `e2ee/**`; `100%` khóa sinh qua `OsRng` & `Zeroize`; pass 100% kịch bản E2EE/SFrame/Desync/KeyChange/Spool; `<= 400` dòng/file, `CR = 0`.
+
+##### `WP-35`: `core-sdk` Transport (`quinn` QUIC + WSS Fallback `<= 2s`, Mars Smart Heartbeat `45s..300s`) & Remote Client Telemetry
+- **Worker, Vai trò & Model**: `dev-wp35` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-045` *(client QUIC + Smart Heartbeat — 6/8 SP)*, `US-043` *(client Telemetry — 2/8 SP)*, `US-044` *(client Region discovery — 1/8 SP)* — **9 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mọi file prod `<= 400` dòng, test `<= 360` dòng)**:
+  - `core-sdk/src/transport/**`:
+    - **QUIC Transport (`quinn`) & WSS Fallback `<= 2s`**: Kết nối QUIC (0-RTT reconnect qua TLS 1.3 `rustls`, không TCP Head-of-Line Blocking); khi mạng chặn UDP hoặc bắt tay QUIC vượt ngưỡng, tự động fallback mượt sang WSS/TLS 1.3 trong **`<= 2 giây`** không làm mất tin Outbox.
+    - **Mars Smart Heartbeat (`45s..300s`)**: Tự dò chu kỳ NAT tối đa an toàn theo hồ sơ mạng hiện tại (`45s` → bước tăng thích ứng tới `300s`), ghi nhận chu kỳ ổn định; khi đổi hồ sơ mạng (vd: NAT `300s` → Wi-Fi công cộng `45s`) hoặc probe thất bại, **lập tức hạ về chu kỳ an toàn `30s`** và học lại.
+    - **HTTP Endpoints GĐ4 (`http_client/**`)**: Bổ sung client cho E2EE PreKeys/SenderKeys bundle, Remote Client Telemetry Ingestion (`POST /api/v1/telemetry/events`), và Region Media Directory (`GET /api/v1/calls/regions`).
+  - `core-sdk/src/telemetry/**`: Bộ thu thập **Remote Client Telemetry** (mặc định opt-in/sampled, **0% PII** — chỉ gửi ẩn danh `crash_free`, `cold_start_p95_ms`, `sqlite_busy_count`, `wal_size_bytes`, `transport_mode`, gom lô tiết kiệm pin).
+  - `core-sdk/tests/quic_and_smart_heartbeat_test.rs` *(`<= 360` dòng — kiểm chứng QUIC → WSS fallback `<= 2s` bằng clock tiêm được, Mars Smart Heartbeat học `45s..300s` & reset `30s` khi đổi mạng, và Zero-PII Telemetry payload)*.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `core-sdk/src/{lib.rs,storage/**,backup_transfer/**,e2ee/**,api/**}`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib transport:: telemetry::
+  cargo test -p core-sdk --test quic_and_smart_heartbeat_test
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `0` `unsafe_code`; QUIC fallback `<= 2s` & Smart Heartbeat `45s..300s` → `30s` pass `100%`; Telemetry Zero-PII; `<= 400` dòng/file, `CR = 0`.
+
+##### `WP-36`: Server Core Scale & SFU (`ClusterBroker`, `SingleflightCoalescer`, `ShardRouter`, `CLOSE_PRODUCER`, `RegionMediaDirectory`, TURN IP-Binding & AEAD `admin-cli`)
+- **Worker, Vai trò & Model**: `dev-wp36` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-043` *(`ClusterBroker` + `SingleflightCoalescer` — 4/8 SP)*, `US-044` *(`ShardRouter` + `ReadReplicaSelector` + `RegionMediaDirectory` — 5/8 SP)* + **`CLOSE_PRODUCER`** + đóng phần server của **`SEC-G2-L01`** & **`SEC-G2-L03`** — **9 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — mọi file prod `<= 400` dòng, test `<= 360` dòng)**:
+  - `server/sync-engine/src/**`:
+    - **`ClusterBroker` TCP Pub/Sub**: Hiện thực trait `MessageBroker` cho cụm đa node (kết nối TCP framed + reconnect backoff + bounded queue, cho phép 2+ Stateless Gateway Nodes trao đổi sự kiện tin nhắn/thu hồi/signaling với **`P95 <= 200 ms`**).
+    - **`SingleflightCoalescer`**: Gộp đồng thời **`500` yêu cầu mở cùng phòng nóng → `1` truy vấn DB duy nhất**, chia sẻ kết quả không khóa toàn cục và tự dọn map bounded memory.
+    - **`ShardRouter` & `ReadReplicaSelector`**: Định tuyến nhất quán theo `conversation_id` sang shard mục tiêu và chọn Read Replica cho truy vấn đọc (fallback primary an toàn khi replica lag/lỗi).
+  - `server/sfu-node/src/**` & `server/sfu-node/tests/**`:
+    - **`CLOSE_PRODUCER`**: Xử lý lệnh `CLOSE_PRODUCER` trong `SfuMediaBackend` / `SfuRoomRegistry`, đóng đúng producer/forwarding route của peer gọi lệnh (chống BOLA xóa producer người khác) và phát `PRODUCER_CLOSED` kèm `kind`/`source_kind` ngay lập tức.
+    - **`RegionMediaDirectory`**: Danh mục cụm SFU/TURN đa vùng địa lý, chấm điểm độ trễ thấp nhất + kiểm tra healthcheck tự động **failover sang vùng dự phòng trong `<= 30s`**.
+    - **SDP/RTP Parser Fuzz/Property Tests (`SEC-G2-L03`)**: Bộ kiểm thử fuzzing/property-based có hạt giống tất định trên `rtp_parser.rs` & SDP parser xác nhận `0` panic trên gói dị dạng/cắt cụt.
+  - `server/common/src/**`: Bổ sung helper **TURN IP/ASN-binding** (`SEC-G2-L01`) và thư viện mã hóa/giải mã AEAD (`ChaCha20-Poly1305` / `ring` + `HKDF`) dùng chung cho backup (`SEC-G2-L03`).
+  - `server/admin-cli/src/**`: Bổ sung lệnh **`backup-seal`** và **`backup-open`** mã hóa/giải mã AEAD bản sao lưu (`SEC-G2-L03`), kiểm tra tag toàn vẹn trước khi xuất file.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `proto/**`, `server/migrations/**`, `server/gateway/**`, `core-sdk/**`, `client/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p chat-common -p chat-sync-engine -p chat-sfu-node -p chat-admin-cli --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p chat-common -p chat-sync-engine -p chat-sfu-node -p chat-admin-cli --lib --tests
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `ClusterBroker` TCP Pub/Sub truyền liên node xanh; `SingleflightCoalescer` test chứng minh **`500 -> 1`** DB query; `RegionMediaDirectory` failover `<= 30s`; `CLOSE_PRODUCER` chặn cross-peer BOLA; `backup-seal`/`backup-open` AEAD chống tamper; `0` `unsafe_code`; `<= 400` dòng/file, `CR = 0`.
+
+---
+
+#### Wave 2 — Gateway Cluster/QUIC Wiring, 5-OS Packaging/CI Hardening & Flutter Phase 4 UI *(3 Workers song song trên `workspace: "share"` — 0% File Collision)*
+
+##### `WP-37`: Server Gateway Wiring (`ClusterBroker`, QUIC Listener, E2EE/Telemetry/Region, `CLOSE_PRODUCER`, TURN IP-Binding), Live PG18 `phase4_*` Tests, Cluster Load Harness & `.sqlx`
+- **Worker, Vai trò & Model**: `dev-wp37` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-033` *(server PreKeys — 1/8 SP)*, `US-043` *(Gateway cluster + Telemetry Ingestion — 2/8 SP)*, `US-044` *(Gateway Sharding/Geo-SFU — 1/8 SP)*, `US-045` *(Gateway QUIC listener — 2/8 SP)* + **`CLOSE_PRODUCER`** + **`SEC-G2-L01..L02`** — **6 SP**
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `server/gateway/src/**`:
+    - Đấu nối `ClusterBroker` TCP Pub/Sub, `SingleflightCoalescer`, `ShardRouter`, `ReadReplicaSelector`, `RegionMediaDirectory` vào `state/**`, `app/**`, `modules/**`, `ws_dispatch/**`.
+    - Mở **QUIC Listener (`quinn`)** chia sẻ cùng `WireEnvelope` Protobuf với WSS; chuyển tiếp **`CLOSE_PRODUCER`** qua `signaling/**` & `ws_dispatch/**`.
+    - Triển khai các miền VSA mới (cửa ngõ `mod.rs`, `0` `sqlx::query` ngoài `repo.rs`): **E2EE PreKeys/SenderKeys** (`/api/v1/e2ee/**`), **Remote Client Telemetry Ingestion** (`/api/v1/telemetry/events` tách rời, rate-limited, Zero-PII), **Region Media Directory** (`/api/v1/calls/regions`), và **TURN IP/ASN-binding** trong `/api/v1/calls/ice-servers` (`SEC-G2-L01`) + chuẩn hóa `OsRng` (`SEC-G2-L02`).
+  - `server/gateway/tests/phase4_*` *(mỗi file `<= 360` dòng — Live PG18 integration tests cho: `phase4_cluster_and_singleflight_test.rs`, `phase4_e2ee_and_telemetry_test.rs`, `phase4_quic_region_and_close_producer_test.rs`)*.
+  - `scripts/load-test/phase4_cluster_load_harness.py` *(`<= 360` dòng — tái sử dụng `harness_common.py`, mô phỏng **Multi-Node Cluster** 2+ Gateway Nodes qua `ClusterBroker` `P95 <= 200 ms`, `500` concurrent hot-room opens -> `1` DB query, Region failover `<= 30s`, đo Peak RSS & `0%` PII)*.
+  - `.sqlx/**`: Chạy `cargo sqlx prepare --workspace` cập nhật cache biên dịch offline cho migration `000004`.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `proto/**`, `server/migrations/**`, `server/{common,sync-engine,sfu-node,admin-cli}/**`, `core-sdk/**`, `client/**`, `deploy/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  SQLX_OFFLINE=true cargo check --workspace --all-targets
+  cargo test --workspace --lib --bins
+  TEST_REQUIRE_LIVE_DB=1 cargo test -p chat-gateway --test phase4_cluster_and_singleflight_test --test phase4_e2ee_and_telemetry_test --test phase4_quic_region_and_close_producer_test
+  python -B -m py_compile scripts/load-test/phase4_cluster_load_harness.py
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `SQLX_OFFLINE=true` `0` warning; `3/3` bộ Live PG18 `phase4_*` tests xanh `100%`; `phase4_cluster_load_harness.py` sạch cú pháp; `0` vi phạm VSA/`<= 400` dòng, `CR = 0`.
+
+##### `WP-38`: Đóng Gói 5 OS (`<= 35/45/75 MB`), iOS NSE Swift (`< 24 MB` Spool), CI SHA-Pinning & `cargo-audit` (`SEC-G2-L01..L02`), `wal-archive-s3.sh` (`RPO <= 15m`) & AEAD `backup-persistent.sh` (`SEC-G2-L03`)
+- **Worker, Vai trò & Model**: `devops-wp38` (`agile-devops`) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-030` *(7/8 SP)*, `US-031` *(2/5 SP)*, `US-033` *(iOS NSE Swift `< 24 MB` spool — 1/8 SP)*, `US-044` *(`wal-archive-s3.sh` `RPO <= 15m` — 2/8 SP)* + **`SEC-G2-L01..L03`** — **12 SP**
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `scripts/packaging/**` *(mỗi script `<= 360` dòng, `LF`): Đóng gói chuẩn 5 OS với strip symbols & size-budget assertions cứng — Windows `.msi`/`.exe` (`<= 45 MB`, Firewall rule + uninstall sạch), macOS single-arch `.dmg` (`<= 45 MB`, Hardened Runtime + Apple Notarization script), Ubuntu/Debian `.deb` (`<= 45 MB`, đủ `Depends:`), Linux `AppImage` (`<= 75 MB`, `RPATH=$ORIGIN/lib`, **kiểm tra cứng không đóng gói `libpipewire`/`xdg-desktop-portal` host ABI**), Android split-ABI `.apk`/`.aab` (`<= 35 MB`), iOS `.ipa` (`<= 35 MB`).
+  - `client/{windows,macos,linux,android,ios}/**`: Cấu hình đóng gói/ký số 5 OS (Windows Inno/WiX manifest, macOS entitlements/notarization plist, Linux `.desktop`/AppDir, Android `build.gradle` ABI splits & proguard/R8); và **iOS Notification Service Extension (Swift)** (`< 24 MB RAM`, đọc khóa từ Keychain Group, giải mã E2EE push payload và **chỉ ghi append-only encrypted spool files trong App Group — tuyệt đối `0` truy cập SQLite WAL**).
+  - `.github/workflows/**`: **Đóng `SEC-G2-L02`** — khai báo `permissions: contents: read` tối thiểu, ghim **commit SHA đầy đủ** cho 100% GitHub Actions, thêm job **`cargo-audit`** tự động và workflow phát hành 5 OS kèm kiểm soát trần dung lượng `<= 35/45/75 MB`.
+  - `deploy/**`:
+    - **Đóng `SEC-G2-L01`**: Ghim **SHA256 digest** cho toàn bộ ảnh container trong `deploy/docker-compose.yml` & `deploy/ci/**`; mở cổng UDP QUIC & cấu hình profile cụm đa node (`gateway-1`, `gateway-2`, `cluster-broker`).
+    - **`deploy/backup/wal-archive-s3.sh`**: Lưu trữ WAL PostgreSQL 18 sang S3/R2 đạt **`RPO <= 15 phút`** (`US-044` AC#1).
+    - **Đóng `SEC-G2-L03`**: Nâng cấp `deploy/backup/backup-persistent.sh` sử dụng mã hóa **AEAD** qua `admin-cli backup-seal` (và kiểm chứng mở lại qua `backup-open`).
+  - `docs/06-release-deployment/**`: Cập nhật `release-plan.md`, `deployment-checklist.md`, `rollback-plan.md` cho 5-OS Packaging, Apple/Google Store Compliance Checklist, Multi-Node Cluster Rolling Deploy (`>= 99.9%`), `wal-archive-s3.sh` (`RPO <= 15m`) & AEAD Backup Drill.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `proto/**`, `server/**`, `core-sdk/**`, `client/lib/**`, `client/test/**`, `client/pubspec.*`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  docker compose -f deploy/docker-compose.yml config -q
+  bash -n deploy/backup/backup-persistent.sh deploy/backup/wal-archive-s3.sh scripts/packaging/*.sh
+  bash scripts/check-dependency-policy.sh
+  ```
+  - **DoD**: `docker compose config` & `bash -n` xanh `100%`; `100%` GitHub Actions ghim SHA + `permissions: contents: read` + `cargo-audit`; `100%` container images ghim SHA256 digest; iOS NSE Swift `0` truy cập SQLite WAL; `<= 400` dòng/file, `CR = 0`.
+
+##### `WP-39`: Flutter FSD UI Giai Đoạn 4 — E2EE (Safety Number 60 Số, Key Change, Desync), Backup/LAN QR Transfer, Low Storage `< 50 MB`, Opt-in Telemetry & `CLOSE_PRODUCER`
+- **Worker, Vai trò & Model**: `dev-wp39` (`agile-developer` Chuẩn) — **`gemini-4-hydrogen-high`** | **Workspace**: `share`
+- **User Stories & SP**: `US-031` *(Low Storage UI — 1/5 SP)*, `US-032` *(Backup & LAN QR UI — 2/8 SP)*, `US-033` *(E2EE Safety/KeyChange/Desync UI — 1/8 SP)* + **`CLOSE_PRODUCER`** UI & Telemetry Opt-in UI — **4 SP**
+- **Thư mục lát cắt độc quyền (`Directory-Scoped Slice` — tuân thủ nghiêm FSD 6 tầng, mọi file prod `<= 400` dòng, test `<= 360` dòng)**:
+  - `client/lib/entities/**`, `client/lib/features/**`, `client/lib/widgets/**`, `client/lib/pages/**`, `client/lib/shared/{l10n,platform,ui}/**`:
+    - **E2EE UI (`US-033`)**: Màn hình/hộp thoại đối chiếu **Safety Number 60 chữ số** (12 nhóm × 5 số + QR xác minh), biểu ngữ minh bạch **Key Change Notification** trong phòng chat, trạng thái **Decryption Desync** (chờ đồng bộ lại khóa, không hiển thị ký tự rác), huy hiệu SFrame E2EE trên phòng gọi nhóm.
+    - **Backup AEAD & LAN QR Transfer UI (`US-032`)**: Luồng xuất/nhập tệp backup mã hóa mật khẩu, màn hình ghép đôi QR LAN Transfer hiển thị tiến độ khối, xử lý nối tiếp sau ngắt ở `60%` hoặc rollback sạch.
+    - **Low Storage `< 50 MB` (`US-031`) & Opt-in Telemetry (`US-043`)**: Biểu ngữ cảnh báo bộ nhớ trống `< 50 MB` kèm nút dọn bộ đệm thumbnail/media (giữ nguyên tin nhắn), và công tắc **Opt-in Remote Telemetry** trong Cài đặt (mặc định tắt, giải thích Zero-PII).
+    - **`CLOSE_PRODUCER` UI**: Gọi đóng producer tức thì khi người dùng dừng chia sẻ màn hình hoặc tắt camera giữa phiên gọi nhóm SFU.
+    - `client/lib/shared/l10n/**`: Bổ sung đủ keys VI/EN cho toàn bộ GĐ4.
+  - `client/test/features/**`, `client/test/widgets/**`, `client/test/ui/**` *(unit & widget tests dùng `mocktail`, mỗi file `<= 360` dòng)*.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `client/pubspec.*`, `client/{windows..ios}/**`, `client/lib/{src/rust,shared/sdk,app}/**`, `client/test/integration/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test test/features/ test/widgets/ test/ui/ --reporter expanded
+  ```
+  - **DoD**: `0` vi phạm FSD 6 tầng & trần `<= 400` dòng; `dart format`, `flutter analyze --fatal-infos --fatal-warnings` & `100%` widget/unit tests xanh trong Docker `chat-flutter-sdk:local`; `CR = 0`.
+
+---
+
+#### Wave 3 — Đấu Nối FRB v2 Codegen & Client E2E Tích Hợp *(Chạy tuần tự sau Wave 1 & Wave 2)*
+
+##### `WP-40`: Đấu Nối `core-sdk/src/api/**`, `frb_generated.rs` (`FRB_DRIFT = 0`), `client/lib/{src/rust,shared/sdk,app}/**` & Phase 4 E2E
+- **Worker, Vai trò & Model**: `dev-wp40` (`agile-developer` Lõi) — **`gemini-4-neon-high`** | **Workspace**: `share`
+- **Phạm vi đóng góp**: Đấu nối đầu-cuối phía Client cho toàn bộ GĐ4 (`US-031`..`US-033`, `US-043`, `US-045`, `CLOSE_PRODUCER`), bảo đảm `FRB_DRIFT = 0` và 5-OS cross-compile xanh.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `core-sdk/src/api/**` *(mỗi file prod `<= 400` dòng — phơi bày đầy đủ hàm `#[frb]` cho Encrypted VFS migration/status, Backup AEAD export/import, LAN QR Transfer start/resume/cancel, Low Storage `< 50 MB` cache evict, E2EE Safety Number/Key Change/Desync/SFrame/`ingest_ios_nse_spool`, QUIC/Smart Heartbeat diagnostics, Telemetry opt-in & `CLOSE_PRODUCER`)*.
+  - `core-sdk/src/frb_generated.rs` & `client/lib/src/rust/**` *(mã tự sinh bởi `flutter_rust_bridge_codegen generate` — yêu cầu **`FRB_DRIFT = 0`**)*.
+  - `client/lib/shared/sdk/**` *(cửa ngõ duy nhất import `src/rust/**` — cập nhật `sdk_interface.dart`, `sdk_bridge_provider.dart`, mixins, mappers, events, mỗi file `<= 400` dòng)*.
+  - `client/lib/app/**` *(đấu nối tuyến mới trong `router.dart`, vòng đời `ingest_ios_nse_spool` khi Main App khởi động/foreground, low-storage listener & `CLOSE_PRODUCER` trong `app_call_coordinator.dart`)*.
+  - `client/test/integration/phase4_e2ee_backup_and_packaging_e2e_test.dart` *(`<= 360` dòng — E2E kiểm chứng E2EE Safety Number 60 số/Key Change/Desync, Backup AEAD + LAN QR Transfer resumable `60%`, Low Storage `< 50 MB`, Opt-in Telemetry & `CLOSE_PRODUCER`)*.
+- **Ràng buộc cấm sửa**: KHÔNG sửa `Cargo.*`, `client/pubspec.*`, `proto/**`, `server/**`.
+- **Bộ lệnh kiểm chứng bắt buộc & DoD**:
+  ```bash
+  cargo fmt --all -- --check
+  cargo clippy -p core-sdk --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings
+  cargo test -p core-sdk --lib
+  flutter_rust_bridge_codegen generate && git diff --exit-code core-sdk/src/frb_generated.rs client/lib/src/rust/
+  bash scripts/ci-cross-compile-5os.sh
+  bash scripts/check-dependency-policy.sh
+  cd client && dart format --line-length=100 --output=none --set-exit-if-changed lib test && flutter analyze --fatal-infos --fatal-warnings && flutter test --reporter expanded
+  ```
+  - **DoD**: **`FRB_DRIFT = 0`**; `phase4_e2ee_backup_and_packaging_e2e_test.dart` & toàn bộ `flutter test` xanh; `ci-cross-compile-5os.{ps1,sh}` PASS; `<= 400` dòng toàn kho; `CR = 0`.
+
+---
+
+#### Wave 4 — Kiểm Toán AppSec, Kiểm Định QA Multi-Node Cluster Load & Phản Biện Gate 3 GĐ4 *(Chạy tuần tự trên `inherit`: `WP-41` → `WP-42` → `WP-43`)*
+
+##### `WP-41`: Kiểm Toán Bảo Mật Ứng Dụng Độc Lập Giai Đoạn 4 (AppSec, E2EE/VFS & Đóng `SEC-G2-L01..L03`)
+- **Worker, Vai trò & Model**: `sec-audit-p4` (`agile-security`) — **`gemini-4-carbon-high`** | **Workspace**: `inherit`
+- **Phạm vi kiểm toán**:
+  - Xác minh đóng triệt để **`SEC-G2-L01`** (TURN IP/ASN-binding + SHA256 container digest pinning), **`SEC-G2-L02`** (CSPRNG `OsRng` tại điểm sinh khóa E2EE/nhạy cảm + CI `permissions: contents: read` + GitHub Actions SHA-pinning + `cargo-audit`), và **`SEC-G2-L03`** (AEAD `admin-cli backup-seal/open` + `backup-persistent.sh` + SDP/RTP parser fuzzing).
+  - Kiểm toán sâu ranh giới `unsafe` của `core-sdk/src/storage/encrypted_vfs.rs`, mật mã E2EE (X3DH, Double Ratchet, Sender Keys, SFrame, `Zeroize`), tính cô lập iOS NSE (`0` WAL access, `< 24 MB` spool), chống BOLA `CLOSE_PRODUCER`, chống injection/SSRF `ClusterBroker`/`RegionMediaDirectory`, và **`0%` PII** trong log JSON + Remote Client Telemetry.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/03-system-design/security-design.md` *(cập nhật Threat Model STRIDE GĐ4: Encrypted VFS, E2EE/SFrame, iOS NSE Spool, ClusterBroker, QUIC & Telemetry)*
+  - `docs/05-quality-assurance/security-audit-report.md` *(bổ sung kết quả kiểm toán GĐ4 & xác nhận `CLOSED (VERIFIED)` toàn bộ `SEC-G2-L01..L03`)*
+  - `server/gateway/tests/phase4_appsec_abuse_test.rs` *(`<= 360` dòng — Live PG18 abuse-case tests cho cross-peer `CLOSE_PRODUCER` BOLA, TURN IP-binding spoofing, E2EE PreKey exhaustion/forgery, Telemetry PII/flood rejection & AEAD backup tamper detection)*
+- **Tiêu chí hoàn thành (DoD)**: `0` Critical / `0` High mở; `SEC-G2-L01..L03` xác nhận `CLOSED (VERIFIED)`; `phase4_appsec_abuse_test.rs` PASS `100%` trên Live PG18; đóng dấu **`[SECURITY PASS]`**.
+
+##### `WP-42`: Kiểm Định QA Độc Lập Giai Đoạn 4 & Multi-Node Cluster Load Test
+- **Worker, Vai trò & Model**: `qa-wp42` (`agile-qa`) — **`gemini-4-carbon-medium`** *(dự phòng: **`gemini-4-argon-high`**, tách biệt hoàn toàn với nhánh viết code)* | **Workspace**: `inherit`
+- **Phạm vi kiểm định**: Nghiệm thu độc lập toàn bộ **7 User Stories GĐ4 (`US-030`..`US-033`, `US-043`..`US-045` = 53 SP)** + **`CLOSE_PRODUCER`** + **`SEC-G2-L01..L03`**, đồng thời xác nhận `0` hồi quy trên toàn bộ 38 US GĐ1–GĐ3.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/05-quality-assurance/test-reports/phase-4-qa-report.md` *(Báo cáo kiểm định GĐ4 đầy đủ số liệu đo thực tế, bảng đối chiếu SLO và khuyến nghị Gate 3 GĐ4)*
+  - Cập nhật bổ sung phần GĐ4 vào bộ tài liệu QA chuẩn: `docs/05-quality-assurance/{test-plan.md,test-cases.md,bug-reports.md,dod-verification.md}`
+  - Các bài test hồi quy bổ sung (nếu cần) trong `server/gateway/tests/**`, `server/sfu-node/tests/**`, `core-sdk/tests/**`, `client/test/integration/**` (`<= 360` dòng/file).
+- **Ma trận Kiểm chứng Bắt buộc phải ghi nhận số liệu thực**:
+  1. **Tĩnh, Kiến trúc & Khóa Hợp Đồng hậu `WP-32`**: Xác nhận `0` diff hậu `WP-32` trên `proto/v1/*.proto`, `server/migrations/*.sql`, `Cargo.*`, `client/pubspec.*`; `0` OpenSSL; `0` file code/test/script `> 400` dòng toàn kho; `0` tên `utils`/`helpers`; `0` inline `mod tests {`; `cargo fmt`, `cargo clippy -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings`, `SQLX_OFFLINE=true cargo check`, `check-dependency-policy.{ps1,sh}`, `ci-cross-compile-5os.{ps1,sh}`, `dart format`, `flutter analyze --fatal-infos --fatal-warnings`, `FRB_DRIFT = 0`, `CR = 0`.
+  2. **Toàn bộ Unit, Live PG18 & E2E Tests**: `100%` Rust unit/integration (gồm GĐ1–GĐ3 không hồi quy + `encrypted_db_and_transfer_test`, `e2ee_protocol_and_spool_test`, `quic_and_smart_heartbeat_test`, `phase4_*` Live PG18 + `phase4_appsec_abuse_test`) và `100%` Flutter unit/widget/E2E (`phase4_e2ee_backup_and_packaging_e2e_test.dart`) xanh.
+  3. **Multi-Node Cluster Load Test (`phase4_cluster_load_harness.py`)**: Chạy cụm 2+ Stateless Gateway Nodes qua `ClusterBroker` → xác minh định tuyến liên node **`P95 <= 200 ms`**, `SingleflightCoalescer` **`500 -> 1`** DB query, `RegionMediaDirectory` failover **`<= 30s`**, QUIC fallback WSS **`<= 2s`**, **`0` lỗi** và **`0%` PII** trong log JSON + Telemetry.
+  4. **Đối soát 5-OS Packaging, Encrypted VFS & E2EE**: Xác minh ngưỡng kích thước đóng gói (`<= 35 MB` Mobile per-ABI, `<= 45 MB` Windows/macOS/`.deb`, `<= 75 MB` Linux `AppImage` không bundle PipeWire), Encrypt-in-Place + FTS5 100k giữ SLO `NFR-01`, LAN QR Transfer nối tiếp ở `60%`, Low-disk `< 50 MB`, và iOS NSE `< 24 MB` `0` WAL.
+- **Tiêu chí hoàn thành (DoD)**: Đóng dấu **`[PASS - ĐẠT DoD]`** với `0` bug Blocker/High mở.
+
+##### `WP-43`: Phản Biện Độc Lập & Rà Soát Gate 3 Giai Đoạn 4 (Tổng Kết 45/45 Stories — 258/258 SP)
+- **Worker, Vai trò & Model**: `critic-wp43` (`agile-critic`) — **`gemini-4-carbon-high`** | **Workspace**: `inherit`
+- **Phạm vi phản biện**: Đánh giá độc lập toàn bộ sản phẩm bàn giao GĐ4 (`ADR-010`, mã nguồn, `security-audit-report.md` từ `WP-41`, `phase-4-qa-report.md` & bộ tài liệu QA từ `WP-42`) cùng tính toàn vẹn 45/45 User Stories (`258 SP`) trước khi trình Người dùng duyệt **Gate 3 (GĐ4)**.
+- **File / Thư mục độc quyền được tạo / sửa**:
+  - `docs/05-quality-assurance/critique-reviews/gate-3-phase-4-critique.md`
+- **Tiêu chí hoàn thành (DoD)**: Xác nhận `0` `BLOCKER` / `HIGH` mở, `0` vi phạm ràng buộc cứng GĐ4 (`0` OpenSSL, `Cargo.lock`-only, khóa hợp đồng hậu `WP-32`, `<= 400` dòng toàn kho, `0` `utils`/`helpers`, `FRB_DRIFT = 0`, `CR = 0`), xác nhận đóng `SEC-G2-L01..L03` & `CLOSE_PRODUCER`, đóng dấu **`[APPROVED FOR GATE]`** để Scrum Master cập nhật `agile-state.md` và trình Người dùng duyệt **Gate 3 (GĐ4)**.
+
+### 9.5. Ma Trận Kiểm Toán 0% Xung Đột Tệp Giai Đoạn 4 (Wave 0A → Wave 4)
+
+| Wave | Các WP chạy song song | Phạm vi sở hữu độc quyền (`Directory-Scoped Slice`) & Kiểm chứng tệp dùng chung | Trạng thái xung đột |
+| :---: | :--- | :--- | :---: |
+| **Wave 0A** | `tech-lead-p4`, `architect-p4`, `ui-ux-p4`, `scrum-master-p4` | Tách cứng 4 nhóm tài liệu: `ADR-010` + `tech-stack-decision.md` (`tech-lead-p4`) vs `api-design.md` + `database-design.md` + `system-architecture.md` (`architect-p4`) vs `ui-ux-design-system.md` + `screen-specs.md` (`ui-ux-p4`) vs `sprint-backlog.md` Mục 9 (`scrum-master-p4`). | **0% Xung đột** |
+| **Wave 0B** | `WP-32` *(đơn luồng)* | Độc quyền `proto/**`, `server/migrations/20261124000004_phase4_e2ee_telemetry_and_sharding.sql`, `Cargo.toml`, `server/*/Cargo.toml`, `core-sdk/Cargo.toml` (chỉ nối crate sẵn trong `Cargo.lock`, `0` OpenSSL), pre-wired stubs (`core-sdk/src/{lib.rs,backup_transfer/mod.rs,e2ee/mod.rs,telemetry/mod.rs}`, `server/sync-engine/src/lib.rs`, `server/common/src/config*`), `scripts/check-dependency-policy.{ps1,sh}`. Sau `WP-32` khóa cứng `.proto`, `migrations`, `Cargo.*`, `client/pubspec.*`. | **0% (Tuần tự)** |
+| **Wave 1** | `WP-33`, `WP-34`, `WP-35`, `WP-36` | Không WP nào sửa `Cargo.*`, `proto/**`, `migrations/**`, `core-sdk/src/{lib.rs,api/**}`, `server/gateway/**`, `client/**`, `deploy/**`. Tách cứng 4 vùng: `core-sdk/src/{storage,backup_transfer}/**` + `core-sdk/tests/encrypted_db_and_transfer_test.rs` (`WP-33`) vs `core-sdk/src/e2ee/**` + `core-sdk/tests/e2ee_protocol_and_spool_test.rs` (`WP-34`) vs `core-sdk/src/{transport,telemetry}/**` + `core-sdk/tests/quic_and_smart_heartbeat_test.rs` (`WP-35`) vs `server/{sync-engine,sfu-node,admin-cli,common}/src/**` + `server/sfu-node/tests/**` (`WP-36`). | **0% Xung đột** |
+| **Wave 2** | `WP-37`, `WP-38`, `WP-39` | Không WP nào sửa `Cargo.*`, `pubspec.*`, `proto/**`, `migrations/**`, `core-sdk/**`, `client/lib/{src/rust,shared/sdk,app}/**`, `client/test/integration/**`. Tách cứng 3 vùng: `server/gateway/src/**` + `server/gateway/tests/phase4_*` + `scripts/load-test/phase4_cluster_load_harness.py` + `.sqlx/**` (`WP-37`) vs `deploy/**` + `.github/workflows/**` + `scripts/packaging/**` + `client/{windows,macos,linux,android,ios}/**` + `docs/06-release-deployment/**` (`WP-38`) vs `client/lib/{entities,features,widgets,pages,shared/{l10n,platform,ui}}/**` + `client/test/{features,widgets,ui}/**` (`WP-39`). | **0% Xung đột** |
+| **Wave 3** | `WP-40` *(đơn luồng)* | Độc quyền `core-sdk/src/api/**`, `core-sdk/src/frb_generated.rs`, `client/lib/{src/rust,shared/sdk,app}/**`, `client/test/integration/phase4_e2ee_backup_and_packaging_e2e_test.dart` (`FRB_DRIFT = 0`). | **0% (Tuần tự)** |
+| **Wave 4** | `WP-41` → `WP-42` → `WP-43` *(tuần tự trên `inherit`)* | `WP-41` ghi `security-design.md`, `security-audit-report.md`, `phase4_appsec_abuse_test.rs`; `WP-42` ghi `test-reports/phase-4-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-43` ghi `critique-reviews/gate-3-phase-4-critique.md`. | **0% (Tuần tự)** |
+

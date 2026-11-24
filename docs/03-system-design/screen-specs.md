@@ -1,14 +1,14 @@
-# Đặc Tả Màn Hình, Luồng Tương Tác & 5 Trạng Thái UI Giai Đoạn 3 (`screen-specs.md`)
+# Đặc Tả Màn Hình, Luồng Tương Tác & 5 Trạng Thái UI Giai Đoạn 3 & 4 (`screen-specs.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Ubuntu/Debian Linux, Android, iOS)
-- **Giai đoạn**: Giai đoạn 3 (`GĐ3` — Wave 0A: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**)
-- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`)
-- **Cập nhật lần cuối**: `2026-11-23`
+- **Giai đoạn**: Giai đoạn 3 (`GĐ3`: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**) & Giai đoạn 4 (`GĐ4` — Wave 0A: **E2EE/SFrame**, **Encrypted SQLite/Backup/QR LAN Transfer**, **Low Storage `< 50 MB`**, **Telemetry Opt-in & QUIC/Geo-Region**)
+- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`, `ui-ux-p4`)
+- **Cập nhật lần cuối**: `2026-11-24`
 - **Tài liệu Liên kết**:
-  - [ui-ux-design-system.md](./ui-ux-design-system.md) (Semantic Tokens, Breakpoints `<720` / `720..1099` / `>=1100`, `.adaptive`, Desktop Affordances, WCAG 2.2 AA)
-  - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node` `SfuRouterBackend` / `SfuMediaBackend`, `chat.videocall/screen_share` & `screen_share_events`, `UI-D1`)
-  - [api-design.md](./api-design.md) (`WirePayload`, `signaling.proto`, REST `/api/v1/calls/{id}/sfu-token`, FRB v2 `call_upgrade_to_sfu`, `sfu_send_control`, `sfu_update_viewport`, `ErrorCode`)
-  - [product-backlog.md](../02-product-planning/product-backlog.md) (`US-025`..`US-029`)
+  - [ui-ux-design-system.md](./ui-ux-design-system.md) (Semantic Tokens GĐ3–GĐ4, Breakpoints `<720` / `720..1099` / `>=1100`, `.adaptive`, Desktop Affordances, WCAG 2.2 AA)
+  - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node`, `UI-D1`; `ADR-010`: Pure-Rust Encrypting SQLite VFS `encrypted_vfs.rs`, X3DH/DR/Sender Keys/SFrame/iOS NSE Spool, `quinn` QUIC/Smart Heartbeat, `ClusterBroker`, Geo-SFU/TURN)
+  - [api-design.md](./api-design.md) (`WirePayload`, `signaling.proto` gồm lệnh 10 `CLOSE_PRODUCER`, REST E2EE/Telemetry/Geo-Region, FRB v2 GĐ3–GĐ4, `ErrorCode`)
+  - [product-backlog.md](../02-product-planning/product-backlog.md) (`US-025`..`US-033`, `US-043`..`US-045`)
   - [security-audit-report.md](../05-quality-assurance/security-audit-report.md) (`SEC-G2-M01`, `SEC-G2-M02`)
   - [app_routes.dart](../../client/lib/shared/routing/app_routes.dart) & [router.dart](../../client/lib/app/router.dart)
 
@@ -561,3 +561,450 @@ flowchart TD
 - [ ] **WCAG 2.2 AA & Hit Targets**: Tương phản chữ `>= 4.5:1`, viền Active Speaker/Focus Ring `>= 3.0:1`, hit target Mobile `>= 48×48dp` & Desktop `>= 32×32dp`, đủ `Semantics` labels cho nút gọi nhóm, chia sẻ màn hình, ô Active Speaker, Viewport Pause và banner `Audio-First`/`RECONNECT_MEDIA`.
 - [ ] **5 Trạng thái UI & Lỗi Bắt buộc**: Xác minh đủ `Loading`, `Empty`, `Populated`, `Partial / Degraded`, `Error` trên cả 4 cụm màn hình; kiểm chứng macOS TCC dialog (đủ 2 nút), Linux Portal missing + Cancel, Windows DPI `%`, `ROOM_CAPACITY_REACHED`, `PEER_KICKED < 3s` và đóng cửa sổ chia sẻ đột ngột không rớt cuộc gọi.
 - [ ] **Kỷ luật FSD & Coding Standards**: Toàn bộ tệp Dart production `<= 400` dòng, hàm `<= 60` dòng, tuân thủ FSD 6 tầng, `dart format -l 100`, `flutter analyze --fatal-infos --fatal-warnings`, và `check-dependency-policy.{ps1,sh}` đạt `0` vi phạm.
+
+---
+
+## 6. Đặc Tả Màn Hình, Luồng Tương Tác & 5 Trạng Thái UI Giai Đoạn 4 (`GĐ4`)
+
+Phần này mở rộng trực tiếp các Cụm 1–4 của GĐ3 cho **4 Cụm Màn Hình Giai Đoạn 4 (Cụm 5 → Cụm 8)**, bám sát hợp đồng `ADR-010`, `api-design.md` GĐ4, `database-design.md` (PG18 migration `000004` + SQLite `v2` Encrypting VFS) và hệ thống token tại [ui-ux-design-system.md](./ui-ux-design-system.md) §8.
+
+### 6.1. Ma Trận Truy Vết Màn Hình GĐ4 ↔ Backlog ↔ Hợp Đồng Kỹ Thuật
+
+| Cụm Màn Hình GĐ4 | Stories / Nợ GĐ3 | Tuyến Đường (`AppRoutes`) | Hợp Đồng Backend / FRB v2 / Native | Mã Lỗi & Sự Kiện Phản Hồi Chính |
+| :--- | :--- | :--- | :--- | :--- |
+| **Cụm 5. E2EE Chat, SFU SFrame, Safety Number 60 Số, Key Change & Desync** | `US-033`, `CLOSE_PRODUCER` | `/conversations/:conversationId`, `/conversations/:conversationId/details`, `/conversations/:conversationId/security`, `/calls/:callId` | `PUT /api/v1/e2ee/keys/prekey-bundle`, `GET /api/v1/e2ee/users/{id}/prekey-bundle`, `POST /api/v1/e2ee/conversations/{id}/sender-keys`; FRB: `enable_conversation_e2ee`, `get_safety_number`, `mark_safety_number_verified`, `accept_peer_key_change`, `request_e2ee_resync`, `ingest_ios_nse_spool`, `sfu_close_producer` | `E2eeKeyChangedEvent`, `E2eeDesyncEvent`, `E2eeSessionResyncedEvent`, `SFrameKeyRotatedEvent`, `PRODUCER_CLOSED`, `E2EE_PREKEY_EXHAUSTED`, `E2EE_DECRYPT_FAILED` |
+| **Cụm 6. Encrypted SQLite Unlock, Backup Mã Hóa & Chuyển Lịch Sử LAN/P2P Qua QR** | `US-032` | `/settings/storage-security`, `/settings/lan-transfer` *(hỗ trợ modal sheet/wizard trên Desktop)* | FRB: `get_encrypted_db_status`, `migrate_db_encrypt_in_place`, `unlock_encrypted_db`, `export_encrypted_backup`, `import_encrypted_backup`, `start_lan_transfer_sender`, `connect_lan_transfer_receiver`, `resume_lan_transfer`, `cancel_and_rollback_lan_transfer` | `DbMigrationProgressEvent`, `TransferProgressEvent`, `TransferInterruptedEvent` *(mốc `60%`)*, `KEYCHAIN_LOCKED`, `BACKUP_INVALID_PASSPHRASE`, `LAN_SAS_MISMATCH`, `LAN_TRANSFER_INTERRUPTED` |
+| **Cụm 7. Cảnh Báo Dung Lượng Thấp `< 50 MB` & Dọn Nhanh Bộ Đệm Media** | `US-031` AC#3 | Banner toàn cục tại `AdaptiveWorkspaceShell` / `ConversationListPage` / `ChatRoomPage` + thẻ chi tiết trong `/settings/storage-security` | FRB: `get_storage_health`, `evict_media_cache_lru`; sự kiện `StoragePressureEvent(free_bytes, reclaimable_media_bytes, auto_evicted_bytes)` | `LOW_STORAGE_CRITICAL` (`< 50 MB`), `StorageEvictionCompletedEvent`, `STORAGE_WRITE_FAILED` |
+| **Cụm 8. Opt-in Remote Telemetry Zero-PII & Chỉ Báo Truyền Tải QUIC / Geo-Region** | `US-043`, `US-044`, `US-045` | `/settings` (mục Telemetry & Chẩn đoán), pill siêu gọn trên thanh trạng thái kết nối & `GroupCallAppBar` | `POST /api/v1/telemetry/client-events`, `GET /api/v1/calls/ice-servers?region=`, `POST /api/v1/calls/{id}/sfu-token?region=`; `ClientHello.capabilities` (`"E2EE_V1"`, `"QUIC_WEBTRANSPORT"`, `"SMART_HEARTBEAT"`); FRB: `set_telemetry_opt_in`, `get_telemetry_sample_preview`, `get_transport_status`, `set_preferred_media_region` | `TransportProtocolChangedEvent` (`QUIC` ↔ `WSS` `<= 2s`), `SmartHeartbeatUpdatedEvent` (`45s..300s`), `MediaRegionFailoverEvent` (`<= 30s`), `TELEMETRY_UPLOAD_SKIPPED` |
+
+---
+
+### 6.2. Sơ Đồ Luồng Người Dùng Giai Đoạn 4 (Mermaid)
+
+#### 6.2.1. Luồng E2EE Chat, Safety Number 60 Chữ Số, Key Change & Decryption Desync (`US-033`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> StandardChat : Hội thoại chuẩn (TLS 1.3 + SQLite mã hóa)
+    StandardChat --> ConfirmE2ee : Bật công tắc E2EE trong GroupInspector
+    ConfirmE2ee --> E2eeActive : Xác nhận -> enable_conversation_e2ee (X3DH / Sender Keys)
+    ConfirmE2ee --> StandardChat : Hủy
+
+    state "Hội thoại E2EE & SFrame (US-033)" as E2eeActive {
+        [*] --> VerifiedOrUnverified : Hiện huy hiệu khóa E2EE (và SFrame trên GroupCallPage)
+        VerifiedOrUnverified --> SafetyModal : Bấm huy hiệu khóa / Xem Safety Number
+        SafetyModal --> VerifiedOrUnverified : Đối chiếu 12 nhóm 5 số + QR -> Đánh dấu Đã xác minh
+
+        VerifiedOrUnverified --> KeyChangeWarn : Nhận E2eeKeyChangedEvent (đổi thiết bị / cài lại app)
+        KeyChangeWarn --> SafetyModal : Bấm Xem & Xác minh Safety Number
+        KeyChangeWarn --> VerifiedOrUnverified : Chấp nhận khóa mới (accept_peer_key_change)
+
+        VerifiedOrUnverified --> DesyncCard : Lỗi giải mã gói tin (KHÔNG hiện ký tự rác)
+        DesyncCard --> VerifiedOrUnverified : Tự động hoặc bấm Thử đồng bộ lại -> giải mã thành công
+    }
+```
+
+#### 6.2.2. Luồng Encrypt-in-Place SQLite, Backup AEAD & QR LAN Transfer Có Gián Đoạn `60%` (`US-032`)
+
+```mermaid
+flowchart TD
+    SettingsStart["Cài đặt -> Bảo mật & Dữ liệu cục bộ"] --> Choice{"Chọn tác vụ US-032"}
+
+    Choice -->|"Mã hóa CSDL cục bộ"| CheckEnc{"SQLite đã mã hóa VFS?"}
+    CheckEnc -->|"Chưa (DB GĐ1-GĐ3)"| RunMigrate["Chạy Encrypt-in-Place (encrypted_vfs.rs)\nThanh tiến trình % • Giữ 100% tin & FTS5"]
+    CheckEnc -->|"Đã mã hóa"| EncActive["Hiển thị trạng thái Đã bảo vệ bằng OS Keychain"]
+    RunMigrate --> EncActive
+
+    Choice -->|"Xuất / Nhập Sao lưu Mã hóa"| BackupWiz["EncryptedBackupWizard\nNhập mật khẩu khôi phục (Argon2id + ChaCha20-Poly1305)"]
+    BackupWiz --> BackupProg["Tiến trình % -> Hợp nhất (server_msg_id, seq_id)\nÁp dụng Tombstone + Đánh chỉ mục FTS5"]
+    BackupProg --> BackupDone["Hoàn tất Sao lưu / Khôi phục"]
+
+    Choice -->|"Chuyển lịch sử LAN/P2P qua QR"| Role{"Vai trò thiết bị?"}
+    Role -->|"Thiết bị cũ (Gửi)"| ShowQr["Hiển thị Mã QR X25519 + Mã SAS 6 số (482-917)\nMở LAN TCP Listener cục bộ"]
+    Role -->|"Thiết bị mới (Nhận)"| ScanQr["Quét QR hoặc dán mã ghép đôi\nĐối chiếu trùng khớp mã SAS 6 số"]
+    ShowQr --> ChunkSync["Truyền khối mã hóa 64 KiB (0% -> 100%)"]
+    ScanQr --> ChunkSync
+
+    ChunkSync -->|"Mất Wi-Fi / Đứt TCP tại 60%"| Interrupt60["Trạng thái Gián đoạn ở 60% (600/1000 khối)\nGiữ nguyên DB cũ của Thiết bị mới"]
+    Interrupt60 -->|"Tự nối lại / Bấm Nối lại từ 60%"| ChunkSync
+    Interrupt60 -->|"Bấm Hủy & Rollback sạch"| CleanRollback["Xóa vùng đệm tạm -> DB Thiết bị mới nguyên vẹn 100%"]
+    ChunkSync -->|"Đạt 100%"| MergeVerify["Hợp nhất không trùng lặp + Tombstone + FTS5 -> Hoàn tất"]
+```
+
+#### 6.2.3. Luồng Low Storage `< 50 MB`, Telemetry Opt-in & QUIC / Geo-Region (`US-031`, `US-043`..`US-045`)
+
+```mermaid
+flowchart LR
+    DiskCheck["Giám sát bộ nhớ thiết bị"] -->|"Trống < 50 MB"| AutoEvict["core-sdk tự dọn thumbnail/media tạm LRU\nPhát StoragePressureEvent"]
+    AutoEvict --> LowBanner["Hiện LowStorageBanner trên đầu khung làm việc\nKhẳng định giữ nguyên 100% tin nhắn text"]
+    LowBanner -->|"Bấm Dọn nhanh bộ đệm media"| EvictAction["Gọi evict_media_cache_lru()\nBáo số MB đã giải phóng -> Ẩn banner khi >= 50 MB"]
+
+    NetStart["Khởi tạo kết nối core-sdk"] --> TryQuic["Thử QUIC/WebTransport (0-RTT)\n+ Smart Heartbeat Mars (45s..300s)"]
+    TryQuic -->|"UDP mở"| BadgeQuic["Pill gọn: QUIC • ap-southeast"]
+    TryQuic -->|"UDP bị chặn (<= 2s)"| BadgeWss["Fallback mượt: WSS • ap-southeast"]
+
+    CallGeo["Mở cuộc gọi SFU/TURN"] --> GeoCheck{"Vùng media chính khỏe?"}
+    GeoCheck -->|"Có"| GeoOk["Hiển thị chip nhẹ: SFrame • ap-southeast"]
+    GeoCheck -->|"Lỗi healthcheck (<= 30s)"| GeoFail["Tự định tuyến vùng dự phòng\nToast nhẹ: Đã chuyển vùng media dự phòng"]
+```
+
+---
+
+### 6.3. Đặc Tả Chi Tiết 4 Cụm Màn Hình GĐ4 (Đủ 5 Trạng Thái UI)
+
+---
+
+#### Cụm 5: E2EE Chat, SFU SFrame (`GroupCallPage`), Safety Number 60 Chữ Số, Key Change & Decryption Desync (`US-033`)
+
+##### 6.3.1. Wireframes ASCII (Desktop & Mobile)
+
+**A. Thanh Tiêu Đề Phòng Chat E2EE + `E2eeKeyChangeBanner` + `E2eeDesyncMessageCard`:**
+```text
++----------------------------------------------------------------------+
+| <- Nhóm Bảo mật GĐ4  [🔒 E2EE]  (8 thành viên)    [📹 SFU] [🔍] [ℹ] |
++----------------------------------------------------------------------+
+| ┌──────────────────────────────────────────────────────────────────┐ |
+| │ [🛡!] Khóa bảo mật của Minh (@minh) vừa thay đổi (đổi thiết bị). │ | <- e2eeWarningContainer
+| │       [ Xem & Xác minh Safety Number ]   [ Chấp nhận khóa mới ]  │ |    (liveRegion: true)
+| └──────────────────────────────────────────────────────────────────┘ |
+|                                                                      |
+|   ┌──────────────────────────────────────────────────────────────┐   |
+|   │ Lan: Đã bật mã hóa đầu-cuối cho toàn bộ tin nhắn mới.   10:12│   |
+|   └──────────────────────────────────────────────────────────────┘   |
+|                                                                      |
+|   ┌──────────────────────────────────────────────────────────────┐   |
+|   │ [🔄🔒] Đang đồng bộ lại khóa bảo mật...                 10:14│   | <- desyncSurface
+|   │        Tin nhắn sẽ tự hiện ngay khi phiên khóa khớp lại.     │   |    (0 ký tự rác!)
+|   │        [ Thử đồng bộ lại ]                                   │   |
+|   └──────────────────────────────────────────────────────────────┘   |
+|                                                                      |
+|                                  ┌───────────────────────────────┐   |
+|                                  │ Đã đối chiếu Safety Number OK │   |
+|                                  │                     🔒 10:15  │   |
+|                                  └───────────────────────────────┘   |
++----------------------------------------------------------------------+
+| [📎] [ Nhập tin nhắn được mã hóa đầu-cuối...                   ] [➤] |
++----------------------------------------------------------------------+
+```
+
+**B. Màn Hình / Hộp Thoại `SafetyNumberDialog` (12 Nhóm 5 Chữ Số + QR So Sánh):**
+```text
++-------------------------------------------------------+
+| Xác minh Mã An Toàn (E2EE)                        [X] |
++-------------------------------------------------------+
+|  Đối chiếu với: Minh Kỹ sư (@minh)                    |
+|  Trạng thái: [✓ Đã xác minh lúc 10:15] (hoặc Chưa xm) |
+|                                                       |
+|           ┌─────────────────────────────┐             |
+|           │  ██████  ██  ████  ██████   │  <- Nền     |
+|           │  ██  ██  ████  ██  ██  ██   │     #FFFFFF |
+|           │  ██████  ██  ██████  ████   │     16dp    |
+|           │  [QrMatrixPainter 19.32:1]  │     quiet   |
+|           └─────────────────────────────┘     zone    |
+|                                                       |
+|  MÃ AN TOÀN 60 CHỮ SỐ (12 nhóm 5 số):                 |
+|  ┌─────────────────────────────────────────────────┐  |
+|  │  14829    50317    92841    66024               │  |  <- Monospace
+|  │  73105    28940    41562    80713               │  |     tabularFigures
+|  │  95428    16309    37281    64950               │  |     (4x3 trên Mobile,
+|  └─────────────────────────────────────────────────┘  |      3x4 trên Desktop)
+|                                                       |
+|  [📷 Quét / Nhập mã đối chiếu]   [📋 Sao chép mã]     |
+|                                                       |
+|  [✓ Đánh dấu Đã xác minh]                [ Đóng ]     |
++-------------------------------------------------------+
+```
+
+**C. Huy Hiệu SFrame & Nút Điều Khiển `CLOSE_PRODUCER` Trong `GroupCallPage`:**
+```text
++--------------------------------------------------------------------------+
+| Họp nhóm Bảo mật  •  [🔒 SFrame]  •  [ap-southeast]  •  8/16  •  08:42   |
++--------------------------------------------------------------------------+
+|  ^ e2eeStageAccent (#6EE7B7 trên #0F1419 = 12.14:1) — chạm xem chi tiết  |
+|    SFrame (SFU chỉ định tuyến khung mã hóa, 0 giải mã nội dung media).   |
+|  * Khi bấm tắt Camera (V) hoặc Dừng Chia sẻ (S): gửi lệnh thứ 10         |
+|    `CLOSE_PRODUCER` sạch tới `chat-sfu-node` để giải phóng tức thì!      |
++--------------------------------------------------------------------------+
+```
+
+##### 6.3.2. Đặc Tả Tương Tác & Kết Nối Hợp Đồng (`US-033`)
+1. **Toggle Bật E2EE Theo Hội Thoại**:
+   - Đặt trong `GroupInspector` / `GroupDetailsPage` (`SwitchListTile.adaptive` với nhãn `"Mã hóa đầu-cuối (E2EE)"`). Đối với phòng nhóm, chỉ `OWNER`/`ADMIN` được bật; phòng 1-1 bất kỳ thành viên nào đều bật được.
+   - Khi bật, hiển thị `showAdaptiveConfirmDialog` giải thích rõ: tin nhắn mới & cuộc gọi nhóm SFU (SFrame) sẽ được mã hóa đầu-cuối, máy chủ không thể đọc nội dung; trên iOS, thông báo đẩy giải mã an toàn qua `append-only AEAD spool files` (`< 24 MB` RAM, 0 mở SQLite WAL).
+2. **Huy Hiệu Khóa E2EE & SFrame**:
+   - Trong `ConversationMasterPane`: biểu tượng `Icons.lock` (`14dp`, màu `onE2eeVerifiedContainer`) cạnh tên phòng E2EE.
+   - Trong `ChatRoomAppBar`: chip gọn `[🔒 E2EE]` (bấm mở `SafetyNumberDialog`); nếu đang có thành viên đổi khóa chưa xác minh, đổi sang biểu tượng `[🛡!]` màu `e2eeWarningContainer`.
+   - Trong `GroupCallPage`: chip `[🔒 SFrame]` màu `e2eeStageAccent` trên `GroupCallAppBar` (kèm tooltip/dialog giải thích SFU không giải mã media); khi tắt camera hoặc dừng chia sẻ màn hình, controller gửi lệnh **`CLOSE_PRODUCER`** (`sfu_close_producer`) để xóa sạch producer trên `chat-sfu-node` và giải phóng slot/HUD phía người xem ngay lập tức.
+3. **`SafetyNumberDialog` (60 Chữ Số + QR)**:
+   - Hiển thị **đúng 12 nhóm 5 chữ số** lấy từ `get_safety_number(conversationId, peerUserId)` kèm `QrMatrixPainter` (không thêm package ngoài).
+   - Cho phép quét QR (Mobile) hoặc dán/nhập chuỗi 60 số để đối chiếu tự động; nếu khớp trả trạng thái `Đã xác minh` (`e2eeVerifiedContainer`) và lưu vào `e2ee_peer_identities`, nếu sai báo rõ `"Mã an toàn không khớp — hãy kiểm tra trực tiếp với đối phương!"` màu `errorContainer`.
+4. **`E2eeKeyChangeBanner`**:
+   - Xuất hiện tức thì ở đầu `ChatRoomPage` (và notice gọn trên `GroupCallPage` nếu xảy ra giữa cuộc gọi SFrame) khi nhận `E2eeKeyChangedEvent`.
+   - Hiển thị tên thành viên, thời điểm phát hiện, và 2 nút hit target `>= 48dp` Mobile / `>= 32dp` Desktop: `"Xem & Xác minh Safety Number"` và `"Chấp nhận khóa mới"`.
+5. **`E2eeDesyncMessageCard` (0 Ký Tự Rác)**:
+   - Bất kỳ bản ghi tin nhắn nào có trạng thái giải mã thất bại / thiếu ratchet key đều **bắt buộc** ẩn hoàn toàn `ciphertext` thô và render `E2eeDesyncMessageCard` (màu `desyncSurface`) với đúng thông điệp `"Đang đồng bộ lại khóa bảo mật..."` kèm nút `"Thử đồng bộ lại"` (có chống bấm đúp `cooldown 3s`).
+   - Khi `E2eeSessionResyncedEvent` trả về, thẻ tự thay thế bằng nội dung văn bản/media gốc mà không cần tải lại cả trang.
+
+##### 6.3.3. Đủ 5 Trạng Thái Giao Diện Bắt Buộc (Cụm 5 — E2EE & SFrame)
+
+| Trạng thái UI | Hành vi trên Cụm E2EE Chat, SFrame & Safety Number |
+| :--- | :--- |
+| **1. `Loading`** | • Đang bật E2EE / tải PreKey Bundle (`GET /prekey-bundle`): công tắc `SwitchListTile.adaptive` khóa tạm kèm `AdaptiveLoadingIndicator(size: 16)` và nhãn `"Đang thiết lập khóa đầu-cuối..."`.<br>• Mở `SafetyNumberDialog`: hiển thị khung skeleton cho ô QR (`200×200dp`) và 12 nhóm số (0 giật CLS).<br>• Bấm `"Thử đồng bộ lại"` trên tin nhắn Desync: nút đổi sang spinner nhỏ `"Đang đồng bộ khóa..."`. |
+| **2. `Empty`** | • Hội thoại chưa bật E2EE: hiển thị card hướng dẫn ngắn trong `GroupInspector` (*"Chưa bật mã hóa đầu-cuối. Bật để chỉ các thành viên trong phòng mới đọc được tin nhắn và giải mã cuộc gọi SFrame."*) kèm công tắc `.adaptive`.<br>• Phòng nhóm E2EE chưa có thành viên nào khác thiết lập khóa: hiện thông báo trung lập `"Đang chờ thành viên khác đồng bộ bộ khóa bảo mật."` |
+| **3. `Populated`** | • Huy hiệu `[🔒 E2EE]` hiển thị trên danh sách hội thoại & `ChatRoomAppBar`; `GroupCallPage` hiện chip `[🔒 SFrame]`.<br>• `SafetyNumberDialog` hiện đủ 12 nhóm 5 chữ số rõ ràng + mã QR trắng-đen `19.32:1` + nút đánh dấu `Đã xác minh`.<br>• Tin nhắn giải mã tức thì trên cả 5 OS (kể cả sau khi Main App iOS tự hợp nhất `append-only AEAD spool files` từ NSE). |
+| **4. `Partial / Degraded`** | • **Key Change Warning (`US-033` AC#3)**: Hiện `E2eeKeyChangeBanner` màu `e2eeWarningContainer` cảnh báo thành viên đổi thiết bị/cài lại app, cho phép mở đối chiếu Safety Number ngay.<br>• **Decryption Desync (`US-033` AC#4)**: Tin nhắn lệch khóa hiện `E2eeDesyncMessageCard` (*"Đang đồng bộ lại khóa bảo mật..."*) + nút `"Thử đồng bộ lại"`, các tin nhắn khác trong phòng vẫn đọc/gửi bình thường.<br>• **Ngoại tuyến**: Vẫn xem và đối chiếu được Safety Number 60 chữ số đã lưu cục bộ trong `e2ee_peer_identities`, nhưng vô hiệu hóa nút bật E2EE mới kèm gợi ý `"Cần mạng để trao đổi khóa công khai"`. |
+| **5. `Error`** | • **Mã QR / Safety Number đối chiếu KHÔNG khớp**: Hiện banner đỏ `errorContainer` *"Mã an toàn không khớp! Khóa bảo mật của hai thiết bị khác nhau."* kèm nút `"Kiểm tra lại"`.<br>• **Hết One-Time PreKey / Lỗi mạng (`E2EE_PREKEY_EXHAUSTED` / `E2EE_DECRYPT_FAILED` sau nhiều lần thử)**: Hiện thông báo dễ hiểu *"Không thể hoàn tất đồng bộ khóa bảo mật. Vui lòng thử lại khi thiết bị đối phương trực tuyến."* — **tuyệt đối không hiển thị ký tự rác hay stack trace**. |
+
+---
+
+#### Cụm 6: Encrypted SQLite Unlock / Encrypt-in-Place, Backup Mã Hóa & Chuyển Lịch Sử LAN/P2P Qua QR (`US-032`)
+
+##### 6.3.4. Wireframes ASCII (Desktop & Mobile)
+
+**A. Màn Hình `StorageSecurityPage` (`/settings/storage-security`) — Encrypt-in-Place & Xuất/Nhập Backup:**
+```text
++----------------------------------------------------------------------+
+| <- Bảo mật & Dữ liệu Cục bộ                                          |
++----------------------------------------------------------------------+
+| [🔒 MÃ HÓA CSDL SQLITE CỤC BỘ (Encrypted VFS — ChaCha20 + HKDF)]     |
+| ┌──────────────────────────────────────────────────────────────────┐ |
+| │ Trạng thái: [Chưa mã hóa (DB GĐ1–GĐ3)] -> Nâng cấp an toàn       │ |
+| │ Toàn bộ tin nhắn & chỉ mục FTS5 được mã hóa page-level tại máy,  │ |
+| │ khóa bảo vệ bởi OS Keychain. Giữ nguyên 100% lịch sử hiện có.    │ |
+| │ [██████████████░░░░░░]  72.0%  (Đang mã hóa tại chỗ — không tắt) │ |
+| │                                    [ Bật Mã hóa CSDL Cục bộ ]    │ |
+| └──────────────────────────────────────────────────────────────────┘ |
+|                                                                      |
+| [💾 SAO LƯU & KHÔI PHỤC CỤC BỘ MÃ HÓA (AEAD Argon2id)]               |
+| ┌──────────────────────────────────────────────────────────────────┐ |
+| │  [ Xuất sao lưu mã hóa ]    |    [ Nhập từ tệp sao lưu ]         │ |
+| │------------------------------------------------------------------│ |
+| │  Mật khẩu khôi phục: [ ••••••••••••••••  👁 ]   Độ mạnh: Mạnh    │ |
+| │  Xác nhận mật khẩu:  [ ••••••••••••••••  👁 ]                    │ |
+| │  ⚠ Nếu quên mật khẩu này, tệp sao lưu sẽ không thể giải mã.      │ |
+| │  Tiến trình: [████████████████░░░░] 80.0% • 14.200 / 17.750 tin  │ |
+| │                                      [ Bắt đầu Xuất Sao lưu ]    │ |
+| └──────────────────────────────────────────────────────────────────┘ |
+|                                                                      |
+| [📶 CHUYỂN LỊCH SỬ VƯỢT TTL SANG THIẾT BỊ MỚI (LAN / P2P QR)]        |
+|  Chuyển lịch sử > 30 ngày trực tiếp qua Wi-Fi nội bộ không qua máy   |
+|  chủ. Hỗ trợ nối lại khi gián đoạn.     [ Mở Chuyển lịch sử QR -> ]  |
++----------------------------------------------------------------------+
+```
+
+**B. Màn Hình `LanQrTransferPage` (`/settings/lan-transfer`) — Ghép Đôi QR + SAS & Trạng Thái Gián Đoạn `60%`:**
+```text
+  (1) THIẾT BỊ CŨ (GỬI)                        (2) TRẠNG THÁI GIÁN ĐOẠN Ở 60%
++------------------------------------+      +----------------------------------------+
+| <- Chuyển lịch sử qua LAN          |      | <- Chuyển lịch sử qua LAN              |
++------------------------------------+      +----------------------------------------+
+| Bước 1: Mở ứng dụng trên máy mới   |      | [⚠!] Kết nối LAN bị gián đoạn tại 60%  | <- e2eeWarningContainer
+| chọn "Nhận lịch sử từ thiết bị cũ" |      |      Đã lưu tạm an toàn 600 / 1.000    |    (liveRegion: true)
+|                                    |      |      khối (38.4 / 64.0 MB).            |
+|        ┌──────────────────┐        |      |      CSDL hiện tại của máy mới CHƯA    |
+|        │ ████  ██  ██████ │        |      |      bị ghi đè hay hư hại.             |
+|        │ ██  ████  ██  ██ │        |      |                                        |
+|        │ [QrMatrixPainter]│        |      |  [████████████░░░░░░░░]  60.0%         |
+|        └──────────────────┘        |      |  Đang tự dò lại thiết bị trên LAN...   |
+|                                    |      |                                        |
+|   MÃ ĐỐI CHIẾU SAS (6 SỐ):         |      |  [ 🔄 Nối lại từ 60% ]                 |
+|         ┌────────────┐             |      |  [ ↩ Hủy & Khôi phục sạch (Rollback) ] |
+|         │  482 - 917 │             |      +----------------------------------------+
+|         └────────────┘             |
+|  Đảm bảo 2 máy hiện cùng mã này.   |
+|  [📋 Sao chép mã ghép đôi]         |
++------------------------------------+
+```
+
+##### 6.3.5. Đặc Tả Tương Tác & Kết Nối Hợp Đồng (`US-032`)
+1. **Nâng Cấp Encrypt-in-Place & Mở Khóa SQLite Mã Hóa**:
+   - Người dùng bấm `"Bật Mã hóa CSDL Cục bộ"` → `showAdaptiveConfirmDialog` nhắc giữ ứng dụng mở trong vài giây → gọi `migrate_db_encrypt_in_place()`.
+   - Hiển thị thanh tiến trình xác định (`%` bằng `tabularFigures`), khóa thao tác thoát ngang trong lúc di trú để bảo toàn atomic WAL; hoàn tất hiện badge `e2eeVerifiedContainer` *"CSDL đã mã hóa an toàn (ChaCha20 + HKDF + OS Keychain)"*.
+   - Nếu khi khởi động app gặp `KEYCHAIN_LOCKED` (ví dụ Linux thiếu `libsecret` hoặc Keychain đang khóa): mở màn hình/dialog **Mở khóa CSDL Cục bộ** cho phép mở khóa Keychain hệ thống hoặc nhập mật khẩu khôi phục — tuyệt đối không xóa DB cũ hay crash.
+2. **Trình Hướng Dẫn Xuất / Nhập Sao Lưu Mã Hóa (`EncryptedBackupWizard`)**:
+   - Gồm 2 tab rõ ràng (`Xuất sao lưu` / `Nhập sao lưu`).
+   - Ô nhập mật khẩu khôi phục bắt buộc độ dài tối thiểu `>= 10` ký tự (chỉ báo độ mạnh theo văn bản + màu + icon, không chỉ màu), nút ẩn/hiện mật khẩu `>= 48dp`/`>= 32dp`, xác nhận lại mật khẩu khi xuất.
+   - Khi nhập: hiển thị 2 pha rõ ràng (`Giải mã & Hợp nhất lịch sử: 0%..85%` → `Áp dụng Revocation Tombstone & Đánh chỉ mục FTS5: 85%..100%`), đảm bảo hợp nhất idempotent không trùng lặp theo `(server_msg_id, seq_id)`.
+3. **Chuyển Lịch Sử LAN/P2P Qua QR (`LanQrTransferPage`)**:
+   - Thiết bị Gửi tạo phiên ghép đôi cục bộ (`start_lan_transfer_sender`), render `QrMatrixPainter` + **mã SAS 6 số** (`482-917`) cỡ `24dp` `tabularFigures` + nút sao chép mã ghép đôi cho Desktop không có camera.
+   - Thiết bị Nhận quét QR (hoặc dán mã ghép đôi), hiện màn hình **Đối chiếu mã SAS 6 số** với 2 nút rõ ràng: `"Mã trùng khớp — Bắt đầu nhận"` và `"Mã khác nhau — Hủy ngay"`.
+   - Khi đang truyền các khối **`64 KiB`**: hiển thị thanh `LinearProgressIndicator` màu `transferAccent`, `%`, `sent_chunks / total_chunks`, tốc độ `MB/s`.
+   - **Xử lý Gián đoạn tại `60%` (`US-032` AC#3)**: Khi rớt Wi-Fi / đứt socket TCP tại mốc `60%`, UI chuyển ngay sang trạng thái `Partial / Degraded` (banner `e2eeWarningContainer`), khóa giữ `600/1.000` khối trong vùng staging tạm (không ghi đè DB chính của Thiết bị B), tự động thăm dò nối lại trong `15s` đồng thời cung cấp 2 nút tức thì:
+     - **`"Nối lại từ 60%"`** (`resume_lan_transfer` từ `resume_from_chunk = 600`).
+     - **`"Hủy & Khôi phục sạch (Rollback)"`** (`showAdaptiveConfirmDialog` → `cancel_and_rollback_lan_transfer`, xóa sạch file staging tạm, giữ nguyên 100% DB Thiết bị B không hư hại).
+
+##### 6.3.6. Đủ 5 Trạng Thái Giao Diện Bắt Buộc (Cụm 6 — Encrypted SQLite, Backup & LAN QR)
+
+| Trạng thái UI | Hành vi trên `StorageSecurityPage`, `EncryptedBackupWizard` & `LanQrTransferPage` |
+| :--- | :--- |
+| **1. `Loading`** | • **Encrypt-in-Place**: Thanh tiến trình xác định `0%..100%` kèm số trang đã mã hóa, chặn đóng cửa sổ đột ngột.<br>• **Backup Export/Import**: Thanh tiến trình `%` + trạng thái từng bước (`Sinh khóa Argon2id...`, `Mã hóa/Giải mã...`, `Đánh chỉ mục FTS5...`), vô hiệu hóa nút gửi chống double-submit.<br>• **LAN QR**: Spinner ngắn `"Đang khởi tạo kênh LAN mã hóa & sinh mã QR..."` trước khi hiện `QrMatrixPainter` + mã SAS. |
+| **2. `Empty`** | • Chưa có bản sao lưu nào được chọn (tab Nhập): hiển thị khung chọn tệp trống với nút `"Chọn tệp sao lưu (.cchatbak)"` và mô tả định dạng.<br>• Thiết bị Gửi chưa có tin nhắn nào trong lịch sử: báo rõ `"Chưa có lịch sử tin nhắn cục bộ để xuất hoặc chuyển sang thiết bị mới."` (vô hiệu hóa nút bắt đầu). |
+| **3. `Populated`** | • SQLite đã bật Encrypted VFS: thẻ trạng thái xanh `e2eeVerifiedContainer`, thời điểm mã hóa, trạng thái OS Keychain OK.<br>• LAN Transfer đang chạy mượt `0% -> 100%`: hiện QR + SAS đã xác thực, thanh tiến trình `tabularFigures`, tổng kết sau hoàn tất (*"Đã hợp nhất 12.450 tin nhắn mới, bỏ qua 320 tin trùng lặp, áp dụng 14 lệnh thu hồi Tombstone & cập nhật FTS5"*). |
+| **4. `Partial / Degraded`** | • **Gián đoạn LAN Transfer ở `60%` (`US-032` AC#3)**: Hiện banner `e2eeWarningContainer` *"Kết nối LAN bị gián đoạn tại 60% (600/1.000 khối)"*, khẳng định DB chính của Thiết bị B vẫn an toàn, tự động thử nối lại kèm nút **`"Nối lại từ 60%"`** và **`"Hủy & Khôi phục sạch (Rollback)"`**.<br>• **Linux thiếu `libsecret` khi mở app**: Cảnh báo dùng phiên tạm/mở khóa bằng mật khẩu khôi phục thay vì crash. |
+| **5. `Error`** | • **Sai mật khẩu giải mã Backup (`BACKUP_INVALID_PASSPHRASE`)**: Gắn lỗi trực tiếp dưới ô mật khẩu *"Mật khẩu khôi phục không đúng hoặc tệp sao lưu đã bị hỏng."* (không làm hỏng DB hiện có).<br>• **Lệch mã SAS (`LAN_SAS_MISMATCH`)**: Ngắt phiên ngay lập tức, hiện cảnh báo đỏ *"Mã đối chiếu SAS không khớp — đã hủy ghép đôi để bảo vệ an toàn."*<br>• **Hết dung lượng ổ đĩa giữa chừng**: Tự động Rollback sạch tệp tạm và chuyển hướng sang hành động dọn bộ đệm media (Cụm 7). |
+
+---
+
+#### Cụm 7: Cảnh Báo Dung Lượng Thấp `< 50 MB` & Dọn Nhanh Bộ Đệm Media (`US-031` AC#3)
+
+##### 6.3.7. Wireframes ASCII (`LowStorageBanner` — Mobile & Desktop)
+
+```text
++------------------------------------------------------------------------+
+| [⚠💾] Bộ nhớ thiết bị sắp đầy (còn 34.2 MB < 50 MB)                    | <- storageCriticalContainer
+|       Đã tự động giải phóng 18.5 MB ảnh thu nhỏ tạm.                   |    (#FFDAD6 / #680008 Light)
+|       ✓ Giữ nguyên 100% lịch sử tin nhắn văn bản — chỉ xóa bộ đệm      |    (#7A000C / #FFDAD6 Dark)
+|         media/thumbnail tạm (có thể dọn thêm 46.8 MB).                 |
+|                                                                        |
+|       [ 🧹 Dọn nhanh bộ đệm media (46.8 MB) ]     [ Chi tiết bộ nhớ ]  |
++------------------------------------------------------------------------+
+  * Trên Mobile (< 720px): 2 nút tự xếp xuống dòng gọn gàng (`Wrap`), mỗi nút >= 48dp chiều cao.
+  * Trên Desktop (>= 720px): hiện 1 dải banner gọn ngang đầu Detail/Workspace, không che composer.
+```
+
+##### 6.3.8. Đặc Tả Tương Tác & Đủ 5 Trạng Thái Giao Diện (`US-031` AC#3)
+- **Kích hoạt tự động**: Khi `core-sdk` phát `StoragePressureEvent` với `freeBytes < 50 * 1024 * 1024` (`< 50 MB`), `core-sdk` đã chủ động dọn trước một phần thumbnail/media tạm LRU không làm crash app, đồng thời UI hiển thị `LowStorageBanner` (`liveRegion: true`) ở đầu `AdaptiveWorkspaceShell` / `ConversationListPage` / `ChatRoomPage`.
+- **Cam kết Minh bạch Dữ liệu**: Văn bản trong banner và hộp thoại xác nhận **bắt buộc** khẳng định rõ: **"Giữ nguyên 100% tin nhắn văn bản — chỉ dọn ảnh thu nhỏ và tệp media tạm"** để người dùng không lo mất lịch sử chat khi bấm dọn.
+- **Khóa tự động thao tác nặng**: Khi `< 50 MB`, tạm vô hiệu hóa tải trước ảnh/video tự động và nút `Xuất sao lưu` lớn cho đến khi dung lượng trống phục hồi `>= 50 MB`.
+
+| Trạng thái UI | Hành vi trên `LowStorageBanner` & Mục Quản Lý Bộ Đệm |
+| :--- | :--- |
+| **1. `Loading`** | Khi người dùng bấm `"Dọn nhanh bộ đệm media"`: nút chuyển sang trạng thái bận với `AdaptiveLoadingIndicator(size: 16)` + `"Đang dọn bộ đệm media tạm..."` (chống bấm đúp). |
+| **2. `Empty`** | Khi bộ đệm media tạm đã bằng `0 MB` (`reclaimableMediaBytes == 0`) nhưng dung lượng trống thiết bị vẫn `< 50 MB`: ẩn nút dọn bộ đệm và hiển thị hướng dẫn *"Bộ đệm media của ứng dụng đã trống (0 MB). Hãy giải phóng thêm bộ nhớ trên hệ điều hành."* kèm nút `"Kiểm tra lại"`. |
+| **3. `Populated`** | Sau khi dọn xong và dung lượng trống đạt `>= 50 MB`: `LowStorageBanner` tự thu gọn kèm `SnackBar` xanh `successContainer`: *"Đã giải phóng 46.8 MB bộ đệm media tạm — 100% tin nhắn văn bản được giữ nguyên."* |
+| **4. `Partial / Degraded`** | Dung lượng trống `< 50 MB` nhưng ứng dụng vẫn mở đọc, tìm kiếm FTS5 và nhắn tin văn bản bình thường; chỉ tạm dừng tải tự động ảnh/tệp đính kèm mới và hiện `LowStorageBanner` cho phép dọn nhanh 1 chạm. |
+| **5. `Error`** | Nếu hệ điều hành từ chối ghi/xóa (`STORAGE_WRITE_FAILED` / ổ đĩa chỉ đọc): giữ banner cảnh báo kèm thông báo rõ *"Không thể dọn một số tệp tạm do hệ điều hành đang khóa. Vui lòng giải phóng bộ nhớ thiết bị và thử lại."* — **0 crash**. |
+
+---
+
+#### Cụm 8: Remote Telemetry Opt-in Zero-PII & Chỉ Báo Truyền Tải QUIC / Geo-Region (`US-043`..`US-045`)
+
+##### 6.3.9. Wireframes ASCII (`SettingsPage` Telemetry Opt-in + Chỉ Báo `QUIC` / `Geo-Region` Siêu Gọn)
+
+**A. Mục Telemetry Tự Nguyện & Chẩn Đoán Truyền Tải Trong `SettingsPage`:**
+```text
++----------------------------------------------------------------------+
+| Chia sẻ Chẩn đoán Kỹ thuật (Tùy chọn • Zero-PII)                     |
+| ┌──────────────────────────────────────────────────────────────────┐ |
+| │ Chia sẻ chỉ số hiệu năng ẩn danh                 [ ○─── ] (TẮT)  │ | <- SwitchListTile.adaptive
+| │ Hoàn toàn tự nguyện (mặc định Tắt). Chỉ gửi số liệu kỹ thuật     │ |    (mặc định false!)
+| │ tổng hợp theo mẫu (Crash-free, Cold-start P95, SQLITE_BUSY,      │ |
+| │ kích thước -wal) tới cụm Telemetry tách biệt.                    │ |
+| │ ✓ 0% PII: Không bao giờ gửi nội dung tin nhắn, tên tài khoản,    │ |
+| │   số điện thoại, danh bạ hay địa chỉ IP cá nhân.                 │ |
+| │                                    [ Xem mẫu dữ liệu gửi đi ]    │ |
+| └──────────────────────────────────────────────────────────────────┘ |
+|                                                                      |
+| Truyền tải Mạng & Vùng Media (QUIC / Smart Heartbeat / Geo-SFU)      |
+| ┌──────────────────────────────────────────────────────────────────┐ |
+| │ Giao thức hiện tại:   [⚡ QUIC (0-RTT)]  (Fallback WSS <= 2s)    │ |
+| │ Smart Heartbeat NAT:  180 giây (đã tự học theo hồ sơ Wi-Fi này)  │ |
+| │ Vùng Media SFU/TURN:  [🌐 Tự động (ap-southeast • 24 ms)  ▾]     │ |
+| └──────────────────────────────────────────────────────────────────┘ |
++----------------------------------------------------------------------+
+```
+
+**B. Chỉ Báo Nhẹ Nhàng Trên Thanh Trạng Thái Kết Nối & `GroupCallAppBar` (0 Phình Layout):**
+```text
+  [Master Pane Footer / Header trạng thái]
++----------------------------------+
+| ● Trực tuyến   [⚡QUIC • ap-se]  |  <- Pill cao 20dp, nằm cùng dòng trạng thái hiện có
++----------------------------------+     (không tăng chiều cao thanh tiêu đề hay thu hẹp list!)
+
+  [GroupCallAppBar khi đang họp SFU]
++--------------------------------------------------------------------+
+| Họp nhóm Backend • [🔒 SFrame] • [ap-southeast] • 12/16 • 05:18    |
++--------------------------------------------------------------------+
+  (Nếu vùng ap-southeast lỗi healthcheck -> tự chuyển sg-backup <= 30s + Toast nhẹ 3s)
+```
+
+##### 6.3.10. Đặc Tả Tương Tác & Đủ 5 Trạng Thái Giao Diện (`US-043`..`US-045`)
+1. **Switch `.adaptive` Opt-in Remote Telemetry (`SettingsPage`)**:
+   - Mặc định **`false` (TẮT)** với mọi tài khoản mới hoặc nâng cấp từ GĐ3; không bật lén sau cập nhật.
+   - Nút `"Xem mẫu dữ liệu gửi đi"` mở hộp thoại gọn hiển thị JSON mẫu thực tế từ `get_telemetry_sample_preview()` (chỉ gồm `schema_ver`, `os`, `cold_start_ms_bucket`, `sqlite_busy_count`, `wal_size_kb`, `transport_mode`, hoàn toàn **0** `user_id`, **0** `username`, **0** `message`, **0** `ip`).
+   - Khi người dùng bật, lưu ưu tiên cục bộ và chỉ gửi theo chu kỳ mẫu (`sampled`) tới `POST /api/v1/telemetry/client-events` (cụm tách biệt khỏi chat lõi); tắt là dừng ngay tức thì.
+2. **Chỉ Báo Truyền Tải `QUIC` / `WSS` & Vùng Media `Geo-Region` (Không Phình Layout)**:
+   - Pill siêu gọn (`height: 20–22dp`, màu `transportBadgeContainer`) đặt **cùng dòng** với trạng thái `Trực tuyến` trên `ConversationListPage`/`AdaptiveWorkspaceShell` và trên dòng tiêu đề phụ của `GroupCallAppBar` — **tuyệt đối không thêm thanh bar thừa**.
+   - Khi mạng chặn UDP và `core-sdk` tự fallback từ `QUIC` sang `WSS/TLS 1.3` trong `<= 2 giây` (`US-045` AC#1), pill đổi mượt sang `WSS` không làm gián đoạn hay hiện popup gây phiền.
+   - Trong `SettingsPage` mục Chẩn đoán mạng: hiển thị chi tiết hơn (chu kỳ Smart Heartbeat đang học `45s..300s`, hồ sơ mạng hiện tại, và bộ chọn vùng Media `Tự động` hoặc chọn vùng ưu tiên cho `?region=`).
+   - Nếu cụm SFU/TURN vùng chính lỗi healthcheck và tự failover sang vùng dự phòng trong `<= 30 giây` (`US-044` AC#3), chỉ hiển thị thông báo ngắn (Toast/Banner 3s) *"Đã chuyển sang vùng media dự phòng ({region})"* và cập nhật tên vùng trên pill.
+
+| Trạng thái UI | Hành vi trên `TelemetryOptInSection` & `TransportRegionIndicator` |
+| :--- | :--- |
+| **1. `Loading`** | • Đang tải cấu hình vùng media khả dụng hoặc đang lưu công tắc Telemetry: hiển thị `AdaptiveLoadingIndicator(size: 16)` ngay bên cạnh dòng tương ứng.<br>• Đang thương lượng `QUIC` (trong cửa sổ `<= 2s`): pill trạng thái hiển thị `"Đang kết nối..."` (0 nhấp nháy lỗi). |
+| **2. `Empty`** | • Telemetry ở trạng thái mặc định **TẮT (`false`)**: hiển thị rõ nhãn `"Đang tắt — không gửi dữ liệu chẩn đoán từ xa"`.<br>• Chưa có phép đo Smart Heartbeat nào cho mạng mới: hiển thị `"Đang dùng chu kỳ an toàn 30s (chưa học hồ sơ mạng)"`. |
+| **3. `Populated`** | • Telemetry bật: hiển thị trạng thái đã bật + thời điểm gửi mẫu ẩn danh gần nhất (nếu có) + nút xem mẫu JSON.<br>• Truyền tải hoạt động tối ưu: pill gọn `[⚡ QUIC • ap-southeast]` (hoặc `[WSS • ap-southeast]`), Smart Heartbeat hiển thị chu kỳ tự học (`180s`), chọn vùng media hiển thị danh sách vùng + độ trễ `ms` (`tabularFigures`). |
+| **4. `Partial / Degraded`** | • **Mạng chặn UDP (QUIC → WSS `<= 2s`)**: Chuyển mượt sang pill `WSS` (tooltip: *"UDP/QUIC bị chặn trên mạng này — đang dùng WSS/TLS 1.3 ổn định"*), 0 gián đoạn chat.<br>• **NAT ngắn (Wi-Fi công cộng 45s)**: Smart Heartbeat hạ về `30s` và hiện nhãn nhẹ `"Đang học lại chu kỳ mạng"` trong Settings.<br>• **Failover Geo-SFU/TURN (`<= 30s`)**: Đổi vùng dự phòng + hiện thông báo ngắn 3 giây, không phá vỡ layout cuộc gọi. |
+| **5. `Error`** | • **Cụm Telemetry tách biệt tạm lỗi (`TELEMETRY_UPLOAD_SKIPPED`)**: Bỏ qua âm thầm (`best-effort`), **tuyệt đối không hiện lỗi đỏ làm phiền luồng chat**; chỉ ghi chú nhẹ trong Settings *"Lần gửi chẩn đoán gần nhất chưa thành công (tự thử lại sau)"*.<br>• **Không tải được danh sách vùng Media**: Giữ mặc định `"Tự động (Auto)"` kèm nút `"Làm mới"` trong Settings. |
+
+---
+
+### 6.4. Đề Xuất Mở Rộng `L10nKeys` Cho Giai Đoạn 4 (`WP-39` — `l10n_keys.dart` & `l10n_phase4_messages.dart`)
+
+Tương tự cấu trúc `L10nPhase2Messages` và `L10nPhase3Messages` trong [l10n_keys.dart](../../client/lib/shared/l10n/l10n_keys.dart), `WP-39` bổ sung `L10nPhase4Messages` (song ngữ VI + EN) và đăng ký các hằng số khóa sau vào `L10nKeys`:
+
+| Nhóm | Khóa Đề xuất (`L10nKeys`) | Chuỗi Tiếng Việt (`vi`) | Chuỗi Tiếng Anh (`en`) |
+| :--- | :--- | :--- | :--- |
+| **E2EE & SFrame (`US-033`)** | `e2eeToggleTitle` | `Mã hóa đầu-cuối (E2EE)` | `End-to-end encryption (E2EE)` |
+| | `e2eeToggleSubtitle` | `Chỉ các thành viên trong hội thoại mới giải mã được tin nhắn mới và cuộc gọi SFrame.` | `Only conversation members can decrypt new messages and SFrame calls.` |
+| | `e2eeEnableConfirmTitle` | `Bật mã hóa đầu-cuối cho hội thoại này?` | `Enable end-to-end encryption for this chat?` |
+| | `e2eeBadgeLabel` | `E2EE` | `E2EE` |
+| | `e2eeSframeBadgeLabel` | `SFrame` | `SFrame` |
+| | `e2eeSframeTooltip` | `Cuộc gọi nhóm mã hóa đầu-cuối SFrame (SFU không giải mã media)` | `Group call encrypted with SFrame (SFU never decrypts media)` |
+| | `e2eeSafetyNumberTitle` | `Xác minh Mã An Toàn (60 chữ số)` | `Verify Safety Number (60 digits)` |
+| | `e2eeSafetyNumberVerified` | `Đã xác minh` | `Verified` |
+| | `e2eeSafetyNumberUnverified` | `Chưa xác minh` | `Not verified yet` |
+| | `e2eeSafetyNumberMarkVerified` | `Đánh dấu Đã xác minh` | `Mark as verified` |
+| | `e2eeSafetyNumberScanCompare` | `Quét / Nhập mã đối chiếu` | `Scan / Enter code to compare` |
+| | `e2eeSafetyNumberMismatch` | `Mã an toàn không khớp — hãy kiểm tra trực tiếp với đối phương.` | `Safety Number mismatch — verify directly with your contact.` |
+| | `e2eeKeyChangeBanner` | `Khóa bảo mật của {name} vừa thay đổi (đổi thiết bị hoặc cài lại ứng dụng).` | `{name}'s security key changed (new device or reinstall).` |
+| | `e2eeKeyChangeVerifyAction` | `Xem & Xác minh Safety Number` | `View & Verify Safety Number` |
+| | `e2eeKeyChangeAcceptAction` | `Chấp nhận khóa mới` | `Accept new key` |
+| | `e2eeDesyncPlaceholder` | `Đang đồng bộ lại khóa bảo mật...` | `Resynchronizing security keys...` |
+| | `e2eeDesyncHint` | `Tin nhắn sẽ tự hiển thị ngay khi khóa phiên khớp lại.` | `Message will appear automatically once session keys resync.` |
+| | `e2eeDesyncRetryAction` | `Thử đồng bộ lại` | `Retry key sync` |
+| **SQLite VFS, Backup & LAN QR (`US-032`)** | `storageSecurityTitle` | `Bảo mật & Dữ liệu Cục bộ` | `Local Storage & Security` |
+| | `storageDbEncryptedLabel` | `CSDL SQLite đã mã hóa (OS Keychain)` | `Encrypted SQLite DB (OS Keychain)` |
+| | `storageDbEncryptAction` | `Bật Mã hóa CSDL Cục bộ` | `Enable Local DB Encryption` |
+| | `storageDbMigratingProgress` | `Đang mã hóa CSDL tại chỗ ({percent}%) — vui lòng không tắt ứng dụng.` | `Encrypting database in place ({percent}%) — please keep the app open.` |
+| | `storageDbUnlockTitle` | `Mở khóa CSDL cục bộ` | `Unlock local database` |
+| | `backupWizardTitle` | `Sao lưu & Khôi phục Mã hóa` | `Encrypted Backup & Restore` |
+| | `backupTabExport` | `Xuất sao lưu` | `Export backup` |
+| | `backupTabImport` | `Nhập sao lưu` | `Import backup` |
+| | `backupPassphraseLabel` | `Mật khẩu khôi phục` | `Recovery passphrase` |
+| | `backupPassphraseConfirmLabel` | `Xác nhận mật khẩu khôi phục` | `Confirm recovery passphrase` |
+| | `backupPassphraseWarning` | `Nếu quên mật khẩu này, tệp sao lưu sẽ không thể khôi phục.` | `If you lose this passphrase, the backup cannot be recovered.` |
+| | `backupInvalidPassphrase` | `Mật khẩu khôi phục không đúng hoặc tệp sao lưu bị hỏng.` | `Invalid recovery passphrase or corrupted backup file.` |
+| | `lanTransferTitle` | `Chuyển lịch sử qua LAN (QR)` | `LAN History Transfer (QR)` |
+| | `lanTransferSendRole` | `Gửi từ thiết bị này` | `Send from this device` |
+| | `lanTransferReceiveRole` | `Nhận trên thiết bị mới` | `Receive on new device` |
+| | `lanTransferSasLabel` | `Mã đối chiếu SAS` | `SAS verification code` |
+| | `lanTransferSasConfirm` | `Mã trùng khớp — Bắt đầu nhận` | `Codes match — Start transfer` |
+| | `lanTransferSasMismatch` | `Mã đối chiếu SAS không khớp — đã hủy ghép đôi an toàn.` | `SAS code mismatch — pairing safely canceled.` |
+| | `lanTransferChunkProgress` | `Đang chuyển {percent}% ({done}/{total} khối)` | `Transferring {percent}% ({done}/{total} chunks)` |
+| | `lanTransferInterrupted` | `Kết nối LAN bị gián đoạn tại {percent}% ({done}/{total} khối). Dữ liệu hiện tại trên thiết bị vẫn an toàn.` | `LAN transfer interrupted at {percent}% ({done}/{total} chunks). Existing device data remains intact.` |
+| | `lanTransferResumeAction` | `Nối lại từ {percent}%` | `Resume from {percent}%` |
+| | `lanTransferRollbackAction` | `Hủy & Khôi phục sạch` | `Cancel & Clean Rollback` |
+| | `lanTransferRollbackDone` | `Đã hủy và dọn sạch dữ liệu tạm — CSDL hiện tại nguyên vẹn.` | `Transfer canceled and staging cleaned — existing DB intact.` |
+| **Low Storage `< 50 MB` (`US-031` AC#3)** | `storageLowBannerTitle` | `Bộ nhớ thiết bị sắp đầy (còn {freeMb} MB < 50 MB)` | `Device storage critically low ({freeMb} MB < 50 MB free)` |
+| | `storageLowKeepTextNotice` | `Giữ nguyên 100% lịch sử tin nhắn văn bản — chỉ xóa bộ đệm media tạm.` | `100% of text messages are preserved — only temporary media cache is cleared.` |
+| | `storageLowClearCacheAction` | `Dọn nhanh bộ đệm media ({reclaimMb} MB)` | `Quick-clear media cache ({reclaimMb} MB)` |
+| | `storageLowCacheClearedNotice` | `Đã giải phóng {freedMb} MB bộ đệm media tạm (giữ nguyên 100% tin nhắn văn bản).` | `Freed {freedMb} MB of temporary media cache (100% of text messages preserved).` |
+| **Telemetry & QUIC / Geo (`US-043`..`US-045`)** | `telemetryOptInTitle` | `Chia sẻ chỉ số kỹ thuật ẩn danh (Zero-PII)` | `Share anonymous technical metrics (Zero-PII)` |
+| | `telemetryOptInSubtitle` | `Tự nguyện (mặc định Tắt). Không bao giờ gửi nội dung chat, tài khoản hay IP cá nhân.` | `Opt-in (Off by default). Never sends chat content, account IDs, or personal IPs.` |
+| | `telemetryPreviewAction` | `Xem mẫu dữ liệu gửi đi` | `Preview sample payload` |
+| | `transportBadgeQuic` | `QUIC` | `QUIC` |
+| | `transportBadgeWss` | `WSS` | `WSS` |
+| | `transportSmartHeartbeatLabel` | `Smart Heartbeat NAT: {seconds}s` | `Smart Heartbeat NAT: {seconds}s` |
+| | `mediaRegionAutoLabel` | `Tự động ({region})` | `Auto ({region})` |
+| | `mediaRegionFailoverNotice` | `Đã chuyển sang vùng media dự phòng ({region}).` | `Switched to backup media region ({region}).` |
+
+---
+
+### 6.5. Danh Mục Tự Kiểm Tra Tuân Thủ UI/UX & A11y Giai Đoạn 4 (DoD cho `WP-39`, `WP-40`, `WP-42`, `WP-43`)
+
+- [ ] **E2EE & SFU SFrame (`US-033`)**: Kiểm thử Widget Test xác minh bật E2EE theo hội thoại, huy hiệu khóa E2EE & chip SFrame trên `GroupCallPage`, `SafetyNumberDialog` đủ **12 nhóm 5 chữ số + `QrMatrixPainter`** (quiet zone trắng `16dp` ở cả Light/Dark), `E2eeKeyChangeBanner` hiện đủ 2 nút hành động, và `E2eeDesyncMessageCard` hiển thị `"Đang đồng bộ lại khóa bảo mật..."` + nút `"Thử đồng bộ lại"` với **0 ký tự rác / ciphertext thô**.
+- [ ] **Encrypted SQLite, Backup & QR LAN Transfer (`US-032`)**: Xác minh luồng Encrypt-in-Place (giữ nguyên tin nhắn + FTS5), Backup Export/Import yêu cầu mật khẩu khôi phục & báo `%`, LAN Transfer hiện QR + mã SAS 6 số + thanh tiến trình chunk `64 KiB`, và kiểm thử kịch bản **gián đoạn ở `60%`** hoạt động đúng cả 2 nhánh (`Nối lại từ 60%` và `Hủy & Khôi phục sạch (Rollback)` không hỏng DB).
+- [ ] **Low Storage `< 50 MB` (`US-031` AC#3)**: Xác minh `LowStorageBanner` hiện khi `< 50 MB`, khẳng định rõ **giữ nguyên 100% tin nhắn văn bản**, nút `"Dọn nhanh bộ đệm media"` chạy thành công và báo số MB đã giải phóng.
+- [ ] **Telemetry Opt-in & QUIC / Geo-Region (`US-043`..`US-045`)**: Xác minh `SwitchListTile.adaptive` Telemetry mặc định **`false`**, có xem mẫu JSON Zero-PII; pill `QUIC`/`WSS` + `Geo-Region` nằm gọn không làm phình AppBar hay `SfuVideoGrid` ở cả 3 breakpoints (`390×844`, `900×700`, `1280×800`).
+- [ ] **WCAG 2.2 AA, `.adaptive`, `0` Package Mới & FSD 6 Tầng**: Tương phản chữ `>= 4.5:1`, QR `19.32:1`, hit target Mobile `>= 48×48dp` & Desktop `>= 32×32dp`, đủ `Semantics` labels & `liveRegion` cho cả 4 cụm mới, **0 thay đổi `client/pubspec.yaml`**, toàn bộ tệp Dart `<= 400` dòng, hàm `<= 60` dòng, `dart format -l 100`, `flutter analyze --fatal-infos --fatal-warnings`, và `check-dependency-policy.{ps1,sh}` đạt `0` vi phạm.
