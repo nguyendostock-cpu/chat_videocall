@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-24
-- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 4 (GĐ4: 5-OS Packaging, Encrypted SQLite/LAN, E2EE/SFrame, QUIC/Smart Heartbeat & 100k+ Cluster Scale)`
+- **Chặng hiện tại**: `Chặng 3: Thực Thi Giai Đoạn 4 (Wave 2: WP-37 Gateway Scale/QUIC, WP-38 5-OS Packaging/CI & WP-39 Flutter Phase 4 UI)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -14,7 +14,7 @@
 | **Gate 3 (GĐ1)** | Phase 1: MVP Core Chat & Ops Day-1 (`23 US / 103 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ1 & 5 Đánh đổi Chiến lược (`G3-P1-D1`, `main @ 805c590`); QA **`[PASS - ĐẠT DoD]`** & Critic **`[APPROVED FOR GATE]`**, `256/256` tests xanh |
 | **Gate 3 (GĐ2)** | Phase 2: 1-1 P2P Call, TURN L4 SNI, Store Safety & 5-OS Lifecycle (`10 US / 62 SP`) | `APPROVED (2026-11-23)` | Người dùng đã duyệt Gate 3 GĐ2 & 3 Đánh đổi Chiến lược (`G3-P2-D1`, `main @ 856111e`); AppSec **`[SECURITY PASS]`**, QA Vòng 3 **`[PASS - ĐẠT DoD]`** (`377/377` tests, Load `2k WS + 30 Calls`, `502,96 MiB`), Critic Vòng 2 **`[APPROVED FOR GATE]`** |
 | **Gate 3 (GĐ3)** | Phase 3: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02` (`5 US / 40 SP`) | `APPROVED (2026-11-24)` | Người dùng đã duyệt Gate 3 GĐ3 & 3 Đánh đổi Chiến lược (`G3-P3-D1`, `G3-P3-D2`, `main @ 9f6ab6a`); AppSec **`[SECURITY PASS]`**, QA V2 **`[PASS - ĐẠT DoD]`** (`514/514` tests, VPS 4 GB `1.121,98 MiB`), Critic V2 **`[APPROVED FOR GATE]`** |
-| **Gate 3 (GĐ4)** | Phase 4: Đóng gói 5 OS, SQLCipher/LAN Transfer, E2EE/SFrame/iOS NSE Spool, Scale 100k+, Geo-SFU, QUIC & Đóng nợ AppSec (`7 US / 53 SP`) | `IN_PROGRESS (Wave 0: Architecture, Contracts & Sprint Plan)` | Khởi động theo **`G3-P3-D2`** (`main @ 9f6ab6a`): giữ `0` OpenSSL, dùng `100%` crate sẵn trong `Cargo.lock`, trần `<= 400` dòng toàn kho & đóng `SEC-G2-L01..L03` + `CLOSE_PRODUCER` |
+| **Gate 3 (GĐ4)** | Phase 4: Đóng gói 5 OS, SQLCipher/LAN Transfer, E2EE/SFrame/iOS NSE Spool, Scale 100k+, Geo-SFU, QUIC & Đóng nợ AppSec (`7 US / 53 SP`) | `IN_PROGRESS (Wave 2: Gateway Scale/QUIC, 5-OS Packaging/CI & Flutter Phase 4 UI)` | Khởi động theo **`G3-P3-D2`** (`main @ 9f6ab6a`): giữ `0` OpenSSL, dùng `100%` crate sẵn trong `Cargo.lock`, trần `<= 400` dòng toàn kho & đóng `SEC-G2-L01..L03` + `CLOSE_PRODUCER`; đã hoàn tất Wave 0A (`cd3327b`), Wave 0B `WP-32` (`48fa039`) và Wave 1 `WP-33`..`WP-36` (`bc3770f`) |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -141,11 +141,19 @@
 
 | Tên Worker | Vai trò | Model ghim | Workspace | Trạng thái | Gói việc & Phạm vi sở hữu |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `monitor-g4` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `STARTING (Wave 0..4)` | Giám sát liên tục tiến độ Swarm Giai đoạn 4 (`Wave 0..Wave 4`) |
-| `tech-lead-p4` | `agile-tech-lead` | `gemini-4-neon-high` | `share` | `STARTING (Wave 0A)` | Soạn **`ADR-010`** (Pure-Rust Encrypting SQLite VFS, X3DH/DR/SFrame/iOS Spool, `ClusterBroker`, Sharding/Replica, QUIC/Smart Heartbeat, 5-OS Packaging) & cập nhật `tech-stack-decision.md` |
-| `architect-p4` | `agile-architect` | `gemini-4-neon-xhigh` | `share` | `STARTING (Wave 0A)` | Cập nhật `api-design.md`, `database-design.md`, `system-architecture.md` cho GĐ4 (`CLOSE_PRODUCER`, migration `000004`, SQLite `v2`, `ClusterBroker`, Geo-SFU/TURN) |
-| `ui-ux-p4` | `agile-ui-ux` | `gemini-4-neon-high` | `share` | `STARTING (Wave 0A)` | Cập nhật `ui-ux-design-system.md` & `screen-specs.md` cho E2EE (Safety Number 60 số, Key Change, Desync), Backup/QR LAN Transfer, Low Storage `< 50 MB`, Telemetry Opt-in |
-| `scrum-master-p4` | `agile-scrum-master` | `gemini-4-neon-medium` | `share` | `STARTING (Wave 0A)` | Bổ sung Mục 9 (`WP-32`..`WP-43`, DAG & ma trận 0% xung đột) trong `sprint-backlog.md` |
+| `monitor-g4` | `swarm_monitor` | `gemini-4-hydrogen-low` | `inherit` | `STARTING (Wave 2..4)` | Giám sát liên tục tiến độ Swarm Giai đoạn 4 (`Wave 2..Wave 4`) |
+| `tech-lead-p4` | `agile-tech-lead` | `gemini-4-neon-high` | `share` | `DONE (Wave 0A, cd3327b, killed)` | Soạn **`ADR-010`** (Pure-Rust Encrypting SQLite VFS, X3DH/DR/SFrame/iOS Spool, `ClusterBroker`, Sharding/Replica, QUIC/Smart Heartbeat, 5-OS Packaging) & cập nhật `tech-stack-decision.md` |
+| `architect-p4` | `agile-architect` | `gemini-4-neon-xhigh` | `share` | `DONE (Wave 0A, cd3327b, killed)` | Cập nhật `api-design.md`, `database-design.md`, `system-architecture.md` cho GĐ4 (`CLOSE_PRODUCER`, migration `000004`, SQLite `v2`, `ClusterBroker`, Geo-SFU/TURN) |
+| `ui-ux-p4` | `agile-ui-ux` | `gemini-4-neon-high` | `share` | `DONE (Wave 0A, cd3327b, killed)` | Cập nhật `ui-ux-design-system.md` & `screen-specs.md` cho E2EE (Safety Number 60 số, Key Change, Desync), Backup/QR LAN Transfer, Low Storage `< 50 MB`, Telemetry Opt-in |
+| `scrum-master-p4` | `agile-scrum-master` | `gemini-4-neon-medium` | `share` | `DONE (Wave 0A, cd3327b, killed)` | Bổ sung Mục 9 (`WP-32`..`WP-43`, DAG & ma trận 0% xung đột) trong `sprint-backlog.md` |
+| `dev-wp32` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 0B, 48fa039, killed)` | Khóa `.proto` (`CLOSE_PRODUCER`/E2EE), PG18 migration `000004`, offline `Cargo.toml`/`Cargo.lock` (`0` OpenSSL), stubs & policy whitelist `encrypted_vfs.rs` (`WP-32`) |
+| `dev-wp33` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 1, bc3770f, killed)` | `core-sdk/src/{storage,backup_transfer}/**`: Pure-Rust Encrypting VFS (`ChaCha20`+`HKDF`+`.keymeta`), Encrypt-in-Place, SQLite `v2`, Backup AEAD, LAN QR Transfer `60%`, Low-Disk `< 50 MB` (`WP-33`) |
+| `dev-wp34` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 1, bc3770f, killed)` | `core-sdk/src/e2ee/**`: X3DH, Double Ratchet, Sender Keys, 60-digit Safety Number, Key Change, Desync, SFrame & `ingest_ios_nse_spool` (`WP-34`) |
+| `dev-wp35` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 1, bc3770f, killed)` | `core-sdk/src/{transport,telemetry}/**`: `quinn` QUIC + WSS fallback `<= 2s`, Mars Smart Heartbeat `45s..300s` -> `30s`, HTTP E2EE/Telemetry/Region & Zero-PII Telemetry (`WP-35`) |
+| `dev-wp36` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `DONE (Wave 1, bc3770f, killed)` | `server/{sync-engine,sfu-node,common,admin-cli}/**`: `ClusterBroker` TCP, `SingleflightCoalescer`, `ShardRouter`/`ReadReplicaSelector`, `CLOSE_PRODUCER`, `RegionMediaDirectory`, TURN IP-binding, `backup-seal/open` (`WP-36`) |
+| `dev-wp37` | `agile-developer` (Lõi) | `gemini-4-neon-high` | `share` | `STARTING (Wave 2)` | `server/gateway/**`, `phase4_*` Live PG18 tests, `phase4_cluster_load_harness.py`, `.sqlx/**`: Gateway Cluster/Singleflight/Shard, QUIC listener, E2EE, Telemetry, Geo-Region, TURN IP-binding, `CLOSE_PRODUCER` (`WP-37`) |
+| `devops-wp38` | `agile-devops` | `gemini-4-hydrogen-high` | `share` | `STARTING (Wave 2)` | `scripts/packaging/**`, `client/{windows..ios}/**`, `.github/workflows/**`, `deploy/**`, `docs/06-release-deployment/**`: 5-OS packaging, iOS NSE `< 24 MB` spool, CI SHA + `cargo-audit`, SHA256 digests, `wal-archive-s3.sh`, AEAD backup (`WP-38`) |
+| `dev-wp39` | `agile-developer` (Chuẩn) | `gemini-4-hydrogen-high` | `share` | `STARTING (Wave 2)` | Flutter FSD UI (`client/lib/{entities,features,widgets,pages,shared}/**`, `client/test/**`): E2EE Safety/KeyChange/Desync, Backup/LAN QR `60%`, Low Storage `< 50 MB`, Opt-in Telemetry & `CLOSE_PRODUCER` (`WP-39`) |
 
 ## 4. Nhật ký Dự Án
 
@@ -238,3 +246,9 @@
 - **2026-11-24 (Gate 3 GĐ3 APPROVED → Mở khóa Giai đoạn 4 `US-030`..`US-033`, `US-043`..`US-045` — `53 SP`)**:
   - Người dùng phê duyệt đóng **Gate 3 (GĐ3)** kèm 3 đánh đổi chiến lược (`G3-P3-D1`) và chỉ thị khởi động **Giai đoạn 4 (`GĐ4` — `G3-P3-D2`)** trên `main @ 9f6ab6a`.
   - Khởi tạo **Wave 0A (`tech-lead-p4`, `architect-p4`, `ui-ux-p4`, `scrum-master-p4`)** & `monitor-g4` với `0` OpenSSL, `100%` crate sẵn trong `Cargo.lock` (`ring`, `chacha20`, `hkdf`, `curve25519-dalek`, `ed25519-dalek`, `quinn`) và trần `<= 400` dòng toàn kho.
+- **2026-11-24 (Wave 0A `[cd3327b]` & Wave 0B `WP-32` `[48fa039]` DONE → Khóa hợp đồng GĐ4)**:
+  - **Wave 0A (`cd3327b`)**: Hoàn tất 8 tài liệu thiết kế và quản trị GĐ4 (`ADR-010`, `tech-stack-decision.md`, `api-design.md`, `database-design.md`, `system-architecture.md`, `ui-ux-design-system.md`, `screen-specs.md`, `sprint-backlog.md` §9 `WP-32`..`WP-43`).
+  - **Wave 0B (`WP-32`, `48fa039`)**: Khóa cứng `.proto` (`CLOSE_PRODUCER` trong `SfuControlAction`, trường E2EE), PG18 migration `20261124000004_phase4_e2ee_telemetry_and_sharding.sql`, nối offline `Cargo.toml`/`Cargo.lock` (`0` OpenSSL), các stub module và whitelist `encrypted_vfs.rs` trong `scripts/check-dependency-policy.{ps1,sh}`.
+- **2026-11-24 (Wave 1 `WP-33`..`WP-36` DONE @ `bc3770f` → Mở khóa Wave 2 `WP-37`..`WP-39`)**:
+  - Hợp nhất sạch `119` tệp của `WP-33` (Pure-Rust Encrypting VFS `ChaCha20`+`HKDF`+`.keymeta`, Encrypt-in-Place, SQLite `v2`, Backup AEAD, LAN QR Transfer `60%`, Low-Disk `< 50 MB`), `WP-34` (X3DH, Double Ratchet, Sender Keys, 60-digit Safety Number, Key Change, Desync, SFrame, `ingest_ios_nse_spool`), `WP-35` (`quinn` QUIC + WSS fallback `<= 2s`, Mars Smart Heartbeat `45s..300s` -> `30s`, HTTP E2EE/Telemetry/Region & Zero-PII Telemetry), và `WP-36` (`ClusterBroker`, `SingleflightCoalescer`, `ShardRouter`/`ReadReplicaSelector`, `CLOSE_PRODUCER`, `RegionMediaDirectory`, TURN IP-binding, `backup-seal/open`, SDP/RTP fuzz tests).
+  - Kiểm chứng đầu phiên trên `main @ bc3770f`: `0` diff trên tệp khóa kể từ `48fa039`, `scripts/check-dependency-policy.ps1` `PASSED (0 violations)`. Khởi động **Wave 2 (`dev-wp37`, `devops-wp38`, `dev-wp39`)** + `monitor-g4`.
