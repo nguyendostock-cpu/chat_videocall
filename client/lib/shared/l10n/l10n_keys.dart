@@ -198,6 +198,7 @@ abstract final class L10nKeys {
   static const String lanTransferSendRole = 'lan.transfer.send_role';
   static const String lanTransferReceiveRole = 'lan.transfer.receive_role';
   static const String lanTransferSasLabel = 'lan.transfer.sas_label';
+  static const String lanTransferWaitingPeer = 'lan.transfer.waiting_peer';
   static const String lanTransferSasConfirm = 'lan.transfer.sas_confirm';
   static const String lanTransferSasReject = 'lan.transfer.sas_reject';
   static const String lanTransferSasMismatch = 'lan.transfer.sas_mismatch';

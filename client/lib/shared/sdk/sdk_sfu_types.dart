@@ -9,6 +9,7 @@ class SfuJoinInfoDto {
     required this.participantUserIds,
     this.canPublish = true,
     this.canScreenShare = true,
+    this.sframeRequired = false,
   });
 
   final String callId;
@@ -19,6 +20,7 @@ class SfuJoinInfoDto {
   final List<String> participantUserIds;
   final bool canPublish;
   final bool canScreenShare;
+  final bool sframeRequired;
 
   @override
   String toString() => 'SfuJoinInfoDto(callId: $callId, roomId: $roomId, '

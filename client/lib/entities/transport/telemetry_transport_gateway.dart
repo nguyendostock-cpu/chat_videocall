@@ -29,6 +29,8 @@ abstract interface class TelemetryTransportGateway {
 
   Future<String> getTelemetrySamplePreview();
 
+  Future<int> flushTelemetryIfOptedIn();
+
   Future<TransportRegionStatus> getTransportStatus();
 
   Future<TransportRegionStatus> setPreferredMediaRegion(String regionId);
@@ -50,6 +52,9 @@ class FallbackTelemetryTransportGateway implements TelemetryTransportGateway {
 
   @override
   Future<String> getTelemetrySamplePreview() async => kDefaultZeroPiiTelemetrySampleJson;
+
+  @override
+  Future<int> flushTelemetryIfOptedIn() async => 0;
 
   @override
   Future<TransportRegionStatus> getTransportStatus() async => const TransportRegionStatus();

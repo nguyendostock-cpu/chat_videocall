@@ -26,6 +26,7 @@ abstract interface class ChatPhase4Sdk {
     required String passphrase,
   });
   Future<LanTransferSessionDto> lanTransferStartSender({int? bindPort});
+  Future<LanTransferProgressDto> lanTransferGetSenderStatus();
   Future<LanTransferSessionDto> lanTransferPrepareReceiver({required String qrPayload});
   Future<LanTransferProgressDto> lanTransferStartReceiver({required String qrPayload});
   Future<LanTransferProgressDto> lanTransferResume({
@@ -130,6 +131,10 @@ class UnimplementedChatPhase4Sdk implements ChatPhase4Sdk {
   @override
   Future<LanTransferSessionDto> lanTransferStartSender({int? bindPort}) async =>
       _unsupported('lanTransferStartSender');
+
+  @override
+  Future<LanTransferProgressDto> lanTransferGetSenderStatus() async =>
+      _unsupported('lanTransferGetSenderStatus');
 
   @override
   Future<LanTransferSessionDto> lanTransferPrepareReceiver({required String qrPayload}) async =>

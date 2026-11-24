@@ -101,6 +101,25 @@ class FrbE2eeGateway implements E2eeGateway {
     return report.messagesIngested;
   }
 
+  @override
+  Future<SframeKeyMaterial?> deriveSframeKey({
+    required String roomId,
+    required String conversationId,
+    required int keyEpoch,
+  }) async {
+    final dto = await _sdk.e2eeDeriveSframeKey(
+      roomId: roomId,
+      conversationId: conversationId,
+      epoch: keyEpoch,
+    );
+    return SframeKeyMaterial(
+      roomId: dto.roomId,
+      epoch: dto.epoch,
+      keyId: dto.keyId,
+      keyB64: dto.keyB64,
+    );
+  }
+
   SafetyNumberView _mapSafetyNumber(String conversationId, SafetyNumberDto dto) {
     final groups = SafetyNumberView.parse12Groups(dto.numeric60Digits);
     final qrPayload = dto.fingerprintHex.isNotEmpty ? dto.fingerprintHex : dto.numeric60Digits;
@@ -144,6 +163,13 @@ class FrbTelemetryTransportGateway implements TelemetryTransportGateway {
 
   @override
   Future<String> getTelemetrySamplePreview() => _sdk.getTelemetrySamplePreview();
+
+  @override
+  Future<int> flushTelemetryIfOptedIn() async {
+    final optedIn = await getTelemetryOptIn();
+    if (!optedIn) return 0;
+    return _sdk.flushTelemetryNow();
+  }
 
   @override
   Future<TransportRegionStatus> getTransportStatus() async {

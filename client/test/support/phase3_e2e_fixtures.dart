@@ -83,6 +83,7 @@ frb_calls.SfuJoinInfoDto _phase3Join(String callId, String roomId, List<String> 
       participantUserIds: peers,
       canPublish: true,
       canScreenShare: true,
+      sframeRequired: false,
     );
 
 Future<frb_calls.SfuJoinInfoDto> _phase3Err(frb_err.CoreErrorCode code, String key) =>

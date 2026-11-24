@@ -12,5 +12,6 @@ SfuJoinInfoDto fromFrbSfuJoinInfo(frb_calls.SfuJoinInfoDto raw) {
     participantUserIds: raw.participantUserIds,
     canPublish: raw.canPublish,
     canScreenShare: raw.canScreenShare,
+    sframeRequired: raw.sframeRequired,
   );
 }

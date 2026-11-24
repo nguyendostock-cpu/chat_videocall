@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
+import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
 import 'package:chat_client/features/call/sfu_media_transport_session.dart';
 import 'package:chat_client/features/call/sfu_participant_sorter.dart';
 import 'package:chat_client/features/call/sfu_viewport_debouncer.dart';
@@ -26,6 +27,7 @@ class GroupCallSessionCoordinator {
     required this.androidCall,
     required this.sorter,
     required this.transportSession,
+    this.e2eeGateway,
   });
 
   final SfuCallGateway gateway;
@@ -34,6 +36,7 @@ class GroupCallSessionCoordinator {
   final AndroidCallBridge androidCall;
   final SfuParticipantSorter sorter;
   final SfuMediaTransportSession transportSession;
+  final E2eeGateway? e2eeGateway;
 
   /// Joins SFU (`JOIN`), consumes real UUID `active_producers`, allocates textures, and plans viewport.
   Future<ActivatedSfuRoom> activateRoom({

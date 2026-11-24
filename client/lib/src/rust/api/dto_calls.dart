@@ -154,6 +154,7 @@ class SfuJoinInfoDto {
   final List<String> participantUserIds;
   final bool canPublish;
   final bool canScreenShare;
+  final bool sframeRequired;
 
   const SfuJoinInfoDto({
     required this.callId,
@@ -164,6 +165,7 @@ class SfuJoinInfoDto {
     required this.participantUserIds,
     required this.canPublish,
     required this.canScreenShare,
+    required this.sframeRequired,
   });
 
   @override
@@ -175,7 +177,8 @@ class SfuJoinInfoDto {
       expiresInSecs.hashCode ^
       participantUserIds.hashCode ^
       canPublish.hashCode ^
-      canScreenShare.hashCode;
+      canScreenShare.hashCode ^
+      sframeRequired.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -189,5 +192,6 @@ class SfuJoinInfoDto {
           expiresInSecs == other.expiresInSecs &&
           participantUserIds == other.participantUserIds &&
           canPublish == other.canPublish &&
-          canScreenShare == other.canScreenShare;
+          canScreenShare == other.canScreenShare &&
+          sframeRequired == other.sframeRequired;
 }

@@ -97,6 +97,13 @@ mixin FrbPhase4OperationsMixin {
     });
   }
 
+  Future<LanTransferProgressDto> lanTransferGetSenderStatus() {
+    return guardFrbCall(() async {
+      final raw = await frbApi.crateApiPhase4BackupLanTransferGetSenderStatus();
+      return fromFrbLanTransferProgress(raw);
+    });
+  }
+
   Future<LanTransferSessionDto> lanTransferPrepareReceiver({required String qrPayload}) {
     return guardFrbCall(() async {
       final raw = await frbApi.crateApiPhase4BackupLanTransferPrepareReceiver(qrPayload: qrPayload);

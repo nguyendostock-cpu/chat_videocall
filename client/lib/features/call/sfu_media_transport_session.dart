@@ -321,5 +321,7 @@ SfuJoinInfo? parseInboundUpgradeJoinInfo(SfuEventEnvelope event) {
     expiresInSecs: (payload['expires_in_secs'] as num?)?.toInt() ?? 300,
     canPublish: payload['can_publish'] as bool? ?? true,
     canScreenShare: payload['can_screen_share'] as bool? ?? true,
+    sframeRequired:
+        payload['sframe_required'] as bool? ?? payload['sframeRequired'] as bool? ?? false,
   );
 }

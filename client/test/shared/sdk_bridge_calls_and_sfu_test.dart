@@ -188,6 +188,7 @@ void main() {
           participantUserIds: const <String>['u-1', 'u-2', 'u-3'],
           canPublish: true,
           canScreenShare: true,
+          sframeRequired: true,
         ),
       );
       when(
@@ -205,6 +206,7 @@ void main() {
           participantUserIds: const <String>['u-1', 'u-2', 'u-3'],
           canPublish: true,
           canScreenShare: true,
+          sframeRequired: false,
         ),
       );
       when(
@@ -267,7 +269,9 @@ void main() {
       // Assert
       expect(joinInfo.roomId, 'sfu-conv-g1');
       expect(joinInfo.participantUserIds, hasLength(3));
+      expect(joinInfo.sframeRequired, isTrue);
       expect(mbbInfo.roomId, 'sfu-mbb-1');
+      expect(mbbInfo.sframeRequired, isFalse);
       expect(ctrlRes, '{"ok":true}');
       expect(sfuEvents, const <String>['PEER_KICKED:u-3']);
     });

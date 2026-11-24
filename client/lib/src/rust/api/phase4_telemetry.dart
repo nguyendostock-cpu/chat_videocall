@@ -8,7 +8,7 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `fetch_or_default_regions`, `hydrate_preferred_region_meta`, `normalize_preferred_region`, `select_active_region`
+// These functions are ignored because they are not marked as `pub`: `default_media_regions`, `fetch_or_default_regions`, `hydrate_preferred_region_meta`, `normalize_preferred_region`, `select_active_region`
 
 /// Enables or disables opt-in Zero-PII Remote Client Telemetry (default `false`, `US-043`).
 Future<void> setTelemetryOptIn({required bool enabled}) =>

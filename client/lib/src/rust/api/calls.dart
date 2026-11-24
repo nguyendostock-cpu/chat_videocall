@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `require_active_ws`
 
 /// Fetches ephemeral STUN/TURN HMAC ICE server credentials with proactive `80%` TTL cache
-/// auto-refresh (`GET /api/v1/calls/ice-servers`, `US-018`, `US-037`).
+/// auto-refresh (`GET /api/v1/calls/ice-servers[?region=]`, `US-018`, `US-037`, `US-044`).
 Future<IceServersConfigDto> getIceServers() => RustLib.instance.api.crateApiCallsGetIceServers();
 
 /// Initiates a 1-1 P2P call invite with an SDP offer (`US-017`).

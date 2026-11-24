@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
+import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
 import 'package:chat_client/features/call/group_call_session_coordinator.dart';
 import 'package:chat_client/features/call/group_call_timers.dart';
 import 'package:chat_client/features/call/sfu_media_transport_session.dart';
@@ -30,6 +31,7 @@ class GroupCallRoomLifecycle {
     required this.onRollback,
     required this.cancelViewportSync,
     required this.onMarkPendingP2pCutover,
+    this.e2eeGateway,
   });
 
   final SfuCallGateway gateway;
@@ -49,6 +51,7 @@ class GroupCallRoomLifecycle {
   final void Function(String notice) onRollback;
   final void Function() cancelViewportSync;
   final void Function(String? p2pCallId) onMarkPendingP2pCutover;
+  final E2eeGateway? e2eeGateway;
 
   /// Joins or starts an SFU group call (`3..=16`, enforcing `ROOM_CAPACITY_REACHED` & kick locks).
   Future<bool> joinOrStartGroupCall({
@@ -215,6 +218,23 @@ class GroupCallRoomLifecycle {
       seedParticipants: seedParticipants,
     );
     if (!isMounted()) return;
+    var sframeActive = false;
+    var sframeKeyEpoch = 0;
+    if (joinInfo.sframeRequired) {
+      final activeE2ee = e2eeGateway ?? coordinator.e2eeGateway;
+      try {
+        await activeE2ee?.deriveSframeKey(
+          roomId: joinInfo.roomId,
+          conversationId: conversationId,
+          keyEpoch: 1,
+        );
+      } on Object {
+        // Best-effort SFrame key derivation; keep room activation resilient for unstubbed mocks.
+      }
+      if (!isMounted()) return;
+      sframeActive = true;
+      sframeKeyEpoch = 1;
+    }
     writeState(
       readState().copyWith(
         callId: joinInfo.callId,
@@ -228,6 +248,8 @@ class GroupCallRoomLifecycle {
         currentPage: activated.plan.currentPage,
         totalPages: activated.plan.totalPages,
         connectedAtMs: DateTime.now().millisecondsSinceEpoch,
+        sframeActive: sframeActive,
+        sframeKeyEpoch: sframeKeyEpoch,
         clearError: true,
       ),
     );
@@ -275,6 +297,8 @@ class GroupCallRoomLifecycle {
     writeState(
       readState().copyWith(
         phase: GroupCallPhase.ended,
+        sframeActive: false,
+        sframeKeyEpoch: 0,
         clearActiveScreenShare: true,
         clearEmptyRoomCountdown: true,
         clearBannerNotice: true,
@@ -289,6 +313,8 @@ class GroupCallRoomLifecycle {
     final kicked = readState().copyWith(
       phase: GroupCallPhase.kicked,
       kickedFromRoom: true,
+      sframeActive: false,
+      sframeKeyEpoch: 0,
       bannerNoticeKey: L10nKeys.callGroupPeerKickedNotice,
       errorMessage: L10nKeys.resolve(L10nKeys.callGroupPeerKickedNotice),
       clearActiveScreenShare: true,

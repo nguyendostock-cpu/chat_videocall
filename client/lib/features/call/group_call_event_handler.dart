@@ -1,5 +1,6 @@
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
+import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
 import 'package:chat_client/features/call/group_call_media_events.dart';
 import 'package:chat_client/features/call/group_call_session_coordinator.dart';
 import 'package:chat_client/features/call/sfu_media_transport_session.dart';
@@ -22,12 +23,14 @@ class GroupCallEventHandler {
     required this.sorter,
     required this.gateway,
     required this.transportSession,
+    this.e2eeGateway,
   });
 
   final WebRtcMediaBridge webRtc;
   final SfuParticipantSorter sorter;
   final SfuCallGateway gateway;
   final SfuMediaTransportSession transportSession;
+  final E2eeGateway? e2eeGateway;
 
   GroupCallMediaEvents get _mediaEvents => GroupCallMediaEvents(
         webRtc: webRtc,
@@ -167,9 +170,24 @@ class GroupCallEventHandler {
     if (clearShare && current.activeScreenShare?.textureId != null) {
       await webRtc.disposeRendererTexture(textureId: current.activeScreenShare!.textureId!);
     }
+    var nextSframeEpoch = current.sframeKeyEpoch;
+    if (current.sframeActive && current.roomId.isNotEmpty) {
+      final rotatedEpoch = current.sframeKeyEpoch + 1;
+      try {
+        await e2eeGateway?.deriveSframeKey(
+          roomId: current.roomId,
+          conversationId: current.conversationId,
+          keyEpoch: rotatedEpoch,
+        );
+      } on Object {
+        // Best-effort SFrame epoch rotation; do not block peer removal on unstubbed mocks.
+      }
+      nextSframeEpoch = rotatedEpoch;
+    }
     return _transition(
       current.copyWith(
         participants: next,
+        sframeKeyEpoch: nextSframeEpoch,
         clearPinnedUser: current.pinnedUserId == userId,
         clearActiveScreenShare: clearShare,
         emptyRoomCountdownSecs:

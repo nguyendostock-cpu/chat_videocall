@@ -102,17 +102,23 @@ final lanTransferControllerProvider =
 );
 
 class LanTransferController extends Notifier<LanTransferSessionState> {
+  static const Duration senderPollInterval = Duration(milliseconds: 500);
+
   StreamSubscription<LanTransferSessionState>? _lanSub;
+  Timer? _senderPollTimer;
+  bool _senderPollInFlight = false;
 
   @override
   LanTransferSessionState build() {
     ref.onDispose(() {
+      _stopSenderPolling();
       unawaited(_lanSub?.cancel());
     });
     return const LanTransferSessionState();
   }
 
   Future<void> startSender() async {
+    _stopSenderPolling();
     await _lanSub?.cancel();
     state = const LanTransferSessionState(
       phase: LanTransferPhase.preparing,
@@ -121,6 +127,7 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
       final prepared = await ref.read(storageBackupGatewayProvider).startLanTransferSender();
       if (!ref.mounted) return;
       state = prepared;
+      _syncSenderPolling();
     } on Object catch (error) {
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -130,7 +137,38 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
     }
   }
 
+  /// Polls live Device A sender status (`WAITING_FOR_PEER` -> `PAIRED` SAS -> `IN_PROGRESS` -> `COMPLETED`).
+  Future<void> refreshSenderStatus() async {
+    if (!ref.mounted || !_shouldPollSender(state)) {
+      _stopSenderPolling();
+      return;
+    }
+    if (_senderPollInFlight) return;
+    _senderPollInFlight = true;
+    try {
+      final next = await ref.read(storageBackupGatewayProvider).getLanTransferSenderStatus();
+      if (!ref.mounted || state.role != LanTransferRole.sender) return;
+      state = next.qrModules.isEmpty && state.qrModules.isNotEmpty
+          ? next.copyWith(
+              pairingUri: next.pairingUri.isEmpty ? state.pairingUri : next.pairingUri,
+              qrMatrixSize: state.qrMatrixSize,
+              qrModules: state.qrModules,
+            )
+          : next;
+      _syncSenderPolling();
+    } on UnimplementedError {
+      _stopSenderPolling();
+    } on TypeError {
+      _stopSenderPolling();
+    } on Object {
+      // Transient sender poll error; retain active QR/SAS state until next poll or cancel.
+    } finally {
+      _senderPollInFlight = false;
+    }
+  }
+
   Future<void> connectReceiver(String pairingUri) async {
+    _stopSenderPolling();
     await _lanSub?.cancel();
     state = LanTransferSessionState(
       role: LanTransferRole.receiver,
@@ -154,6 +192,7 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
 
   Future<void> confirmSas({required bool accepted}) async {
     if (!accepted) {
+      _stopSenderPolling();
       await _consumeLanStream(
         ref.read(storageBackupGatewayProvider).confirmLanSasAndTransfer(accepted: false),
         fallbackError: L10nKeys.resolve(L10nKeys.lanTransferSasMismatch),
@@ -169,6 +208,7 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
     await _consumeLanStream(
       ref.read(storageBackupGatewayProvider).confirmLanSasAndTransfer(accepted: true),
     );
+    if (ref.mounted) _syncSenderPolling();
   }
 
   /// Resumes an interrupted LAN transfer cleanly from the last committed checkpoint (e.g. `60%`).
@@ -181,6 +221,7 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
 
   /// Cancels an interrupted/active LAN transfer and cleans temporary staging with intact local DB.
   Future<void> cancelAndRollback() async {
+    _stopSenderPolling();
     await _lanSub?.cancel();
     state = state.copyWith(phase: LanTransferPhase.rollingBack, clearError: true);
     try {
@@ -198,6 +239,26 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
     }
   }
 
+  bool _shouldPollSender(LanTransferSessionState session) =>
+      session.role == LanTransferRole.sender &&
+      (session.phase == LanTransferPhase.awaitingSasConfirm ||
+          session.phase == LanTransferPhase.transferring);
+
+  void _syncSenderPolling() {
+    if (!_shouldPollSender(state)) {
+      _stopSenderPolling();
+      return;
+    }
+    _senderPollTimer ??= Timer.periodic(senderPollInterval, (_) {
+      unawaited(refreshSenderStatus());
+    });
+  }
+
+  void _stopSenderPolling() {
+    _senderPollTimer?.cancel();
+    _senderPollTimer = null;
+  }
+
   Future<void> _consumeLanStream(
     Stream<LanTransferSessionState> stream, {
     String? fallbackError,
@@ -206,9 +267,13 @@ class LanTransferController extends Notifier<LanTransferSessionState> {
     final completer = Completer<void>();
     _lanSub = stream.listen(
       (next) {
-        if (ref.mounted) state = next;
+        if (ref.mounted) {
+          state = next;
+          if (!_shouldPollSender(next)) _stopSenderPolling();
+        }
       },
       onError: (Object error) {
+        _stopSenderPolling();
         if (ref.mounted) {
           state = state.copyWith(
             phase: LanTransferPhase.error,

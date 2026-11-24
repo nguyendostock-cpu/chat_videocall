@@ -189,6 +189,8 @@ class GroupCallSessionState {
     this.errorMessage,
     this.startedAtMs,
     this.connectedAtMs,
+    this.sframeActive = false,
+    this.sframeKeyEpoch = 0,
   });
 
   factory GroupCallSessionState.idle() {
@@ -226,6 +228,8 @@ class GroupCallSessionState {
   final String? errorMessage;
   final int? startedAtMs;
   final int? connectedAtMs;
+  final bool sframeActive;
+  final int sframeKeyEpoch;
 
   bool get isLiveSession =>
       phase == GroupCallPhase.joining ||
@@ -276,6 +280,8 @@ class GroupCallSessionState {
     bool clearError = false,
     int? startedAtMs,
     int? connectedAtMs,
+    bool? sframeActive,
+    int? sframeKeyEpoch,
   }) {
     return GroupCallSessionState(
       callId: callId ?? this.callId,
@@ -306,6 +312,8 @@ class GroupCallSessionState {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       startedAtMs: startedAtMs ?? this.startedAtMs,
       connectedAtMs: connectedAtMs ?? this.connectedAtMs,
+      sframeActive: sframeActive ?? this.sframeActive,
+      sframeKeyEpoch: sframeKeyEpoch ?? this.sframeKeyEpoch,
     );
   }
 }
