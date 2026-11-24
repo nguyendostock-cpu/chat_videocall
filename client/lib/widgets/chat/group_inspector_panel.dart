@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/chat/group_details_controller.dart';
+import 'package:chat_client/features/e2ee/e2ee_controller.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
@@ -13,14 +17,16 @@ import 'package:chat_client/widgets/chat/group_details_dialogs.dart';
 import 'package:chat_client/widgets/chat/group_inspector_sections.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
-/// `300dp` desktop right-side context inspector showing group info, RBAC members, and media.
+/// `300dp` desktop right-side context inspector showing group info, E2EE, RBAC members, and media.
 class GroupInspectorPanel extends ConsumerWidget {
   const GroupInspectorPanel({
     required this.conversationId,
     required this.onClose,
     this.recentMediaMessages = const <MessageDto>[],
     this.onLeaveGroupCompleted,
+    this.onOpenSafetyNumber,
     super.key,
   });
 
@@ -28,15 +34,17 @@ class GroupInspectorPanel extends ConsumerWidget {
   final VoidCallback onClose;
   final List<MessageDto> recentMediaMessages;
   final VoidCallback? onLeaveGroupCompleted;
+  final VoidCallback? onOpenSafetyNumber;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detailAsync = ref.watch(groupDetailsProvider(conversationId));
+    final e2eeState = ref.watch(e2eeControllerProvider(conversationId));
     final currentUserId = ref.watch(authSessionProvider)?.user.id;
     final connectionState = ref.watch(connectionStateProvider);
     final colors = Theme.of(context).colorScheme;
 
-    return ColoredBox(
+    return Material(
       color: colors.surfaceContainerLow,
       child: SizedBox(
         width: AppSpacing.inspectorPaneWidth,
@@ -83,6 +91,7 @@ class GroupInspectorPanel extends ConsumerWidget {
                     context,
                     ref,
                     value,
+                    e2eeState,
                     currentUserId,
                     connectionState == ConnectionStateDto.offline,
                   ),
@@ -98,11 +107,13 @@ class GroupInspectorPanel extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ConversationDetailDto detail,
+    ConversationE2eeState e2eeState,
     String? currentUserId,
     bool isOffline,
   ) {
     final me = _findMember(detail.members, currentUserId);
     final canManage = me?.role == MemberRoleDto.owner || me?.role == MemberRoleDto.admin;
+    final canToggleE2ee = (!detail.summary.isGroup || canManage) && !isOffline;
     final isOwner = me?.role == MemberRoleDto.owner;
     final mediaItems = recentMediaMessages
         .where((m) => (m.mediaId ?? m.media?.mediaId) != null && m.revokedAtMs == null)
@@ -122,6 +133,8 @@ class GroupInspectorPanel extends ConsumerWidget {
             onAddMembers: () => unawaited(_showAddMembersDialog(context, ref)),
             onCreateInvite: () => unawaited(_createGroupInvite(context, ref)),
           ),
+          const Divider(height: AppSpacing.xxl),
+          _buildE2eeSection(context, ref, e2eeState, canToggleE2ee),
           const Divider(height: AppSpacing.xxl),
           GroupInspectorMembersSection(
             members: detail.members,
@@ -145,6 +158,56 @@ class GroupInspectorPanel extends ConsumerWidget {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildE2eeSection(
+    BuildContext context,
+    WidgetRef ref,
+    ConversationE2eeState e2ee,
+    bool canToggleE2ee,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: Text(L10nKeys.resolve(L10nKeys.e2eeToggleTitle)),
+          subtitle: Text(
+            L10nKeys.resolve(L10nKeys.e2eeToggleSubtitle),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          value: e2ee.enabled,
+          onChanged: canToggleE2ee && !e2ee.isToggling
+              ? (next) async {
+                  if (next) {
+                    final confirmed = await showAdaptiveConfirmDialog(
+                      context: context,
+                      title: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmTitle),
+                      message: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmBody),
+                      confirmLabel: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmAction),
+                    );
+                    if (confirmed != true || !context.mounted) return;
+                  }
+                  await ref.read(e2eeControllerProvider(conversationId).notifier).setE2eeEnabled(
+                        next,
+                      );
+                }
+              : null,
+        ),
+        if (e2ee.enabled)
+          OutlinedButton.icon(
+            onPressed: () {
+              if (onOpenSafetyNumber != null) {
+                onOpenSafetyNumber!();
+              } else if (GoRouter.maybeOf(context) != null) {
+                unawaited(context.push(AppRoutes.conversationSecurityPath(conversationId)));
+              }
+            },
+            icon: const Icon(Icons.qr_code_2, size: 18),
+            label: Text(L10nKeys.resolve(L10nKeys.e2eeSafetyNumberTitle)),
+          ),
+      ],
     );
   }
 

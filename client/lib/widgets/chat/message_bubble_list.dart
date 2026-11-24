@@ -6,6 +6,7 @@ import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/call/call_event_bubble.dart';
 import 'package:chat_client/widgets/chat/message_bubble_card.dart';
+import 'package:chat_client/widgets/e2ee/e2ee_desync_message_card.dart';
 import 'package:flutter/material.dart';
 
 /// Renders the scrollable chat timeline including system events, gap markers, and bubbles.
@@ -25,6 +26,9 @@ class MessageBubbleList extends StatelessWidget {
     this.currentUserRole,
     this.onReportMessage,
     this.onCopyMessage,
+    this.desyncMessageIds = const <String>{},
+    this.resyncingMessageIds = const <String>{},
+    this.onRetryDesync,
     super.key,
   });
 
@@ -42,6 +46,9 @@ class MessageBubbleList extends StatelessWidget {
   final MemberRoleDto? currentUserRole;
   final ValueChanged<MessageDto>? onReportMessage;
   final ValueChanged<MessageDto>? onCopyMessage;
+  final Set<String> desyncMessageIds;
+  final Set<String> resyncingMessageIds;
+  final ValueChanged<String>? onRetryDesync;
 
   @override
   Widget build(BuildContext context) {
@@ -93,6 +100,23 @@ class MessageBubbleList extends StatelessWidget {
 
     if (msg.msgType == MessageTypeDto.callEvent) {
       return CallEventBubble(rawBody: msg.bodyText);
+    }
+
+    final desyncKey = msg.serverMsgId ?? msg.clientMsgId ?? '${msg.localRowId}';
+    final isDesync = msg.sendStatus == 'E2EE_DESYNC' ||
+        msg.sendStatus == 'DECRYPTION_DESYNC' ||
+        (msg.serverMsgId != null && desyncMessageIds.contains(msg.serverMsgId)) ||
+        (msg.clientMsgId != null && desyncMessageIds.contains(msg.clientMsgId)) ||
+        desyncMessageIds.contains('${msg.localRowId}');
+    if (isDesync) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        child: E2eeDesyncMessageCard(
+          isMine: currentUserId != null && msg.senderId == currentUserId,
+          isRetrying: resyncingMessageIds.contains(desyncKey),
+          onRetrySync: () => onRetryDesync?.call(desyncKey),
+        ),
+      );
     }
 
     final mediaId = msg.mediaId ?? msg.media?.mediaId;

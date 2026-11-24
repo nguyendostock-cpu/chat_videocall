@@ -4,6 +4,9 @@ import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/screen_share_controller.dart';
+import 'package:chat_client/features/e2ee/e2ee_controller.dart';
+import 'package:chat_client/features/settings/telemetry_transport_controller.dart';
+import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/widgets/call/call_banners.dart';
 import 'package:chat_client/widgets/call/call_stage_colors.dart';
@@ -12,6 +15,7 @@ import 'package:chat_client/widgets/call/group_call_dialogs.dart';
 import 'package:chat_client/widgets/call/group_call_stage_views.dart';
 import 'package:chat_client/widgets/call/screen_share_stage.dart';
 import 'package:chat_client/widgets/call/sfu_video_grid.dart';
+import 'package:chat_client/widgets/e2ee/e2ee_key_change_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -157,6 +161,10 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
         ref.watch(groupCallControllerProvider.select((s) => s.upgradeFallbackNotice));
     final roomTitle = ref.watch(groupCallControllerProvider.select((s) => s.roomTitle));
     final shareStatus = ref.watch(screenShareControllerProvider.select((s) => s.status));
+    final e2ee = ref.watch(e2eeControllerProvider(widget.conversationId));
+    final transportStatus = ref.watch(
+      telemetryTransportControllerProvider.select((s) => s.transport),
+    );
 
     final width = MediaQuery.sizeOf(context).width;
     final isDesktop = isGroupCallDesktopWidth(width);
@@ -186,10 +194,37 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
             participantCount: participants.length,
             isExpanded: isExpanded,
             locale: widget.locale,
+            e2eeSframeEnabled: e2ee.enabled || e2ee.sframeEnabled,
+            transportStatus: transportStatus,
+            onTapSframe: () => unawaited(
+              showSafetyNumberDialog(
+                context: context,
+                conversationId: widget.conversationId,
+                locale: widget.locale,
+              ),
+            ),
             onToggleSidebar: () => setState(() => _showSidebar = !_showSidebar),
           ),
           body: Column(
             children: <Widget>[
+              if (e2ee.activeKeyChanges.isNotEmpty)
+                E2eeKeyChangeBanner(
+                  notice: e2ee.activeKeyChanges.first,
+                  locale: widget.locale,
+                  onVerifySafetyNumber: () => unawaited(
+                    showSafetyNumberDialog(
+                      context: context,
+                      conversationId: widget.conversationId,
+                      peerUserId: e2ee.activeKeyChanges.first.peerUserId,
+                      locale: widget.locale,
+                    ),
+                  ),
+                  onAcceptNewKey: () => unawaited(
+                    ref
+                        .read(e2eeControllerProvider(widget.conversationId).notifier)
+                        .acceptKeyChange(e2ee.activeKeyChanges.first.peerUserId),
+                  ),
+                ),
               if (phase == GroupCallPhase.reconnectingMedia)
                 ReconnectingSfuBanner(locale: widget.locale),
               if (localSelfAudioFirst)

@@ -86,6 +86,18 @@ class FrbSfuCallGateway implements SfuCallGateway {
   }
 
   @override
+  Future<void> closeProducer({
+    required String roomId,
+    required String producerId,
+  }) async {
+    await sfuSendControl(
+      roomId: roomId,
+      action: 'CLOSE_PRODUCER',
+      params: <String, Object?>{'producer_id': producerId},
+    );
+  }
+
+  @override
   Future<void> leaveGroupCall({required String roomId}) {
     return _sdk.callLeaveGroupSfu(roomId: roomId);
   }

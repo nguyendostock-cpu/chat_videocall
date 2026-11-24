@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
@@ -27,6 +28,7 @@ class ConversationMasterPane extends StatefulWidget {
     this.onOpenInviteRedeem,
     this.onStartCallFromMenu,
     this.onOpenRoomDetails,
+    this.transportStatus,
     super.key,
   });
 
@@ -42,6 +44,7 @@ class ConversationMasterPane extends StatefulWidget {
   final VoidCallback? onOpenInviteRedeem;
   final ValueChanged<ConversationSummaryDto>? onStartCallFromMenu;
   final ValueChanged<ConversationSummaryDto>? onOpenRoomDetails;
+  final TransportRegionStatus? transportStatus;
 
   @override
   State<ConversationMasterPane> createState() => _ConversationMasterPaneState();
@@ -224,7 +227,10 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
               AsyncData(:final value) => _buildPopulatedOrEmpty(context, value),
             },
           ),
-          MasterConnectionFooter(status: widget.connectionState),
+          MasterConnectionFooter(
+            status: widget.connectionState,
+            transportStatus: widget.transportStatus,
+          ),
         ],
       ),
     );

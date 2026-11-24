@@ -1,5 +1,6 @@
 import 'package:chat_client/shared/l10n/l10n_phase2_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase3_messages.dart';
+import 'package:chat_client/shared/l10n/l10n_phase4_messages.dart';
 
 /// Localization keys aligned 1:1 with `api-design.md` §5 (`user_hint_key`) and Phase 2 UI.
 abstract final class L10nKeys {
@@ -145,6 +146,81 @@ abstract final class L10nKeys {
   static const String screenShareNoWindowsOpen = 'screen_share.no_windows_open';
   static const String workspaceEmptySelectPrompt = 'workspace.empty.select_prompt';
 
+  // Phase 4 E2EE/SFrame, Encrypted SQLite/Backup/LAN QR, Low Storage & Telemetry (`screen-specs.md` §6.4)
+  static const String e2eeToggleTitle = 'e2ee.toggle.title';
+  static const String e2eeToggleSubtitle = 'e2ee.toggle.subtitle';
+  static const String e2eeEnableConfirmTitle = 'e2ee.enable.confirm_title';
+  static const String e2eeEnableConfirmBody = 'e2ee.enable.confirm_body';
+  static const String e2eeEnableConfirmAction = 'e2ee.enable.confirm_action';
+  static const String e2eeBadgeLabel = 'e2ee.badge.label';
+  static const String e2eeSframeBadgeLabel = 'e2ee.sframe.badge_label';
+  static const String e2eeSframeTooltip = 'e2ee.sframe.tooltip';
+  static const String e2eeSafetyNumberTitle = 'e2ee.safety_number.title';
+  static const String e2eeSafetyNumberVerified = 'e2ee.safety_number.verified';
+  static const String e2eeSafetyNumberUnverified = 'e2ee.safety_number.unverified';
+  static const String e2eeSafetyNumberMarkVerified = 'e2ee.safety_number.mark_verified';
+  static const String e2eeSafetyNumberScanCompare = 'e2ee.safety_number.scan_compare';
+  static const String e2eeSafetyNumberCompareHint = 'e2ee.safety_number.compare_hint';
+  static const String e2eeSafetyNumberCompareAction = 'e2ee.safety_number.compare_action';
+  static const String e2eeSafetyNumberMatched = 'e2ee.safety_number.matched';
+  static const String e2eeSafetyNumberMismatch = 'e2ee.safety_number.mismatch';
+  static const String e2eeSafetyNumberEmpty = 'e2ee.safety_number.empty';
+  static const String e2eeSafetyNumberWaitingMembers = 'e2ee.safety_number.waiting_members';
+  static const String e2eeKeyChangeBanner = 'e2ee.key_change.banner';
+  static const String e2eeKeyChangeVerifyAction = 'e2ee.key_change.verify_action';
+  static const String e2eeKeyChangeAcceptAction = 'e2ee.key_change.accept_action';
+  static const String e2eeDesyncPlaceholder = 'e2ee.desync.placeholder';
+  static const String e2eeDesyncHint = 'e2ee.desync.hint';
+  static const String e2eeDesyncRetryAction = 'e2ee.desync.retry_action';
+  static const String e2eeDesyncRetrying = 'e2ee.desync.retrying';
+  static const String storageSecurityTitle = 'storage.security.title';
+  static const String storageDbEncryptedLabel = 'storage.db.encrypted_label';
+  static const String storageDbUnencryptedLabel = 'storage.db.unencrypted_label';
+  static const String storageDbEncryptAction = 'storage.db.encrypt_action';
+  static const String storageDbMigratingProgress = 'storage.db.migrating_progress';
+  static const String storageDbUnlockTitle = 'storage.db.unlock_title';
+  static const String storageDbUnlockAction = 'storage.db.unlock_action';
+  static const String backupWizardTitle = 'backup.wizard.title';
+  static const String backupTabExport = 'backup.tab.export';
+  static const String backupTabImport = 'backup.tab.import';
+  static const String backupPassphraseLabel = 'backup.passphrase.label';
+  static const String backupPassphraseConfirmLabel = 'backup.passphrase.confirm_label';
+  static const String backupPassphraseWarning = 'backup.passphrase.warning';
+  static const String backupInvalidPassphrase = 'backup.passphrase.invalid';
+  static const String backupStrengthWeak = 'backup.passphrase.strength_weak';
+  static const String backupStrengthMedium = 'backup.passphrase.strength_medium';
+  static const String backupStrengthStrong = 'backup.passphrase.strength_strong';
+  static const String backupExportStart = 'backup.export.start';
+  static const String backupImportStart = 'backup.import.start';
+  static const String backupEmptyHint = 'backup.empty_hint';
+  static const String backupDoneSummary = 'backup.done_summary';
+  static const String lanTransferTitle = 'lan.transfer.title';
+  static const String lanTransferSendRole = 'lan.transfer.send_role';
+  static const String lanTransferReceiveRole = 'lan.transfer.receive_role';
+  static const String lanTransferSasLabel = 'lan.transfer.sas_label';
+  static const String lanTransferSasConfirm = 'lan.transfer.sas_confirm';
+  static const String lanTransferSasReject = 'lan.transfer.sas_reject';
+  static const String lanTransferSasMismatch = 'lan.transfer.sas_mismatch';
+  static const String lanTransferChunkProgress = 'lan.transfer.chunk_progress';
+  static const String lanTransferInterrupted = 'lan.transfer.interrupted';
+  static const String lanTransferResumeAction = 'lan.transfer.resume_action';
+  static const String lanTransferRollbackAction = 'lan.transfer.rollback_action';
+  static const String lanTransferRollbackDone = 'lan.transfer.rollback_done';
+  static const String storageLowBannerTitle = 'storage.low.banner_title';
+  static const String storageLowKeepTextNotice = 'storage.low.keep_text_notice';
+  static const String storageLowClearCacheAction = 'storage.low.clear_cache_action';
+  static const String storageLowCacheClearedNotice = 'storage.low.cache_cleared_notice';
+  static const String storageLowCacheEmptyHint = 'storage.low.cache_empty_hint';
+  static const String telemetryOptInTitle = 'telemetry.opt_in.title';
+  static const String telemetryOptInSubtitle = 'telemetry.opt_in.subtitle';
+  static const String telemetryOptInOffLabel = 'telemetry.opt_in.off_label';
+  static const String telemetryPreviewAction = 'telemetry.preview_action';
+  static const String transportBadgeQuic = 'transport.badge.quic';
+  static const String transportBadgeWss = 'transport.badge.wss';
+  static const String transportSmartHeartbeatLabel = 'transport.smart_heartbeat_label';
+  static const String mediaRegionAutoLabel = 'media.region.auto_label';
+  static const String mediaRegionFailoverNotice = 'media.region.failover_notice';
+
   static const Map<String, String> _defaultMessages = <String, String>{
     appTitle: 'Chat & Video Call',
     bootstrapReady: 'Client workspace ready',
@@ -197,14 +273,17 @@ abstract final class L10nKeys {
     if (locale == localeEn) {
       return L10nPhase2Messages.en[key] ??
           L10nPhase3Messages.en[key] ??
+          L10nPhase4Messages.en[key] ??
           _englishMessages[key] ??
           L10nPhase2Messages.vi[key] ??
           L10nPhase3Messages.vi[key] ??
+          L10nPhase4Messages.vi[key] ??
           _defaultMessages[key] ??
           _englishMessages[errorInternal]!;
     }
     return L10nPhase2Messages.vi[key] ??
         L10nPhase3Messages.vi[key] ??
+        L10nPhase4Messages.vi[key] ??
         _defaultMessages[key] ??
         _defaultMessages[errorInternal]!;
   }

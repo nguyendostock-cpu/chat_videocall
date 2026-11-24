@@ -74,13 +74,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SwitchListTile), findsOneWidget);
-      final iosSwitch = tester.widget<Switch>(find.byType(Switch));
-      expect(iosSwitch.value, isFalse);
-      await tester.ensureVisible(find.byType(Switch));
-      await tester.tap(find.byType(Switch));
+      expect(find.byType(SwitchListTile), findsNWidgets(2));
+      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      expect(switches, hasLength(2));
+      expect(switches.first.value, isFalse);
+      expect(switches.last.value, isFalse);
+      await tester.ensureVisible(find.byType(Switch).first);
+      await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widgetList<Switch>(find.byType(Switch)).first.value, isTrue);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -93,8 +95,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(SwitchListTile), findsOneWidget);
-      expect(find.byType(Switch), findsOneWidget);
+      expect(find.byType(SwitchListTile), findsNWidgets(2));
+      expect(find.byType(Switch), findsNWidgets(2));
     });
 
     testWidgets('(b2) AdaptiveLoadingIndicator & showAdaptiveConfirmDialog adapt to iOS vs Android',

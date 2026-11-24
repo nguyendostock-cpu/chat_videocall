@@ -1,5 +1,11 @@
+import 'dart:async';
+
+import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/chat/group_details_controller.dart';
+import 'package:chat_client/features/e2ee/e2ee_controller.dart';
+import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
@@ -116,6 +122,7 @@ class GroupDetailsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detailAsync = ref.watch(groupDetailsProvider(conversationId));
+    final e2eeState = ref.watch(e2eeControllerProvider(conversationId));
     final currentUserId = ref.watch(authSessionProvider)?.user.id;
 
     return Scaffold(
@@ -136,6 +143,7 @@ class GroupDetailsPage extends ConsumerWidget {
             context,
             ref,
             detail,
+            e2eeState,
             currentUserId,
           ),
       },
@@ -146,10 +154,12 @@ class GroupDetailsPage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ConversationDetailDto detail,
+    ConversationE2eeState e2eeState,
     String? currentUserId,
   ) {
     final me = _findMember(detail.members, currentUserId);
     final canManage = me?.role == MemberRoleDto.owner || me?.role == MemberRoleDto.admin;
+    final canToggleE2ee = !detail.summary.isGroup || canManage;
     final isOwner = me?.role == MemberRoleDto.owner;
     final horizontalPadding = AppBreakpoints.horizontalPaddingFor(
       MediaQuery.sizeOf(context).width,
@@ -217,6 +227,40 @@ class GroupDetailsPage extends ConsumerWidget {
                   ],
                 ),
               ],
+              const Divider(height: AppSpacing.xxl),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: Text(L10nKeys.resolve(L10nKeys.e2eeToggleTitle)),
+                subtitle: Text(L10nKeys.resolve(L10nKeys.e2eeToggleSubtitle)),
+                value: e2eeState.enabled,
+                onChanged: canToggleE2ee && !e2eeState.isToggling
+                    ? (next) async {
+                        if (next) {
+                          final ok = await showAdaptiveConfirmDialog(
+                            context: context,
+                            title: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmTitle),
+                            message: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmBody),
+                            confirmLabel: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmAction),
+                          );
+                          if (ok != true || !context.mounted) return;
+                        }
+                        await ref
+                            .read(e2eeControllerProvider(conversationId).notifier)
+                            .setE2eeEnabled(next);
+                      }
+                    : null,
+              ),
+              if (e2eeState.enabled)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: () => unawaited(
+                      showSafetyNumberDialog(context: context, conversationId: conversationId),
+                    ),
+                    icon: const Icon(Icons.qr_code_2),
+                    label: Text(L10nKeys.resolve(L10nKeys.e2eeSafetyNumberTitle)),
+                  ),
+                ),
               const Divider(height: AppSpacing.xxl),
               Text('Thành viên', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: AppSpacing.sm),

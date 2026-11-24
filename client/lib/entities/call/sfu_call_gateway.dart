@@ -64,6 +64,11 @@ abstract interface class SfuCallGateway {
     required bool isAppMinimized,
   });
 
+  Future<void> closeProducer({
+    required String roomId,
+    required String producerId,
+  });
+
   Future<void> leaveGroupCall({required String roomId});
 }
 
@@ -115,6 +120,13 @@ class FallbackSfuCallGateway implements SfuCallGateway {
       UnimplementedError('sfuUpdateViewport requires Wave 3 WP-28b FRB wiring.'),
     );
   }
+
+  @override
+  Future<void> closeProducer({
+    required String roomId,
+    required String producerId,
+  }) =>
+      Future<void>.value();
 
   @override
   Future<void> leaveGroupCall({required String roomId}) => Future<void>.value();

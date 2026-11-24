@@ -1,8 +1,10 @@
+import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/settings/transport_region_chip.dart';
 import 'package:flutter/material.dart';
 
 /// Individual conversation item tile inside [ConversationMasterPane] with hover,
@@ -168,11 +170,16 @@ class MasterDegradedBanner extends StatelessWidget {
   }
 }
 
-/// Bottom connection state indicator with icon + color (never color alone).
+/// Bottom connection state indicator with icon + color (never color alone) and optional transport pill.
 class MasterConnectionFooter extends StatelessWidget {
-  const MasterConnectionFooter({required this.status, super.key});
+  const MasterConnectionFooter({
+    required this.status,
+    this.transportStatus,
+    super.key,
+  });
 
   final ConnectionStateDto status;
+  final TransportRegionStatus? transportStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -199,10 +206,16 @@ class MasterConnectionFooter extends StatelessWidget {
         children: <Widget>[
           Icon(icon, size: 12, color: fg),
           const SizedBox(width: AppSpacing.sm),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg),
+            ),
           ),
+          if (transportStatus != null && status != ConnectionStateDto.offline)
+            TransportRegionChip(status: transportStatus!),
         ],
       ),
     );
