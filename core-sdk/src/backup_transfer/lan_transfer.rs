@@ -21,11 +21,11 @@ use super::lan_crypto::{
     EphemeralKeyPair, LanSessionKeys, QrPairingPayload, validate_lan_session_id,
 };
 use super::lan_wire::{
-    CONNECT_TIMEOUT, MSG_CHUNK_ACK, MSG_CHUNK_DATA, MSG_COMPLETE, decode_u32_le, read_frame,
-    read_server_hello, write_client_hello, write_frame,
+    CONNECT_TIMEOUT, LAN_SAS_PROBE_SENTINEL, MSG_CHUNK_ACK, MSG_CHUNK_DATA, MSG_COMPLETE,
+    decode_u32_le, read_frame, read_server_hello, write_client_hello, write_frame,
 };
 
-pub use super::lan_sender::{LanSendOutcome, LanTransferSender};
+pub use super::lan_sender::{LanSendOutcome, LanTransferSender, detect_local_lan_ipv4};
 
 /// Options controlling a LAN transfer receive/resume attempt.
 #[derive(Debug, Clone, Default)]
@@ -55,6 +55,18 @@ pub enum LanReceiveOutcome {
         total_chunks: u32,
         next_resume_chunk: u32,
     },
+}
+
+/// Performs a lightweight X25519 SAS pairing probe against Device A using `LAN_SAS_PROBE_SENTINEL`,
+/// verifying that both Device A and Device B derive the exact same 6-digit SAS code before transfer.
+pub async fn probe_lan_transfer_sas(
+    qr: &QrPairingPayload,
+    receiver_keypair: &EphemeralKeyPair,
+) -> Result<String, BackupTransferError> {
+    qr.validate()?;
+    let (_stream, keys) =
+        connect_and_handshake(qr, LAN_SAS_PROBE_SENTINEL, Some(receiver_keypair.clone())).await?;
+    Ok(keys.sas_code().to_owned())
 }
 
 /// Connects to Device A using `qr`, resumes from any persisted `backup_transfer_state`

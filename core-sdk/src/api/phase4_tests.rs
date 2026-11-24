@@ -12,7 +12,8 @@ use super::dto::{ClientPlatform, CoreInitConfig, NetworkStatus};
 use super::error::CoreErrorCode;
 use super::phase4_backup::{
     export_encrypted_backup, import_encrypted_backup, lan_transfer_cancel,
-    lan_transfer_prepare_receiver, lan_transfer_start_receiver, lan_transfer_start_sender,
+    lan_transfer_get_sender_status, lan_transfer_prepare_receiver, lan_transfer_start_receiver,
+    lan_transfer_start_sender,
 };
 use super::phase4_e2ee::{
     e2ee_acknowledge_key_change, e2ee_derive_sframe_key, e2ee_get_conversation_status,
@@ -35,6 +36,8 @@ use super::tests::runtime_test_lock;
 
 #[path = "phase4_security_tests.rs"]
 mod security_tests;
+#[path = "phase4_wave4c_tests.rs"]
+mod wave4c_tests;
 
 use security_tests::{build_signed_bundle_json, spawn_single_json_http_server};
 
@@ -198,12 +201,16 @@ async fn phase4_backup_aead_and_lan_qr_transfer_roundtrip() {
         .await
         .expect("lan sender");
     assert!(sender.qr_payload.starts_with("chat-lan://v1/"));
-    assert_eq!(sender.sas_code.len(), 7);
+    assert!(sender.sas_code.is_empty());
     let prepared = lan_transfer_prepare_receiver(sender.qr_payload.clone())
         .await
         .expect("lan prepare");
     assert_eq!(prepared.session_id, sender.session_id);
     assert_eq!(prepared.sas_code.len(), 7);
+    let sender_status = lan_transfer_get_sender_status()
+        .await
+        .expect("sender status");
+    assert_eq!(sender_status.sas_code, prepared.sas_code);
     let completed = lan_transfer_start_receiver(sender.qr_payload)
         .await
         .expect("lan recv");

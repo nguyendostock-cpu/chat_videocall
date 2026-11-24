@@ -10,6 +10,7 @@ use crate::transport::MediaUsageScope;
 
 use super::dto_chat::{MediaMetadataDto, MessageDto, MessageTypeDto};
 use super::error::CoreError;
+use super::phase4_disk_probe::probe_and_evict_if_low_disk;
 use super::runtime::get_runtime;
 
 const SQL_FIND_MEDIA_CONVERSATION: &str =
@@ -128,11 +129,13 @@ pub async fn download_media_file(media_id: String) -> Result<String, CoreError> 
         .await?
         .unwrap_or_default();
 
+    let _ = probe_and_evict_if_low_disk(&rt).await;
     let now_ms = Utc::now().timestamp_millis();
     let path = rt
         .media()
         .download_media_file(&conv_id, &media_id, false, now_ms)
         .await?;
+    let _ = probe_and_evict_if_low_disk(&rt).await;
     Ok(path.to_string_lossy().into_owned())
 }
 

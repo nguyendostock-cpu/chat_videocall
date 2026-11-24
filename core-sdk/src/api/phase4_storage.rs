@@ -19,7 +19,11 @@ use super::dto_phase4::{
     DbEncryptionMigrationReportDto, DbEncryptionStatusDto, StoragePressureReportDto,
 };
 use super::error::{CoreError, CoreErrorCode};
+use super::phase4_disk_probe::{
+    probe_and_evict_if_low_disk, record_low_storage_eviction_telemetry,
+};
 use super::phase4_state::KEY_LOCAL_DB_MASTER_HEX;
+use super::phase4_transport_bridge::record_sqlite_health_telemetry;
 use super::runtime::{CoreRuntime, get_runtime};
 use super::runtime_bootstrap::reopen_runtime_with_encryption_key;
 
@@ -155,7 +159,8 @@ async fn resolve_unlock_key_hex(
 /// Runs `PRAGMA integrity_check` on the local `SQLite` database (`US-032`).
 pub async fn verify_local_db_integrity() -> Result<bool, CoreError> {
     let rt = get_runtime()?;
-    let (_, ok) = inspect_db_pages_and_integrity(&rt).await?;
+    let (pages, ok) = inspect_db_pages_and_integrity(&rt).await?;
+    record_sqlite_health_telemetry(&rt, u32::from(!ok), pages.saturating_mul(4_096), None);
     Ok(ok)
 }
 
@@ -179,6 +184,10 @@ pub async fn check_storage_pressure(
     };
     rt.phase4()
         .set_storage_pressure_stats(after_bytes, freed_bytes);
+    seed_disk_probe_cache(&rt, after_bytes);
+    if freed_bytes > 0 {
+        record_low_storage_eviction_telemetry(&rt);
+    }
 
     Ok(StoragePressureReportDto {
         available_bytes: after_bytes,
@@ -190,17 +199,19 @@ pub async fn check_storage_pressure(
     })
 }
 
-/// Returns current storage health, reclaimable media cache size, and `< 50 MiB` pressure status.
+/// Returns current storage health by probing real OS free space (`15s` cache), automatically
+/// triggering `< 50 MiB` LRU media cache eviction when low (`HRK-G3-P4-02`, `US-031` AC#3).
 pub async fn get_storage_health() -> Result<StoragePressureReportDto, CoreError> {
     let rt = get_runtime()?;
+    let (available_bytes, freed_bytes, low_storage_active) =
+        probe_and_evict_if_low_disk(&rt).await?;
     let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
-    let available_bytes = rt.phase4().available_bytes();
 
     Ok(StoragePressureReportDto {
         available_bytes,
         threshold_bytes: LOW_DISK_THRESHOLD_BYTES,
-        low_storage_active: rt.phase4().is_low_storage_active(),
-        freed_bytes: rt.phase4().last_freed_bytes(),
+        low_storage_active,
+        freed_bytes,
         remaining_cache_bytes,
         text_messages_preserved: true,
     })
@@ -219,6 +230,10 @@ pub async fn evict_media_cache_for_low_storage() -> Result<StoragePressureReport
 
     rt.phase4()
         .set_storage_pressure_stats(after_bytes, freed_bytes);
+    seed_disk_probe_cache(&rt, after_bytes);
+    if freed_bytes > 0 {
+        record_low_storage_eviction_telemetry(&rt);
+    }
 
     Ok(StoragePressureReportDto {
         available_bytes: after_bytes,
@@ -228,6 +243,23 @@ pub async fn evict_media_cache_for_low_storage() -> Result<StoragePressureReport
         remaining_cache_bytes,
         text_messages_preserved: true,
     })
+}
+
+fn seed_disk_probe_cache(rt: &CoreRuntime, available_bytes: u64) {
+    let mut cur = PathBuf::from(&rt.config().media_cache_dir_path);
+    while !cur.exists() {
+        if !cur.pop() {
+            break;
+        }
+    }
+    let resolved = std::fs::canonicalize(&cur).unwrap_or(cur);
+    let normalized = resolved
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .map_or(resolved.clone(), PathBuf::from);
+    rt.phase4()
+        .disk_probe()
+        .seed_cached(normalized, available_bytes);
 }
 
 fn resolve_or_generate_db_key(

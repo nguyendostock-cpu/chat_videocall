@@ -11,6 +11,8 @@ use tokio::time::{Instant, sleep_until};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tracing::{info, warn};
 
+use crate::transport::smart_heartbeat::SmartHeartbeatTracker;
+
 use super::adaptive_heartbeat::{
     AdaptiveHeartbeatConfig, AdaptiveHeartbeatEngine, AdaptiveHeartbeatTracker, HeartbeatAction,
     duration_to_u64_ms,
@@ -26,6 +28,7 @@ pub(super) struct WsIoLoopCtx {
     pub(super) supports_zstd: bool,
     pub(super) heartbeat_config: AdaptiveHeartbeatConfig,
     pub(super) heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
+    pub(super) smart_heartbeat_tracker: Option<Arc<SmartHeartbeatTracker>>,
 }
 
 struct LoopHeartbeatState {
@@ -139,6 +142,9 @@ where
 
 fn log_early_nat_cut(ctx: &WsIoLoopCtx) {
     let stepped = ctx.heartbeat_tracker.record_early_nat_cut();
+    if let Some(ref smart) = ctx.smart_heartbeat_tracker {
+        let _ = smart.record_probe_failure();
+    }
     let ms = duration_to_u64_ms(stepped);
     warn!(target: "core_sdk::transport::ws_client", next_interval_ms = ms, "early NAT cut timeout");
 }
@@ -226,6 +232,9 @@ where
         }
         Some(Ok(WsMessage::Pong(_))) => {
             keepalive.engine.on_pong_received(now_ms);
+            if let Some(ref smart) = ctx.smart_heartbeat_tracker {
+                let _ = smart.record_probe_success();
+            }
             None
         }
         Some(Ok(WsMessage::Frame(_))) => None,

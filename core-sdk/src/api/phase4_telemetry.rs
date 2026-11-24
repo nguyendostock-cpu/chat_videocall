@@ -15,7 +15,7 @@ use super::dto_phase4::{
     MediaRegionOptionDto, MediaRegionStatusDto, TelemetryStatusDto, TransportDiagnosticsDto,
 };
 use super::error::{CoreError, CoreErrorCode};
-use super::phase4_state::{DEFAULT_MEDIA_REGION, default_media_regions, to_telemetry_platform};
+use super::phase4_state::{DEFAULT_MEDIA_REGION, to_telemetry_platform};
 use super::runtime::{CoreRuntime, get_runtime};
 
 const META_TELEMETRY_OPT_IN: &str = "telemetry_opt_in";
@@ -106,6 +106,7 @@ pub async fn set_preferred_media_region(
 
     rt.phase4()
         .set_preferred_region(normalized.as_deref(), active_region.clone());
+    rt.call_state().clear_ice_cache();
     let meta_val = normalized.as_deref().unwrap_or("auto");
     let _ = rt
         .storage()
@@ -164,7 +165,7 @@ fn normalize_preferred_region(region: Option<String>) -> Result<Option<String>, 
     Ok(Some(valid.to_owned()))
 }
 
-async fn hydrate_preferred_region_meta(rt: &CoreRuntime) {
+pub(super) async fn hydrate_preferred_region_meta(rt: &CoreRuntime) {
     if rt.phase4().preferred_region().is_some() {
         return;
     }
@@ -223,4 +224,28 @@ fn select_active_region(
         .find(|r| r.is_healthy)
         .map_or_else(|| DEFAULT_MEDIA_REGION.to_owned(), |r| r.region_id.clone());
     (best, false)
+}
+
+#[must_use]
+fn default_media_regions() -> Vec<MediaRegionOptionDto> {
+    vec![
+        MediaRegionOptionDto {
+            region_id: "ap-southeast".to_owned(),
+            display_name: "Singapore (AP-Southeast)".to_owned(),
+            latency_ms: 28,
+            is_healthy: true,
+        },
+        MediaRegionOptionDto {
+            region_id: "eu-west".to_owned(),
+            display_name: "Frankfurt (EU-West)".to_owned(),
+            latency_ms: 145,
+            is_healthy: true,
+        },
+        MediaRegionOptionDto {
+            region_id: "us-east".to_owned(),
+            display_name: "Virginia (US-East)".to_owned(),
+            latency_ms: 210,
+            is_healthy: true,
+        },
+    ]
 }

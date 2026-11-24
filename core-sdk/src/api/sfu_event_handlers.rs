@@ -15,6 +15,7 @@ use crate::transport::WsTransport as _;
 use super::dto::CoreEvent;
 use super::error::{CoreError, CoreErrorCode};
 use super::event_bridge::publish_event;
+use super::phase4_e2ee_ops::hydrate_conv_e2ee_meta;
 use super::runtime::CoreRuntime;
 use super::sfu_bridge::viewport_profile;
 use super::sfu_media_sync::{
@@ -34,6 +35,13 @@ pub(super) async fn handle_call_upgrade_to_sfu(
         .call_state()
         .active_p2p_peer(&msg.call_id)
         .map_or_else(|_| "peer".to_owned(), |(peer, _)| peer);
+    let sframe_required = match rt.call_state().active_p2p_conversation_id(&msg.call_id) {
+        Some(conv_id) => {
+            hydrate_conv_e2ee_meta(rt, &conv_id).await;
+            rt.phase4().get_conv_e2ee(&conv_id).sframe_enabled
+        }
+        None => false,
+    };
     let user_id = rt.current_user_id().unwrap_or_default();
     let device_id = rt.http().current_device_id().unwrap_or_default();
     let Ok(dto) = rt.call_state().sfu().apply_upgrade_to_sfu(
@@ -43,6 +51,7 @@ pub(super) async fn handle_call_upgrade_to_sfu(
             peer_hint: &peer_hint,
             profile: viewport_profile(rt),
             expires_in_secs: MAX_CALL_JOIN_TOKEN_TTL_SECS,
+            sframe_required,
             now_ms,
         },
         &msg,
@@ -69,6 +78,7 @@ pub(super) async fn handle_call_upgrade_to_sfu(
         "participant_user_ids": dto.participant_user_ids,
         "can_publish": dto.can_publish,
         "can_screen_share": dto.can_screen_share,
+        "sframe_required": dto.sframe_required,
     });
     publish_event(CoreEvent::SfuEventReceived {
         room_id: msg.room_id,

@@ -14,6 +14,7 @@ use super::dto_auth::{
 };
 use super::error::CoreError;
 use super::mappers::{map_auth_config, map_auth_session, map_device};
+use super::phase4_e2ee_pipeline::{ensure_persisted_e2ee_keys, spawn_sync_e2ee_prekey_bundle};
 use super::runtime::{META_CURRENT_USER_ID, META_DEVICE_ID, get_runtime, publish_event};
 
 /// Fetches server signup mode (`allow_public_signup`) and attachment/text byte limits (`HRK-G2-03`).
@@ -58,6 +59,13 @@ pub async fn auth_register(req: RegisterInput) -> Result<AuthSessionDto, CoreErr
             updated_at_ms: Utc::now().timestamp_millis(),
         })
         .await;
+    let _ = ensure_persisted_e2ee_keys(
+        rt.phase4(),
+        rt.secret_store(),
+        &resp.user.id,
+        &resp.device_id,
+    );
+    spawn_sync_e2ee_prekey_bundle(&rt);
     rt.spawn_connect_ws_if_ready();
     Ok(map_auth_session(resp))
 }
@@ -91,6 +99,13 @@ pub async fn auth_login(req: LoginInput) -> Result<AuthSessionDto, CoreError> {
             updated_at_ms: Utc::now().timestamp_millis(),
         })
         .await;
+    let _ = ensure_persisted_e2ee_keys(
+        rt.phase4(),
+        rt.secret_store(),
+        &resp.user.id,
+        &resp.device_id,
+    );
+    spawn_sync_e2ee_prekey_bundle(&rt);
     rt.spawn_connect_ws_if_ready();
     Ok(map_auth_session(resp))
 }
@@ -123,6 +138,8 @@ pub async fn auth_restore_session() -> Result<Option<AuthSessionDto>, CoreError>
     }
 
     let user = load_restored_user_profile(&rt, &user_id).await?;
+    let _ = ensure_persisted_e2ee_keys(rt.phase4(), rt.secret_store(), &user_id, &device_id);
+    spawn_sync_e2ee_prekey_bundle(&rt);
     rt.spawn_connect_ws_if_ready();
     Ok(Some(AuthSessionDto { user, device_id }))
 }

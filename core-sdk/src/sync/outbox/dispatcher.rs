@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
 
+use async_trait::async_trait;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use prost::Message as _;
@@ -19,12 +21,27 @@ use super::domain::{
     is_send_payload_type, map_permanent_message_status,
 };
 
+/// Optional outbound E2EE encryption hook wired by `CoreRuntime` (`BLK-G3-P4-01`).
+///
+/// When attached and `conversation_id` has E2EE enabled, returns `Ok(Some(envelope_bytes))`
+/// so wire frames carry `e2ee_ciphertext` with an empty `body_text` while local `SQLite`
+/// retains plaintext for `FTS5` search.
+#[async_trait]
+pub trait OutboxE2eeEncryptor: Send + Sync + fmt::Debug {
+    async fn encrypt_for_wire(
+        &self,
+        conversation_id: &str,
+        plaintext: &str,
+    ) -> Result<Option<Vec<u8>>, TransportError>;
+}
+
 /// Per-room FIFO offline Outbox dispatcher backed by [`LocalStorage`].
 #[derive(Clone)]
 pub struct OutboxDispatcher {
     pub(super) storage: LocalStorage,
     backoff_config: BackoffConfig,
     event_tx: Option<mpsc::Sender<SdkEvent>>,
+    pub(super) e2ee_encryptor: Option<Arc<dyn OutboxE2eeEncryptor>>,
 }
 
 impl fmt::Debug for OutboxDispatcher {
@@ -32,6 +49,7 @@ impl fmt::Debug for OutboxDispatcher {
         f.debug_struct("OutboxDispatcher")
             .field("backoff_config", &self.backoff_config)
             .field("has_event_sink", &self.event_tx.is_some())
+            .field("has_e2ee_encryptor", &self.e2ee_encryptor.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -48,7 +66,15 @@ impl OutboxDispatcher {
             storage,
             backoff_config,
             event_tx,
+            e2ee_encryptor: None,
         }
+    }
+
+    /// Attaches an outbound E2EE encryption hook for E2EE-enabled conversations.
+    #[must_use]
+    pub fn with_e2ee_encryptor(mut self, encryptor: Arc<dyn OutboxE2eeEncryptor>) -> Self {
+        self.e2ee_encryptor = Some(encryptor);
+        self
     }
 
     /// Drains ready `PENDING` outbox entries in **per-room FIFO** order while enforcing

@@ -23,6 +23,8 @@ use super::calls::require_active_ws;
 use super::dto::AppLifecyclePhase;
 use super::dto_calls::SfuJoinInfoDto;
 use super::error::{CoreError, CoreErrorCode};
+use super::phase4_e2ee_ops::hydrate_conv_e2ee_meta;
+use super::phase4_telemetry::hydrate_preferred_region_meta;
 use super::runtime::{CoreRuntime, get_runtime};
 pub(super) use super::sfu_event_handlers::{
     handle_call_upgrade_to_sfu, handle_reconnect_media, handle_sfu_event,
@@ -59,22 +61,12 @@ pub(super) async fn join_group_sfu(
         .sfu()
         .ensure_can_join_conversation(&conversation_id)?;
     let _ws = require_active_ws(&rt).await?;
-
-    let resp = rt
-        .http()
-        .issue_sfu_token(
-            &conversation_id,
-            &IssueSfuTokenRequest {
-                conversation_id: Some(conversation_id.clone()),
-                room_id: None,
-                invite_user_ids: Vec::new(),
-            },
-        )
-        .await?;
-
+    let resp = issue_regional_sfu_token(&rt, &conversation_id).await?;
     let participants = resolve_group_participants(&rt, &conversation_id).await?;
     let can_publish = resp.can_publish.unwrap_or(true);
     let can_screen_share = resp.can_screen_share.unwrap_or(true);
+    let sframe_required =
+        resp.sframe_required || rt.phase4().get_conv_e2ee(&conversation_id).sframe_enabled;
     let now_ms = Utc::now().timestamp_millis();
     rt.call_state().sfu().join_group_room(
         &rt.current_user_id().unwrap_or_default(),
@@ -101,7 +93,34 @@ pub(super) async fn join_group_sfu(
         participant_user_ids: participants,
         can_publish,
         can_screen_share,
+        sframe_required,
     })
+}
+
+async fn issue_regional_sfu_token(
+    rt: &CoreRuntime,
+    conversation_id: &str,
+) -> Result<crate::transport::IssueSfuTokenResponse, CoreError> {
+    hydrate_preferred_region_meta(rt).await;
+    hydrate_conv_e2ee_meta(rt, conversation_id).await;
+    let preferred_region = rt.phase4().preferred_region();
+    let resp = rt
+        .http()
+        .issue_sfu_token_for_region(
+            conversation_id,
+            &IssueSfuTokenRequest {
+                conversation_id: Some(conversation_id.to_owned()),
+                room_id: None,
+                invite_user_ids: Vec::new(),
+            },
+            preferred_region.as_deref(),
+        )
+        .await?;
+    if let Some(ref active_region) = resp.region {
+        rt.phase4()
+            .record_active_media_region(active_region.clone(), resp.failover_applied);
+    }
+    Ok(resp)
 }
 
 pub(super) async fn upgrade_to_sfu(

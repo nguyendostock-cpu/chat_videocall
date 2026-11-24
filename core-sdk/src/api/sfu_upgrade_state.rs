@@ -26,6 +26,7 @@ pub(super) struct UpgradeToSfuCtx<'a> {
     pub(super) peer_hint: &'a str,
     pub(super) profile: SfuViewportProfile,
     pub(super) expires_in_secs: u64,
+    pub(super) sframe_required: bool,
     pub(super) now_ms: i64,
 }
 
@@ -168,6 +169,7 @@ impl SfuRuntimeState {
             participant_user_ids: msg.participant_user_ids.clone(),
             can_publish: true,
             can_screen_share: true,
+            sframe_required: ctx.sframe_required,
         };
         if let Ok(mut g) = self.pending_upgrade.lock()
             && g.as_ref().is_some_and(|w| w.p2p_call_id == msg.call_id)

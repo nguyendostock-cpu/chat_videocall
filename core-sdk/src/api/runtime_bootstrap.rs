@@ -28,6 +28,7 @@ use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfi
 use super::error::{CoreError, CoreErrorCode};
 use super::event_bridge::{publish_event, run_read_ack_sender, run_sdk_event_bridge};
 use super::mappers::to_memory_profile;
+use super::phase4_e2ee_bridge::CoreE2eeSyncBridge;
 use super::phase4_state::Phase4RuntimeState;
 use super::runtime::{CoreRuntime, CoreRuntimeParts, META_CURRENT_USER_ID, META_DEVICE_ID};
 use super::ws_connector::WsSupervisorState;
@@ -212,24 +213,21 @@ async fn build_and_start_runtime_with_phase4(
         http.set_session_credentials(None, Some(device_id));
     }
 
+    let current_user_id = Arc::new(RwLock::new(restored_user));
     let (sdk_tx, sdk_rx) = mpsc::channel::<SdkEvent>(SDK_EVENT_CHANNEL_CAPACITY);
     let (ack_tx, ack_rx) = mpsc::channel::<proto::BatchReadAck>(READ_ACK_CHANNEL_CAPACITY);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let outbox = OutboxDispatcher::new(
-        storage.clone(),
-        BackoffConfig::default(),
-        Some(sdk_tx.clone()),
-    );
-    let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx.clone()));
-    let media = MediaTransferService::new(
-        http.clone(),
-        storage.clone(),
-        &config.media_cache_dir_path,
-        Some(sdk_tx),
+    let (outbox, sync, media) = build_sync_and_media_services(
+        &config,
+        &storage,
+        &http,
+        &secret_store,
+        &phase4,
+        &current_user_id,
+        sdk_tx,
     )?;
     let ack_batcher =
         AsyncReadAckBatcher::spawn(Duration::from_millis(DEFAULT_BATCH_WINDOW_MS), ack_tx);
-
     let heartbeat_tracker = Arc::new(AdaptiveHeartbeatTracker::new(
         Duration::from_secs(ADAPTIVE_FOREGROUND_DEFAULT_SECS),
         Duration::from_secs(ADAPTIVE_MIN_STEP_DOWN_SECS),
@@ -252,7 +250,7 @@ async fn build_and_start_runtime_with_phase4(
         ws_supervisor: WsSupervisorState::new(),
         lifecycle: RwLock::new(AppLifecyclePhase::Foreground),
         network: RwLock::new(NetworkStatus::Online),
-        current_user_id: RwLock::new(restored_user),
+        current_user_id,
         shutdown_tx,
     }));
     tokio::spawn(run_sdk_event_bridge(storage, sdk_rx, shutdown_rx.clone()));
@@ -262,6 +260,39 @@ async fn build_and_start_runtime_with_phase4(
         shutdown_rx,
     ));
     Ok(runtime)
+}
+
+fn build_sync_and_media_services(
+    config: &CoreInitConfig,
+    storage: &LocalStorage,
+    http: &HttpClient,
+    secret_store: &Arc<dyn SecretStore>,
+    phase4: &Arc<Phase4RuntimeState>,
+    current_user_id: &Arc<RwLock<Option<String>>>,
+    sdk_tx: mpsc::Sender<SdkEvent>,
+) -> Result<(OutboxDispatcher, WatermarkSyncEngine, MediaTransferService), CoreError> {
+    let e2ee_bridge = Arc::new(CoreE2eeSyncBridge::new(
+        Arc::clone(phase4),
+        http.clone(),
+        storage.clone(),
+        Arc::clone(secret_store),
+        Arc::clone(current_user_id),
+    ));
+    let outbox = OutboxDispatcher::new(
+        storage.clone(),
+        BackoffConfig::default(),
+        Some(sdk_tx.clone()),
+    )
+    .with_e2ee_encryptor(Arc::clone(&e2ee_bridge) as Arc<dyn crate::sync::OutboxE2eeEncryptor>);
+    let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx.clone()))
+        .with_e2ee_decryptor(e2ee_bridge);
+    let media = MediaTransferService::new(
+        http.clone(),
+        storage.clone(),
+        &config.media_cache_dir_path,
+        Some(sdk_tx),
+    )?;
+    Ok((outbox, sync, media))
 }
 
 fn build_secret_store(

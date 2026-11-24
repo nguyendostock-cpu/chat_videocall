@@ -121,16 +121,7 @@ fn zero_pii_debug_redacts_messages_fts_and_call_signaling() {
         sdp_mid: "0".to_owned(),
         sdp_mline_index: 0,
     };
-    let sfu = SfuJoinInfoDto {
-        call_id: "c1".to_owned(),
-        room_id: "r1".to_owned(),
-        sfu_endpoint: "wss://sfu.example".to_owned(),
-        call_join_token: "eyJ.secret.jwt".to_owned(),
-        expires_in_secs: 300,
-        participant_user_ids: vec!["u1".to_owned(), "u2".to_owned(), "u3".to_owned()],
-        can_publish: true,
-        can_screen_share: true,
-    };
+    let sfu = sample_sfu_join_info();
 
     // Act
     let out = format!("{msg:?} {hit:?} {ice_srv:?} {cand:?} {sfu:?}");
@@ -146,6 +137,20 @@ fn zero_pii_debug_redacts_messages_fts_and_call_signaling() {
         assert!(!out.contains(leaked), "PII leaked: {leaked}");
     }
     assert!(out.contains("[REDACTED]"));
+}
+
+fn sample_sfu_join_info() -> SfuJoinInfoDto {
+    SfuJoinInfoDto {
+        call_id: "c1".to_owned(),
+        room_id: "r1".to_owned(),
+        sfu_endpoint: "wss://sfu.example".to_owned(),
+        call_join_token: "eyJ.secret.jwt".to_owned(),
+        expires_in_secs: 300,
+        participant_user_ids: vec!["u1".to_owned(), "u2".to_owned(), "u3".to_owned()],
+        can_publish: true,
+        can_screen_share: true,
+        sframe_required: false,
+    }
 }
 
 #[tokio::test]

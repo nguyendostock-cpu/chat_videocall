@@ -1797,7 +1797,8 @@ let mut var_expiresInSecs = <u64>::sse_decode(deserializer);
 let mut var_participantUserIds = <Vec<String>>::sse_decode(deserializer);
 let mut var_canPublish = <bool>::sse_decode(deserializer);
 let mut var_canScreenShare = <bool>::sse_decode(deserializer);
-return crate::api::dto_calls::SfuJoinInfoDto{call_id: var_callId, room_id: var_roomId, sfu_endpoint: var_sfuEndpoint, call_join_token: var_callJoinToken, expires_in_secs: var_expiresInSecs, participant_user_ids: var_participantUserIds, can_publish: var_canPublish, can_screen_share: var_canScreenShare};}
+let mut var_sframeRequired = <bool>::sse_decode(deserializer);
+return crate::api::dto_calls::SfuJoinInfoDto{call_id: var_callId, room_id: var_roomId, sfu_endpoint: var_sfuEndpoint, call_join_token: var_callJoinToken, expires_in_secs: var_expiresInSecs, participant_user_ids: var_participantUserIds, can_publish: var_canPublish, can_screen_share: var_canScreenShare, sframe_required: var_sframeRequired};}
                 }
                 
                 impl SseDecode for crate::api::dto_phase4::StoragePressureReportDto {
@@ -2981,7 +2982,8 @@ self.call_join_token.into_into_dart().into_dart(),
 self.expires_in_secs.into_into_dart().into_dart(),
 self.participant_user_ids.into_into_dart().into_dart(),
 self.can_publish.into_into_dart().into_dart(),
-self.can_screen_share.into_into_dart().into_dart()
+self.can_screen_share.into_into_dart().into_dart(),
+self.sframe_required.into_into_dart().into_dart()
                 ].into_dart()
                 }
             }
@@ -3834,7 +3836,8 @@ crate::api::dto_chat::PageDirectionDto::After => { 1 }
 <u64>::sse_encode(self.expires_in_secs, serializer);
 <Vec<String>>::sse_encode(self.participant_user_ids, serializer);
 <bool>::sse_encode(self.can_publish, serializer);
-<bool>::sse_encode(self.can_screen_share, serializer);}
+<bool>::sse_encode(self.can_screen_share, serializer);
+<bool>::sse_encode(self.sframe_required, serializer);}
                 }
                 
                 impl SseEncode for crate::api::dto_phase4::StoragePressureReportDto {

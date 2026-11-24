@@ -18,6 +18,9 @@ pub(super) const MSG_CHUNK_DATA: u8 = 3;
 pub(super) const MSG_CHUNK_ACK: u8 = 4;
 pub(super) const MSG_COMPLETE: u8 = 5;
 
+/// Sentinel `resume_from_chunk` value for a lightweight X25519 SAS pairing probe without chunk I/O.
+pub const LAN_SAS_PROBE_SENTINEL: u32 = u32::MAX;
+
 pub(super) async fn write_client_hello(
     stream: &mut TcpStream,
     pub_key: &[u8; 32],

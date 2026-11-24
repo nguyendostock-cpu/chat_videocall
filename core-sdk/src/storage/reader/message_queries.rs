@@ -17,6 +17,15 @@ FROM messages
 WHERE conversation_id = ?1 AND server_msg_id = ?2
 ";
 
+const SQL_GET_MESSAGE_BY_CLIENT_ID: &str = r"
+SELECT local_rowid, server_msg_id, client_msg_id, conversation_id,
+       timeline_epoch, seq_id, seq_sub_order, sender_id, msg_type,
+       body_text, media_id, reply_to_msg_id, metadata_json, send_status,
+       edited_at_ms, revoked_at_ms, created_at_ms
+FROM messages
+WHERE conversation_id = ?1 AND client_msg_id = ?2
+";
+
 const SQL_GET_MESSAGE_BY_ROWID: &str = r"
 SELECT local_rowid, server_msg_id, client_msg_id, conversation_id,
        timeline_epoch, seq_id, seq_sub_order, sender_id, msg_type,
@@ -96,6 +105,27 @@ impl SqliteReadOnlyPool {
             let row = conn
                 .query_row(
                     SQL_GET_MESSAGE_BY_SERVER_ID,
+                    params![conv_id, msg_id],
+                    map_message,
+                )
+                .optional()?;
+            Ok(row)
+        })
+        .await
+    }
+
+    /// Looks up a single message by `(conversation_id, client_msg_id)`.
+    pub async fn get_message_by_client_id(
+        &self,
+        conversation_id: impl Into<String>,
+        client_msg_id: impl Into<String>,
+    ) -> Result<Option<MessageRow>, StorageError> {
+        let conv_id = conversation_id.into();
+        let msg_id = client_msg_id.into();
+        self.execute(move |conn| {
+            let row = conn
+                .query_row(
+                    SQL_GET_MESSAGE_BY_CLIENT_ID,
                     params![conv_id, msg_id],
                     map_message,
                 )

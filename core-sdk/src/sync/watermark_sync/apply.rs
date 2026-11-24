@@ -6,11 +6,11 @@ use chat_proto::v1 as proto;
 use crate::storage::SyncStateRow;
 use crate::transport::{SdkEvent, TransportError, WsTransport};
 
-use super::WatermarkSyncEngine;
 use super::domain::{
     LiveMessageAdvance, META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
     convert_proto_message, plan_live_message_advance, should_apply_edit,
 };
+use super::{InboundDecryptResult, WatermarkSyncEngine};
 
 impl WatermarkSyncEngine {
     /// Applies a `SyncWatermarksResponse` into `SQLite` and fetches any required `DeltaBatch` pages.
@@ -158,7 +158,13 @@ impl WatermarkSyncEngine {
         let mut upserted_events = Vec::new();
 
         for item in items {
-            let (record, event) = convert_proto_message(item, &existing_client_ids);
+            let (mut record, event) = convert_proto_message(item, &existing_client_ids);
+            if !item.e2ee_ciphertext.is_empty()
+                && item.revoked_at_ms == 0
+                && let Some(ref decryptor) = self.e2ee_decryptor
+            {
+                apply_inbound_e2ee_outcome(&mut record, decryptor.decrypt_incoming(item).await);
+            }
             records.push(record);
             upserted_events.push(event);
             if let Some(ref sys_evt) = item.system_event {
@@ -296,5 +302,25 @@ impl WatermarkSyncEngine {
             });
         }
         Ok(changed)
+    }
+}
+
+fn apply_inbound_e2ee_outcome(
+    record: &mut crate::storage::NewMessageRecord,
+    outcome: InboundDecryptResult,
+) {
+    match outcome {
+        InboundDecryptResult::Plaintext(plain) => {
+            record.body_text = (!plain.is_empty()).then_some(plain);
+        }
+        InboundDecryptResult::Desync { .. } => {
+            record.body_text = None;
+            let mut map = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
+                &record.metadata_json,
+            )
+            .unwrap_or_default();
+            map.insert("e2ee_desync".to_owned(), serde_json::Value::Bool(true));
+            record.metadata_json = serde_json::Value::Object(map).to_string();
+        }
     }
 }

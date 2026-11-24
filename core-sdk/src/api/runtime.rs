@@ -12,7 +12,9 @@ use crate::secrets::{
 };
 use crate::storage::LocalStorage;
 use crate::sync::{OutboxDispatcher, WatermarkSyncEngine};
-use crate::transport::{AdaptiveHeartbeatTracker, AsyncReadAckBatcher, HttpClient, WsClientHandle};
+use crate::transport::{
+    ActiveTransportHandle, AdaptiveHeartbeatTracker, AsyncReadAckBatcher, HttpClient,
+};
 
 use super::call_state::CallRuntimeState;
 use super::dto::{AppLifecyclePhase, CoreInitConfig, NetworkStatus};
@@ -45,11 +47,11 @@ pub(super) struct CoreRuntimeParts {
     pub(super) call_state: CallRuntimeState,
     pub(super) phase4: Arc<Phase4RuntimeState>,
     pub(super) heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
-    pub(super) ws: AsyncRwLock<Option<WsClientHandle>>,
+    pub(super) ws: AsyncRwLock<Option<ActiveTransportHandle>>,
     pub(super) ws_supervisor: WsSupervisorState,
     pub(super) lifecycle: RwLock<AppLifecyclePhase>,
     pub(super) network: RwLock<NetworkStatus>,
-    pub(super) current_user_id: RwLock<Option<String>>,
+    pub(super) current_user_id: Arc<RwLock<Option<String>>>,
     pub(super) shutdown_tx: watch::Sender<bool>,
 }
 
@@ -67,11 +69,11 @@ pub(super) struct CoreRuntime {
     call_state: CallRuntimeState,
     phase4: Arc<Phase4RuntimeState>,
     heartbeat_tracker: Arc<AdaptiveHeartbeatTracker>,
-    ws: AsyncRwLock<Option<WsClientHandle>>,
+    ws: AsyncRwLock<Option<ActiveTransportHandle>>,
     ws_supervisor: WsSupervisorState,
     lifecycle: RwLock<AppLifecyclePhase>,
     network: RwLock<NetworkStatus>,
-    current_user_id: RwLock<Option<String>>,
+    current_user_id: Arc<RwLock<Option<String>>>,
     shutdown_tx: watch::Sender<bool>,
 }
 
@@ -157,6 +159,16 @@ impl CoreRuntime {
     #[must_use]
     pub(super) fn phase4_arc(&self) -> Arc<Phase4RuntimeState> {
         Arc::clone(&self.phase4)
+    }
+
+    #[must_use]
+    pub(super) fn secret_store(&self) -> &dyn SecretStore {
+        self.secret_store.as_ref()
+    }
+
+    #[must_use]
+    pub(super) fn secret_store_arc(&self) -> Arc<dyn SecretStore> {
+        Arc::clone(&self.secret_store)
     }
 
     pub(super) fn read_secret(&self, key: &str) -> Result<Option<SecretString>, CoreError> {
@@ -278,11 +290,11 @@ impl CoreRuntime {
         }
     }
 
-    pub(super) async fn current_ws(&self) -> Option<WsClientHandle> {
+    pub(super) async fn current_ws(&self) -> Option<ActiveTransportHandle> {
         self.ws.read().await.clone()
     }
 
-    pub(super) async fn set_ws(&self, handle: WsClientHandle) {
+    pub(super) async fn set_ws(&self, handle: ActiveTransportHandle) {
         let mut guard = self.ws.write().await;
         *guard = Some(handle);
     }

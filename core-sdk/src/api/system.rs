@@ -16,6 +16,7 @@ use super::dto::{
 };
 use super::dto_events::CoreEventEnvelope;
 use super::error::{CoreError, CoreErrorCode};
+use super::phase4_transport_bridge::record_sqlite_health_telemetry;
 use super::runtime::{
     get_runtime, init_runtime, publish_event, shutdown_runtime, subscribe_event_bus,
 };
@@ -119,6 +120,8 @@ pub async fn run_idle_maintenance() -> Result<MaintenanceReportDto, CoreError> {
         .await?;
     let checkpointed_pages = u64::try_from(stats.checkpoint.checkpointed_pages.max(0)).unwrap_or(0);
     let reclaimed_bytes = checkpointed_pages.saturating_mul(SQLITE_PAGE_SIZE_BYTES);
+    let busy_count = u32::try_from(stats.checkpoint.busy.max(0)).unwrap_or(0);
+    record_sqlite_health_telemetry(&rt, busy_count, reclaimed_bytes, None);
     Ok(MaintenanceReportDto {
         reclaimed_bytes,
         wal_checkpointed: stats.checkpoint.busy == 0,

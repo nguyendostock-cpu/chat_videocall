@@ -223,6 +223,14 @@ impl GroupSenderKeyStore {
             .get(conversation_id)
             .map(|state| (state.key_generation, state.sframe_epoch))
     }
+
+    /// Exports the active own [`SenderKeyDistribution`] for a conversation, if initialized.
+    #[must_use]
+    pub fn export_own_distribution(&self, conversation_id: &str) -> Option<SenderKeyDistribution> {
+        self.own_keys
+            .get(conversation_id)
+            .map(SenderKeyState::export_distribution)
+    }
 }
 
 fn decrypt_with_sender_state(
