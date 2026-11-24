@@ -233,3 +233,84 @@
 | **`HRK-G3-P3-01`** | `Sev-2 / Major` | **Thu hồi slot SFU (`<= 16`), đóng `UdpSocket` & phát `PRODUCER_CLOSED`/`PEER_LEFT` khi WebSocket đứt đột ngột**:<br>• [ws_dispatch/mod.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/src/ws_dispatch/mod.rs#L234-L285) đặt `schedule_call_disconnect_cleanup` (`DEFAULT_DISCONNECT_CALL_GRACE_DELAY = 3s`, hủy nếu `(user_id, device_id)` đã nối lại hoặc server drain) gọi `evict_device_session` → `SfuMediaBackend::disconnect_device_session` (dọn slot & UDP mà không cấm thiết bị rejoin).<br>• Bằng chứng Vòng 2: `abrupt_ws_disconnect_in_sfu_room_frees_slot_closes_udp_and_emits_peer_left_live_pg` ([phase3_sfu_and_upgrade_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/phase3_sfu_and_upgrade_test.rs#L226-L327)) và `on_disconnected_evicts_dropped_sfu_peer_and_skips_reconnected_device` PASS `100%`. | **`VERIFIED / CLOSED`** |
 | **`MED-G3-P3-01`** | `Sev-3 / Minor` | **Bổ sung `"kind"` & `"source_kind"` vào sự kiện `PRODUCER_CLOSED`**:<br>• `build_producer_closed_events` ([room/types.rs](file:///D:/Project/Idea/chat_videocall/server/sfu-node/src/room/types.rs#L215-L236)) phát đầy đủ `{"producer_id", "user_id", "kind", "source_kind"}` đồng nhất với `NEW_PRODUCER`; client tắt đúng `ScreenShareStage` hoặc camera tile cả khi sự kiện lệch thứ tự.<br>• Bằng chứng Vòng 2: `producer_closed_events_include_kind_and_source_kind_and_disconnect_allows_rejoin` (`chat-sfu-node`) + Live PG18 `phase3_sfu_and_upgrade_test` PASS `100%`. | **`VERIFIED / CLOSED`** |
 | **`OBS-P3-001`** | `Sev-4 / Observation` | **Đồng bộ tuyến tính tuyệt đối gauge Prometheus `sfu_active_rooms` & ghi nhận đặc tính timer Python trên Windows**:<br>• [router_backend.rs](file:///D:/Project/Idea/chat_videocall/server/sfu-node/src/backend/router_backend.rs#L74-L96) và [probes/repo.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/src/modules/probes/repo.rs) cập nhật trực tiếp `sfu_active_rooms` từ `SfuRoomRegistry::active_room_count()` **bên trong mutex lock** tại mọi thao tác `allocate_room`, `close_room`, `reap_empty_rooms` và `/metrics`, triệt tiêu hoàn toàn độ lệch dưới churn cao.<br>• Bằng chứng Vòng 2: Live PG18 xác nhận `/metrics` xuất chính xác `sfu_active_rooms 0` sau reap `60s`, và Load Test VPS 4 GB xác nhận `sfu_active_rooms = 8` khớp `8` phòng hoạt động (`375/375` tin nhắn `TEXT` từ Python Windows timer lưu PG18 `100%`, `errors = 0`). | **`VERIFIED / CLOSED`** |
+
+---
+
+# Phần IV — Báo Cáo Lỗi & Quan Sát Kỹ Thuật Giai Đoạn 4 (`WP-42` Vòng 1 @ `6e6b4e4`)
+
+- **Gói công việc**: `WP-42` (Wave 5 — Vòng 1) — Kiểm Định QA Độc Lập Giai Đoạn 4 & Multi-Node Cluster Load Test (`qa-wp42` / `agile-qa`)
+- **Baseline kiểm định**: `main @ 6e6b4e4` (sau khi `WP-41` Vòng 2 đạt `[SECURITY PASS - AN TOÀN LÊN PRODUCTION]` @ `40aecfe` / `93d5aa9`)
+- **Ngày cập nhật**: `2026-11-24`
+
+## 12. Tổng Hợp Thống Kê Lỗi Giai Đoạn 4 Tại Vòng 1 (`WP-42` @ `6e6b4e4`)
+
+| Mức Độ Nghiêm Trọng (Severity) | Mở (`OPEN`) | Đã Đóng (`VERIFIED / CLOSED`) | Ghi Chú |
+| :--- | :---: | :---: | :--- |
+| **Critical (`Sev-1` / Blocker)** | **0** | **0** | Không có lỗi chặn đứng hay lỗ hổng bảo mật trên mã sản xuất Rust / Dart / Swift / Packaging / Backup. |
+| **Major (`Sev-2` / High)** | **2** (`BUG-P4-001`, `BUG-P4-002`) | **2** (`SEC-G4-M01`, `SEC-G4-M02`) | Đã xác minh đóng chặt `SEC-G4-M01..M02` (`WP-41`). Mở **2 lỗi `Sev-2`** trong tệp kiểm thử tích hợp & công cụ tải cụm của `WP-37` làm gãy lệnh cổng kiểm thử tự động & cổng tải cụm. |
+| **Minor / Low (`Sev-3` / `Sev-4`)** | **0** | **6** (`SEC-G4-L01..L02`, `SEC-G2-L01..L03`, `LOW-G3-P3-01`) | Đã xác minh thực nghiệm đóng trọn vẹn `CLOSE_PRODUCER`, TURN IP-binding, RTP/SDP Fuzzing (`6.000+` mẫu), Texture `1..=4096`, E2EE plaintext guard và Linux AppImage guard. |
+| **TỔNG LỖI MỞ GĐ4 (`OPEN DEFECTS`)** | **2** | **8** | **Phán quyết `WP-42` Vòng 1 (`6e6b4e4`): `[FAIL - CẦN SỬA LỖI]` — Cần sửa gọn `BUG-P4-001` & `BUG-P4-002` trước khi đóng dấu `[PASS - ĐẠT DoD]`.** |
+
+---
+
+## 13. Hồ Sơ Chi Tiết Các Lỗi Mở Cần Khắc Phục (`OPEN` — Giao `dev-wp37`)
+
+### `BUG-P4-001` — `[Sev-2 / Major]` Bài kiểm thử tích hợp `phase4_cluster_and_singleflight_test` thất bại tất định `4/4` lượt chạy trên Windows (`Os { code: 10061, kind: ConnectionRefused }`) do tràn hàng đợi Winsock SYN backlog trên runtime đơn luồng (`US-043`, `US-044`)
+
+- **Trạng thái**: **`OPEN`** *(Phát hiện tại `WP-42` Vòng 1 `main @ 6e6b4e4`)*
+- **Phân công xử lý**: `agile-developer` (`dev-wp37` — chủ sở hữu tệp kiểm thử `WP-37`)
+- **Phân loại CWE / Kỹ thuật**: `CWE-400` / Test Harness Socket Backlog Exhaustion (Windows Winsock `SOMAXCONN = 200` vs single-threaded `#[tokio::test]`)
+- **Vị trí tệp**: [phase4_cluster_and_singleflight_test.rs](file:///D:/Project/Idea/chat_videocall/server/gateway/tests/phase4_cluster_and_singleflight_test.rs#L217-L242) (cùng dòng `#L62` và `#L282`)
+- **Bước tái lập (100% tất định — `4/4` lượt chạy đều FAIL)**:
+  ```powershell
+  $env:DATABASE_URL = 'postgres://chat_app:CHANGE_ME_LOCAL_DEV_PASSWORD@127.0.0.1:15432/chat_videocall'
+  $env:TEST_REQUIRE_LIVE_DB = '1'
+  $env:NO_PROXY = '127.0.0.1,localhost'
+  cargo test -j 1 -p chat-gateway --test phase4_cluster_and_singleflight_test --target-dir "$env:TEMP\chat-target" -- --test-threads=1
+  ```
+- **Kết quả thực tế**:
+  ```text
+  thread 'cluster_broker_fanout_singleflight_500_coalescing_and_admin_status' panicked at server\gateway\tests\phase4_cluster_and_singleflight_test.rs:234:22:
+  GET detail: reqwest::Error { kind: Request, url: "http://127.0.0.1:56879/api/v1/conversations/...", source: hyper_util::client::legacy::Error(Connect, ConnectError("tcp connect error", 127.0.0.1:56879, Os { code: 10061, kind: ConnectionRefused, message: "No connection could be made because the target machine actively refused it." })) }
+  ```
+- **Nguyên nhân gốc rễ**:
+  1. Hàm test dùng `#[tokio::test]` mặc định (`current_thread` đơn luồng) và gọi `join_all(tasks).await` với **`500` request HTTP/1.1 `node_a.http.get(&u).send()` đồng thời** trong cùng một lượt poll trước khi nhường CPU cho task `axum::serve` rút `TcpListener::accept()`.
+  2. Vì `node_a.http` chỉ mới có ~4 kết nối ấm trong pool, `hyper` lập tức phát ~496 gói TCP `SYN` mới vào `127.0.0.1:<port>`. Trên Windows 10/11 bản non-Server, Winsock kẹp cứng hàng đợi half-open `SOMAXCONN = 200`, nên ~296 kết nối vượt ngưỡng bị nhân HĐH từ chối bằng cờ `RST` (`WSAECONNREFUSED 10061`) trước khi `accept()` kịp chạy. *(Lưu ý: Trên cụm 2 tiến trình `--release` thực tế với `--concurrency 64`, `chat-gateway` xử lý mượt `500/500` request `200 OK` ở `P95 = 52,25 ms`, chứng tỏ lỗi nằm ở cách bơm socket trong tệp test chứ không phải lỗi `SingleflightCoalescer`)*
+- **Hướng khắc phục đề xuất cho `dev-wp37`**:
+  - Đổi attribute dòng `282` sang `#[tokio::test(flavor = "multi_thread", worker_threads = 4)]` **và** giới hạn số lượt mở kết nối TCP đồng thời phía client trong `verify_singleflight_and_anti_idor` qua `Arc< tokio::sync::Semaphore >::new(128)` (hoặc khởi động ấm pool kết nối trước khi bắn burst `500` request) để không vượt trần `SOMAXCONN = 200` của Winsock trên Windows mà vẫn kiểm chứng trọn vẹn `delta_total == 500` & `delta_coalesced > 0`.
+
+---
+
+### `BUG-P4-002` — `[Sev-2 / Major]` Công cụ tải cụm `scripts/load-test/phase4_cluster_load_harness.py` thoát mã `1` (`passed = false`, `ws_fanout_ms = 0.0`, `errors = [""]`) do mã hóa sai Protobuf `WirePayload` tag `10`/`12` thay vì `24`/`26` (`US-043`)
+
+- **Trạng thái**: **`OPEN`** *(Phát hiện tại `WP-42` Vòng 1 `main @ 6e6b4e4`)*
+- **Phân công xử lý**: `agile-developer` (`dev-wp37` — chủ sở hữu `scripts/load-test/phase4_cluster_load_harness.py`)
+- **Phân loại CWE / Kỹ thuật**: `CWE-682` / Wire Protocol Tag Mismatch (`proto/v1/chat_envelope.proto` vs Python Load Harness)
+- **Vị trí tệp**: [phase4_cluster_load_harness.py](file:///D:/Project/Idea/chat_videocall/scripts/load-test/phase4_cluster_load_harness.py#L257-L300)
+- **Bước tái lập**:
+  Khởi chạy 2 tiến trình `chat-gateway` kết nối qua `ClusterBroker` TCP và chạy lệnh chuẩn Nhóm 3:
+  ```powershell
+  python scripts/load-test/phase4_cluster_load_harness.py --nodes http://127.0.0.1:18081,http://127.0.0.1:18082 --singleflight-burst 500 --telemetry-batches 5 --concurrency 64
+  ```
+- **Kết quả thực tế**:
+  Mặc dù `singleflight_ok = 500`, `singleflight_p95_ms = 52.25`, `telemetry_rejected_pii = true`, `telemetry_accepted = 10`, `regions_discovered = 2`, `turn_ip_bound = true`, script vẫn thất bại ở bước cuối với **`HARNESS_EXIT_CODE = 1`**, `"ws_fanout_ms": 0.0`, `"errors": [""]`, `"passed": false`.
+- **Nguyên nhân gốc rễ**:
+  1. Tại dòng `259`: `hc.encode_envelope(10, 10, msg_body)` truyền `body_field = 10`, trong khi theo [chat.v1.rs](file:///D:/Project/Idea/chat_videocall/proto/src/generated/chat.v1.rs#L913-L918) trường `SendMessageRequest` mang tag **`24`** (dải `8..19` không tồn tại trong `WirePayload`). Máy chủ `gateway-1` giải mã ra `WirePayload { body: None }` và trả `ErrorFrame(INVALID_INPUT: "WirePayload missing body")` (tag `5`), không phát sự kiện sang `gateway-2`.
+  2. Tại dòng `267`: `if body_field == 12: # MessageDelivered` kiểm tra nhầm tag **`12`** thay vì tag **`26`** (`MessageDeliver = 26`).
+  3. Tại dòng `262` & `299`: Khi hết `5.0s`, `asyncio.wait_for(...)` ném `asyncio.TimeoutError()` có `str(exc) == ""`, ghi chuỗi rỗng `[""]` vào `report.errors`.
+  4. **Bằng chứng đối chứng độc lập của QA**: Khi gửi đúng tag `24` và đọc tag `25`/`26` ngay trên cùng cụm `gateway-1` & `gateway-2` đang chạy, `10/10` tin nhắn xuyên node giao thành công với **`ws_fanout_p50_ms = 26,54 ms`**, **`ws_fanout_p95_ms = 66,76 ms <= 200 ms`** (`PG18_MESSAGES_ROWS = 12`).
+- **Hướng khắc phục đề xuất cho `dev-wp37`**:
+  - Dòng `259`: đổi `hc.encode_envelope(10, 10, msg_body)` thành `hc.encode_envelope(10, 24, msg_body)`.
+  - Dòng `267`: đổi `if body_field == 12:` thành `if body_field == 26:`.
+  - Dòng `299`: đổi `report.errors.append(str(exc))` thành `report.errors.append(str(exc) or type(exc).__name__)`.
+
+---
+
+## 14. Hồ Sơ Xác Minh Độc Lập Các Bản Vá Bảo Mật GĐ4 (`WP-41` & Nợ GĐ2–GĐ3 — `VERIFIED / CLOSED`)
+
+| Mã Hạng Mục | Mức Độ Gốc | Nội Dung & Bằng Chứng Xác Minh Thực Nghiệm Độc Lập (`qa-wp42`) | Trạng Thái |
+| :--- | :---: | :--- | :---: |
+| **`SEC-G4-M01`** | `Sev-2 / Medium` (`CWE-327`) | **Nâng cấp mã hóa bản sao lưu persistent sang AEAD `ChaCha20-Poly1305` + `Argon2id` (`chat-admin-cli backup-seal/open`)**: Chạy thực nghiệm trên binary `--release` (`seal_exit = 0`, `open_exit = 0`, `byte_exact = True`, sửa 1 byte cuối -> `tamper_exit = 1`, `bad_out_exists = False`) + `phase4_appsec_abuse_test` (`4/4` PASS). | **`VERIFIED / CLOSED`** |
+| **`SEC-G4-M02`** | `Sev-2 / Medium` (`CWE-345`) | **Khóa cứng `CLUSTER_SHARED_SECRET >= 32` ký tự (cấm `CHANGE_ME`) & HMAC-SHA256 chống giả mạo/replay trên `ClusterBroker` TCP**: Xác minh cả ở tầng `docker compose --profile cluster` (fail-closed `exit 1` khi thiếu biến) lẫn Live PG18 `phase4_appsec_round2_test` (`sec_g4_m02_*` PASS). | **`VERIFIED / CLOSED`** |
+| **`SEC-G4-L01` & `SEC-G4-L02`** | `Sev-4 / Low` | **Chặn tuyệt đối `body_text` bản rõ cho mọi `MessageType` trong phòng E2EE (`SEC-G4-L01`) & giữ cổng ngân sách `.AppImage` / cấm `libpipewire` (`SEC-G4-L02`)**: Xác minh bằng `sec_g4_l01_*` trên Live PG18 và diễn tập `verify-package-budgets.sh` trên `dirty.AppDir` (`exit 1`). | **`VERIFIED / CLOSED`** |
+| **`SEC-G2-L01..L03` & `LOW-G3-P3-01`** | `Low / Debt` | **TURN IP-binding `:ip_hash_8hex` (`turn_ip_bound = true`), Fuzzing `4.000` RTP + `2.000` SDP (`0` panic), kẹp Texture `1..=4096` 5 OS & `CLOSE_PRODUCER` anti-BOLA**: Toàn bộ `rtp_sdp_fuzz_property_test` (`4/4`), `sfu_close_producer_and_region_test` (`2/2`), `phase4_appsec_abuse_test` (`4/4`) đều PASS `100%`. | **`VERIFIED / CLOSED`** |
