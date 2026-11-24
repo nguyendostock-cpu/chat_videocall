@@ -267,6 +267,7 @@ impl fmt::Debug for AllocateE2eeMessageInput {
 /// Outcome of atomic E2EE ciphertext persistence into `messages`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllocateE2eeMessageResult {
+    pub server_msg_id: Uuid,
     pub seq_id: i64,
     pub timeline_epoch: i32,
     pub created_at: DateTime<Utc>,

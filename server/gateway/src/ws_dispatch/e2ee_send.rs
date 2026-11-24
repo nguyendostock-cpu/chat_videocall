@@ -76,7 +76,7 @@ where
     let allocated = AllocatedMessage {
         conversation_id,
         client_msg_id,
-        server_msg_id: Uuid::now_v7(),
+        server_msg_id: res.server_msg_id,
         timeline_epoch: u32::try_from(res.timeline_epoch).unwrap_or(1),
         seq_id: u64::try_from(res.seq_id).unwrap_or(0),
         created_at: res.created_at,

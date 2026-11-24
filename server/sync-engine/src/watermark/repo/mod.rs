@@ -41,6 +41,7 @@ SELECT m.server_msg_id, \
        m.sender_id, \
        m.msg_type, \
        m.body_text, \
+       m.e2ee_ciphertext, \
        m.media_id, \
        m.reply_to_msg_id, \
        m.metadata_json::TEXT AS metadata_json, \
@@ -64,6 +65,7 @@ JOIN LATERAL ( \
            msg.sender_id, \
            msg.msg_type, \
            msg.body_text, \
+           msg.e2ee_ciphertext, \
            msg.media_id, \
            msg.reply_to_msg_id, \
            msg.metadata_json, \
@@ -99,6 +101,7 @@ SELECT m.server_msg_id, \
        m.sender_id, \
        m.msg_type, \
        m.body_text, \
+       m.e2ee_ciphertext, \
        m.media_id, \
        m.reply_to_msg_id, \
        m.metadata_json::TEXT AS metadata_json, \
@@ -147,6 +150,7 @@ SELECT m.server_msg_id, \
        m.sender_id, \
        m.msg_type, \
        m.body_text, \
+       m.e2ee_ciphertext, \
        m.media_id, \
        m.reply_to_msg_id, \
        m.metadata_json::TEXT AS metadata_json, \

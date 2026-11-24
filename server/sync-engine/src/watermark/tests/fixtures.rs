@@ -167,6 +167,7 @@ pub(super) fn make_message_row(
         sender_id: Uuid::now_v7(),
         msg_type: "TEXT".to_owned(),
         body_text: Some(format!("msg-{seq_id}")),
+        e2ee_ciphertext: None,
         media_id: None,
         reply_to_msg_id: None,
         metadata_json: "{}".to_owned(),
