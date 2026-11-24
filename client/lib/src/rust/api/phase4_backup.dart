@@ -8,7 +8,7 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `derive_preview_sas`, `map_lan_outcome`, `resolve_qr_payload`, `run_receiver_attempt`
+// These functions are ignored because they are not marked as `pub`: `derive_lan_sas_via_x25519`, `map_lan_outcome`, `resolve_qr_payload`, `run_receiver_attempt`
 
 /// Exports local chat history to a `64 KiB`-chunked AEAD backup file (`US-032` AC#2).
 Future<BackupExportReportDto> exportEncryptedBackup(

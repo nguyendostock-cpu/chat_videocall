@@ -8,7 +8,7 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `count_local_messages`, `inspect_db_pages_and_integrity`, `resolve_or_generate_db_key`, `sum_ready_media_cache_bytes`
+// These functions are ignored because they are not marked as `pub`: `count_local_messages`, `derive_db_recovery_key_hex`, `inspect_db_pages_and_integrity`, `resolve_or_generate_db_key`, `resolve_unlock_key_hex`, `sum_ready_media_cache_bytes`
 
 /// Returns the current Pure-Rust Encrypting `SQLite` VFS encryption status (`US-032`).
 Future<DbEncryptionStatusDto> getLocalDbEncryptionStatus() =>
@@ -18,7 +18,9 @@ Future<DbEncryptionStatusDto> getLocalDbEncryptionStatus() =>
 Future<DbEncryptionMigrationReportDto> enableEncryptedDb({String? keyHex}) =>
     RustLib.instance.api.crateApiPhase4StorageEnableEncryptedDb(keyHex: keyHex);
 
-/// Unlocks an encrypted local database using a 64-hex key or recovery passphrase (`US-032`).
+/// Unlocks an encrypted local database using a 64-hex Keychain key or a text recovery passphrase
+/// derived via `Argon2id` (`Version::V0x13`, `m >= 32_768 KiB`, `t >= 2`, `p = 1`) bound to the
+/// `.keymeta` salt (`US-032`, `SEC-G4-M01`).
 Future<DbEncryptionStatusDto> unlockEncryptedDb({String? recoveryPassphrase}) =>
     RustLib.instance.api
         .crateApiPhase4StorageUnlockEncryptedDb(recoveryPassphrase: recoveryPassphrase);

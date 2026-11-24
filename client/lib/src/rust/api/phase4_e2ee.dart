@@ -45,13 +45,16 @@ Future<bool> e2EeRecoverDesyncSession({required String convId, required String m
     RustLib.instance.api.crateApiPhase4E2EeE2EeRecoverDesyncSession(
         convId: convId, messageOrPeerId: messageOrPeerId);
 
-/// Derives `SFrame` symmetric key material for SFU E2EE media encryption (`US-033`).
+/// Derives `SFrame` symmetric key material for SFU E2EE media encryption (`US-033`, `SEC-G4-H01`).
+///
+/// Backed by a CSPRNG `SenderKeyState` (`ring::rand::SystemRandom` 256-bit chain key) inside
+/// [`crate::e2ee::GroupSenderKeyStore`] — never derived from public room/conversation/user IDs.
 Future<SframeKeyMaterialDto> e2EeDeriveSframeKey(
         {required String roomId, required String convId, required int epoch}) =>
     RustLib.instance.api
         .crateApiPhase4E2EeE2EeDeriveSframeKey(roomId: roomId, convId: convId, epoch: epoch);
 
 /// Ingests iOS NSE append-only `*.spool.enc` AEAD files via `core-sdk` Single-Writer and deletes
-/// processed spool files (`US-033` AC#2 — `0` `SQLite` WAL access from NSE).
+/// processed spool files (`US-033` AC#2 — `0` `SQLite` WAL access from NSE, `SEC-G4-M01`).
 Future<NseSpoolIngestReportDto> ingestIosNseSpool({String? spoolDirPath}) =>
     RustLib.instance.api.crateApiPhase4E2EeIngestIosNseSpool(spoolDirPath: spoolDirPath);
