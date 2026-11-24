@@ -165,8 +165,8 @@ Thực thi kiểm định **hộp đen + hộp trắng độc lập, dựa trên
 # Phần IV — Kế Hoạch Kiểm Định Độc Lập Toàn Diện Giai Đoạn 4 (`WP-42` / Wave 5)
 
 - **Giai đoạn kiểm định**: **Giai đoạn 4 (`GĐ4` — Sprint 7–8)** — Đóng Gói Thương Mại 5 Hệ Điều Hành, Cơ Sở Dữ Liệu Cục Bộ Mã Hóa `EncryptedPageVfs` (`ChaCha20-Poly1305`) & Truyền Lịch Sử LAN QR P2P, Mã Hóa Đầu Cuối Tùy Chọn `E2EE` (`X3DH` + `Double Ratchet` + `Sender Keys` + iOS NSE Spool), Vận Tải Lai `QUIC` (`quinn` `0-RTT` Anti-Replay) + `WSS` Fallback `<= 2s` + Smart Heartbeat, Scale Ngang Cụm `ClusterBroker` TCP + `ShardRouter` + `SingleflightCoalescer` (`500 -> 1`) + PITR WAL `RPO <= 15m` + Multi-Region SFU/TURN Failover `<= 30s` + Zero-PII Telemetry + `CLOSE_PRODUCER` (`LOW-G3-P3-01`) + Đóng Nợ Bảo Mật `SEC-G2-L01..L03` (`7 User Stories / 53 SP`: `US-030`..`US-033`, `US-043`..`US-045`)
-- **Gói công việc**: `WP-42` (Wave 5) — Kiểm Định QA Độc Lập Giai Đoạn 4 & Multi-Node Cluster Load Test (`qa-wp42` / `agile-qa`)
-- **Baseline mã nguồn**: Nhánh `main @ 6e6b4e4`
+- **Gói công việc**: `WP-42` (Wave 5 Vòng 1 `@ 6e6b4e4` → **Wave 4B.2 Tái Kiểm Định Độc Lập Vòng 2 `@ 7153e06`**) — Kiểm Định QA Độc Lập Giai Đoạn 4 & Multi-Node Cluster Load Test (`qa-wp42` / `agile-qa`)
+- **Baseline mã nguồn**: Vòng 1 `main @ 6e6b4e4` → **Nghiệm thu Vòng 2 `main @ 7153e06`** (hợp nhất bản vá `f759c2f` cho `BUG-P4-001` & `BUG-P4-002`)
 - **Đầu vào kiểm toán bảo mật**: [security-audit-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audit-report.md) (`WP-41` Vòng 2 @ `40aecfe` / `93d5aa9` đã đạt **`[SECURITY PASS - AN TOÀN LÊN PRODUCTION]`**, đóng sạch `SEC-G4-M01`, `SEC-G4-M02`, `SEC-G4-L01`, `SEC-G4-L02` và `SEC-G2-L01..L03`)
 - **Ngày cập nhật**: `2026-11-24`
 
