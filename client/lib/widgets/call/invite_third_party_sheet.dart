@@ -1,5 +1,8 @@
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
+import 'package:chat_client/shared/ui/app_search_field.dart';
+import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
 export 'package:chat_client/entities/call/sfu_call_entities.dart' show InviteCandidateItem;
@@ -42,7 +45,6 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final maxInvitable = (kMaxSfuParticipants - widget.currentParticipantCount).clamp(0, 14);
     final filtered = widget.candidates.where((c) {
       if (_query.isEmpty) return true;
@@ -53,7 +55,7 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
 
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(AppSpacing.lg),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -79,38 +81,23 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
             ),
             if (!widget.isActiveGroupCall) ...<Widget>[
               const SizedBox(height: 6),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.secondaryContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Text(
-                    L10nKeys.resolve(L10nKeys.callGroupInviteKeepP2pNote, locale: widget.locale),
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(color: colors.onSecondaryContainer),
-                  ),
+              AppNoticeBanner(
+                message: L10nKeys.resolve(
+                  L10nKeys.callGroupInviteKeepP2pNote,
+                  locale: widget.locale,
                 ),
               ),
             ],
             const SizedBox(height: 10),
-            TextField(
+            AppSearchField(
               controller: _searchController,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
-                hintText: L10nKeys.resolve(
-                  L10nKeys.callGroupInviteSearchHint,
-                  locale: widget.locale,
-                ),
-                border: const OutlineInputBorder(),
-                isDense: true,
+              hintText: L10nKeys.resolve(
+                L10nKeys.callGroupInviteSearchHint,
+                locale: widget.locale,
               ),
               onChanged: (value) => setState(() => _query = value.trim()),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.sm),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 240),
               child: ListView.builder(
@@ -140,12 +127,12 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
             ),
             if (widget.errorMessage != null) ...<Widget>[
               const SizedBox(height: 6),
-              Text(
-                widget.errorMessage!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.error),
+              AppNoticeBanner(
+                message: widget.errorMessage!,
+                tone: AppNoticeTone.error,
               ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.sm),
             Text(
               '${_selectedIds.length} / $maxInvitable  •  $projectedTotal/$kMaxSfuParticipants',
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
@@ -160,7 +147,7 @@ class _InviteThirdPartySheetState extends State<InviteThirdPartySheet> {
                   onPressed: widget.isSubmitting ? null : () => Navigator.of(context).pop(),
                   child: Text(L10nKeys.resolve(L10nKeys.callActionCancel, locale: widget.locale)),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppSpacing.sm),
                 FilledButton(
                   onPressed: widget.isSubmitting || _selectedIds.isEmpty
                       ? null

@@ -6,12 +6,13 @@ import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
-/// Live tabular `MM:SS` / `HH:MM:SS` duration counter driven by a 1-second timer (no infinite animations).
+/// Live tabular `MM:SS` / `HH:MM:SS` duration counter driven by a 1-second timer.
 class CallLiveDurationText extends StatefulWidget {
   const CallLiveDurationText({
     required this.connectedAtMs,
@@ -41,9 +42,7 @@ class _CallLiveDurationTextState extends State<CallLiveDurationText> {
   @override
   void didUpdateWidget(covariant CallLiveDurationText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.connectedAtMs != widget.connectedAtMs) {
-      _resetAndStart();
-    }
+    if (oldWidget.connectedAtMs != widget.connectedAtMs) _resetAndStart();
   }
 
   @override
@@ -62,8 +61,7 @@ class _CallLiveDurationTextState extends State<CallLiveDurationText> {
     _elapsedSeconds = _computeWallSeconds();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      final nextSeconds = math.max(_elapsedSeconds + 1, _computeWallSeconds());
-      setState(() => _elapsedSeconds = nextSeconds);
+      setState(() => _elapsedSeconds = math.max(_elapsedSeconds + 1, _computeWallSeconds()));
     });
   }
 
@@ -84,7 +82,7 @@ class _CallLiveDurationTextState extends State<CallLiveDurationText> {
 /// Global floating top bar shown across non-call routes while a 1-1 or SFU group call is live.
 ///
 /// Strictly presentation-only (`widgets/` FSD layer: no `features/`, `pages/`, or `app/` imports).
-class ActiveCallReturnBar extends StatefulWidget {
+class ActiveCallReturnBar extends StatelessWidget {
   const ActiveCallReturnBar({
     required this.peerOrRoomTitle,
     required this.isGroup,
@@ -120,35 +118,27 @@ class ActiveCallReturnBar extends StatefulWidget {
   final VoidCallback? onAcceptVideo;
   final VoidCallback? onDecline;
 
-  @override
-  State<ActiveCallReturnBar> createState() => _ActiveCallReturnBarState();
-}
-
-class _ActiveCallReturnBarState extends State<ActiveCallReturnBar> {
   String _resolveCleanTitle() {
-    final trimmed = widget.peerOrRoomTitle.trim();
+    final trimmed = peerOrRoomTitle.trim();
     if (trimmed.isNotEmpty && trimmed != 'Người dùng' && !looksLikeRawUuid(trimmed)) {
       return trimmed;
     }
-    if (widget.locale == L10nKeys.localeEn) {
-      return widget.isGroup ? 'Group call' : 'Call';
-    }
-    return widget.isGroup ? 'Cuộc gọi nhóm' : 'Cuộc gọi';
+    if (locale == L10nKeys.localeEn) return isGroup ? 'Group call' : 'Call';
+    return isGroup ? 'Cuộc gọi nhóm' : 'Cuộc gọi';
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final semantic = AppSemanticColors.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final bgColor = isDark ? semantic.successContainer : semantic.activeSpeakerText;
-    final fgColor = isDark ? semantic.onSuccessContainer : semantic.onCallScrim;
+    final bgColor = semantic.callReturnBarSurface;
+    final fgColor = semantic.onCallReturnBar;
+    final target = AppBreakpoints.sizeClassOf(context) == WindowSizeClass.compact ? 44.0 : 36.0;
     final cleanTitle = _resolveCleanTitle();
-    final tapHint = L10nKeys.resolve(L10nKeys.callBannerTapToReturn, locale: widget.locale);
-    final mediaIcon = widget.isGroup
+    final tapHint = L10nKeys.resolve(L10nKeys.callBannerTapToReturn, locale: locale);
+    final mediaIcon = isGroup
         ? Icons.groups_rounded
-        : (widget.mediaKind == CallMediaKind.video ? Icons.videocam_rounded : Icons.call_rounded);
+        : (mediaKind == CallMediaKind.video ? Icons.videocam_rounded : Icons.call_rounded);
 
     return Material(
       color: bgColor,
@@ -159,7 +149,7 @@ class _ActiveCallReturnBarState extends State<ActiveCallReturnBar> {
           container: true,
           label: '$cleanTitle. $tapHint',
           child: InkWell(
-            onTap: widget.onTapBar,
+            onTap: onTapBar,
             child: Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.md,
@@ -167,14 +157,26 @@ class _ActiveCallReturnBarState extends State<ActiveCallReturnBar> {
               ),
               child: Row(
                 children: <Widget>[
+                  SizedBox(
+                    width: 8,
+                    height: 8,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppSemanticColors.dark.activeSpeakerRing,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: fgColor.withValues(alpha: 0.85)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
                   Stack(
                     clipBehavior: Clip.none,
                     children: <Widget>[
                       AppAvatar(
                         displayName: cleanTitle,
-                        seedId: widget.seedId ?? cleanTitle,
+                        seedId: seedId ?? cleanTitle,
                         radius: 16,
-                        isGroup: widget.isGroup,
+                        isGroup: isGroup,
                       ),
                       Positioned(
                         right: -3,
@@ -194,60 +196,9 @@ class _ActiveCallReturnBarState extends State<ActiveCallReturnBar> {
                     ],
                   ),
                   const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                cleanTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  color: fgColor,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            if (widget.connectedAtMs != null)
-                              CallLiveDurationText(
-                                connectedAtMs: widget.connectedAtMs!,
-                                prefix: ' · ',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: fgColor,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              )
-                            else if (widget.subtitleText != null &&
-                                widget.subtitleText!.trim().isNotEmpty)
-                              Flexible(
-                                child: Text(
-                                  ' · ${widget.subtitleText!.trim()}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    color: fgColor.withValues(alpha: 0.9),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        Text(
-                          tapHint,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: fgColor.withValues(alpha: 0.88),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  Expanded(child: _buildTitleColumn(theme, cleanTitle, tapHint, fgColor)),
                   const SizedBox(width: AppSpacing.xs),
-                  ..._buildTrailingActions(fgColor: fgColor, colors: colors),
+                  ..._buildTrailingActions(semantic, fgColor, target),
                 ],
               ),
             ),
@@ -257,87 +208,133 @@ class _ActiveCallReturnBarState extends State<ActiveCallReturnBar> {
     );
   }
 
-  List<Widget> _buildTrailingActions({required Color fgColor, required ColorScheme colors}) {
-    if (widget.isIncomingRinging) {
+  Widget _buildTitleColumn(ThemeData theme, String cleanTitle, String tapHint, Color fgColor) {
+    final subtitle = subtitleText?.trim() ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                cleanTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: fgColor,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (connectedAtMs != null)
+              CallLiveDurationText(
+                connectedAtMs: connectedAtMs!,
+                prefix: ' · ',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: fgColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else if (subtitle.isNotEmpty)
+              Flexible(
+                child: Text(
+                  ' · $subtitle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: fgColor.withValues(alpha: 0.9),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        Text(
+          tapHint,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(color: fgColor.withValues(alpha: 0.88)),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildTrailingActions(AppSemanticColors semantic, Color fgColor, double target) {
+    final subtleBg = fgColor.withValues(alpha: 0.2);
+    if (isIncomingRinging) {
       return <Widget>[
-        if (widget.onAcceptAudio != null)
-          _BarActionIconButton(
-            icon: Icons.call,
-            tooltip: L10nKeys.resolve(L10nKeys.callActionAcceptAudio, locale: widget.locale),
-            backgroundColor: fgColor.withValues(alpha: 0.2),
-            foregroundColor: fgColor,
-            onPressed: widget.onAcceptAudio!,
+        if (onAcceptAudio != null)
+          _actionButton(
+            Icons.call,
+            L10nKeys.callActionAcceptAudio,
+            subtleBg,
+            fgColor,
+            target,
+            onAcceptAudio!,
           ),
-        if (widget.mediaKind == CallMediaKind.video && widget.onAcceptVideo != null) ...<Widget>[
+        if (mediaKind == CallMediaKind.video && onAcceptVideo != null) ...<Widget>[
           const SizedBox(width: AppSpacing.xs),
-          _BarActionIconButton(
-            icon: Icons.videocam,
-            tooltip: L10nKeys.resolve(L10nKeys.callActionAcceptVideo, locale: widget.locale),
-            backgroundColor: fgColor.withValues(alpha: 0.2),
-            foregroundColor: fgColor,
-            onPressed: widget.onAcceptVideo!,
+          _actionButton(
+            Icons.videocam,
+            L10nKeys.callActionAcceptVideo,
+            subtleBg,
+            fgColor,
+            target,
+            onAcceptVideo!,
           ),
         ],
         const SizedBox(width: AppSpacing.xs),
-        _BarActionIconButton(
-          icon: Icons.call_end,
-          tooltip: L10nKeys.resolve(L10nKeys.callActionDecline, locale: widget.locale),
-          backgroundColor: colors.error,
-          foregroundColor: colors.onError,
-          onPressed: widget.onDecline ?? widget.onEndCall,
+        _actionButton(
+          Icons.call_end,
+          L10nKeys.callActionDecline,
+          semantic.callDangerSurface,
+          semantic.onCallDanger,
+          target,
+          onDecline ?? onEndCall,
         ),
       ];
     }
 
     return <Widget>[
-      if (widget.onToggleMic != null)
-        _BarActionIconButton(
-          icon: widget.micMuted ? Icons.mic_off : Icons.mic,
-          tooltip: L10nKeys.resolve(
-            widget.micMuted ? L10nKeys.callActionUnmute : L10nKeys.callActionMute,
-            locale: widget.locale,
-          ),
-          backgroundColor: widget.micMuted ? fgColor : fgColor.withValues(alpha: 0.2),
-          foregroundColor: widget.micMuted ? colors.surface : fgColor,
-          onPressed: widget.onToggleMic!,
+      if (onToggleMic != null)
+        _actionButton(
+          micMuted ? Icons.mic_off : Icons.mic,
+          micMuted ? L10nKeys.callActionUnmute : L10nKeys.callActionMute,
+          micMuted ? semantic.callControlActiveSurface : subtleBg,
+          micMuted ? semantic.onCallControlActive : fgColor,
+          target,
+          onToggleMic!,
         ),
       const SizedBox(width: AppSpacing.xs),
-      _BarActionIconButton(
-        icon: Icons.call_end,
-        tooltip: L10nKeys.resolve(L10nKeys.callActionHangup, locale: widget.locale),
-        backgroundColor: colors.error,
-        foregroundColor: colors.onError,
-        onPressed: widget.onEndCall,
+      _actionButton(
+        Icons.call_end,
+        L10nKeys.callActionHangup,
+        semantic.callDangerSurface,
+        semantic.onCallDanger,
+        target,
+        onEndCall,
       ),
     ];
   }
-}
 
-class _BarActionIconButton extends StatelessWidget {
-  const _BarActionIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.backgroundColor,
-    required this.foregroundColor,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final Color backgroundColor;
-  final Color foregroundColor;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _actionButton(
+    IconData icon,
+    String tooltipKey,
+    Color bg,
+    Color fg,
+    double minSize,
+    VoidCallback onPressed,
+  ) {
     return IconButton(
-      tooltip: tooltip,
+      tooltip: L10nKeys.resolve(tooltipKey, locale: locale),
       onPressed: onPressed,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      constraints: BoxConstraints(minWidth: minSize, minHeight: minSize),
       style: IconButton.styleFrom(
-        backgroundColor: backgroundColor,
-        foregroundColor: foregroundColor,
+        backgroundColor: bg,
+        foregroundColor: fg,
+        minimumSize: Size.square(minSize),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const CircleBorder(),
         padding: const EdgeInsets.all(6),
       ),
       icon: Icon(icon, size: 18),

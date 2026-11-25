@@ -12,6 +12,8 @@ import 'package:chat_client/pages/chat/chat_room_page.dart';
 import 'package:chat_client/pages/contacts/contacts_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
+import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -237,6 +239,55 @@ void main() {
       expect(videoAccepted, isTrue);
       expect(declined, isTrue);
     });
+
+    testWidgets(
+      'Wave 5: applies callReturnBarSurface tokens and >= 44dp mobile touch targets',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ActiveCallReturnBar(
+                peerOrRoomTitle: 'Nhóm Backend',
+                isGroup: true,
+                isIncomingRinging: false,
+                mediaKind: CallMediaKind.video,
+                micMuted: false,
+                connectedAtMs: DateTime.now().millisecondsSinceEpoch,
+                onTapBar: () {},
+                onToggleMic: () {},
+                onEndCall: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        final barMaterial = tester.widget<Material>(
+          find
+              .descendant(
+                of: find.byType(ActiveCallReturnBar),
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        expect(barMaterial.color, AppSemanticColors.light.callReturnBarSurface);
+
+        final hangupSize = tester.getSize(
+          find.ancestor(of: find.byIcon(Icons.call_end), matching: find.byType(IconButton)),
+        );
+        expect(hangupSize.width, greaterThanOrEqualTo(44));
+        expect(hangupSize.height, greaterThanOrEqualTo(44));
+      },
+    );
   });
 
   group('Global ActiveCallReturnBar in appRouterProvider', () {

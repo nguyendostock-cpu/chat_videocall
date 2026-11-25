@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/widgets/call/call_stage_colors.dart';
 import 'package:chat_client/widgets/call/sfu_tile_context_menu.dart';
 import 'package:flutter/material.dart';
@@ -95,7 +96,7 @@ class _SfuParticipantTileState extends State<SfuParticipantTile> {
     final p = widget.participant;
     final borderColor = p.isActiveSpeaker
         ? palette.activeSpeakerRing
-        : (_focused ? palette.focusRing : Theme.of(context).colorScheme.outlineVariant);
+        : (_focused ? palette.focusRing : palette.onScrim.withValues(alpha: 0.14));
     final borderWidth = p.isActiveSpeaker ? 3.0 : (_focused ? 2.0 : 1.0);
 
     return Semantics(
@@ -140,20 +141,15 @@ class _SfuParticipantTileState extends State<SfuParticipantTile> {
     if (p.hasRenderableVideo) {
       return Texture(textureId: p.textureId!);
     }
-    final colors = Theme.of(context).colorScheme;
     final isPaused = p.isViewportPaused || p.manualVideoPaused;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          CircleAvatar(
+          AppAvatar(
+            displayName: p.displayName,
+            seedId: p.userId,
             radius: widget.compact ? 20 : 28,
-            backgroundColor: colors.primaryContainer,
-            child: Icon(
-              isPaused ? Icons.pause_circle_outline : Icons.person,
-              size: widget.compact ? 22 : 28,
-              color: colors.onPrimaryContainer,
-            ),
           ),
           if (isPaused && !widget.compact) ...<Widget>[
             const SizedBox(height: 6),

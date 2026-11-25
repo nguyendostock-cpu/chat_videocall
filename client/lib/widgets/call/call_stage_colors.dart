@@ -12,6 +12,8 @@ class CallStagePalette {
     required this.tileSurface,
     required this.tileScrim,
     required this.onScrim,
+    required this.dockSurface,
+    required this.sidebarSurface,
     required this.activeSpeakerRing,
     required this.activeSpeakerText,
     required this.warningContainer,
@@ -28,6 +30,8 @@ class CallStagePalette {
       tileSurface: semantic.callTileSurface,
       tileScrim: semantic.callTileScrim,
       onScrim: semantic.onCallScrim,
+      dockSurface: semantic.callDockSurface,
+      sidebarSurface: semantic.callSidebarSurface,
       activeSpeakerRing: semantic.activeSpeakerRing,
       activeSpeakerText: semantic.activeSpeakerText,
       warningContainer: semantic.warningContainer,
@@ -42,6 +46,8 @@ class CallStagePalette {
   final Color tileSurface;
   final Color tileScrim;
   final Color onScrim;
+  final Color dockSurface;
+  final Color sidebarSurface;
   final Color activeSpeakerRing;
   final Color activeSpeakerText;
   final Color warningContainer;
