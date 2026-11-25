@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-26
-- **Chặng hiện tại**: `Wave 5 Stage 1 — Đang triển khai song song Phase 5A (dev-ui-foundation) & Track C Rust (W4: dev-call-recovery-rust) [Wave 5 Gate 2 APPROVED (2026-11-26)]`
+- **Chặng hiện tại**: `Wave 5 Stage 1 HOÀN TẤT (Phase 5A + Track C W4 đã hợp nhất & kiểm chứng 100%) — Sẵn sàng mở Wave 5 Stage 2 (W1, W2, W3, W5)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -334,3 +334,12 @@
 - **2026-11-26 (Wave 5 Gate 2 APPROVED — Khởi động Stage 1: `Phase 5A` + `Track C W4`)**:
   - Người dùng chính thức phê duyệt **Wave 5 Gate 2** (chọn lộ trình **`A1`** trọn gói UX 5-OS + Call Recovery `20s` + 3 bản vá Logcat Android, chấp thuận 3 Đánh đổi Chiến lược).
   - Checkpoint sạch Wave 4.1/4.2 + hồ sơ thiết kế Wave 5 lên `main`, sau đó mở **Stage 1** chạy song song 2 worker 100% disjoint (`dev-ui-foundation` cho `Phase 5A` & `dev-call-recovery-rust` cho `Track C W4`) trước khi mở Stage 2 (`W1..W3`, `W5`).
+- **2026-11-26 (Wave 5 Stage 1 HOÀN TẤT — Phase 5A UI Foundation + Track C W4 Rust Call Recovery)**:
+  - Đã hoàn tất và hợp nhất cả 2 nhánh Stage 1 vào `main` không xung đột (**`0`** worker còn hoạt động):
+    - **Phase 5A (`dev-ui-foundation`, `af61455` + polish `7d563d4`)**: `AppTheme` (Curated 5-Level Surface Ladder Light/Dark + 18 sub-themes trong `app_component_themes.dart`), 42 semantic tokens (`app_semantic_colors.dart`), `AppBreakpoints.shortcutLabel`, 5 primitives (`AppNoticeBanner`, `AppEmptyState`/`AppErrorState`, `AppSearchField`, `AppSectionHeader`, `AppCallActionButton`/`AppCallControlDock`), mở rộng `CallSessionView` (`peerReconnecting`, `graceTimeoutSecs`), `ActiveSfuRoomPrompt`, đủ 6 khóa L10n Track C, và `wave5_primitives_and_theme_test.dart`.
+    - **Track C W4 (`dev-call-recovery-rust`, `6f23897`)**: Thêm `CallPeerReconnecting` (`tag = 68`) trong `proto/` + đồng bộ fallback `chat.v1.rs` (`0` diff); tách cửa sổ `20s` grace + 4-tuple timer chống Zombie + `GET /api/v1/calls/active` Zero-PII & batch `ANY($2)` trong `chat-gateway`; mở rộng `core-sdk` `CallFsm` (`ResumeActiveCall`, `PeerReconnecting`, `on_receive_ice_restart` `Reconnecting -> Active`), `get_active_calls()`, và auto-sync sau WS connect (`ACTIVE_CALL_RECOVERY`, `WS_RECONNECTED_DURING_CALL`, `ACTIVE_SFU_ROOM_AVAILABLE`, giữ nguyên **`0`** diff chữ ký FRB v2).
+  - **Kiểm chứng độc lập của Coordinator sau hợp nhất toàn bộ Stage 1**:
+    - `scripts/check-dependency-policy.ps1`: **PASSED (`0 violations`)**; `git diff --exit-code` trên tệp khóa (`client/lib/src/rust/`, `core-sdk/src/frb_generated.rs`, `client/pubspec.yaml`, `Cargo.*`): **`0` diff**; **`CR = 0`**; **`0` `BackdropFilter(`**.
+    - Rust (`SQLX_OFFLINE=true`): `cargo fmt --all -- --check` PASS, `cargo clippy --workspace --all-targets --all-features` **`0` warnings**, `chat-proto --lib` **`4/4`**, `chat-gateway --lib` **`177/177`**, `core-sdk --lib` **`193/193`** PASS.
+    - Docker `chat-flutter-sdk:local` (gắn `chat_flutter_pub_cache`): `dart format --line-length=100 --output=none --set-exit-if-changed lib test` (`247` tệp, `0` đổi), `flutter analyze --fatal-infos --fatal-warnings` (`No issues found!`), `flutter test --reporter expanded` (**`185/185` All tests passed!**).
+  - Sẵn sàng bàn giao Planner mở **Wave 5 Stage 2** (`W1` + `W2` + `W3` + `W5`).
