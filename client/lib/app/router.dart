@@ -30,6 +30,14 @@ import 'package:go_router/go_router.dart';
 
 export 'package:chat_client/shared/routing/app_routes.dart';
 
+/// Resolves the active URI including imperative `router.push(...)` routes in `go_router`.
+Uri currentRouterUri(GoRouter router) {
+  final config = router.routerDelegate.currentConfiguration;
+  if (config.isEmpty) return config.uri;
+  final last = config.last;
+  return last is ImperativeRouteMatch ? last.matches.uri : config.uri;
+}
+
 class _RouterRefreshNotifier extends ChangeNotifier {
   void refresh() => notifyListeners();
 }

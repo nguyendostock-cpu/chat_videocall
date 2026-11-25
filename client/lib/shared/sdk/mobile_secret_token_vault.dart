@@ -11,10 +11,7 @@ abstract interface class KeyValueSecretStorage {
 /// Production [KeyValueSecretStorage] adapter backed by `flutter_secure_storage` (`Keychain`/`Keystore`).
 class FlutterKeyValueSecretStorage implements KeyValueSecretStorage {
   FlutterKeyValueSecretStorage({FlutterSecureStorage? storage})
-      : _storage = storage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(resetOnError: true),
-            );
+      : _storage = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _storage;
 

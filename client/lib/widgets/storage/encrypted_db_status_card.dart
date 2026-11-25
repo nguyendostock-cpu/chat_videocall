@@ -218,8 +218,8 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         AppNoticeBanner(
-          message: state.errorMessage ??
-              L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
+          message:
+              state.errorMessage ?? L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
           tone: AppNoticeTone.error,
           liveRegion: true,
         ),

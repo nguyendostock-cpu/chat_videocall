@@ -186,8 +186,7 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
             radius: 32,
             isGroup: widget.isGroup,
           ),
-          title: hasTitle ? title : _kEmptyRoomMessage,
-          description: hasTitle ? _kEmptyRoomMessage : null,
+          title: _kEmptyRoomMessage,
         ),
       );
     }

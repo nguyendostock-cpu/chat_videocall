@@ -166,7 +166,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                 physics: AppBreakpoints.scrollPhysicsFor(context),
                 padding: EdgeInsets.symmetric(
                   horizontal: AppBreakpoints.horizontalPaddingFor(constraints.maxWidth),
-                  vertical: AppSpacing.lg,
+                  vertical: AppSpacing.sm,
                 ),
                 children: <Widget>[
                   ..._section(
@@ -208,13 +208,20 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   }
 
   List<Widget> _section(String title, IconData icon, Widget card, {bool gap = true}) => <Widget>[
-        if (gap) const SizedBox(height: AppSpacing.xl),
+        if (gap) const SizedBox(height: AppSpacing.md),
         AppSectionHeader(title: title, icon: icon),
         card,
       ];
 
-  Widget _paddedCard(Widget child) =>
-      Card(child: Padding(padding: const EdgeInsets.all(AppSpacing.md), child: child));
+  Widget _paddedCard(Widget child) => Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          child: child,
+        ),
+      );
 
   Widget _errorBanner(String msg) =>
       AppNoticeBanner(message: msg, tone: AppNoticeTone.error, liveRegion: true);

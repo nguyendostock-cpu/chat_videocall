@@ -48,10 +48,10 @@ class AppCallCoordinator extends ConsumerWidget {
     required GroupCallSessionState next,
   }) {
     final router = ref.read(appRouterProvider);
-    final currentPath = router.routerDelegate.currentConfiguration.uri.path;
+    final currentPath = currentRouterUri(router).path;
     if (next.phase == GroupCallPhase.kicked && prev?.phase != GroupCallPhase.kicked) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final path = router.routerDelegate.currentConfiguration.uri.path;
+        final path = currentRouterUri(router).path;
         if (path.startsWith('/calls/')) {
           if (router.canPop()) {
             router.pop();
@@ -88,7 +88,7 @@ class AppCallCoordinator extends ConsumerWidget {
     }
     final targetPath = AppRoutes.callPath(next.callId);
     final router = ref.read(appRouterProvider);
-    final currentPath = router.routerDelegate.currentConfiguration.uri.path;
+    final currentPath = currentRouterUri(router).path;
     if (currentPath != targetPath) {
       unawaited(router.push(targetPath));
     }
@@ -104,7 +104,7 @@ class AppCallCoordinator extends ConsumerWidget {
     ref.read(pendingChatNavigationProvider.notifier).clear();
     final targetPath = AppRoutes.chatRoomPath(request.conversationId);
     final router = ref.read(appRouterProvider);
-    final currentPath = router.routerDelegate.currentConfiguration.uri.path;
+    final currentPath = currentRouterUri(router).path;
     if (currentPath != targetPath) {
       router.go(targetPath);
     }
@@ -120,7 +120,7 @@ class AppCallCoordinator extends ConsumerWidget {
     ref.read(pendingCallNavigationProvider.notifier).clear();
     final targetPath = AppRoutes.callPath(request.callId, isGroup: request.isGroup);
     final router = ref.read(appRouterProvider);
-    final currentUri = router.routerDelegate.currentConfiguration.uri.toString();
+    final currentUri = currentRouterUri(router).toString();
     if (currentUri != targetPath) {
       unawaited(router.push(targetPath));
     }

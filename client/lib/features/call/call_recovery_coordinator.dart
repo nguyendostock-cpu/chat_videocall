@@ -6,8 +6,8 @@ import 'package:chat_client/shared/platform/android_call_bridge.dart';
 import 'package:chat_client/shared/platform/callkit_bridge.dart';
 import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
 import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
-import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 
 /// Coordinates cold-start P2P call recovery, `PEER_RECONNECTING`, and 2-way `ICE_RESTART`

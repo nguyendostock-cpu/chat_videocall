@@ -233,8 +233,8 @@ class _LanTransferProgressCardState extends State<LanTransferProgressCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         AppNoticeBanner(
-          message: s.errorMessage ??
-              L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
+          message:
+              s.errorMessage ?? L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
           tone: AppNoticeTone.error,
           liveRegion: true,
         ),

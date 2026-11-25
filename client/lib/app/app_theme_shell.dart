@@ -55,7 +55,7 @@ class AppThemeShell extends ConsumerWidget {
 
   void _pushReturnCall(WidgetRef ref, String targetPath) {
     final router = ref.read(appRouterProvider);
-    final activePath = router.routerDelegate.currentConfiguration.uri.path;
+    final activePath = currentRouterUri(router).path;
     if (!activePath.startsWith('/calls/')) {
       unawaited(router.push(targetPath));
     }
@@ -80,7 +80,7 @@ class AppThemeShell extends ConsumerWidget {
         sfuRoomsNotifier.removeRoom(room.roomId);
         final activeRoomId = ref.read(groupCallControllerProvider).roomId;
         final targetId = activeRoomId.isNotEmpty ? activeRoomId : room.roomId;
-        final activePath = router.routerDelegate.currentConfiguration.uri.path;
+        final activePath = currentRouterUri(router).path;
         if (!activePath.startsWith('/calls/')) {
           unawaited(router.push(AppRoutes.callPath(targetId, isGroup: true)));
         }

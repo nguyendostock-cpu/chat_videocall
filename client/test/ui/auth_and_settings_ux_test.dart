@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:chat_client/features/settings/settings_controller.dart';
 import 'package:chat_client/pages/auth/device_management_page.dart';
 import 'package:chat_client/pages/auth/login_page.dart';
 import 'package:chat_client/pages/auth/password_pages.dart';

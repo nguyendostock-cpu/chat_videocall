@@ -7,6 +7,7 @@ import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
+import 'package:chat_client/widgets/contacts/contact_search_card.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -242,8 +243,17 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
-        expect(find.byIcon(Icons.block), findsNothing);
-        expect(find.byIcon(Icons.flag_outlined), findsNothing);
+        expect(
+          find.descendant(of: find.byType(ContactSearchCard), matching: find.byIcon(Icons.block)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ContactSearchCard),
+            matching: find.byIcon(Icons.flag_outlined),
+          ),
+          findsNothing,
+        );
 
         for (final icon in const <IconData>[
           Icons.call_outlined,
@@ -280,7 +290,10 @@ void main() {
           Icons.block,
           Icons.flag_outlined,
         ]) {
-          expect(find.byIcon(icon), findsOneWidget);
+          expect(
+            find.descendant(of: find.byType(ContactSearchCard), matching: find.byIcon(icon)),
+            findsOneWidget,
+          );
         }
       },
     );

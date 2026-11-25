@@ -38,9 +38,8 @@ class CallReconnectingBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final messageKey = peerReconnecting
-        ? L10nKeys.callPeerReconnectingBanner
-        : L10nKeys.callReconnectingBanner;
+    final messageKey =
+        peerReconnecting ? L10nKeys.callPeerReconnectingBanner : L10nKeys.callReconnectingBanner;
     return AppNoticeBanner(
       message: L10nKeys.resolve(messageKey, locale: locale),
       tone: AppNoticeTone.callStage,

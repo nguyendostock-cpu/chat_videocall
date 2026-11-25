@@ -5,7 +5,6 @@ import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_gateway.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
-import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/active_sfu_rooms_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
@@ -125,6 +124,8 @@ void main() {
           ],
         );
         addTearDown(container.dispose);
+        final convSub = container.listen(conversationListProvider, (_, __) {});
+        addTearDown(convSub.close);
         await container.read(conversationListProvider.future);
 
         await tester.pumpWidget(
@@ -193,7 +194,7 @@ void main() {
             callerName: 'An Nguyễn',
           ),
         ).called(1);
-        expect(router.routerDelegate.currentConfiguration.uri.path, '/calls/call-rec-1');
+        expect(currentRouterUri(router).path, '/calls/call-rec-1');
         expect(find.text('CallRoute:call-rec-1:group=false'), findsOneWidget);
       },
     );
@@ -461,12 +462,20 @@ void main() {
           ),
         );
 
+        var nextTex = 10;
+        when(
+          () => harness.webRtc.createRendererTexture(
+            width: any(named: 'width'),
+            height: any(named: 'height'),
+          ),
+        ).thenAnswer((_) async => nextTex++);
+        when(() => harness.webRtc.disposeRendererTextures(any())).thenAnswer((_) async {});
+
         final container = harness.createContainer(
           includeCoreSdk: true,
           initialSession: _kTestSession,
           extraOverrides: <Override>[
             sfuCallGatewayProvider.overrideWithValue(groupHarness.gateway),
-            webRtcMediaBridgeProvider.overrideWithValue(groupHarness.webRtc),
             appRouterProvider.overrideWithValue(router),
           ],
         );
@@ -528,9 +537,10 @@ void main() {
         expect(container.read(groupCallControllerProvider).phase, GroupCallPhase.active);
         expect(container.read(activeSfuRoomsProvider), isEmpty);
         expect(
-          router.routerDelegate.currentConfiguration.uri.toString(),
+          currentRouterUri(router).toString(),
           '/calls/sfu-room-2?group=1',
         );
+        expect(find.text('CallRoute:sfu-room-2:group=true'), findsOneWidget);
         verify(
           () => groupHarness.gateway.joinGroupCall(
             conversationId: 'conv-sfu-2',
@@ -545,6 +555,9 @@ void main() {
             isGroup: true,
           ),
         ).called(1);
+
+        await container.read(groupCallControllerProvider.notifier).leaveCall();
+        await tester.pumpAndSettle();
       },
     );
 
@@ -591,7 +604,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(router.routerDelegate.currentConfiguration.uri.toString(), '/calls/call-notif-1');
+        expect(currentRouterUri(router).toString(), '/calls/call-notif-1');
+        expect(find.text('CallRoute:call-notif-1:group=false'), findsOneWidget);
         expect(container.read(pendingCallNavigationProvider), isNull);
 
         // Act 2: Tap FGS notification 41001 for SFU group call while 1-1 controller is idle
@@ -608,9 +622,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          router.routerDelegate.currentConfiguration.uri.toString(),
+          currentRouterUri(router).toString(),
           '/calls/sfu-notif-9?group=1',
         );
+        expect(find.text('CallRoute:sfu-notif-9:group=true'), findsOneWidget);
 
         // Act 3: Minimized active -> reconnecting (PEER_RECONNECTING) must stay on Home
         when(harness.callSdk.getIceServers).thenAnswer(
@@ -653,7 +668,7 @@ void main() {
         router.go(AppRoutes.home);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
-        expect(router.routerDelegate.currentConfiguration.uri.path, AppRoutes.home);
+        expect(currentRouterUri(router).path, AppRoutes.home);
 
         // Peer disconnects -> active -> reconnecting must NOT force-navigate back to /calls/
         harness.callEvents.add(
@@ -666,7 +681,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
         expect(container.read(callControllerProvider).phase, CallUiPhase.reconnecting);
-        expect(router.routerDelegate.currentConfiguration.uri.path, AppRoutes.home);
+        expect(currentRouterUri(router).path, AppRoutes.home);
       },
     );
   });
