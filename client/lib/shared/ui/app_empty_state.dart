@@ -131,9 +131,8 @@ class AppErrorState extends StatelessWidget {
       icon: Icons.error_outline_rounded,
       size: compact ? 56 : 72,
       iconSize: compact ? 26 : 32,
-      backgroundColor: onDarkStage
-          ? semantic.callDangerSurface.withValues(alpha: 0.24)
-          : colors.errorContainer,
+      backgroundColor:
+          onDarkStage ? semantic.callDangerSurface.withValues(alpha: 0.24) : colors.errorContainer,
       foregroundColor: onDarkStage ? semantic.onCallDanger : colors.onErrorContainer,
     );
 

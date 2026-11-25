@@ -151,6 +151,7 @@ void main() {
       Widget buildApp(TargetPlatform platform) {
         return MaterialApp(
           theme: AppTheme.light().copyWith(platform: platform),
+          themeAnimationDuration: Duration.zero,
           home: Scaffold(
             body: Builder(
               builder: (context) => AppSearchField(
