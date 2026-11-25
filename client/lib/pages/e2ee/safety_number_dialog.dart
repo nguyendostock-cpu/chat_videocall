@@ -5,6 +5,8 @@ import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/shared/ui/qr_matrix_painter.dart';
@@ -176,12 +178,10 @@ class _SafetyNumberViewPageState extends ConsumerState<SafetyNumberViewPage> {
   Widget _buildEmpty(BuildContext context, ConversationE2eeState e2ee) {
     final key =
         e2ee.enabled ? L10nKeys.e2eeSafetyNumberWaitingMembers : L10nKeys.e2eeSafetyNumberEmpty;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
-      child: Text(
-        L10nKeys.resolve(key, locale: widget.locale),
-        textAlign: TextAlign.center,
-      ),
+    return AppEmptyState(
+      icon: Icons.verified_user_outlined,
+      title: L10nKeys.resolve(key, locale: widget.locale),
+      compact: true,
     );
   }
 
@@ -193,7 +193,6 @@ class _SafetyNumberViewPageState extends ConsumerState<SafetyNumberViewPage> {
     double minTarget,
   ) {
     final semantic = AppSemanticColors.of(context);
-    final colors = Theme.of(context).colorScheme;
     final statusBg =
         item.isVerified ? semantic.e2eeVerifiedContainer : semantic.e2eeWarningContainer;
     final statusFg =
@@ -269,34 +268,18 @@ class _SafetyNumberViewPageState extends ConsumerState<SafetyNumberViewPage> {
         if (e2ee.matchStatus == SafetyNumberMatchStatus.mismatched ||
             e2ee.errorMessage != null) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadii.sm),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              child: Text(
-                e2ee.errorMessage ??
-                    L10nKeys.resolve(L10nKeys.e2eeSafetyNumberMismatch, locale: widget.locale),
-                style: TextStyle(color: colors.onErrorContainer),
-              ),
-            ),
+          AppNoticeBanner(
+            message: e2ee.errorMessage ??
+                L10nKeys.resolve(L10nKeys.e2eeSafetyNumberMismatch, locale: widget.locale),
+            tone: AppNoticeTone.error,
+            liveRegion: true,
           ),
         ] else if (e2ee.matchStatus == SafetyNumberMatchStatus.matched) ...<Widget>[
           const SizedBox(height: AppSpacing.sm),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: semantic.e2eeVerifiedContainer,
-              borderRadius: BorderRadius.circular(AppRadii.sm),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              child: Text(
-                L10nKeys.resolve(L10nKeys.e2eeSafetyNumberMatched, locale: widget.locale),
-                style: TextStyle(color: semantic.onE2eeVerifiedContainer),
-              ),
-            ),
+          AppNoticeBanner(
+            message: L10nKeys.resolve(L10nKeys.e2eeSafetyNumberMatched, locale: widget.locale),
+            tone: AppNoticeTone.success,
+            liveRegion: true,
           ),
         ],
         if (_showCompareInput) ...<Widget>[
@@ -308,7 +291,6 @@ class _SafetyNumberViewPageState extends ConsumerState<SafetyNumberViewPage> {
                 L10nKeys.e2eeSafetyNumberCompareHint,
                 locale: widget.locale,
               ),
-              border: const OutlineInputBorder(),
               isDense: true,
             ),
           ),

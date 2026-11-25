@@ -2,6 +2,7 @@ import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/shared/ui/qr_matrix_painter.dart';
@@ -72,7 +73,7 @@ class _LanTransferProgressCardState extends State<LanTransferProgressCard> {
               locale: widget.locale,
               onRestart: widget.onStartSender,
             ),
-          LanTransferPhase.error => _buildError(context, minTarget, s),
+          LanTransferPhase.error => _buildError(minTarget, s),
         },
       ),
     );
@@ -96,7 +97,6 @@ class _LanTransferProgressCardState extends State<LanTransferProgressCard> {
           decoration: InputDecoration(
             labelText: L10nKeys.resolve(L10nKeys.lanTransferReceiveRole, locale: widget.locale),
             hintText: 'lan://192.168.1.10:9444?k=...',
-            border: const OutlineInputBorder(),
             isDense: true,
           ),
         ),
@@ -228,23 +228,15 @@ class _LanTransferProgressCardState extends State<LanTransferProgressCard> {
     );
   }
 
-  Widget _buildError(BuildContext context, double minTarget, LanTransferSessionState s) {
-    final colors = Theme.of(context).colorScheme;
+  Widget _buildError(double minTarget, LanTransferSessionState s) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.errorContainer,
-            borderRadius: BorderRadius.circular(AppRadii.sm),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Text(
-              s.errorMessage ?? L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
-              style: TextStyle(color: colors.onErrorContainer),
-            ),
-          ),
+        AppNoticeBanner(
+          message: s.errorMessage ??
+              L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
+          tone: AppNoticeTone.error,
+          liveRegion: true,
         ),
         const SizedBox(height: AppSpacing.md),
         ConstrainedBox(

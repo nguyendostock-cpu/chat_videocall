@@ -6,7 +6,9 @@ import 'package:chat_client/pages/auth/password_pages.dart';
 import 'package:chat_client/pages/auth/register_page.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
 import 'package:chat_client/pages/settings/settings_page.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:chat_client/widgets/settings/settings_section_card.dart';
 import 'package:flutter/material.dart';
@@ -277,6 +279,85 @@ void main() {
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.controller?.text, isEmpty);
       expect(clearButton, findsNothing);
+    });
+  });
+
+  group('Wave 5 Notice Banners on Auth & Settings', () {
+    testWidgets('should render AppNoticeBanner for login error and invite-only signup',
+        (tester) async {
+      // Arrange
+      when(
+        () => sdk.authLogin(
+          identifier: any(named: 'identifier'),
+          password: any(named: 'password'),
+        ),
+      ).thenThrow(
+        const CoreError(
+          code: CoreErrorCode.unauthenticated,
+          isRetryable: false,
+          userHintKey: L10nKeys.errorUnauthenticated,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+          child: MaterialApp(theme: AppTheme.light(), home: const LoginPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Act: submit invalid login credentials
+      await tester.enterText(find.byType(TextFormField).at(0), 'alice');
+      await tester.enterText(find.byType(TextFormField).at(1), 'wrong-password');
+      await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
+      await tester.pumpAndSettle();
+
+      // Assert
+      expect(find.byType(AppNoticeBanner), findsOneWidget);
+      expect(find.text(L10nKeys.resolve(L10nKeys.errorUnauthenticated)), findsOneWidget);
+
+      // Arrange: invite-only signup banner on RegisterPage
+      when(() => sdk.getAuthConfig()).thenAnswer(
+        (_) async => const AuthConfigDto(
+          allowPublicSignup: false,
+          maxAttachmentBytes: 26214400,
+          maxTextBytes: 16384,
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+          child: MaterialApp(theme: AppTheme.light(), home: const RegisterPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Assert
+      expect(find.byType(AppNoticeBanner), findsOneWidget);
+      expect(find.text(L10nKeys.resolve(L10nKeys.errorSignupDisabled)), findsOneWidget);
+    });
+
+    testWidgets('should render AppNoticeBanner on SettingsPage when Linux keyring is missing',
+        (tester) async {
+      // Arrange & Act
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatCoreSdkProvider.overrideWithValue(sdk),
+            linuxKeyringMissingProvider.overrideWithValue(true),
+          ],
+          child: MaterialApp(theme: AppTheme.light(), home: const SettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Assert
+      expect(find.byType(AppNoticeBanner), findsOneWidget);
+      expect(
+        find.textContaining('Không phát hiện Linux Keyring / Secret Service daemon'),
+        findsOneWidget,
+      );
     });
   });
 }

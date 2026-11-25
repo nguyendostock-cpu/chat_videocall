@@ -2,6 +2,7 @@ import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
@@ -65,7 +66,7 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
             else if (state.status == EncryptedDbStatus.keychainLocked)
               _buildLockedBody(context, minTarget, state)
             else if (state.status == EncryptedDbStatus.error)
-              _buildErrorBody(context, colors, minTarget, state)
+              _buildErrorBody(minTarget, state)
             else
               _buildReadyOrUnencryptedBody(context, semantic, minTarget, state),
           ],
@@ -180,7 +181,6 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
           obscureText: _obscure,
           decoration: InputDecoration(
             labelText: L10nKeys.resolve(L10nKeys.backupPassphraseLabel, locale: widget.locale),
-            border: const OutlineInputBorder(),
             suffixIcon: IconButton(
               constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
               onPressed: () => setState(() => _obscure = !_obscure),
@@ -190,12 +190,10 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
         ),
         if (state.errorMessage != null) ...<Widget>[
           const SizedBox(height: AppSpacing.xs),
-          Text(
-            state.errorMessage!,
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(color: Theme.of(context).colorScheme.error),
+          AppNoticeBanner(
+            message: state.errorMessage!,
+            tone: AppNoticeTone.error,
+            liveRegion: true,
           ),
         ],
         const SizedBox(height: AppSpacing.sm),
@@ -215,18 +213,15 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
     );
   }
 
-  Widget _buildErrorBody(
-    BuildContext context,
-    ColorScheme colors,
-    double minTarget,
-    EncryptedDbState state,
-  ) {
+  Widget _buildErrorBody(double minTarget, EncryptedDbState state) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(
-          state.errorMessage ?? L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
-          style: TextStyle(color: colors.error),
+        AppNoticeBanner(
+          message: state.errorMessage ??
+              L10nKeys.resolve(L10nKeys.errorInternal, locale: widget.locale),
+          tone: AppNoticeTone.error,
+          liveRegion: true,
         ),
         const SizedBox(height: AppSpacing.sm),
         ConstrainedBox(

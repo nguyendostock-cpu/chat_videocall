@@ -5,6 +5,7 @@ import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,25 +85,10 @@ class _DeviceManagementPageState extends ConsumerState<DeviceManagementPage> {
   ) {
     if (existing == null) {
       if (devicesAsync.hasError) {
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.xxl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  resolveCoreErrorMessage(devicesAsync.error!),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.md),
-                FilledButton.tonalIcon(
-                  onPressed: () => unawaited(ref.read(deviceManagementProvider.notifier).refresh()),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Thử lại'),
-                ),
-              ],
-            ),
-          ),
+        return AppErrorState(
+          message: resolveCoreErrorMessage(devicesAsync.error!),
+          retryLabel: 'Thử lại',
+          onRetry: () => unawaited(ref.read(deviceManagementProvider.notifier).refresh()),
         );
       }
       return const Center(child: AdaptiveLoadingIndicator());
@@ -127,17 +113,14 @@ class _DeviceManagementPageState extends ConsumerState<DeviceManagementPage> {
                     vertical: AppSpacing.xxl,
                   ),
                   children: <Widget>[
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: AppSpacing.pageMaxWidth),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(Icons.devices_other, size: 48, color: colors.onSurfaceVariant),
-                            const SizedBox(height: AppSpacing.md),
-                            const Text('Không có thiết bị nào đang hoạt động.'),
-                          ],
-                        ),
+                    AppEmptyState(
+                      icon: Icons.devices_other,
+                      title: 'Không có thiết bị nào đang hoạt động.',
+                      primaryAction: FilledButton.tonalIcon(
+                        onPressed: () =>
+                            unawaited(ref.read(deviceManagementProvider.notifier).refresh()),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Làm mới'),
                       ),
                     ),
                   ],

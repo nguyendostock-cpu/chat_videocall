@@ -12,6 +12,7 @@ import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
 import 'package:chat_client/widgets/safety/delete_account_dialog.dart';
@@ -130,36 +131,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       if (linuxKeyringMissing) ...<Widget>[
-                        Card(
-                          color: colors.errorContainer,
-                          child: const Padding(
-                            padding: EdgeInsets.all(AppSpacing.md),
-                            child: Row(
-                              children: <Widget>[
-                                Icon(Icons.warning_amber),
-                                SizedBox(width: AppSpacing.md),
-                                Expanded(
-                                  child: Text(
-                                    'Không phát hiện Linux Keyring / Secret Service daemon. '
-                                    'Phiên đăng nhập đang dùng bộ nhớ RAM tạm thời.',
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        const AppNoticeBanner(
+                          message: 'Không phát hiện Linux Keyring / Secret Service daemon. '
+                              'Phiên đăng nhập đang dùng bộ nhớ RAM tạm thời.',
+                          tone: AppNoticeTone.error,
+                          liveRegion: true,
                         ),
                         const SizedBox(height: AppSpacing.md),
                       ],
                       if (errorMessage != null) ...<Widget>[
-                        Card(
-                          color: colors.errorContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.all(AppSpacing.md),
-                            child: Text(
-                              errorMessage,
-                              style: TextStyle(color: colors.onErrorContainer),
-                            ),
-                          ),
+                        AppNoticeBanner(
+                          message: errorMessage,
+                          tone: AppNoticeTone.error,
+                          liveRegion: true,
                         ),
                         const SizedBox(height: AppSpacing.md),
                       ],

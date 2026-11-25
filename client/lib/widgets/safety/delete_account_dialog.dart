@@ -1,4 +1,5 @@
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:flutter/material.dart';
 
 /// Callback returning `null` on server confirmation or an error message if deletion failed.
@@ -72,15 +73,9 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Card(
-              color: colors.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  L10nKeys.resolve(L10nKeys.safetyDeleteWarning, locale: locale),
-                  style: TextStyle(color: colors.onErrorContainer),
-                ),
-              ),
+            AppNoticeBanner(
+              message: L10nKeys.resolve(L10nKeys.safetyDeleteWarning, locale: locale),
+              tone: AppNoticeTone.error,
             ),
             const SizedBox(height: 12),
             TextField(
@@ -89,14 +84,14 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
               obscureText: true,
               decoration: InputDecoration(
                 labelText: L10nKeys.resolve(L10nKeys.safetyDeletePasswordLabel, locale: locale),
-                border: const OutlineInputBorder(),
               ),
             ),
             if (_errorMessage != null) ...<Widget>[
               const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: colors.error),
+              AppNoticeBanner(
+                message: _errorMessage!,
+                tone: AppNoticeTone.error,
+                liveRegion: true,
               ),
             ],
           ],

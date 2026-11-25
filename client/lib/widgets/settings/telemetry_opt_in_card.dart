@@ -1,6 +1,7 @@
 import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
@@ -25,7 +26,6 @@ class TelemetryOptInCard extends StatelessWidget {
     final subtitle = L10nKeys.resolve(L10nKeys.telemetryOptInSubtitle, locale: locale);
     final offLabel = L10nKeys.resolve(L10nKeys.telemetryOptInOffLabel, locale: locale);
     final previewLabel = L10nKeys.resolve(L10nKeys.telemetryPreviewAction, locale: locale);
-    final colors = Theme.of(context).colorScheme;
 
     return Card(
       child: Padding(
@@ -49,9 +49,10 @@ class TelemetryOptInCard extends StatelessWidget {
             if (telemetry.hasUploadWarning && telemetry.errorMessage != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                child: Text(
-                  telemetry.errorMessage!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.error),
+                child: AppNoticeBanner(
+                  message: telemetry.errorMessage!,
+                  tone: AppNoticeTone.error,
+                  liveRegion: true,
                 ),
               ),
             Wrap(

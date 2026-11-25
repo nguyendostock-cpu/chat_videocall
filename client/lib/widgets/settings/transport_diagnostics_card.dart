@@ -98,7 +98,6 @@ class TransportDiagnosticsCard extends StatelessWidget {
                     isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Vùng Media SFU/TURN',
-                      border: OutlineInputBorder(),
                       isDense: true,
                     ),
                     items: regionItems,

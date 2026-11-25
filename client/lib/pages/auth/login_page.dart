@@ -3,6 +3,7 @@ import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,24 +84,21 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         ),
                         const SizedBox(height: AppSpacing.lg),
                         if (forceLogoutKey != null) ...<Widget>[
-                          _TonalNoticeBox(
+                          AppNoticeBanner(
                             message: L10nKeys.resolve(forceLogoutKey),
-                            backgroundColor: colors.secondaryContainer,
-                            foregroundColor: colors.onSecondaryContainer,
-                            icon: Icons.info_outline,
-                            actionLabel: 'Đóng',
-                            onAction: () {
+                            dismissTooltip: 'Đóng',
+                            liveRegion: true,
+                            onDismiss: () {
                               ref.read(authControllerProvider.notifier).clearMessages();
                             },
                           ),
                           const SizedBox(height: AppSpacing.md),
                         ],
                         if (errorMessage != null) ...<Widget>[
-                          _TonalNoticeBox(
+                          AppNoticeBanner(
                             message: errorMessage,
-                            backgroundColor: colors.errorContainer,
-                            foregroundColor: colors.onErrorContainer,
-                            icon: Icons.error_outline,
+                            tone: AppNoticeTone.error,
+                            liveRegion: true,
                           ),
                           const SizedBox(height: AppSpacing.md),
                         ],
@@ -176,57 +174,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TonalNoticeBox extends StatelessWidget {
-  const _TonalNoticeBox({
-    required this.message,
-    required this.backgroundColor,
-    required this.foregroundColor,
-    required this.icon,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final String message;
-  final Color backgroundColor;
-  final Color foregroundColor;
-  final IconData icon;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(AppRadii.sm),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm,
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(icon, size: 18, color: foregroundColor),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                message,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: foregroundColor),
-              ),
-            ),
-            if (actionLabel != null && onAction != null)
-              TextButton(
-                onPressed: onAction,
-                child: Text(actionLabel!),
-              ),
-          ],
         ),
       ),
     );

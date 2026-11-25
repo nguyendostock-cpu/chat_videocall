@@ -5,6 +5,7 @@ import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -114,20 +115,18 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                           const SizedBox(height: AppSpacing.sm),
                         ],
                         if (!allowPublicSignup) ...<Widget>[
-                          _RegisterNoticeBox(
+                          AppNoticeBanner(
                             message: L10nKeys.resolve(L10nKeys.errorSignupDisabled),
-                            backgroundColor: colors.secondaryContainer,
-                            foregroundColor: colors.onSecondaryContainer,
                             icon: Icons.vpn_key_outlined,
+                            liveRegion: true,
                           ),
                           const SizedBox(height: AppSpacing.sm),
                         ],
                         if (errorMessage != null) ...<Widget>[
-                          _RegisterNoticeBox(
+                          AppNoticeBanner(
                             message: errorMessage,
-                            backgroundColor: colors.errorContainer,
-                            foregroundColor: colors.onErrorContainer,
-                            icon: Icons.error_outline,
+                            tone: AppNoticeTone.error,
+                            liveRegion: true,
                           ),
                           const SizedBox(height: AppSpacing.sm),
                         ],
@@ -239,48 +238,6 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RegisterNoticeBox extends StatelessWidget {
-  const _RegisterNoticeBox({
-    required this.message,
-    required this.backgroundColor,
-    required this.foregroundColor,
-    required this.icon,
-  });
-
-  final String message;
-  final Color backgroundColor;
-  final Color foregroundColor;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(AppRadii.sm),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm,
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(icon, size: 18, color: foregroundColor),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                message,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: foregroundColor),
-              ),
-            ),
-          ],
         ),
       ),
     );

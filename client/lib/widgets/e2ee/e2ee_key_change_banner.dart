@@ -1,7 +1,7 @@
 import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
-import 'package:chat_client/shared/ui/app_semantic_colors.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
@@ -22,7 +22,6 @@ class E2eeKeyChangeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final semantic = AppSemanticColors.of(context);
     final isDesktop = AppBreakpoints.isDesktopContext(context);
     final minTarget = isDesktop ? AppSpacing.minDesktopTarget : AppSpacing.minTouchTarget;
     final peerLabel = notice.peerUsername.isNotEmpty
@@ -34,67 +33,33 @@ class E2eeKeyChangeBanner extends StatelessWidget {
       locale: locale,
     );
 
-    return Semantics(
+    return AppNoticeBanner(
+      message: message,
+      tone: AppNoticeTone.e2ee,
+      variant: AppNoticeVariant.topStrip,
       liveRegion: true,
-      container: true,
-      label: message,
-      child: ColoredBox(
-        color: semantic.e2eeWarningContainer,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.sm,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Icon(Icons.gpp_maybe, color: semantic.onE2eeWarningContainer, size: 20),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      message,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: semantic.onE2eeWarningContainer,
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Wrap(
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.sm,
-                children: <Widget>[
-                  ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
-                    child: FilledButton.tonalIcon(
-                      onPressed: onVerifySafetyNumber,
-                      icon: const Icon(Icons.qr_code_2, size: 18),
-                      label: Text(
-                        L10nKeys.resolve(L10nKeys.e2eeKeyChangeVerifyAction, locale: locale),
-                      ),
-                    ),
-                  ),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
-                    child: OutlinedButton.icon(
-                      onPressed: onAcceptNewKey,
-                      icon: const Icon(Icons.check, size: 18),
-                      label: Text(
-                        L10nKeys.resolve(L10nKeys.e2eeKeyChangeAcceptAction, locale: locale),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+      actions: <Widget>[
+        ConstrainedBox(
+          constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
+          child: FilledButton.tonalIcon(
+            onPressed: onVerifySafetyNumber,
+            icon: const Icon(Icons.qr_code_2, size: 18),
+            label: Text(
+              L10nKeys.resolve(L10nKeys.e2eeKeyChangeVerifyAction, locale: locale),
+            ),
           ),
         ),
-      ),
+        ConstrainedBox(
+          constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
+          child: OutlinedButton.icon(
+            onPressed: onAcceptNewKey,
+            icon: const Icon(Icons.check, size: 18),
+            label: Text(
+              L10nKeys.resolve(L10nKeys.e2eeKeyChangeAcceptAction, locale: locale),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
