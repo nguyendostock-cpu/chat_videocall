@@ -16,19 +16,30 @@ val localProperties = Properties().apply {
 
 val releaseVersionCode = localProperties.getProperty("flutter.versionCode")?.toIntOrNull() ?: 1
 val releaseVersionName = localProperties.getProperty("flutter.versionName") ?: "0.4.0"
+val explicitAbis = project.findProperty("androidTargetAbis")?.toString()
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+val includeEmulatorX86_64 = (project.findProperty("includeEmulatorX86_64")?.toString() == "true")
+val isAppBundleBuild = gradle.startParameter.taskNames.any {
+    it.contains("bundle", ignoreCase = true)
+}
+val targetAbis = explicitAbis?.takeIf { it.isNotEmpty() } ?: if (includeEmulatorX86_64) {
+    listOf("arm64-v8a", "x86_64")
+} else {
+    listOf("arm64-v8a", "armeabi-v7a")
+}
+val excludedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").filter { it !in targetAbis }
 
 android {
     namespace = "com.chatvideocall.client"
-    compileSdk = 35
-    ndkVersion = "27.0.12077973"
+    compileSdk = 37
+    ndkVersion = System.getenv("ANDROID_NDK_VERSION") ?: "27.2.12479018"
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     defaultConfig {
@@ -38,17 +49,23 @@ android {
         versionCode = releaseVersionCode
         versionName = releaseVersionName
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        if (isAppBundleBuild) {
+            ndk {
+                abiFilters += targetAbis
+            }
         }
     }
 
     splits {
         abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = false
+            if (!isAppBundleBuild) {
+                isEnable = true
+                reset()
+                include(*targetAbis.toTypedArray())
+                isUniversalApk = false
+            } else {
+                isEnable = false
+            }
         }
     }
 
@@ -72,8 +89,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
             ndk {
                 debugSymbolLevel = "SYMBOL_TABLE"
@@ -88,6 +107,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = false
+            excludes += excludedAbis.map { "lib/$it/**" }
         }
         resources {
             excludes += setOf(
@@ -97,6 +117,17 @@ android {
             )
         }
     }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
 flutter {

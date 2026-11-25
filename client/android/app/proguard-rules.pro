@@ -21,6 +21,9 @@
 -keep class com.google.firebase.messaging.** { *; }
 -dontwarn com.google.firebase.messaging.**
 
+# Suppress missing optional Flutter Play Store deferred-component classes
+-dontwarn com.google.android.play.core.**
+
 # Strip verbose debug logs in release
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
