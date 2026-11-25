@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use chat_common::clock::Clock;
 use chat_common::error::AppError;
@@ -13,12 +14,14 @@ use chat_sfu_node::SfuMediaBackend;
 use crate::circuit_breaker::ExternalCircuitBreakers;
 use crate::middleware::RateLimitState;
 use crate::modules::blocks::UserBlockChecker;
+use crate::modules::calls::{ActiveCallsQueryPort, CallsState, PgActiveCallsMetadataRepo};
 use crate::modules::conversations::ConversationsRepository;
 use crate::push::{BlockCheckPort, PgPushRepository, PushDispatcher, PushTargetLookup};
 use crate::signaling::{
-    CallEventRecorder, CallRateLimiter, CallSignalingDeps, CallSignalingManager, DirectRoomChecker,
-    FacadeDirectRoomChecker, PgSfuInviteChecker, PushPort, SfuInviteChecker, SfuUpgradeDeps,
-    SyncEngineCallEventRecorder, WsDeliverer, WsHubDeliverer,
+    ActiveCallsSnapshot, CallEventRecorder, CallRateLimiter, CallSignalingDeps,
+    CallSignalingManager, DEFAULT_ACTIVE_CALL_GRACE_MS, DirectRoomChecker, FacadeDirectRoomChecker,
+    PgSfuInviteChecker, PushPort, SfuInviteChecker, SfuUpgradeDeps, SyncEngineCallEventRecorder,
+    WsDeliverer, WsHubDeliverer,
 };
 use crate::ws::WsHub;
 
@@ -88,4 +91,32 @@ pub(super) fn build_push_and_signaling(
     );
 
     Ok((push, call_signaling))
+}
+
+#[derive(Debug)]
+struct SignalingActiveCallsQueryPort {
+    signaling: Arc<CallSignalingManager>,
+    grace_window_ms: i64,
+}
+
+impl ActiveCallsQueryPort for SignalingActiveCallsQueryPort {
+    fn query_active_calls(&self, user_id: Uuid, device_id: Uuid) -> ActiveCallsSnapshot {
+        self.signaling
+            .snapshot_active_calls(user_id, device_id, self.grace_window_ms)
+    }
+}
+
+/// Attaches the read-only `GET /api/v1/calls/active` query port & metadata repo to [`CallsState`]
+/// after [`build_push_and_signaling`] finishes (`BLK-W5-01`).
+pub(super) fn attach_calls_active_query(
+    calls: CallsState,
+    pool: &PgPool,
+    call_signaling: &Arc<CallSignalingManager>,
+) -> CallsState {
+    let query_port: Arc<dyn ActiveCallsQueryPort> = Arc::new(SignalingActiveCallsQueryPort {
+        signaling: Arc::clone(call_signaling),
+        grace_window_ms: DEFAULT_ACTIVE_CALL_GRACE_MS,
+    });
+    let metadata_repo = Arc::new(PgActiveCallsMetadataRepo::new(pool.clone()));
+    calls.with_active_calls(query_port, metadata_repo)
 }

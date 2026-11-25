@@ -9,6 +9,7 @@
 //!   clean rollback on decline / `45s` timeout / `RoomCapacityReached`, `SfuControlRequest` ->
 //!   `SfuControlResponse`, `SfuEvent`, `< 3s` `kick_participant`, and `ReconnectMedia`.
 
+mod active_calls;
 mod domain;
 mod manager;
 mod outcomes;
@@ -26,9 +27,15 @@ mod sfu_upgrade_delivery;
 mod sfu_upgrade_flow;
 mod types;
 
+pub use active_calls::{
+    ActiveCallsSnapshot, ActiveP2pPhase, ActiveP2pRole, ActiveP2pSnapshot, CandidateSfuRoom,
+};
 pub use domain::{CallRegistry, resolve_glare_winner};
 pub use manager::{CallSignalingDeps, CallSignalingManager, DEFAULT_TIMEOUT_SWEEP_INTERVAL};
-pub use outcomes::{AnswerOutcome, InviteDecision, RelayTarget, TerminateOutcome, TimeoutOutcome};
+pub use outcomes::{
+    AnswerOutcome, InviteDecision, ReconnectGraceStart, RelayTarget, TerminateOutcome,
+    TimeoutOutcome,
+};
 pub use redacted::RedactedSignalSummary;
 pub use repo::{
     CallEventRecorder, CallRateLimiter, DirectRoomChecker, FacadeDirectRoomChecker,
@@ -45,10 +52,10 @@ pub use sfu_upgrade::{
     SfuUpgradeRegistry, StartPendingUpgradeParams, UpgradeAnswerOutcome, UpgradeRejectOutcome,
 };
 pub use types::{
-    CallEndOutcome, CallEventRecord, CallPhase, CallSession, DEFAULT_RING_TIMEOUT_MS,
-    DirectRoomInfo, GLARE_WINDOW_MS, MAX_ACTIVE_CALLS, MAX_CALL_ID_CHARS, MAX_REASON_CHARS,
-    RecordedCallEvent, ValidatedCallAnswer, ValidatedCallInvite, ValidatedIceCandidate,
-    ValidatedIceRestart, sanitize_reason,
+    CallEndOutcome, CallEventRecord, CallPhase, CallSession, DEFAULT_ACTIVE_CALL_GRACE_MS,
+    DEFAULT_ACTIVE_CALL_GRACE_SECS, DEFAULT_RING_TIMEOUT_MS, DirectRoomInfo, GLARE_WINDOW_MS,
+    MAX_ACTIVE_CALLS, MAX_CALL_ID_CHARS, MAX_REASON_CHARS, RecordedCallEvent, ValidatedCallAnswer,
+    ValidatedCallInvite, ValidatedIceCandidate, ValidatedIceRestart, sanitize_reason,
 };
 
 #[cfg(test)]

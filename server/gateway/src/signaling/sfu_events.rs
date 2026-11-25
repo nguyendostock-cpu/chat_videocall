@@ -14,11 +14,9 @@ use chat_proto::v1::wire_payload;
 use chat_sfu_node::{SfuEmittedEvent, SfuEventKind};
 use chat_sync_engine::broker::{BrokerEvent, BrokerRecvError, BrokerSubscription};
 
-use crate::push::CallCancelPushReason;
 use crate::ws::FramePriority;
 
 use super::CallSignalingManager;
-use super::relay::{call_cancel_payload, record_and_broadcast_call_event, send_cancel_push};
 
 impl CallSignalingManager {
     /// Evicts `user_id` from SFU `room_id` (`< 3s` SLA), blocks reconnect, and broadcasts `PEER_KICKED`.
@@ -87,6 +85,50 @@ impl CallSignalingManager {
         self.lock_registry().has_device_call(user_id, device_id)
     }
 
+    /// Returns `true` when `(user_id, device_id)` participates in any SFU room or owns a
+    /// `Ringing` 1-1 P2P call slot (subject to the `3s` short disconnect grace delay).
+    #[must_use]
+    pub fn has_sfu_or_ringing_device_activity(&self, user_id: Uuid, device_id: Uuid) -> bool {
+        if self
+            .lock_sfu_registry()
+            .has_device_in_any_room(user_id, device_id)
+        {
+            return true;
+        }
+        self.lock_registry()
+            .has_ringing_device_call(user_id, device_id)
+    }
+
+    /// Evicts `(user_id, device_id)` from SFU rooms and any orphaned `Ringing` 1-1 P2P call
+    /// (preserving `Active` 1-1 P2P calls governed by the `20s` epoch grace timer).
+    pub async fn evict_sfu_and_ringing_device_session(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+    ) -> Result<usize, AppError> {
+        let mut delivered = 0_usize;
+        if let Ok(backend) = self.require_sfu_backend() {
+            {
+                let mut sfu_reg = self.lock_sfu_registry();
+                let _ = sfu_reg.evict_device_session(user_id, device_id);
+            }
+            let events = backend
+                .disconnect_device_session(user_id, device_id)
+                .await
+                .map_err(AppError::from)?;
+            delivered = delivered.saturating_add(self.emit_sfu_events(&events));
+        }
+        let now_ms = self.deps.clock.now_unix_millis();
+        let outcome = {
+            let mut reg = self.lock_registry();
+            reg.evict_orphaned_ringing_call_for_device(user_id, device_id, now_ms)
+        };
+        if let Some(outcome) = outcome {
+            self.finalize_orphaned_p2p_outcome(outcome, now_ms).await;
+        }
+        Ok(delivered)
+    }
+
     /// Evicts an abruptly disconnected `(user_id, device_id)` from all active SFU rooms (freeing
     /// `<= 16` slots, tearing down UDP sockets, emitting `PRODUCER_CLOSED` + `PEER_LEFT`) and
     /// cleans up any orphaned 1-1 P2P call owned by that device (`HRK-G3-P3-01`).
@@ -142,46 +184,9 @@ impl CallSignalingManager {
             let mut reg = self.lock_registry();
             reg.evict_orphaned_call_for_device(user_id, device_id, now_ms)
         };
-        let Some(outcome) = outcome else {
-            return;
-        };
-        self.cancel_upgrade_on_p2p_hangup(&outcome.call_id, now_ms)
-            .await;
-        if outcome.was_ringing {
-            let cancel_wire = call_cancel_payload(outcome.call_id.clone(), "PEER_DISCONNECTED");
-            let _ = self.deps.ws.send_to_user(
-                outcome.peer_user_id,
-                &cancel_wire,
-                FramePriority::Control,
-            );
-            send_cancel_push(
-                &self.deps,
-                &outcome,
-                CallCancelPushReason::Canceled,
-                None,
-                now_ms,
-            )
-            .await;
-        } else {
-            let hangup_wire = proto::WirePayload {
-                body: Some(wire_payload::Body::CallHangup(proto::CallHangup {
-                    call_id: outcome.call_id.clone(),
-                    reason: "PEER_DISCONNECTED".to_owned(),
-                })),
-            };
-            let _ = self.deps.ws.send_to_user(
-                outcome.peer_user_id,
-                &hangup_wire,
-                FramePriority::Control,
-            );
+        if let Some(outcome) = outcome {
+            self.finalize_orphaned_p2p_outcome(outcome, now_ms).await;
         }
-        record_and_broadcast_call_event(
-            &self.deps,
-            &outcome.record,
-            outcome.caller_user_id,
-            outcome.callee_user_id,
-        )
-        .await;
     }
 
     /// Spawns a background listener draining `BrokerTopic::SessionRevocations` to tear down

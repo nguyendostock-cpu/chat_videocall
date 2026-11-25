@@ -25,16 +25,7 @@ async fn sfu_viewport_250ms_debounce_real_uuid_consume_screenshare_reconnect_and
     let _guard = runtime_test_lock().lock().await;
     let http_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind http");
     let http_addr = http_listener.local_addr().expect("http addr");
-    let http_srv = tokio::spawn(async move {
-        let (mut sock, _) = http_listener.accept().await.expect("accept");
-        let _ = read_http_req(&mut sock).await;
-        write_http_json(
-            &mut sock,
-            "200 OK",
-            r#"{"room_id":"sfu-conv-vp","sfu_endpoint":"wss://sfu.vp","call_join_token":"vp-jwt","expires_in_secs":300}"#,
-        )
-        .await;
-    });
+    let http_srv = tokio::spawn(serve_viewport_token_http(http_listener));
 
     let ws_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ws");
     let ws_addr = ws_listener.local_addr().expect("ws addr");
@@ -159,4 +150,27 @@ async fn exercise_vp_reconnect_and_kick(
     .await
     .expect_err("kicked user cannot control room");
     assert_eq!(blocked.code, CoreErrorCode::Forbidden);
+}
+
+async fn serve_viewport_token_http(listener: TcpListener) {
+    loop {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let req = read_http_req(&mut sock).await;
+        if req.starts_with("GET /api/v1/calls/active ") {
+            write_http_json(
+                &mut sock,
+                "200 OK",
+                r#"{"server_time_ms":0,"active_p2p_call":null,"active_sfu_rooms":[]}"#,
+            )
+            .await;
+            continue;
+        }
+        write_http_json(
+            &mut sock,
+            "200 OK",
+            r#"{"room_id":"sfu-conv-vp","sfu_endpoint":"wss://sfu.vp","call_join_token":"vp-jwt","expires_in_secs":300}"#,
+        )
+        .await;
+        break;
+    }
 }

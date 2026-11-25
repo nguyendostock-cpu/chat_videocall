@@ -15,6 +15,10 @@ use crate::push::CallPushMediaKind;
 
 /// Default ringing timeout before emitting `CallTimeout` and a missed call event (`45s`).
 pub const DEFAULT_RING_TIMEOUT_MS: i64 = 45_000;
+/// Default disconnect grace window for active 1-1 P2P calls (`20s`, Wave 5 Track C).
+pub const DEFAULT_ACTIVE_CALL_GRACE_SECS: u32 = 20;
+/// Default disconnect grace window in milliseconds for active 1-1 P2P calls (`20_000 ms`).
+pub const DEFAULT_ACTIVE_CALL_GRACE_MS: i64 = 20_000;
 /// Simultaneous `CallInvite` glare resolution window (`< 500 ms`, `US-017` AC#2).
 pub const GLARE_WINDOW_MS: i64 = 500;
 /// Hard ceiling on concurrently tracked in-memory 1-1 calls to protect VPS 2 GB RAM.
@@ -72,6 +76,11 @@ pub struct CallSession {
     pub created_at_ms: i64,
     pub answered_at_ms: Option<i64>,
     pub pending_sdp_offer: Option<Redacted<String>>,
+    pub disconnect_epoch: u64,
+    pub activity_seq: u64,
+    pub resumed_since_disconnect: bool,
+    pub reconnecting_device: Option<(Uuid, Uuid)>,
+    pub reconnecting_since_ms: Option<i64>,
 }
 
 /// Verified `DIRECT` conversation context returned by [`super::DirectRoomChecker`].

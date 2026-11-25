@@ -303,6 +303,10 @@ async fn finish_ws_connected(
         shutdown_rx,
     ));
     sync_background_lifecycle(runtime, &handle).await;
+    let rt_recovery = Arc::clone(runtime);
+    tokio::spawn(async move {
+        super::call_recovery::sync_active_calls_after_ws_connect(&rt_recovery).await;
+    });
     run_initial_sync_and_outbox(runtime, &handle).await;
 }
 

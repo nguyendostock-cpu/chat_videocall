@@ -62,6 +62,12 @@ fn fmt_p2p_signal(body: &wire_payload::Body, f: &mut fmt::Formatter<'_>) -> Opti
             .field("mic_muted", &m.mic_muted)
             .field("camera_enabled", &m.camera_enabled)
             .finish(),
+        wire_payload::Body::CallPeerReconnecting(m) => f
+            .debug_struct("CallPeerReconnecting")
+            .field("call_id", &m.call_id)
+            .field("disconnected_user_id", &m.disconnected_user_id)
+            .field("grace_timeout_secs", &m.grace_timeout_secs)
+            .finish(),
         _ => return None,
     };
     Some(res)

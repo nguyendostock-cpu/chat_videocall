@@ -88,6 +88,22 @@ pub enum CallCommand {
         call_id: String,
         now_ms: i64,
     },
+    ResumeActiveCall {
+        call_id: String,
+        conversation_id: String,
+        local_user_id: String,
+        local_device_id: String,
+        remote_user_id: String,
+        media_kind: CallMediaKind,
+        is_caller: bool,
+        started_at_ms: i64,
+        answered_at_ms: i64,
+        now_ms: i64,
+    },
+    PeerReconnecting {
+        call_id: String,
+        now_ms: i64,
+    },
     NetworkChanged {
         call_id: String,
         route: NetworkRouteKind,
@@ -182,6 +198,8 @@ impl CallCommand {
             Self::ReceiveAnsweredElsewhere { .. } => "ReceiveAnsweredElsewhere",
             Self::MediaConnected { .. } => "MediaConnected",
             Self::MediaDisconnected { .. } => "MediaDisconnected",
+            Self::ResumeActiveCall { .. } => "ResumeActiveCall",
+            Self::PeerReconnecting { .. } => "PeerReconnecting",
             Self::NetworkChanged { .. } => "NetworkChanged",
             Self::ReceiveIceRestart { .. } => "ReceiveIceRestart",
             Self::SendIceCandidate { .. } => "SendIceCandidate",
@@ -214,6 +232,8 @@ impl CallCommand {
             | Self::ReceiveAnsweredElsewhere { call_id, .. }
             | Self::MediaConnected { call_id, .. }
             | Self::MediaDisconnected { call_id, .. }
+            | Self::ResumeActiveCall { call_id, .. }
+            | Self::PeerReconnecting { call_id, .. }
             | Self::NetworkChanged { call_id, .. }
             | Self::ReceiveIceRestart { call_id, .. }
             | Self::SendIceCandidate { call_id, .. }

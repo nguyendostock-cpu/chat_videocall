@@ -4,7 +4,23 @@ use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 
 use super::fsm::{CallFsm, wrap_signal};
-use super::types::{CallEffect, CallEndReason, CallFsmError, CallState};
+use super::types::{
+    CallEffect, CallEndReason, CallFsmError, CallMediaKind, CallMediaState, CallSessionMeta,
+    CallState,
+};
+
+pub(super) struct ResumeActiveCallParams {
+    pub(super) call_id: String,
+    pub(super) conversation_id: String,
+    pub(super) local_user_id: String,
+    pub(super) local_device_id: String,
+    pub(super) remote_user_id: String,
+    pub(super) media_kind: CallMediaKind,
+    pub(super) is_caller: bool,
+    pub(super) started_at_ms: i64,
+    pub(super) answered_at_ms: i64,
+    pub(super) now_ms: i64,
+}
 
 impl CallFsm {
     pub(super) fn on_reject_incoming(
@@ -35,11 +51,55 @@ impl CallFsm {
         Ok(self.finish_with_signal(call_id, reason, now_ms, sig))
     }
 
+    pub(super) fn on_resume_active_call(
+        &mut self,
+        p: ResumeActiveCallParams,
+    ) -> Result<Vec<CallEffect>, CallFsmError> {
+        if !matches!(self.state, CallState::Idle | CallState::Ended) {
+            return Err(CallFsmError::InvalidTransition {
+                from: self.state,
+                action: "resume_active_call",
+            });
+        }
+        if p.call_id.trim().is_empty() || p.conversation_id.trim().is_empty() {
+            return Err(CallFsmError::InvalidInput(
+                "call_id and conversation_id are required",
+            ));
+        }
+        let from = self.state;
+        let call_id = p.call_id.clone();
+        self.ice_recovery.reset();
+        self.sfu.reset();
+        self.media_state = CallMediaState::for_kind(p.media_kind);
+        self.session = Some(CallSessionMeta {
+            call_id: p.call_id,
+            conversation_id: p.conversation_id,
+            local_user_id: p.local_user_id,
+            local_device_id: p.local_device_id,
+            remote_user_id: p.remote_user_id,
+            media_kind: p.media_kind,
+            is_caller: p.is_caller,
+            started_at_ms: p.started_at_ms,
+            connected_at_ms: Some(p.answered_at_ms),
+            ended_at_ms: None,
+            end_reason: None,
+        });
+        self.ice_recovery.on_media_disconnected(p.now_ms);
+        self.state = CallState::Reconnecting;
+        Ok(vec![CallEffect::StateChanged {
+            call_id,
+            from,
+            to: CallState::Reconnecting,
+            reason: None,
+        }])
+    }
+
     pub(super) fn on_receive_ice_restart(
-        &self,
+        &mut self,
         call_id: &str,
         sdp: String,
         is_answer: bool,
+        now_ms: i64,
     ) -> Result<Vec<CallEffect>, CallFsmError> {
         self.ensure_matching_call(call_id)?;
         if !matches!(
@@ -54,11 +114,28 @@ impl CallFsm {
         if sdp.trim().is_empty() {
             return Err(CallFsmError::InvalidInput("ice restart sdp is required"));
         }
-        Ok(vec![CallEffect::ApplyRemoteSdp {
+        let mut effects = vec![CallEffect::ApplyRemoteSdp {
             call_id: call_id.to_owned(),
             sdp,
             is_offer: !is_answer,
-        }])
+        }];
+        if is_answer && self.state == CallState::Reconnecting {
+            let from = self.state;
+            self.state = CallState::Active;
+            self.ice_recovery.on_media_connected();
+            if let Some(session) = self.session.as_mut()
+                && session.connected_at_ms.is_none()
+            {
+                session.connected_at_ms = Some(now_ms);
+            }
+            effects.push(CallEffect::StateChanged {
+                call_id: call_id.to_owned(),
+                from,
+                to: CallState::Active,
+                reason: None,
+            });
+        }
+        Ok(effects)
     }
 
     pub(super) fn on_send_ice_candidate(

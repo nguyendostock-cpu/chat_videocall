@@ -24,6 +24,8 @@ mod call_event_handlers;
 /// flutter_rust_bridge:ignore
 mod call_events;
 /// flutter_rust_bridge:ignore
+mod call_recovery;
+/// flutter_rust_bridge:ignore
 mod call_state;
 /// flutter_rust_bridge:ignore
 mod conversation_sync;
@@ -104,6 +106,9 @@ pub use error::{CoreError, CoreErrorCode};
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod call_events_tests;
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod call_recovery_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod phase2_tests;

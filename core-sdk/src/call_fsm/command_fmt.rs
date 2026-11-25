@@ -195,6 +195,7 @@ const fn signal_body_kind(body: Option<&proto::wire_payload::Body>) -> &'static 
         Some(Body::SfuControlResponse(_)) => "SfuControlResponse",
         Some(Body::SfuEvent(_)) => "SfuEvent",
         Some(Body::ReconnectMedia(_)) => "ReconnectMedia",
+        Some(Body::CallPeerReconnecting(_)) => "CallPeerReconnecting",
         Some(_) => "OtherWirePayload([REDACTED])",
         None => "EmptyWirePayload",
     }

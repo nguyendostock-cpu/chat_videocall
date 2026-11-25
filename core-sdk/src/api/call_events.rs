@@ -8,7 +8,7 @@ use tracing::debug;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 
-use crate::call_fsm::{CallCommand, CallEffect};
+use crate::call_fsm::{CallCommand, CallEffect, CallState};
 use crate::transport::{ActiveTransportHandle, WsTransport as _};
 
 use super::call_event_handlers::{handle_call_terminal_payload, handle_ws_invite};
@@ -73,6 +73,10 @@ pub(super) async fn handle_call_server_payload(
         }
         wire_payload::Body::CallMediaStateUpdate(media) => {
             handle_ws_media_state(media);
+            true
+        }
+        wire_payload::Body::CallPeerReconnecting(recon) => {
+            handle_ws_peer_reconnecting(runtime, recon, now_ms);
             true
         }
         other => handle_call_terminal_payload(runtime, other, now_ms).await,
@@ -154,21 +158,64 @@ fn handle_ws_ice_candidate(runtime: &CoreRuntime, cand: proto::CallIceCandidate)
 }
 
 fn handle_ws_ice_restart(runtime: &CoreRuntime, restart: proto::CallIceRestart, now_ms: i64) {
-    apply_fsm_best_effort(
-        runtime,
-        CallCommand::ReceiveIceRestart {
-            call_id: restart.call_id.clone(),
-            sdp: restart.sdp_offer.clone(),
-            is_answer: restart.is_answer,
-            now_ms,
-        },
-    );
+    let transitioned_to_active =
+        match runtime
+            .call_state()
+            .handle_command(CallCommand::ReceiveIceRestart {
+                call_id: restart.call_id.clone(),
+                sdp: restart.sdp_offer.clone(),
+                is_answer: restart.is_answer,
+                now_ms,
+            }) {
+            Ok(effects) => effects.iter().any(|eff| {
+                matches!(
+                    eff,
+                    CallEffect::StateChanged {
+                        to: CallState::Active,
+                        ..
+                    }
+                )
+            }),
+            Err(err) => {
+                debug!(
+                    target: "core_sdk::api::call_events",
+                    error = %err,
+                    "inbound CallIceRestart did not match active FSM state"
+                );
+                false
+            }
+        };
     publish_call_signal(
-        restart.call_id,
+        restart.call_id.clone(),
         "ICE_RESTART",
         &json!({
             "sdp": restart.sdp_offer,
             "is_answer": restart.is_answer,
+        }),
+    );
+    if restart.is_answer && transitioned_to_active {
+        publish_call_signal(restart.call_id, "MEDIA_CONNECTED", &json!({}));
+    }
+}
+
+fn handle_ws_peer_reconnecting(
+    runtime: &CoreRuntime,
+    recon: proto::CallPeerReconnecting,
+    now_ms: i64,
+) {
+    apply_fsm_best_effort(
+        runtime,
+        CallCommand::PeerReconnecting {
+            call_id: recon.call_id.clone(),
+            now_ms,
+        },
+    );
+    publish_call_signal(
+        recon.call_id,
+        "PEER_RECONNECTING",
+        &json!({
+            "disconnected_user_id": recon.disconnected_user_id,
+            "grace_timeout_secs": recon.grace_timeout_secs,
         }),
     );
 }

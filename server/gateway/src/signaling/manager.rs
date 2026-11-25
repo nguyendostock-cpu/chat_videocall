@@ -171,7 +171,8 @@ impl CallSignalingManager {
                 relay_ice_candidate(&self.deps, &self.lock_registry(), session, m)
             }
             wire_payload::Body::CallIceRestart(m) => {
-                relay_ice_restart(&self.deps, &self.lock_registry(), session, m)
+                let now_ms = self.deps.clock.now_unix_millis();
+                relay_ice_restart(&self.deps, &mut self.lock_registry(), session, m, now_ms)
             }
             wire_payload::Body::CallMediaStateUpdate(m) => {
                 relay_media_state(&self.deps, &self.lock_registry(), session, &m)

@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use chat_sfu_node::room::SFU_REVOCATION_TTL_SECS;
 
+use super::active_calls::CandidateSfuRoom;
 use super::sfu_types::SfuRoomRecord;
 use super::sfu_upgrade::SfuUpgradeRegistry;
 
@@ -76,10 +77,49 @@ impl SfuUpgradeRegistry {
         device_id: Uuid,
         now_ms: i64,
     ) {
-        self.ensure_room_record(room_id.to_owned(), conversation_id, None, None, now_ms);
+        let resolved_conv_id = resolve_room_conversation_id(room_id, conversation_id);
+        self.ensure_room_record(room_id.to_owned(), resolved_conv_id, None, None, now_ms);
         if let Some(room) = self.rooms.get_mut(room_id) {
             room.participants.insert(user_id, device_id);
         }
+    }
+
+    /// Pure read-only RAM filter returning non-empty SFU rooms that `(user_id, device_id)` is
+    /// not currently joined in and has not been kicked/revoked from (`HRK-W5-03`).
+    #[must_use]
+    pub fn list_candidate_rooms_for_user(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+        now_unix_secs: i64,
+    ) -> Vec<CandidateSfuRoom> {
+        let mut candidates: Vec<CandidateSfuRoom> = self
+            .rooms
+            .values()
+            .filter_map(|room| {
+                let conv_id = resolve_room_conversation_id(&room.room_id, room.conversation_id);
+                if conv_id.is_nil() || room.participants.is_empty() {
+                    return None;
+                }
+                if room
+                    .participants
+                    .get(&user_id)
+                    .is_some_and(|&joined_did| joined_did == device_id)
+                {
+                    return None;
+                }
+                if self.is_kicked(&room.room_id, user_id, now_unix_secs) {
+                    return None;
+                }
+                Some(CandidateSfuRoom {
+                    room_id: room.room_id.clone(),
+                    conversation_id: conv_id,
+                    participant_count: room.participants.len(),
+                })
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.room_id.cmp(&b.room_id));
+        candidates
     }
 
     /// Returns and clears `linked_p2p_call_id` once both original 1-1 P2P peers have joined the
@@ -218,4 +258,15 @@ impl SfuUpgradeRegistry {
                 .push(room_id);
         }
     }
+}
+
+fn resolve_room_conversation_id(room_id: &str, conversation_id: Uuid) -> Uuid {
+    if !conversation_id.is_nil() {
+        return conversation_id;
+    }
+    room_id
+        .strip_prefix("sfu-")
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+        .filter(|id| !id.is_nil())
+        .unwrap_or(Uuid::nil())
 }

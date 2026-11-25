@@ -298,6 +298,35 @@ impl CallFsm {
         }])
     }
 
+    pub(super) fn on_peer_reconnecting(
+        &mut self,
+        call_id: &str,
+        now_ms: i64,
+    ) -> Result<Vec<CallEffect>, CallFsmError> {
+        self.ensure_matching_call(call_id)?;
+        if !matches!(
+            self.state,
+            CallState::Connecting | CallState::Active | CallState::Reconnecting
+        ) {
+            return Err(CallFsmError::InvalidTransition {
+                from: self.state,
+                action: "peer_reconnecting",
+            });
+        }
+        self.ice_recovery.on_media_disconnected(now_ms);
+        let from = self.state;
+        self.state = CallState::Reconnecting;
+        if from == CallState::Reconnecting {
+            return Ok(Vec::new());
+        }
+        Ok(vec![CallEffect::StateChanged {
+            call_id: call_id.to_owned(),
+            from,
+            to: CallState::Reconnecting,
+            reason: None,
+        }])
+    }
+
     pub(super) fn on_network_changed(
         &mut self,
         call_id: &str,
