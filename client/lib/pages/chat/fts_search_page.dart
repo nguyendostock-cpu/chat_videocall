@@ -7,7 +7,10 @@ import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
+import 'package:chat_client/shared/ui/app_search_field.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -128,89 +131,49 @@ class _FtsSearchPageState extends ConsumerState<FtsSearchPage> {
             children: <Widget>[
               Padding(
                 padding: const EdgeInsets.all(AppSpacing.md),
-                child: TextField(
+                child: AppSearchField(
                   controller: _searchController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Nhập từ khóa tiếng Việt có hoặc không dấu...',
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppRadii.pill),
-                      borderSide: BorderSide.none,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppRadii.pill),
-                      borderSide: BorderSide.none,
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppRadii.pill),
-                      borderSide: BorderSide(color: colors.primary, width: 1.4),
-                    ),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        if (_searchController.text.isNotEmpty)
-                          IconButton(
-                            tooltip: 'Xóa từ khóa',
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() {});
-                              unawaited(ref.read(provider.notifier).search(''));
-                            },
-                            icon: const Icon(Icons.close, size: 20),
-                          ),
-                        IconButton(
-                          tooltip: 'Tìm kiếm',
-                          onPressed: () {
-                            unawaited(ref.read(provider.notifier).search(_searchController.text));
-                          },
-                          icon: const Icon(Icons.arrow_forward),
-                        ),
-                      ],
-                    ),
-                    isDense: true,
-                  ),
-                  onSubmitted: (value) => ref.read(provider.notifier).search(value),
+                  hintText: 'Nhập từ khóa tiếng Việt có hoặc không dấu...',
+                  clearTooltip: 'Xóa từ khóa',
+                  showSubmitButton: true,
+                  submitTooltip: 'Tìm kiếm',
+                  onClear: () => unawaited(ref.read(provider.notifier).search('')),
+                  onSubmitted: (value) => unawaited(ref.read(provider.notifier).search(value)),
                 ),
               ),
               if (isLoading) const LinearProgressIndicator(minHeight: 2),
               if (errorMessage != null)
                 Padding(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  child: Text(
-                    errorMessage,
-                    style: TextStyle(color: colors.error),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                    AppSpacing.md,
+                    0,
+                  ),
+                  child: AppNoticeBanner(
+                    message: errorMessage,
+                    tone: AppNoticeTone.error,
+                    liveRegion: true,
                   ),
                 ),
               Expanded(
                 child: hits.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.xxl),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                query.isEmpty
-                                    ? Icons.manage_search_rounded
-                                    : Icons.search_off_rounded,
-                                size: 48,
-                                color: colors.onSurfaceVariant,
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              Text(
-                                query.isEmpty
-                                    ? 'Nhập từ khóa để bắt đầu tìm kiếm.'
-                                    : 'Không có kết quả.',
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodyMedium
-                                    ?.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
+                    ? AppEmptyState(
+                        icon:
+                            query.isEmpty ? Icons.manage_search_rounded : Icons.search_off_rounded,
+                        title: query.isEmpty
+                            ? 'Nhập từ khóa để bắt đầu tìm kiếm.'
+                            : 'Không có kết quả.',
+                        primaryAction: query.isNotEmpty
+                            ? TextButton.icon(
+                                onPressed: () {
+                                  _searchController.clear();
+                                  unawaited(ref.read(provider.notifier).search(''));
+                                },
+                                icon: const Icon(Icons.close, size: 18),
+                                label: const Text('Xóa từ khóa'),
+                              )
+                            : null,
                       )
                     : AdaptiveScrollbar(
                         builder: (context, scrollController) => ListView.separated(

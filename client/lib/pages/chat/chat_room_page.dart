@@ -13,6 +13,7 @@ import 'package:chat_client/features/chat/group_details_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/features/storage/storage_pressure_controller.dart';
+import 'package:chat_client/pages/chat/chat_room_banners.dart';
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
@@ -20,15 +21,13 @@ import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
-import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_app_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
 import 'package:chat_client/widgets/chat/message_composer_bar.dart';
-import 'package:chat_client/widgets/e2ee/e2ee_key_change_banner.dart';
 import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
-import 'package:chat_client/widgets/storage/low_storage_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -133,22 +132,18 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   }
 
   Future<void> _handleGroupSfuCall(String roomTitle) async {
-    final overrideCallback = widget.onStartGroupSfuCall;
-    if (overrideCallback != null) {
-      overrideCallback();
+    if (widget.onStartGroupSfuCall != null) {
+      widget.onStartGroupSfuCall!();
       return;
     }
     if (_guardExistingCall()) return;
     final joined = await ref
         .read(groupCallControllerProvider.notifier)
         .joinOrStartGroupCall(conversationId: widget.conversationId, roomTitle: roomTitle);
-    if (!mounted) return;
-    final groupState = ref.read(groupCallControllerProvider);
-    if (!joined) {
-      final errMsg = groupState.errorMessage;
-      if (errMsg != null && errMsg.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errMsg)));
-      }
+    if (!mounted || joined) return;
+    final errMsg = ref.read(groupCallControllerProvider).errorMessage;
+    if (errMsg != null && errMsg.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errMsg)));
     }
   }
 
@@ -163,20 +158,17 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     return null;
   }
 
-  String _resolveConversationTitle(AsyncValue<List<ConversationSummaryDto>> conversationsAsync) {
-    final conv = _findConversation(conversationsAsync);
-    return safeConversationTitle(title: conv?.title, isGroup: widget.isGroup);
-  }
+  String _resolveConversationTitle(AsyncValue<List<ConversationSummaryDto>> conversationsAsync) =>
+      safeConversationTitle(
+        title: _findConversation(conversationsAsync)?.title,
+        isGroup: widget.isGroup,
+      );
 
   Map<String, String> _resolveMemberNames() {
     final detailsProvider = groupDetailsProvider(widget.conversationId);
-    if (!ref.exists(detailsProvider)) {
-      return const <String, String>{};
-    }
+    if (!ref.exists(detailsProvider)) return const <String, String>{};
     final detail = ref.watch(detailsProvider).asData?.value;
-    if (detail == null || detail.members.isEmpty) {
-      return const <String, String>{};
-    }
+    if (detail == null || detail.members.isEmpty) return const <String, String>{};
     return <String, String>{
       for (final member in detail.members)
         if (member.displayName.trim().isNotEmpty) member.userId: member.displayName.trim(),
@@ -248,23 +240,14 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   Widget build(BuildContext context) {
     final provider = chatRoomProvider(_args);
     final room = ref.watch(provider);
-    final roomNotifier = ref.read(provider.notifier);
-    final currentUserId = ref.watch(authSessionProvider)?.user.id;
     final connectionState = ref.watch(connectionStateProvider);
     final roomTitle = ref.watch(conversationListProvider.select(_resolveConversationTitle));
-    final myRole = ref.watch(conversationListProvider.select((v) => _findConversation(v)?.myRole));
-    final memberNamesById = _resolveMemberNames();
-    final e2eeProvider = e2eeControllerProvider(widget.conversationId);
-    final e2eeState = ref.watch(e2eeProvider);
-    final storageHealth = ref.watch(storagePressureControllerProvider);
-    final storageNotifier = ref.read(storagePressureControllerProvider.notifier);
+    final e2eeState = ref.watch(e2eeControllerProvider(widget.conversationId));
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showFullGroupCallLabel = constraints.maxWidth >= 480;
         final isCompactApple = AppBreakpoints.isApplePlatform(Theme.of(context).platform) &&
             constraints.maxWidth < AppBreakpoints.mediumMinWidth;
-
         return Scaffold(
           appBar: ChatRoomAppBar(
             conversationId: widget.conversationId,
@@ -272,7 +255,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
             isGroup: widget.isGroup,
             embeddedMode: widget.embeddedMode,
             isCompactApple: isCompactApple,
-            showFullGroupCallLabel: showFullGroupCallLabel,
+            showFullGroupCallLabel: constraints.maxWidth >= 480,
             conversationRemoved: room.conversationRemoved,
             connectionState: connectionState,
             e2eeEnabled: e2eeState.enabled,
@@ -292,89 +275,80 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
             onToggleInspector: widget.onToggleInspector ??
                 () => unawaited(context.push(AppRoutes.groupDetailsPath(widget.conversationId))),
           ),
-          body: Column(
-            children: <Widget>[
-              if (widget.showLowStorageBanner && storageHealth.isLowStorage)
-                LowStorageBanner(
-                  health: storageHealth,
-                  onQuickClearMediaCache: () => unawaited(storageNotifier.quickClearMediaCache()),
-                  onRefresh: () => unawaited(storageNotifier.refresh()),
-                ),
-              if (e2eeState.activeKeyChanges.isNotEmpty)
-                E2eeKeyChangeBanner(
-                  notice: e2eeState.activeKeyChanges.first,
-                  onVerifySafetyNumber: () => unawaited(
-                    showSafetyNumberDialog(
-                      context: context,
-                      conversationId: widget.conversationId,
-                      peerUserId: e2eeState.activeKeyChanges.first.peerUserId,
-                    ),
-                  ),
-                  onAcceptNewKey: () => unawaited(
-                    ref
-                        .read(e2eeProvider.notifier)
-                        .acceptKeyChange(e2eeState.activeKeyChanges.first.peerUserId),
-                  ),
-                ),
-              if (room.conversationRemoved)
-                MaterialBanner(
-                  content: const Text('Bạn không còn là thành viên của cuộc trò chuyện này.'),
-                  actions: <Widget>[
-                    TextButton(
-                      onPressed: widget.onBackPressed ?? () => context.pop(),
-                      child: const Text('Quay lại'),
-                    ),
-                  ],
-                ),
-              if (room.errorMessage != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.lg,
-                    vertical: AppSpacing.sm,
-                  ),
-                  child: Text(
-                    room.errorMessage!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
-                  ),
-                ),
-              Expanded(
-                child: room.isLoading
-                    ? const Center(child: AdaptiveLoadingIndicator())
-                    : MessageBubbleList(
-                        messages: room.messages,
-                        currentUserId: currentUserId,
-                        currentUserRole: myRole,
-                        isGroup: widget.isGroup,
-                        anchorRowId: widget.anchorRowId,
-                        memberNamesById: memberNamesById,
-                        highlightedRowId: room.highlightedRowId,
-                        mediaExpiredIds: room.mediaExpiredIds,
-                        hasMoreOlder: room.hasMoreOlder,
-                        isLoadingMore: room.isLoadingMore,
-                        desyncMessageIds: e2eeState.desyncMessageIds,
-                        resyncingMessageIds: e2eeState.resyncingMessageIds,
-                        onRetryDesync: (id) =>
-                            unawaited(ref.read(e2eeProvider.notifier).requestResync(id)),
-                        onLoadOlder: () => unawaited(roomNotifier.loadOlderMessages()),
-                        onRetryOutbox: (id) => unawaited(roomNotifier.retryOutboxMessage(id)),
-                        onEditMessage: (msg) => unawaited(_openEditDialog(msg)),
-                        onRevokeMessage: (id) => unawaited(roomNotifier.revokeMessage(id)),
-                        onOpenMedia: (msg) => unawaited(_openMediaViewer(msg)),
-                        onReportMessage: (msg) => unawaited(
-                          _openReportDialog(messageId: msg.serverMsgId, targetUserId: msg.senderId),
-                        ),
-                      ),
-              ),
-              MessageComposerBar(
-                controller: _messageController,
-                enabled: !room.conversationRemoved,
-                onAttachMedia: () => unawaited(_pickAndSendMedia()),
-                onSendText: () => unawaited(_sendText()),
-              ),
-            ],
-          ),
+          body: _buildRoomBody(context, room, roomTitle),
         );
       },
+    );
+  }
+
+  Widget _buildRoomBody(BuildContext context, ChatRoomState room, String roomTitle) {
+    final roomNotifier = ref.read(chatRoomProvider(_args).notifier);
+    final e2eeProvider = e2eeControllerProvider(widget.conversationId);
+    final e2eeState = ref.watch(e2eeProvider);
+    final storageHealth = ref.watch(storagePressureControllerProvider);
+    final storageNotifier = ref.read(storagePressureControllerProvider.notifier);
+    final myRole = ref.watch(conversationListProvider.select((v) => _findConversation(v)?.myRole));
+
+    return Column(
+      children: <Widget>[
+        ChatRoomNoticeBanners(
+          room: room,
+          e2eeState: e2eeState,
+          storageHealth: storageHealth,
+          showLowStorageBanner: widget.showLowStorageBanner,
+          onQuickClearMediaCache: () => unawaited(storageNotifier.quickClearMediaCache()),
+          onRefreshStorage: () => unawaited(storageNotifier.refresh()),
+          onVerifySafetyNumber: (peerId) => unawaited(
+            showSafetyNumberDialog(
+              context: context,
+              conversationId: widget.conversationId,
+              peerUserId: peerId,
+            ),
+          ),
+          onAcceptNewKey: (peerId) =>
+              unawaited(ref.read(e2eeProvider.notifier).acceptKeyChange(peerId)),
+          onBackPressed: widget.onBackPressed ?? () => context.pop(),
+        ),
+        Expanded(
+          child: room.isLoading
+              ? ColoredBox(
+                  color: AppSemanticColors.of(context).chatCanvasSurface,
+                  child: const Center(child: AdaptiveLoadingIndicator()),
+                )
+              : MessageBubbleList(
+                  messages: room.messages,
+                  currentUserId: ref.watch(authSessionProvider)?.user.id,
+                  currentUserRole: myRole,
+                  isGroup: widget.isGroup,
+                  roomTitle: roomTitle,
+                  conversationId: widget.conversationId,
+                  anchorRowId: widget.anchorRowId,
+                  memberNamesById: _resolveMemberNames(),
+                  highlightedRowId: room.highlightedRowId,
+                  mediaExpiredIds: room.mediaExpiredIds,
+                  hasMoreOlder: room.hasMoreOlder,
+                  isLoadingMore: room.isLoadingMore,
+                  desyncMessageIds: e2eeState.desyncMessageIds,
+                  resyncingMessageIds: e2eeState.resyncingMessageIds,
+                  onRetryDesync: (id) =>
+                      unawaited(ref.read(e2eeProvider.notifier).requestResync(id)),
+                  onLoadOlder: () => unawaited(roomNotifier.loadOlderMessages()),
+                  onRetryOutbox: (id) => unawaited(roomNotifier.retryOutboxMessage(id)),
+                  onEditMessage: (msg) => unawaited(_openEditDialog(msg)),
+                  onRevokeMessage: (id) => unawaited(roomNotifier.revokeMessage(id)),
+                  onOpenMedia: (msg) => unawaited(_openMediaViewer(msg)),
+                  onReportMessage: (msg) => unawaited(
+                    _openReportDialog(messageId: msg.serverMsgId, targetUserId: msg.senderId),
+                  ),
+                ),
+        ),
+        MessageComposerBar(
+          controller: _messageController,
+          enabled: !room.conversationRemoved,
+          onAttachMedia: () => unawaited(_pickAndSendMedia()),
+          onSendText: () => unawaited(_sendText()),
+        ),
+      ],
     );
   }
 }

@@ -1,4 +1,6 @@
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/group_inspector_panel.dart';
 import 'package:flutter/material.dart';
@@ -16,69 +18,27 @@ class EmptyWorkspaceDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final semantic = AppSemanticColors.of(context);
     return ColoredBox(
-      color: colors.surfaceContainerLowest,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xxl),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    color: colors.secondaryContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.forum_outlined,
-                    size: 36,
-                    color: colors.onSecondaryContainer,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                Text(
-                  'Bắt đầu trò chuyện',
-                  style: textTheme.titleMedium,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  'Chọn một cuộc trò chuyện hoặc nhấn Ctrl/Cmd+K để tìm kiếm.',
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-                ),
-                if (onCreateConversation != null || onOpenQuickSearch != null) ...<Widget>[
-                  const SizedBox(height: AppSpacing.xl),
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    alignment: WrapAlignment.center,
-                    children: <Widget>[
-                      if (onCreateConversation != null)
-                        FilledButton.icon(
-                          onPressed: onCreateConversation,
-                          icon: const Icon(Icons.add_comment_outlined, size: 18),
-                          label: const Text('Tạo hội thoại'),
-                        ),
-                      if (onOpenQuickSearch != null)
-                        OutlinedButton.icon(
-                          onPressed: onOpenQuickSearch,
-                          icon: const Icon(Icons.search, size: 18),
-                          label: const Text('Tìm kiếm (Ctrl+K)'),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
+      color: semantic.chatCanvasSurface,
+      child: AppEmptyState(
+        icon: Icons.forum_outlined,
+        title: 'Bắt đầu trò chuyện',
+        description: 'Chọn một cuộc trò chuyện hoặc nhấn Ctrl/Cmd+K để tìm kiếm.',
+        primaryAction: onCreateConversation != null
+            ? FilledButton.icon(
+                onPressed: onCreateConversation,
+                icon: const Icon(Icons.add_comment_outlined, size: 18),
+                label: const Text('Tạo hội thoại'),
+              )
+            : null,
+        secondaryAction: onOpenQuickSearch != null
+            ? OutlinedButton.icon(
+                onPressed: onOpenQuickSearch,
+                icon: const Icon(Icons.search, size: 18),
+                label: const Text('Tìm kiếm (Ctrl+K)'),
+              )
+            : null,
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/settings/transport_region_chip.dart';
@@ -236,40 +237,22 @@ class MasterDegradedBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final semantic = AppSemanticColors.of(context);
     final isDraining = status == ConnectionStateDto.draining;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-      decoration: BoxDecoration(
-        color: semantic.warningContainer,
-        borderRadius: BorderRadius.circular(AppRadii.sm),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            isDraining ? Icons.engineering_outlined : Icons.wifi_off,
-            size: 16,
-            color: semantic.onWarningContainer,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              isDraining
-                  ? 'Đang bảo trì — vẫn đọc lịch sử cục bộ.'
-                  : 'Ngoại tuyến — vẫn đọc & tìm FTS5 cục bộ.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: semantic.onWarningContainer,
-                  ),
-            ),
-          ),
-        ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
+      child: AppNoticeBanner(
+        message: isDraining
+            ? 'Đang bảo trì — vẫn đọc lịch sử cục bộ.'
+            : 'Ngoại tuyến — vẫn đọc & tìm FTS5 cục bộ.',
+        tone: AppNoticeTone.warning,
+        icon: isDraining ? Icons.engineering_outlined : Icons.wifi_off,
+        liveRegion: true,
       ),
     );
   }
 }
 
-/// Bottom connection state indicator with icon + color (never color alone) and optional transport pill.
+/// Bottom connection state indicator with icon + color and optional transport pill.
 class MasterConnectionFooter extends StatelessWidget {
   const MasterConnectionFooter({
     required this.status,

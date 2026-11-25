@@ -211,7 +211,7 @@ class _EditMessageDialogState extends State<EditMessageDialog> {
       content: TextField(
         controller: _controller,
         maxLines: 3,
-        decoration: const InputDecoration(border: OutlineInputBorder()),
+        decoration: const InputDecoration(hintText: 'Nhập nội dung tin nhắn...'),
       ),
       actions: <Widget>[
         TextButton(

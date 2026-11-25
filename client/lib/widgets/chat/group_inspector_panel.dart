@@ -55,7 +55,7 @@ class GroupInspectorPanel extends ConsumerWidget {
         detailAsync.value?.summary.isGroup == false ? 'Thông tin liên hệ' : 'Thông tin phòng';
 
     return Material(
-      color: colors.surfaceContainerLow,
+      color: colors.surface,
       child: SizedBox(
         width: AppSpacing.inspectorPaneWidth,
         child: Column(

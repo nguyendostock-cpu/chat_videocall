@@ -16,6 +16,7 @@ import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/group_details_dialogs.dart';
@@ -190,22 +191,11 @@ class GroupDetailsPage extends ConsumerWidget {
               skipLoadingOnRefresh: true,
               skipLoadingOnReload: true,
               loading: () => const Center(child: AdaptiveLoadingIndicator()),
-              error: (error, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.xxl),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(resolveCoreErrorMessage(error), textAlign: TextAlign.center),
-                      const SizedBox(height: AppSpacing.md),
-                      FilledButton(
-                        onPressed: () => unawaited(
-                          ref.read(groupDetailsProvider(conversationId).notifier).refresh(),
-                        ),
-                        child: const Text('Thử lại'),
-                      ),
-                    ],
-                  ),
+              error: (error, _) => AppErrorState(
+                message: resolveCoreErrorMessage(error),
+                retryLabel: 'Thử lại',
+                onRetry: () => unawaited(
+                  ref.read(groupDetailsProvider(conversationId).notifier).refresh(),
                 ),
               ),
               data: (detail) => _buildContent(

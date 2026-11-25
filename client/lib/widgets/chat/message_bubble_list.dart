@@ -6,15 +6,19 @@ import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/call/call_event_bubble.dart';
 import 'package:chat_client/widgets/chat/message_bubble_card.dart';
+import 'package:chat_client/widgets/chat/message_timeline_chip.dart';
 import 'package:chat_client/widgets/e2ee/e2ee_desync_message_card.dart';
 import 'package:flutter/material.dart';
 
 const int _kMessageGroupWindowMs = 3 * 60 * 1000;
 const double _kScrollToBottomThreshold = 180.0;
+const String _kEmptyRoomMessage = 'Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên.';
 
 /// Renders the scrollable chat timeline with date separators, grouped bubbles, and system chips.
 class MessageBubbleList extends StatefulWidget {
@@ -31,6 +35,8 @@ class MessageBubbleList extends StatefulWidget {
     required this.onRevokeMessage,
     required this.onOpenMedia,
     this.isGroup = false,
+    this.roomTitle,
+    this.conversationId,
     this.anchorRowId,
     this.memberNamesById = const <String, String>{},
     this.currentUserRole,
@@ -54,6 +60,8 @@ class MessageBubbleList extends StatefulWidget {
   final ValueChanged<String> onRevokeMessage;
   final ValueChanged<MessageDto> onOpenMedia;
   final bool isGroup;
+  final String? roomTitle;
+  final String? conversationId;
   final int? anchorRowId;
   final Map<String, String> memberNamesById;
   final MemberRoleDto? currentUserRole;
@@ -165,21 +173,27 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final canvasColor = AppSemanticColors.of(context).chatCanvasSurface;
     if (widget.messages.isEmpty) {
+      final title = widget.roomTitle?.trim();
+      final hasTitle = title != null && title.isNotEmpty;
       return ColoredBox(
-        color: colors.surfaceContainerLowest,
-        child: const Center(
-          child: Padding(
-            padding: EdgeInsets.all(AppSpacing.lg),
-            child: Text('Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên.'),
+        color: canvasColor,
+        child: AppEmptyState(
+          customLeading: AppAvatar(
+            displayName: hasTitle ? title : 'Hội thoại',
+            seedId: widget.conversationId,
+            radius: 32,
+            isGroup: widget.isGroup,
           ),
+          title: hasTitle ? title : _kEmptyRoomMessage,
+          description: hasTitle ? _kEmptyRoomMessage : null,
         ),
       );
     }
 
     return ColoredBox(
-      color: colors.surfaceContainerLowest,
+      color: canvasColor,
       child: Stack(
         children: <Widget>[
           AdaptiveScrollbar(
@@ -239,7 +253,10 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _TimelineChip(text: formatDateSeparator(msg.createdAtMs), verticalPadding: AppSpacing.sm),
+        MessageTimelineChip(
+          text: formatDateSeparator(msg.createdAtMs),
+          verticalPadding: AppSpacing.sm,
+        ),
         itemWidget,
       ],
     );
@@ -250,32 +267,8 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
     required bool isFirstInGroup,
     required bool isLastInGroup,
   }) {
-    if (msg.markerKind != null) {
-      final key = msg.markerKind == TimelineMarkerKind.syncGapExpired
-          ? L10nKeys.infoSyncGapExpired
-          : L10nKeys.infoSyncEpochReset;
-      return _TimelineChip(text: L10nKeys.resolve(key), verticalPadding: AppSpacing.sm);
-    }
-    if (msg.msgType == MessageTypeDto.systemGroup || msg.systemEvent != null) {
-      final text = msg.systemEvent != null
-          ? _formatSystemEvent(msg.systemEvent!)
-          : (msg.bodyText ?? 'Sự kiện nhóm');
-      return _TimelineChip(text: text, verticalPadding: 6);
-    }
-    if (msg.msgType == MessageTypeDto.callEvent) {
-      return CallEventBubble(rawBody: msg.bodyText);
-    }
-    final desyncKey = msg.serverMsgId ?? msg.clientMsgId ?? '${msg.localRowId}';
-    if (_isDesync(msg)) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-        child: E2eeDesyncMessageCard(
-          isMine: widget.currentUserId != null && msg.senderId == widget.currentUserId,
-          isRetrying: widget.resyncingMessageIds.contains(desyncKey),
-          onRetrySync: () => widget.onRetryDesync?.call(desyncKey),
-        ),
-      );
-    }
+    final nonBubble = _buildNonBubbleItem(msg);
+    if (nonBubble != null) return nonBubble;
 
     final isMine = widget.currentUserId != null && msg.senderId == widget.currentUserId;
     final mediaId = msg.mediaId ?? msg.media?.mediaId;
@@ -297,27 +290,21 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
       onCopyMessage: widget.onCopyMessage,
     );
 
-    final padding = EdgeInsets.only(
-      top: isFirstInGroup ? AppSpacing.sm : 2.0,
-      bottom: isLastInGroup ? AppSpacing.xs : 0.0,
-    );
+    final padding = EdgeInsets.only(top: isFirstInGroup ? 10.0 : 2.0);
     if (!widget.isGroup || isMine) return Padding(padding: padding, child: card);
 
     return Padding(
       padding: padding,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: <Widget>[
           SizedBox(
             width: 30,
-            child: isFirstInGroup
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: AppAvatar(
-                      displayName: senderName ?? 'Thành viên',
-                      seedId: msg.senderId,
-                      radius: 14,
-                    ),
+            child: isLastInGroup
+                ? AppAvatar(
+                    displayName: senderName ?? 'Thành viên',
+                    seedId: msg.senderId,
+                    radius: 14,
                   )
                 : null,
           ),
@@ -328,57 +315,31 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
     );
   }
 
-  String _formatSystemEvent(ConversationEventDto event) {
-    final targetId = event.targetUserId.trim();
-    final targetName = _resolveMemberDisplayName(targetId) ??
-        (targetId.isNotEmpty && !looksLikeRawUuid(targetId) ? targetId : null);
-    return switch (event.eventKind) {
-      'CREATED' => 'Cuộc trò chuyện đã được tạo',
-      'UPDATED' => event.newTitle != null && event.newTitle!.trim().isNotEmpty
-          ? 'Tên nhóm đã đổi thành "${event.newTitle}"'
-          : 'Thông tin nhóm đã được cập nhật',
-      'MEMBER_ADDED' => targetName != null
-          ? '$targetName đã được thêm vào nhóm'
-          : 'Một thành viên đã được thêm vào nhóm',
-      'MEMBER_REMOVED' =>
-        targetName != null ? '$targetName đã rời nhóm' : 'Một thành viên đã rời nhóm',
-      'ROLE_CHANGED' => targetName != null
-          ? 'Vai trò của $targetName đổi thành ${event.newRole?.name ?? 'member'}'
-          : 'Vai trò của một thành viên đã được cập nhật',
-      _ => 'Sự kiện nhóm đã được cập nhật',
-    };
-  }
-}
-
-class _TimelineChip extends StatelessWidget {
-  const _TimelineChip({required this.text, required this.verticalPadding});
-
-  final String text;
-  final double verticalPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: verticalPadding),
-      child: Center(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(AppRadii.pill),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Text(
-              text,
-              textAlign: TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          ),
+  Widget? _buildNonBubbleItem(MessageDto msg) {
+    if (msg.markerKind != null) {
+      final key = msg.markerKind == TimelineMarkerKind.syncGapExpired
+          ? L10nKeys.infoSyncGapExpired
+          : L10nKeys.infoSyncEpochReset;
+      return MessageTimelineChip(text: L10nKeys.resolve(key), verticalPadding: AppSpacing.sm);
+    }
+    if (msg.msgType == MessageTypeDto.systemGroup || msg.systemEvent != null) {
+      final text = msg.systemEvent != null
+          ? formatConversationSystemEvent(msg.systemEvent!, _resolveMemberDisplayName)
+          : (msg.bodyText ?? 'Sự kiện nhóm');
+      return MessageTimelineChip(text: text, verticalPadding: 6);
+    }
+    if (msg.msgType == MessageTypeDto.callEvent) return CallEventBubble(rawBody: msg.bodyText);
+    if (_isDesync(msg)) {
+      final desyncKey = msg.serverMsgId ?? msg.clientMsgId ?? '${msg.localRowId}';
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        child: E2eeDesyncMessageCard(
+          isMine: widget.currentUserId != null && msg.senderId == widget.currentUserId,
+          isRetrying: widget.resyncingMessageIds.contains(desyncKey),
+          onRetrySync: () => widget.onRetryDesync?.call(desyncKey),
         ),
-      ),
-    );
+      );
+    }
+    return null;
   }
 }
