@@ -121,6 +121,8 @@ class CallTestHarness {
       () => androidCall.startCallForegroundService(
         callId: any(named: 'callId'),
         hasVideo: any(named: 'hasVideo'),
+        callerName: any(named: 'callerName'),
+        isGroup: any(named: 'isGroup'),
       ),
     ).thenAnswer((_) async {});
     when(() => androidCall.stopCallForegroundService(callId: any(named: 'callId')))
@@ -166,6 +168,12 @@ class CallTestHarness {
         toCallId: any(named: 'toCallId'),
       ),
     ).thenAnswer((_) async => true);
+    when(
+      () => webRtc.createIceRestartAnswer(
+        callId: any(named: 'callId'),
+        remoteSdpOffer: any(named: 'remoteSdpOffer'),
+      ),
+    ).thenAnswer((_) async => 'v=0-ice-restart-answer');
     when(() => webRtc.disposeSession(callId: any(named: 'callId'))).thenAnswer((_) async {});
   }
 

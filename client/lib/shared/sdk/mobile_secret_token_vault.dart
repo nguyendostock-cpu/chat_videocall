@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Injectable key-value secure storage contract for unit testing without native plugins.
@@ -10,12 +11,26 @@ abstract interface class KeyValueSecretStorage {
 /// Production [KeyValueSecretStorage] adapter backed by `flutter_secure_storage` (`Keychain`/`Keystore`).
 class FlutterKeyValueSecretStorage implements KeyValueSecretStorage {
   FlutterKeyValueSecretStorage({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(resetOnError: true),
+            );
 
   final FlutterSecureStorage _storage;
 
   @override
-  Future<String?> read({required String key}) => _storage.read(key: key);
+  Future<String?> read({required String key}) async {
+    try {
+      return await _storage.read(key: key);
+    } on PlatformException {
+      try {
+        await _storage.delete(key: key);
+      } on PlatformException {
+        // Best-effort cleanup of corrupted Android Keystore entry.
+      }
+      return null;
+    }
+  }
 
   @override
   Future<void> write({required String key, required String value}) {

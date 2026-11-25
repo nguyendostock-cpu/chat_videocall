@@ -6,6 +6,7 @@ enum AndroidCallEventKind {
   telecomDisconnected,
   incomingPush,
   incomingUiOpened,
+  activeCallOpened,
   telecomAudioState,
 }
 
@@ -23,6 +24,7 @@ class AndroidCallEvent {
     this.muted,
     this.audioRoute,
     this.fullScreenAllowed,
+    this.isGroup,
   });
 
   final AndroidCallEventKind kind;
@@ -36,6 +38,7 @@ class AndroidCallEvent {
   final bool? muted;
   final String? audioRoute;
   final bool? fullScreenAllowed;
+  final bool? isGroup;
 }
 
 /// Snapshot of Android 14+ call notification and battery optimization permissions (`US-022`).
@@ -104,6 +107,11 @@ AndroidCallEvent? parseAndroidCallEvent(Object? rawEvent) {
             _readString(rawEvent, 'callerUserId') ?? _readString(rawEvent, 'caller_user_id'),
         callerName: _readString(rawEvent, 'callerName'),
         hasVideo: _readBool(rawEvent, 'hasVideo'),
+      ),
+    'active_call_opened' => AndroidCallEvent(
+        kind: AndroidCallEventKind.activeCallOpened,
+        callId: callId,
+        isGroup: _readBool(rawEvent, 'isGroup') ?? false,
       ),
     'telecom_audio_state' => AndroidCallEvent(
         kind: AndroidCallEventKind.telecomAudioState,

@@ -50,15 +50,20 @@ class CallKitBridge {
   CallKitBridge({
     MethodChannel channel = const MethodChannel('chat.videocall/callkit'),
     EventChannel eventChannel = const EventChannel('chat.videocall/callkit_events'),
+    bool? isIosOverride,
   })  : _channel = channel,
-        _eventChannel = eventChannel;
+        _eventChannel = eventChannel,
+        _isIosOverride = isIosOverride;
 
   final MethodChannel _channel;
   final EventChannel _eventChannel;
+  final bool? _isIosOverride;
   final StreamController<CallKitActionEvent> _actionController =
       StreamController<CallKitActionEvent>.broadcast();
   StreamSubscription<Object?>? _eventSubscription;
   bool _listenersRegistered = false;
+
+  bool get isIos => _isIosOverride ?? (defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Stream of OS-initiated call actions (answer, decline, hangup, mute, VoIP push/token).
   Stream<CallKitActionEvent> get actions {
@@ -147,7 +152,7 @@ class CallKitBridge {
   }
 
   void _ensureListeners() {
-    if (_listenersRegistered) {
+    if (!isIos || _listenersRegistered) {
       return;
     }
     _listenersRegistered = true;
@@ -321,6 +326,9 @@ class CallKitBridge {
   }
 
   Future<T?> _invokeSafe<T>(String method, [Map<String, Object?>? args]) async {
+    if (!isIos) {
+      return null;
+    }
     try {
       return await _channel.invokeMethod<T>(method, args);
     } on MissingPluginException {

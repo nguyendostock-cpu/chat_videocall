@@ -31,6 +31,7 @@ class CallOsEventRouter {
     required this.onSetAudioRoute,
     required this.onIncomingPush,
     required this.onActivateConversation,
+    this.onOpenActiveCall,
   });
 
   final CallSessionView Function() readState;
@@ -42,6 +43,7 @@ class CallOsEventRouter {
   final Future<void> Function(CallAudioRoute route) onSetAudioRoute;
   final IncomingPushCallback onIncomingPush;
   final void Function(String conversationId) onActivateConversation;
+  final void Function({required String callId, required bool isGroup})? onOpenActiveCall;
 
   Future<void> handleCallKitAction(CallKitActionEvent action) async {
     if (action.kind == CallKitActionKind.voipTokenUpdated) {
@@ -90,6 +92,12 @@ class CallOsEventRouter {
   }
 
   Future<void> handleAndroidCallEvent(AndroidCallEvent event) async {
+    if (event.kind == AndroidCallEventKind.activeCallOpened) {
+      if (event.callId.isNotEmpty) {
+        onOpenActiveCall?.call(callId: event.callId, isGroup: event.isGroup ?? false);
+      }
+      return;
+    }
     final current = readState();
     if (event.kind == AndroidCallEventKind.incomingPush ||
         event.kind == AndroidCallEventKind.incomingUiOpened) {
@@ -133,6 +141,7 @@ class CallOsEventRouter {
         }
       case AndroidCallEventKind.incomingPush:
       case AndroidCallEventKind.incomingUiOpened:
+      case AndroidCallEventKind.activeCallOpened:
         break;
     }
   }

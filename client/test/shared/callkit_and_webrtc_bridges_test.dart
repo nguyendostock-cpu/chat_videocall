@@ -34,7 +34,7 @@ void main() {
         }
         return true;
       });
-      final callKit = CallKitBridge();
+      final callKit = CallKitBridge(isIosOverride: true);
       addTearDown(callKit.dispose);
 
       // Act
@@ -68,7 +68,7 @@ void main() {
       // Arrange
       attachMockEventChannel(messenger, callKitEventsName);
       messenger.setMockMethodCallHandler(callKitChannel, (call) async => null);
-      final callKit = CallKitBridge();
+      final callKit = CallKitBridge(isIosOverride: true);
       final events = <CallKitActionEvent>[];
       final sub = callKit.actions.listen(events.add);
       addTearDown(() async {
@@ -130,6 +130,75 @@ void main() {
       expect(events[4].reason, 'NETWORK_LOST');
       expect(events[5].kind, CallKitActionKind.answer);
       expect(events[5].callId, 'c-legacy');
+    });
+
+    test('should be a strict no-op on non-iOS platforms without touching native channels',
+        () async {
+      // Arrange
+      final invoked = <String>[];
+      messenger.setMockMethodCallHandler(callKitChannel, (call) async {
+        invoked.add(call.method);
+        return true;
+      });
+      messenger.setMockMethodCallHandler(const MethodChannel(callKitEventsName), (call) async {
+        invoked.add('events:${call.method}');
+        return null;
+      });
+      final callKit = CallKitBridge();
+      final sub = callKit.actions.listen((_) {});
+      addTearDown(() async {
+        await sub.cancel();
+        await callKit.dispose();
+      });
+
+      // Act
+      await callKit.reportOutgoingCall(callId: 'c-and-1', calleeName: 'Bob', hasVideo: false);
+      await callKit.reportCallConnected(callId: 'c-and-1');
+      await callKit.setMuted(callId: 'c-and-1', muted: true);
+      final token = await callKit.getVoipPushToken();
+      await callKit.endCall(callId: 'c-and-1', reason: 'NORMAL');
+
+      // Assert
+      expect(callKit.isIos, isFalse);
+      expect(token, isNull);
+      expect(invoked, isEmpty);
+    });
+
+    test('should support createIceRestartAnswer via native channel and fallback SDP', () async {
+      // Arrange
+      Map<Object?, Object?>? recordedArgs;
+      messenger.setMockMethodCallHandler(webRtcChannel, (call) async {
+        if (call.method == 'createIceRestartAnswer') {
+          recordedArgs = call.arguments as Map<Object?, Object?>?;
+          return <String, Object?>{'sdp': 'v=0-native-restart-answer\r\na=setup:active\r\n'};
+        }
+        return null;
+      });
+      final webRtc = WebRtcMediaBridge();
+
+      // Act 1: Native channel response
+      final nativeAnswer = await webRtc.createIceRestartAnswer(
+        callId: 'c-rec-1',
+        remoteSdpOffer: 'v=0\r\nm=audio 9\r\nm=video 9\r\n',
+      );
+
+      // Assert 1
+      expect(nativeAnswer, contains('v=0-native-restart-answer'));
+      expect(recordedArgs, <String, Object?>{
+        'callId': 'c-rec-1',
+        'remoteSdpOffer': 'v=0\r\nm=audio 9\r\nm=video 9\r\n',
+      });
+
+      // Act 2: Fallback SDP when native channel absent
+      messenger.setMockMethodCallHandler(webRtcChannel, null);
+      final fallbackAnswer = await webRtc.createIceRestartAnswer(
+        callId: 'c-rec-1',
+        remoteSdpOffer: 'v=0\r\nm=audio 9\r\nm=video 9\r\n',
+      );
+
+      // Assert 2
+      expect(fallbackAnswer, contains('a=setup:active'));
+      expect(fallbackAnswer, contains('m=video 9 UDP/TLS/RTP/SAVPF 96 98'));
     });
 
     test('should support createRendererTexture, disposeRendererTexture, rebindSession & DTLS SDP',

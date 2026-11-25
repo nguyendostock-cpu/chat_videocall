@@ -187,6 +187,8 @@ void main() {
         () => harness.androidCall.startCallForegroundService(
           callId: any(named: 'callId'),
           hasVideo: any(named: 'hasVideo'),
+          callerName: any(named: 'callerName'),
+          isGroup: any(named: 'isGroup'),
         ),
       ).thenAnswer((_) async {});
       when(

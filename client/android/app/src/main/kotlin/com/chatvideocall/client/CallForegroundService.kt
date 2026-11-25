@@ -51,10 +51,18 @@ class CallForegroundService : Service() {
         val callerName = intent?.getStringExtra(EXTRA_CALLER_NAME).orEmpty().ifEmpty { "Active Call" }
         val wantMic = intent?.getBooleanExtra(EXTRA_INCLUDE_MIC, true) ?: true
         val wantCamera = intent?.getBooleanExtra(EXTRA_INCLUDE_CAMERA, false) ?: false
-        startCallForeground(callId, callerName, wantMic, wantCamera)
+        val isGroup = intent?.getBooleanExtra(EXTRA_IS_GROUP, false) ?: false
+        startCallForeground(callId, callerName, wantMic, wantCamera, isGroup)
         return START_NOT_STICKY
       }
     }
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    stopForegroundSafely()
+    getSystemService(NotificationManager::class.java)?.cancel(ONGOING_NOTIFICATION_ID)
+    stopSelf()
+    super.onTaskRemoved(rootIntent)
   }
 
   private fun startCallForeground(
@@ -62,6 +70,7 @@ class CallForegroundService : Service() {
     callerName: String,
     wantMic: Boolean,
     wantCamera: Boolean,
+    isGroup: Boolean,
   ) {
     ensureOngoingCallChannel(this)
 
@@ -96,7 +105,7 @@ class CallForegroundService : Service() {
       )
     }
 
-    val notification = buildOngoingCallNotification(callId, callerName, wantCamera)
+    val notification = buildOngoingCallNotification(callId, callerName, wantCamera, isGroup)
 
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -121,10 +130,13 @@ class CallForegroundService : Service() {
     callId: String,
     callerName: String,
     hasVideo: Boolean,
+    isGroup: Boolean,
   ): Notification {
     val openIntent = Intent(this, MainActivity::class.java).apply {
+      action = ACTION_OPEN_ACTIVE_CALL
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       putExtra(EXTRA_CALL_ID, callId)
+      putExtra(EXTRA_IS_GROUP, isGroup)
     }
     val openPending = PendingIntent.getActivity(
       this,
@@ -180,11 +192,13 @@ class CallForegroundService : Service() {
     const val ACTION_START_CALL = "com.chatvideocall.client.action.START_CALL_FGS"
     const val ACTION_STOP_CALL = "com.chatvideocall.client.action.STOP_CALL_FGS"
     const val ACTION_HANGUP_CALL = "com.chatvideocall.client.action.HANGUP_CALL_FGS"
+    const val ACTION_OPEN_ACTIVE_CALL = "com.chatvideocall.client.action.OPEN_ACTIVE_CALL"
 
     const val EXTRA_CALL_ID = "extra_call_id"
     const val EXTRA_CALLER_NAME = "extra_caller_name"
     const val EXTRA_INCLUDE_MIC = "extra_include_mic"
     const val EXTRA_INCLUDE_CAMERA = "extra_include_camera"
+    const val EXTRA_IS_GROUP = "extra_is_group"
 
     fun hasPermission(context: Context, permission: String): Boolean {
       return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -243,6 +257,7 @@ class CallForegroundService : Service() {
       callerName: String,
       includeMic: Boolean,
       includeCamera: Boolean,
+      isGroup: Boolean = false,
     ): Boolean {
       val intent = Intent(context, CallForegroundService::class.java).apply {
         action = ACTION_START_CALL
@@ -250,6 +265,7 @@ class CallForegroundService : Service() {
         putExtra(EXTRA_CALLER_NAME, callerName)
         putExtra(EXTRA_INCLUDE_MIC, includeMic)
         putExtra(EXTRA_INCLUDE_CAMERA, includeCamera)
+        putExtra(EXTRA_IS_GROUP, isGroup)
       }
       return try {
         context.startForegroundService(intent)

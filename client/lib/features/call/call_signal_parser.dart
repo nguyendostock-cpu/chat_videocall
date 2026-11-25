@@ -8,6 +8,15 @@ class ParsedCallSignalPayload {
     this.conversationId,
     this.callerUserId,
     this.callerDisplayName,
+    this.peerUserId,
+    this.peerDisplayName,
+    this.role,
+    this.phase,
+    this.startedAtMs,
+    this.answeredAtMs,
+    this.graceRemainingSecs,
+    this.graceTimeoutSecs,
+    this.disconnectedUserId,
     this.mediaKind,
     this.sdp,
     this.isOffer = false,
@@ -26,6 +35,15 @@ class ParsedCallSignalPayload {
   final String? conversationId;
   final String? callerUserId;
   final String? callerDisplayName;
+  final String? peerUserId;
+  final String? peerDisplayName;
+  final String? role;
+  final String? phase;
+  final int? startedAtMs;
+  final int? answeredAtMs;
+  final int? graceRemainingSecs;
+  final int? graceTimeoutSecs;
+  final String? disconnectedUserId;
   final CallMediaKind? mediaKind;
   final String? sdp;
   final bool isOffer;
@@ -65,6 +83,19 @@ class ParsedCallSignalPayload {
             _readString(decoded, 'caller_user_id') ?? _readString(decoded, 'callerUserId'),
         callerDisplayName: _readString(decoded, 'caller_display_name') ??
             _readString(decoded, 'callerDisplayName'),
+        peerUserId: _readString(decoded, 'peer_user_id') ?? _readString(decoded, 'peerUserId'),
+        peerDisplayName:
+            _readString(decoded, 'peer_display_name') ?? _readString(decoded, 'peerDisplayName'),
+        role: _readString(decoded, 'role'),
+        phase: _readString(decoded, 'phase'),
+        startedAtMs: _readInt(decoded, 'started_at_ms') ?? _readInt(decoded, 'startedAtMs'),
+        answeredAtMs: _readInt(decoded, 'answered_at_ms') ?? _readInt(decoded, 'answeredAtMs'),
+        graceRemainingSecs:
+            _readInt(decoded, 'grace_remaining_secs') ?? _readInt(decoded, 'graceRemainingSecs'),
+        graceTimeoutSecs:
+            _readInt(decoded, 'grace_timeout_secs') ?? _readInt(decoded, 'graceTimeoutSecs'),
+        disconnectedUserId: _readString(decoded, 'disconnected_user_id') ??
+            _readString(decoded, 'disconnectedUserId'),
         mediaKind: mediaKind,
         sdp: sdpOffer ?? sdpAnswer ?? genericSdp,
         isOffer: sdpOffer != null || (genericSdp != null && !isAnswer),
