@@ -59,6 +59,14 @@ impl CallEndOutcome {
     }
 }
 
+/// Per-participant active-call disconnect grace state (`HRK-G3-W5-01`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParticipantDisconnectState {
+    pub disconnect_epoch: u64,
+    pub resumed_since_disconnect: bool,
+    pub reconnecting_since_ms: Option<i64>,
+}
+
 /// Active or ringing 1-1 call session tracked in memory.
 ///
 /// Retains `pending_sdp_offer` wrapped in [`Redacted`] strictly during [`CallPhase::Ringing`]
@@ -76,11 +84,23 @@ pub struct CallSession {
     pub created_at_ms: i64,
     pub answered_at_ms: Option<i64>,
     pub pending_sdp_offer: Option<Redacted<String>>,
-    pub disconnect_epoch: u64,
     pub activity_seq: u64,
-    pub resumed_since_disconnect: bool,
-    pub reconnecting_device: Option<(Uuid, Uuid)>,
-    pub reconnecting_since_ms: Option<i64>,
+    pub caller_disconnect: ParticipantDisconnectState,
+    pub callee_disconnect: ParticipantDisconnectState,
+}
+
+impl CallSession {
+    /// Returns the earliest active disconnect timestamp across caller and callee, if any.
+    #[must_use]
+    pub fn earliest_reconnecting_since_ms(&self) -> Option<i64> {
+        [
+            self.caller_disconnect.reconnecting_since_ms,
+            self.callee_disconnect.reconnecting_since_ms,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
 }
 
 /// Verified `DIRECT` conversation context returned by [`super::DirectRoomChecker`].

@@ -301,3 +301,154 @@ fn redacted_signal_summary_formats_call_peer_reconnecting_without_pii() {
     assert!(summary.contains("call-redacted-68"));
     assert!(summary.contains("20"));
 }
+
+async fn send_ice_restart(
+    h: &TestHarness,
+    user: Uuid,
+    device: Uuid,
+    call_id: &str,
+    sdp: &str,
+    is_answer: bool,
+) {
+    h.manager
+        .handle_signal(
+            &session_for(user, device),
+            wire_payload::Body::CallIceRestart(proto::CallIceRestart {
+                call_id: call_id.to_owned(),
+                sdp_offer: sdp.to_owned(),
+                is_answer,
+            }),
+        )
+        .await
+        .unwrap();
+}
+
+fn snapshot_phase(h: &TestHarness, user: Uuid, device: Uuid) -> Option<(&'static str, u32)> {
+    h.manager
+        .snapshot_active_calls(user, device, DEFAULT_ACTIVE_CALL_GRACE_MS)
+        .active_p2p_call
+        .map(|s| (s.phase.as_str(), s.grace_remaining_secs))
+}
+
+async fn begin_overlapping_dual_disconnect(
+    h: &TestHarness,
+    call_id: &str,
+    p: &ActivePair,
+) -> (u64, u64) {
+    start_active_call(h, call_id, p).await;
+    let g_a = h
+        .manager
+        .begin_active_p2p_disconnect_grace(p.alice, p.alice_dev, 20)
+        .expect("alice enters grace");
+    h.clock.advance_secs(5);
+    let g_b = h
+        .manager
+        .begin_active_p2p_disconnect_grace(p.bob, p.bob_dev, 20)
+        .expect("bob enters grace");
+    assert_eq!((g_a.captured_epoch, g_b.captured_epoch), (1, 1));
+    let _ = h.ws.take();
+    (g_a.captured_epoch, g_b.captured_epoch)
+}
+
+#[tokio::test]
+async fn overlapping_dual_disconnect_evicts_when_only_peer_resumes_and_caller_stays_dead() {
+    // Arrange: Alice drops at t=0 (epoch 1), Bob drops at t=5s (epoch 1)
+    let h = new_harness(1_760_000_000_000);
+    let p = ActivePair::random();
+    let (epoch_a, epoch_b) = begin_overlapping_dual_disconnect(&h, "call-dual-evict", &p).await;
+
+    // Act 1: At t=8s Bob reconnects & sends CallIceRestart; Alice remains disconnected
+    h.clock.advance_secs(3);
+    send_ice_restart(&h, p.bob, p.bob_dev, "call-dual-evict", "v=0-bob", false).await;
+    let _ = h.ws.take();
+    assert_eq!(
+        snapshot_phase(&h, p.bob, p.bob_dev),
+        Some(("RECONNECTING", 12))
+    );
+
+    // Act 2: At t=20s Alice's timer fires (device_online=false) -> MUST evict
+    h.clock.advance_secs(12);
+    let evicted = h
+        .manager
+        .evict_orphaned_p2p_by_epoch("call-dual-evict", p.alice, p.alice_dev, epoch_a, false)
+        .await;
+
+    // Assert eviction, CallHangup("PEER_DISCONNECTED"), CALL_EVENT, and no CallBusy deadlock
+    assert!(evicted);
+    assert!(h.ws.take().iter().any(|f| matches!(
+        f.payload.body,
+        Some(wire_payload::Body::CallHangup(ref hu))
+            if hu.call_id == "call-dual-evict" && hu.reason == "PEER_DISCONNECTED"
+    )));
+    let records = h.recorder.take();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].outcome, CallEndOutcome::Completed);
+    assert!(snapshot_phase(&h, p.alice, p.alice_dev).is_none());
+    assert!(snapshot_phase(&h, p.bob, p.bob_dev).is_none());
+
+    start_active_call(&h, "call-after-evict", &p).await;
+    assert_eq!(
+        h.manager
+            .snapshot_active_calls(p.alice, p.alice_dev, DEFAULT_ACTIVE_CALL_GRACE_MS)
+            .active_p2p_call
+            .expect("new call must succeed without CallBusy")
+            .call_id,
+        "call-after-evict"
+    );
+
+    // Act 3: At t=25s Bob's stale timer for call-dual-evict fires -> NO-OP
+    h.clock.advance_secs(5);
+    assert!(
+        !h.manager
+            .evict_orphaned_p2p_by_epoch("call-dual-evict", p.bob, p.bob_dev, epoch_b, true)
+            .await
+    );
+}
+
+#[tokio::test]
+async fn overlapping_dual_disconnect_survives_when_both_resume_within_grace() {
+    // Arrange: Alice drops at t=0, Bob drops at t=5s
+    let h = new_harness(1_760_000_000_000);
+    let p = ActivePair::random();
+    let (epoch_a, epoch_b) = begin_overlapping_dual_disconnect(&h, "call-dual-survive", &p).await;
+
+    // Act 1: Bob sends CallIceRestart at t=8s; Alice sends CallIceRestart at t=10s
+    h.clock.advance_secs(3);
+    send_ice_restart(&h, p.bob, p.bob_dev, "call-dual-survive", "v=0-bob", false).await;
+    h.clock.advance_secs(2);
+    send_ice_restart(
+        &h,
+        p.alice,
+        p.alice_dev,
+        "call-dual-survive",
+        "v=0-alice",
+        true,
+    )
+    .await;
+    assert_eq!(
+        snapshot_phase(&h, p.alice, p.alice_dev),
+        Some(("ACTIVE", 0))
+    );
+    assert_eq!(snapshot_phase(&h, p.bob, p.bob_dev), Some(("ACTIVE", 0)));
+
+    // Act 2: Both timers fire at t=20s (Alice online) and t=25s (Bob online) -> both NO-OP
+    h.clock.advance_secs(10);
+    let evicted_a = h
+        .manager
+        .evict_orphaned_p2p_by_epoch("call-dual-survive", p.alice, p.alice_dev, epoch_a, true)
+        .await;
+    h.clock.advance_secs(5);
+    let evicted_b = h
+        .manager
+        .evict_orphaned_p2p_by_epoch("call-dual-survive", p.bob, p.bob_dev, epoch_b, true)
+        .await;
+
+    // Assert: Call survives intact with zero terminal call events
+    assert!(!evicted_a);
+    assert!(!evicted_b);
+    assert!(h.recorder.take().is_empty());
+    assert_eq!(
+        snapshot_phase(&h, p.alice, p.alice_dev),
+        Some(("ACTIVE", 0))
+    );
+}
