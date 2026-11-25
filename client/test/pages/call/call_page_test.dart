@@ -733,13 +733,59 @@ void main() {
 
         expect(find.byType(AppNoticeBanner), findsOneWidget);
         expect(find.byType(MaterialBanner), findsNothing);
-        expect(find.text(L10nKeys.resolve(L10nKeys.callPeerReconnectingBanner)), findsOneWidget);
+        expect(
+          find.text('${L10nKeys.resolve(L10nKeys.callPeerReconnectingBanner)} (20s)'),
+          findsOneWidget,
+        );
         final semanticsList = tester.widgetList<Semantics>(find.byType(Semantics));
         expect(semanticsList.any((s) => s.properties.liveRegion == true), isTrue);
 
         await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionHangup)));
         await tester.pump();
         expect(controller.hungUp, isTrue);
+      },
+    );
+
+    testWidgets(
+      'Wave 5: shows callRecoveringLocalBanner with grace timeout in liveRegion AppNoticeBanner',
+      (tester) async {
+        final controller = _FakeCallController(
+          const CallSessionView(
+            callId: 'call-local-rec',
+            conversationId: 'conv-local-rec',
+            peerUserId: 'u-peer',
+            peerDisplayName: 'An Nguyễn',
+            mediaKind: CallMediaKind.video,
+            phase: CallUiPhase.reconnecting,
+            isIncoming: false,
+            graceTimeoutSecs: 16,
+            controls: CallMediaControlsState(cameraEnabled: true),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [callControllerProvider.overrideWith(() => controller)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const CallPage(callId: 'call-local-rec'),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final bannerFinder = find.byType(AppNoticeBanner);
+        expect(bannerFinder, findsOneWidget);
+        expect(find.byType(MaterialBanner), findsNothing);
+        expect(tester.widget<AppNoticeBanner>(bannerFinder).liveRegion, isTrue);
+        expect(
+          find.text('${L10nKeys.resolve(L10nKeys.callRecoveringLocalBanner)} (16s)'),
+          findsOneWidget,
+        );
+        final semanticsList = tester.widgetList<Semantics>(
+          find.descendant(of: bannerFinder, matching: find.byType(Semantics)),
+        );
+        expect(semanticsList.any((s) => s.properties.liveRegion == true), isTrue);
       },
     );
 

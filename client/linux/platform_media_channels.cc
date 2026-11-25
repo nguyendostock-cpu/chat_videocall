@@ -266,6 +266,28 @@ void handle_media_method(FlMethodChannel*, FlMethodCall* call, gpointer user_dat
       fl_value_set_string_take(payload, "sdp", fl_value_new_string(build_sdp(*s, true).c_str()));
       res = FL_METHOD_RESPONSE(fl_method_success_response_new(payload));
     }
+  } else if (method == "createIceRestartAnswer") {
+    if (call_id.empty()) {
+      res = FL_METHOD_RESPONSE(fl_method_error_response_new("INVALID_ARGS", "callId is required", nullptr));
+    } else {
+      const std::string remote_offer = arg_str(args, "remoteSdpOffer", "");
+      Session* s = resolve_session(c, call_id);
+      if (!s) {
+        Session fresh = make_session(call_id, remote_offer.find("m=video") != std::string::npos);
+        fresh.remote_sdp = remote_offer;
+        fresh.remote_is_offer = true;
+        s = &c->sessions.emplace(call_id, std::move(fresh)).first->second;
+      } else {
+        s->remote_sdp = remote_offer;
+        s->remote_is_offer = true;
+        s->sdp_version += 1;
+        s->ice_ufrag = rotate_token(s->ice_ufrag, 8);
+        s->ice_pwd = rotate_token(s->ice_pwd, 24);
+      }
+      g_autoptr(FlValue) payload = fl_value_new_map();
+      fl_value_set_string_take(payload, "sdp", fl_value_new_string(build_sdp(*s, false).c_str()));
+      res = FL_METHOD_RESPONSE(fl_method_success_response_new(payload));
+    }
   } else if (method == "disposeSession") {
     dispose_session(c, call_id);
     res = ok_bool(true);

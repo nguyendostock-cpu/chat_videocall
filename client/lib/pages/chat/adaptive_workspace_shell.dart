@@ -97,8 +97,7 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
 
   void _pushCallPathIfNeeded(String targetPath) {
     final router = GoRouter.maybeOf(context);
-    if (router != null &&
-        router.routerDelegate.currentConfiguration.uri.path != Uri.parse(targetPath).path) {
+    if (router != null && currentRouterUri(router).path != Uri.parse(targetPath).path) {
       unawaited(router.push(targetPath));
     }
   }

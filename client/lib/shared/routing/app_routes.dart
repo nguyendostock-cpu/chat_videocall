@@ -1,3 +1,5 @@
+import 'package:go_router/go_router.dart';
+
 /// Canonical route path constants shared across `app/router.dart` and `pages/`.
 abstract final class AppRoutes {
   static const String home = '/';
@@ -52,4 +54,12 @@ abstract final class AppRoutes {
     }
     return '$search?conversationId=${Uri.encodeComponent(conversationId)}';
   }
+}
+
+/// Resolves the active URI including imperative `router.push(...)` routes in `go_router`.
+Uri currentRouterUri(GoRouter router) {
+  final config = router.routerDelegate.currentConfiguration;
+  if (config.isEmpty) return config.uri;
+  final last = config.last;
+  return last is ImperativeRouteMatch ? last.matches.uri : config.uri;
 }
