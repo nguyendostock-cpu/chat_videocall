@@ -16,8 +16,8 @@ pub enum InviteDecision {
         losing_call_id: String,
     },
     GlareExistingReplaced {
-        replaced_call: CallSession,
-        new_call: CallSession,
+        replaced_call: Box<CallSession>,
+        new_call: Box<CallSession>,
     },
 }
 
@@ -59,6 +59,16 @@ pub struct TimeoutOutcome {
 pub struct RelayTarget {
     pub user_id: Uuid,
     pub device_id: Option<Uuid>,
+}
+
+/// Captured 4-tuple and peer target when an active 1-1 P2P device enters the `20s` grace window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReconnectGraceStart {
+    pub call_id: String,
+    pub disconnected_user_id: Uuid,
+    pub disconnected_device_id: Uuid,
+    pub captured_epoch: u64,
+    pub peer_relay_target: RelayTarget,
 }
 
 pub(super) fn build_terminate_outcome(

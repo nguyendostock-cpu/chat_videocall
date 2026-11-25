@@ -149,3 +149,83 @@ pub struct CallMembershipInfo {
     pub conv_type: String,
     pub sframe_required: bool,
 }
+
+/// Active 1-1 P2P call recovery metadata returned by `GET /api/v1/calls/active` (Zero-PII).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveP2pCallDto {
+    pub call_id: String,
+    pub conversation_id: Uuid,
+    pub peer_user_id: Uuid,
+    pub peer_display_name: String,
+    pub media_kind: String,
+    pub role: String,
+    pub phase: String,
+    pub started_at_ms: i64,
+    pub answered_at_ms: i64,
+    pub grace_remaining_secs: u32,
+}
+
+impl fmt::Debug for ActiveP2pCallDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActiveP2pCallDto")
+            .field("call_id", &self.call_id)
+            .field("conversation_id", &self.conversation_id)
+            .field("peer_user_id", &self.peer_user_id)
+            .field("peer_display_name", &"[REDACTED]")
+            .field("media_kind", &self.media_kind)
+            .field("role", &self.role)
+            .field("phase", &self.phase)
+            .field("started_at_ms", &self.started_at_ms)
+            .field("answered_at_ms", &self.answered_at_ms)
+            .field("grace_remaining_secs", &self.grace_remaining_secs)
+            .finish()
+    }
+}
+
+/// Active SFU group room eligible for voluntary rejoin on `GET /api/v1/calls/active`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSfuRoomDto {
+    pub room_id: String,
+    pub conversation_id: Uuid,
+    pub room_title: String,
+    pub participant_count: u32,
+    pub sframe_required: bool,
+}
+
+impl fmt::Debug for ActiveSfuRoomDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActiveSfuRoomDto")
+            .field("room_id", &self.room_id)
+            .field("conversation_id", &self.conversation_id)
+            .field("room_title", &"[REDACTED]")
+            .field("participant_count", &self.participant_count)
+            .field("sframe_required", &self.sframe_required)
+            .finish()
+    }
+}
+
+/// Response payload for `GET /api/v1/calls/active` (`api-design.md` §3.2 F, Wave 5 Track C).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveCallsResponse {
+    pub server_time_ms: i64,
+    pub active_p2p_call: Option<ActiveP2pCallDto>,
+    pub active_sfu_rooms: Vec<ActiveSfuRoomDto>,
+}
+
+/// Verified SFU conversation metadata returned by the single batch `ANY($2)` query (`HRK-W5-03`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ActiveSfuConversationMeta {
+    pub conversation_id: Uuid,
+    pub room_title: String,
+    pub sframe_required: bool,
+}
+
+impl fmt::Debug for ActiveSfuConversationMeta {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActiveSfuConversationMeta")
+            .field("conversation_id", &self.conversation_id)
+            .field("room_title", &"[REDACTED]")
+            .field("sframe_required", &self.sframe_required)
+            .finish()
+    }
+}

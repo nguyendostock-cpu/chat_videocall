@@ -5,6 +5,7 @@ use chat_proto::v1::wire_payload;
 use uuid::Uuid;
 
 use super::ice_cache::{IceRecoveryTracker, STALE_INCOMING_CALL_MAX_AGE_MS};
+use super::media_ops::ResumeActiveCallParams;
 use super::sfu_upgrade::SfuFsmState;
 use super::transitions::InviteFields;
 use super::types::{
@@ -228,6 +229,41 @@ impl CallFsm {
                 self.ensure_live(&call_id, "hangup")?;
                 Ok(self.end_with_hangup(&call_id, reason, now_ms))
             }
+            other => self.handle_recovery_and_remote(other),
+        }
+    }
+
+    fn handle_recovery_and_remote(
+        &mut self,
+        cmd: CallCommand,
+    ) -> Result<Vec<CallEffect>, CallFsmError> {
+        match cmd {
+            CallCommand::ResumeActiveCall {
+                call_id,
+                conversation_id,
+                local_user_id,
+                local_device_id,
+                remote_user_id,
+                media_kind,
+                is_caller,
+                started_at_ms,
+                answered_at_ms,
+                now_ms,
+            } => self.on_resume_active_call(ResumeActiveCallParams {
+                call_id,
+                conversation_id,
+                local_user_id,
+                local_device_id,
+                remote_user_id,
+                media_kind,
+                is_caller,
+                started_at_ms,
+                answered_at_ms,
+                now_ms,
+            }),
+            CallCommand::PeerReconnecting { call_id, now_ms } => {
+                self.on_peer_reconnecting(&call_id, now_ms)
+            }
             other => self.handle_remote_and_ice(other),
         }
     }
@@ -264,8 +300,8 @@ impl CallFsm {
                 call_id,
                 sdp,
                 is_answer,
-                ..
-            } => self.on_receive_ice_restart(&call_id, sdp, is_answer),
+                now_ms,
+            } => self.on_receive_ice_restart(&call_id, sdp, is_answer, now_ms),
             CallCommand::SendIceCandidate {
                 call_id,
                 candidate,

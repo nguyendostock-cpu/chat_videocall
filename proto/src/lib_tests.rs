@@ -1,9 +1,10 @@
 use prost::Message as _;
 
 use super::v1::{
-    ClientHello, EditMessageRequest, ErrorCode, MessageItem, RevokeMessageRequest, RoomWatermark,
-    SendMessageRequest, SfuControlAction, SfuControlRequest, SyncWatermarksRequest,
-    SyncWatermarksResponse, WireEnvelope, WirePayload, wire_envelope, wire_payload,
+    CallPeerReconnecting, ClientHello, EditMessageRequest, ErrorCode, MessageItem,
+    RevokeMessageRequest, RoomWatermark, SendMessageRequest, SfuControlAction, SfuControlRequest,
+    SyncWatermarksRequest, SyncWatermarksResponse, WireEnvelope, WirePayload, wire_envelope,
+    wire_payload,
 };
 
 #[test]
@@ -131,4 +132,37 @@ fn phase4_close_producer_e2ee_and_capabilities_preserve_v1_wire_contract() {
     );
     assert_eq!(decoded.action, "CLOSE_PRODUCER");
     assert_eq!(send_e2ee.e2ee_ciphertext, vec![0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn call_peer_reconnecting_tag_68_roundtrip_preserves_fields() {
+    // Arrange
+    let msg = CallPeerReconnecting {
+        call_id: "call-rec-68".to_owned(),
+        disconnected_user_id: "019a0c8b-4f10-7b2a-8c3d-5f6a7b8c9d0e".to_owned(),
+        grace_timeout_secs: 20,
+    };
+    let payload = WirePayload {
+        body: Some(wire_payload::Body::CallPeerReconnecting(msg.clone())),
+    };
+    let env = WireEnvelope {
+        correlation_id: 0,
+        sent_at_ms: 1_760_000_000_123,
+        transport: Some(wire_envelope::Transport::Payload(payload.clone())),
+    };
+
+    // Act
+    let encoded_payload = payload.encode_to_vec();
+    let encoded_env = env.encode_to_vec();
+    let decoded_env = WireEnvelope::decode(encoded_env.as_slice()).expect("decode must succeed");
+
+    // Assert: Proto3 field tag 68 wire key = (68 << 3) | 2 = 546 -> varint [0xA2, 0x04]
+    assert_eq!(&encoded_payload[..2], &[0xA2, 0x04]);
+    assert_eq!(decoded_env.sent_at_ms, 1_760_000_000_123);
+    assert!(matches!(
+        decoded_env.transport,
+        Some(wire_envelope::Transport::Payload(WirePayload {
+            body: Some(wire_payload::Body::CallPeerReconnecting(ref inner)),
+        })) if *inner == msg
+    ));
 }

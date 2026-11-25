@@ -66,6 +66,7 @@ message WirePayload {
         SfuControlResponse sfu_control_response = 65;
         SfuEvent sfu_event = 66;
         ReconnectMedia reconnect_media = 67;
+        CallPeerReconnecting call_peer_reconnecting = 68;
     }
 }
 

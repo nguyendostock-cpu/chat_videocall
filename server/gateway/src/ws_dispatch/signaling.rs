@@ -40,7 +40,8 @@ pub(super) async fn dispatch_call_signal(
         | wire_payload::Body::CallUpgradeToSfu(_)
         | wire_payload::Body::SfuControlResponse(_)
         | wire_payload::Body::SfuEvent(_)
-        | wire_payload::Body::ReconnectMedia(_) => Err(AppError::InvalidInput {
+        | wire_payload::Body::ReconnectMedia(_)
+        | wire_payload::Body::CallPeerReconnecting(_) => Err(AppError::InvalidInput {
             message: "server-originated call signaling frame is not accepted from clients"
                 .to_owned(),
         }),

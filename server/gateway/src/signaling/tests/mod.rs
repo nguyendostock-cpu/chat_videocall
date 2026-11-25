@@ -3,4 +3,5 @@
 mod fixtures;
 mod invite_and_glare_tests;
 mod lifecycle_and_relay_tests;
+mod recovery_grace_tests;
 mod replay_and_privacy_tests;

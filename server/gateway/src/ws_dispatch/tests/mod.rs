@@ -1,5 +1,6 @@
 //! Unit tests for `ws_dispatch` messaging, media validation, call signaling, and SFU routing.
 
+mod call_recovery_tests;
 mod fixtures;
 mod media_tests;
 mod messaging_tests;

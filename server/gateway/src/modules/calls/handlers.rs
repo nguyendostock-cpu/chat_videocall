@@ -21,6 +21,8 @@ use crate::middleware::auth_jwt::{AuthJwtState, AuthPrincipal, HttpError, Reques
 use crate::middleware::rate_limit::{RateLimitBucket, RateLimitState};
 use crate::middleware::real_ip::ClientIp;
 
+use super::active_calls_handler::{ActiveCallsDeps, ActiveCallsQueryPort, get_active_calls};
+use super::active_calls_repo::ActiveCallsMetadataRepo;
 use super::domain::{build_ice_servers_with_options, build_media_regions_response};
 use super::repo::CallMembershipChecker;
 use super::sfu_token::{
@@ -44,6 +46,7 @@ pub struct CallsState {
     pub join_token_signer: Option<Arc<CallJoinTokenSigner>>,
     pub region_config: Arc<RegionMediaConfig>,
     pub region_directory: Option<Arc<RegionMediaDirectory>>,
+    pub active_calls: Option<ActiveCallsDeps>,
 }
 
 impl CallsState {
@@ -64,6 +67,7 @@ impl CallsState {
             join_token_signer: None,
             region_config: Arc::new(RegionMediaConfig::default()),
             region_directory: None,
+            active_calls: None,
         }
     }
 
@@ -92,6 +96,20 @@ impl CallsState {
     ) -> Self {
         self.region_config = region_config;
         self.region_directory = region_directory;
+        self
+    }
+
+    /// Attaches Wave 5 Track C active call recovery query port & metadata repository (`BLK-W5-01`).
+    #[must_use]
+    pub fn with_active_calls(
+        mut self,
+        query_port: Arc<dyn ActiveCallsQueryPort>,
+        metadata_repo: Arc<dyn ActiveCallsMetadataRepo>,
+    ) -> Self {
+        self.active_calls = Some(ActiveCallsDeps {
+            query_port,
+            metadata_repo,
+        });
         self
     }
 }
@@ -350,7 +368,7 @@ async fn ensure_sfu_room_capacity(
     Ok(())
 }
 
-/// Mounts `/api/v1/calls/{regions,ice-servers,{call_id}/sfu-token}`.
+/// Mounts `/api/v1/calls/{active,regions,ice-servers,{call_id}/sfu-token}`.
 pub fn router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -358,6 +376,7 @@ where
     AuthJwtState: FromRef<S>,
 {
     Router::new()
+        .route("/api/v1/calls/active", get(get_active_calls))
         .route("/api/v1/calls/regions", get(list_media_regions))
         .route("/api/v1/calls/ice-servers", get(get_ice_servers))
         .route("/api/v1/calls/{call_id}/sfu-token", post(issue_sfu_token))

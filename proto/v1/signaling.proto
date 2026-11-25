@@ -132,3 +132,10 @@ message ReconnectMedia {
     uint32 jitter_ms = 2;
     string reason = 3; // SFU_WORKER_RESTART, SERVER_DRAINING, REGION_FAILOVER
 }
+
+// Server thông báo peer còn lại khi thiết bị giữ cuộc gọi 1-1 P2P ngắt WS trong cửa sổ chờ 20s (Wave 5 Track C)
+message CallPeerReconnecting {
+    string call_id = 1;
+    string disconnected_user_id = 2;
+    uint32 grace_timeout_secs = 3;
+}

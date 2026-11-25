@@ -1,6 +1,7 @@
 //! Thread-safe runtime holder for `CallFsm` and `IceServerCache` (`WP-19b`).
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::call_fsm::{
     CallCommand, CallEffect, CallEndReason, CallFsm, CallFsmError, CallMediaKind, CallState,
@@ -18,6 +19,7 @@ pub(super) struct CallRuntimeState {
     fsm: Mutex<CallFsm>,
     ice_cache: Mutex<IceServerCache>,
     sfu: SfuRuntimeState,
+    announced_sfu_rooms_non_empty: AtomicBool,
 }
 
 impl CallRuntimeState {
@@ -27,6 +29,7 @@ impl CallRuntimeState {
             fsm: Mutex::new(CallFsm::new()),
             ice_cache: Mutex::new(IceServerCache::new()),
             sfu: SfuRuntimeState::new(),
+            announced_sfu_rooms_non_empty: AtomicBool::new(false),
         }
     }
 
@@ -241,6 +244,16 @@ impl CallRuntimeState {
         }
     }
 
+    /// Returns `true` when `ACTIVE_SFU_ROOM_AVAILABLE` should be emitted (either non-empty
+    /// candidate rooms exist, or the set transitioned from non-empty to empty to dismiss banners).
+    #[must_use]
+    pub(super) fn should_emit_sfu_rooms_update(&self, is_non_empty: bool) -> bool {
+        let was_non_empty = self
+            .announced_sfu_rooms_non_empty
+            .swap(is_non_empty, Ordering::AcqRel);
+        is_non_empty || was_non_empty
+    }
+
     pub(super) fn reset_all(&self) {
         if let Ok(mut guard) = self.fsm.lock() {
             guard.reset();
@@ -249,6 +262,8 @@ impl CallRuntimeState {
             guard.clear();
         }
         self.sfu.reset_all();
+        self.announced_sfu_rooms_non_empty
+            .store(false, Ordering::Release);
     }
 }
 

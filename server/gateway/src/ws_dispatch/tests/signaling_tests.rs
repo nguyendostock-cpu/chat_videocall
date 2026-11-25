@@ -161,6 +161,7 @@ async fn dispatch_rejects_server_only_call_and_sfu_frames() {
         wire_payload::Body::SfuControlResponse(proto::SfuControlResponse::default()),
         wire_payload::Body::SfuEvent(proto::SfuEvent::default()),
         wire_payload::Body::ReconnectMedia(proto::ReconnectMedia::default()),
+        wire_payload::Body::CallPeerReconnecting(proto::CallPeerReconnecting::default()),
         wire_payload::Body::CallAnsweredElsewhere(proto::CallAnsweredElsewhere {
             call_id: "c-ans".to_owned(),
             winning_device_id: Uuid::now_v7().to_string(),

@@ -2,6 +2,7 @@
 //! `POST /api/v1/auth/refresh` on `401 UNAUTHENTICATED` and full Phase 1 endpoint coverage
 //! including all 9 `HRK-G2-03` endpoints (`WP-07`, `api-design.md` §3.2).
 
+mod active_calls;
 mod auth;
 mod calls_safety;
 mod contacts;
@@ -22,6 +23,7 @@ use url::Url;
 use crate::secrets::{KEY_REFRESH_TOKEN, SecretStore, SecretString};
 use crate::transport::{CoreErrorCode, TransportError};
 
+pub use active_calls::{ActiveCallsResponse, ActiveP2pCallResponse, ActiveSfuRoomResponse};
 pub use auth::{
     AuthConfigResponse, AuthSessionResponse, ChangePasswordRequest, DeviceInfoResponse,
     DeviceListResponse, ForgotPasswordRequest, LoginRequest, RefreshTokenRequest,

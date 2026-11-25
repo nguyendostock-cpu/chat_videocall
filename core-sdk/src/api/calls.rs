@@ -205,6 +205,20 @@ pub async fn call_send_ice_restart(
     rt.call_state().ensure_live_call(&call_id)?;
     let frame = build_ice_restart_frame(&call_id, sdp, is_answer);
     ws.send_fire_and_forget(frame).await?;
+    if is_answer {
+        let now_ms = Utc::now().timestamp_millis();
+        if let Err(err) = rt.call_state().handle_command(CallCommand::MediaConnected {
+            call_id: call_id.clone(),
+            now_ms,
+        }) {
+            debug!(
+                target: "core_sdk::api::calls",
+                error_code = ?err.code,
+                "MediaConnected transition skipped after call_send_ice_restart answer"
+            );
+        }
+        publish_call_signal(call_id, "MEDIA_CONNECTED", &json!({}));
+    }
     Ok(())
 }
 

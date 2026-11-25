@@ -769,6 +769,16 @@ pub struct ReconnectMedia {
     #[prost(string, tag = "3")]
     pub reason: ::prost::alloc::string::String,
 }
+/// Server thông báo peer còn lại khi thiết bị giữ cuộc gọi 1-1 P2P ngắt WS trong cửa sổ chờ 20s (Wave 5 Track C)
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CallPeerReconnecting {
+    #[prost(string, tag = "1")]
+    pub call_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub disconnected_user_id: ::prost::alloc::string::String,
+    #[prost(uint32, tag = "3")]
+    pub grace_timeout_secs: u32,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum CallMediaKind {
@@ -878,7 +888,7 @@ pub mod wire_envelope {
 pub struct WirePayload {
     #[prost(
         oneof = "wire_payload::Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67"
+        tags = "1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68"
     )]
     pub body: ::core::option::Option<wire_payload::Body>,
 }
@@ -975,6 +985,8 @@ pub mod wire_payload {
         SfuEvent(super::SfuEvent),
         #[prost(message, tag = "67")]
         ReconnectMedia(super::ReconnectMedia),
+        #[prost(message, tag = "68")]
+        CallPeerReconnecting(super::CallPeerReconnecting),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

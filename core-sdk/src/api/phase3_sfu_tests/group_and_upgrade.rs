@@ -154,10 +154,19 @@ async fn call_upgrade_to_sfu_handles_reject_rollback_and_make_before_break_hando
 }
 
 async fn serve_group_token_http(listener: TcpListener) {
-    for _ in 0..2 {
+    let mut token_requests = 0_usize;
+    while token_requests < 2 {
         let (mut sock, _) = listener.accept().await.expect("accept http");
         let req = read_http_req(&mut sock).await;
-        if req.starts_with("POST /api/v1/calls/conv-g1/sfu-token ") {
+        if req.starts_with("GET /api/v1/calls/active ") {
+            write_http_json(
+                &mut sock,
+                "200 OK",
+                r#"{"server_time_ms":0,"active_p2p_call":null,"active_sfu_rooms":[]}"#,
+            )
+            .await;
+        } else if req.starts_with("POST /api/v1/calls/conv-g1/sfu-token ") {
+            token_requests += 1;
             write_http_json(
                 &mut sock,
                 "200 OK",
@@ -165,6 +174,7 @@ async fn serve_group_token_http(listener: TcpListener) {
             )
             .await;
         } else if req.starts_with("POST /api/v1/calls/conv-full/sfu-token ") {
+            token_requests += 1;
             write_http_json(
                 &mut sock,
                 "409 Conflict",

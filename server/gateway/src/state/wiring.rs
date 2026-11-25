@@ -38,7 +38,9 @@ use crate::signaling::CallSignalingManager;
 use crate::ws::{MokaSessionRevocationCache, WsHub, WsSessionDeps};
 use crate::ws_dispatch::{GatewayWsDeps, GatewayWsDispatcher};
 
-use super::calls_wiring::{SignalingWiringInputs, build_push_and_signaling};
+use super::calls_wiring::{
+    SignalingWiringInputs, attach_calls_active_query, build_push_and_signaling,
+};
 use super::phase4_wiring::{
     Phase4Bundle, build_cluster_probe, build_message_broker, build_object_storage,
     build_phase4_bundle, compose_app_state,
@@ -148,6 +150,7 @@ pub(super) async fn assemble_app_state(
         clock: &clock,
         sfu: &sfu,
     })?;
+    modules.calls = attach_calls_active_query(modules.calls, &pool, &call_signaling);
     modules.conversations = attach_conversations_kick_hook(
         modules.conversations,
         cfg.sfu.enabled,

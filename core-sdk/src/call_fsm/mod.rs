@@ -37,6 +37,9 @@ pub use types::{
 };
 
 #[cfg(test)]
+#[path = "recovery_tests.rs"]
+mod recovery_tests;
+#[cfg(test)]
 #[path = "sfu_tests.rs"]
 mod sfu_tests;
 #[cfg(test)]

@@ -70,7 +70,8 @@ pub(super) fn relay_ice_candidate(
     raw: proto::CallIceCandidate,
 ) -> Result<Option<proto::WirePayload>, AppError> {
     let parsed = ValidatedIceCandidate::parse(raw)?;
-    let target = registry.resolve_media_relay_target(&parsed.call_id, session.user_id)?;
+    let target =
+        registry.resolve_media_relay_target(&parsed.call_id, session.user_id, session.device_id)?;
     let payload = proto::WirePayload {
         body: Some(wire_payload::Body::CallIceCandidate(
             proto::CallIceCandidate {
@@ -87,12 +88,16 @@ pub(super) fn relay_ice_candidate(
 
 pub(super) fn relay_ice_restart(
     deps: &CallSignalingDeps,
-    registry: &CallRegistry,
+    registry: &mut CallRegistry,
     session: &AuthenticatedSession,
     raw: proto::CallIceRestart,
+    now_ms: i64,
 ) -> Result<Option<proto::WirePayload>, AppError> {
     let parsed = ValidatedIceRestart::parse(raw)?;
-    let target = registry.resolve_media_relay_target(&parsed.call_id, session.user_id)?;
+    let target =
+        registry.resolve_media_relay_target(&parsed.call_id, session.user_id, session.device_id)?;
+    let _resumed =
+        registry.mark_device_resumed(&parsed.call_id, session.user_id, session.device_id, now_ms);
     let payload = proto::WirePayload {
         body: Some(wire_payload::Body::CallIceRestart(proto::CallIceRestart {
             call_id: parsed.call_id,
@@ -111,7 +116,8 @@ pub(super) fn relay_media_state(
     raw: &proto::CallMediaStateUpdate,
 ) -> Result<Option<proto::WirePayload>, AppError> {
     let call_id = parse_call_id(&raw.call_id)?;
-    let target = registry.resolve_media_relay_target(&call_id, session.user_id)?;
+    let target =
+        registry.resolve_media_relay_target(&call_id, session.user_id, session.device_id)?;
     let payload = proto::WirePayload {
         body: Some(wire_payload::Body::CallMediaStateUpdate(
             proto::CallMediaStateUpdate {

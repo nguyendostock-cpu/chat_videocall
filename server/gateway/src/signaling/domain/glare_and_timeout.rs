@@ -118,8 +118,8 @@ impl CallRegistry {
             build_ringing_session(invite, initiator_id, initiator_device_id, peer_id, now_ms);
         self.insert_session(new_call.clone());
         Some(InviteDecision::GlareExistingReplaced {
-            replaced_call,
-            new_call,
+            replaced_call: Box::new(replaced_call),
+            new_call: Box::new(new_call),
         })
     }
 }
@@ -143,5 +143,10 @@ pub(super) fn build_ringing_session(
         created_at_ms: now_ms,
         answered_at_ms: None,
         pending_sdp_offer: Some(invite.sdp_offer.clone()),
+        disconnect_epoch: 0,
+        activity_seq: 0,
+        resumed_since_disconnect: false,
+        reconnecting_device: None,
+        reconnecting_since_ms: None,
     }
 }

@@ -4,6 +4,7 @@
 //! Functional Core: 0% SQL, 0% HTTP, 0% Tokio, 0% wall-clock I/O.
 
 mod glare_and_timeout;
+mod recovery;
 
 use std::collections::HashMap;
 
@@ -234,20 +235,32 @@ impl CallRegistry {
         Some(build_terminate_outcome(&removed, peer_id, outcome, now_ms))
     }
 
-    /// Resolves peer target for `CallIceCandidate`, `CallIceRestart`, and `CallMediaStateUpdate`.
+    /// Resolves peer target for `CallIceCandidate`, `CallIceRestart`, and `CallMediaStateUpdate`,
+    /// enforcing strict `(user_id, device_id)` ownership (`BLK-W5-03`; nil `device_id` allowed
+    /// only for legacy unit tests).
     pub fn resolve_media_relay_target(
         &self,
         call_id: &str,
         actor_user_id: Uuid,
+        actor_device_id: Uuid,
     ) -> Result<RelayTarget, AppError> {
         let session = self.require_session(call_id)?;
         if session.caller_user_id == actor_user_id {
+            if !actor_device_id.is_nil() && session.caller_device_id != actor_device_id {
+                return Err(AppError::Forbidden);
+            }
             return Ok(RelayTarget {
                 user_id: session.callee_user_id,
                 device_id: session.callee_winning_device_id,
             });
         }
         if session.callee_user_id == actor_user_id {
+            if let Some(winning_did) = session.callee_winning_device_id
+                && !actor_device_id.is_nil()
+                && winning_did != actor_device_id
+            {
+                return Err(AppError::Forbidden);
+            }
             return Ok(RelayTarget {
                 user_id: session.caller_user_id,
                 device_id: Some(session.caller_device_id),
@@ -306,7 +319,7 @@ impl CallRegistry {
     }
 }
 
-fn session_matches_disconnect_device(
+pub(super) fn session_matches_disconnect_device(
     session: &CallSession,
     user_id: Uuid,
     device_id: Uuid,
