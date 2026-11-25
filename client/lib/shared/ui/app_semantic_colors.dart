@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Extended semantic color tokens for SFU video stage, status badges, hover, and focus rings.
+/// Extended semantic color tokens for chat canvas, SFU video stage, call dock, E2EE, and status.
 class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
   const AppSemanticColors({
     required this.callStageSurface,
@@ -30,6 +30,21 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     required this.onTransferAccent,
     required this.transportBadgeContainer,
     required this.onTransportBadgeContainer,
+    required this.chatCanvasSurface,
+    required this.outgoingBubbleSurface,
+    required this.onOutgoingBubble,
+    required this.incomingBubbleSurface,
+    required this.onIncomingBubble,
+    required this.incomingBubbleBorder,
+    required this.callDockSurface,
+    required this.callControlSurface,
+    required this.callControlActiveSurface,
+    required this.onCallControlActive,
+    required this.callDangerSurface,
+    required this.onCallDanger,
+    required this.callSidebarSurface,
+    required this.callReturnBarSurface,
+    required this.onCallReturnBar,
   });
 
   final Color callStageSurface;
@@ -59,6 +74,21 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
   final Color onTransferAccent;
   final Color transportBadgeContainer;
   final Color onTransportBadgeContainer;
+  final Color chatCanvasSurface;
+  final Color outgoingBubbleSurface;
+  final Color onOutgoingBubble;
+  final Color incomingBubbleSurface;
+  final Color onIncomingBubble;
+  final Color incomingBubbleBorder;
+  final Color callDockSurface;
+  final Color callControlSurface;
+  final Color callControlActiveSurface;
+  final Color onCallControlActive;
+  final Color callDangerSurface;
+  final Color onCallDanger;
+  final Color callSidebarSurface;
+  final Color callReturnBarSurface;
+  final Color onCallReturnBar;
 
   static const AppSemanticColors light = AppSemanticColors(
     callStageSurface: Color(0xFF0F1419),
@@ -88,6 +118,21 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     onTransferAccent: Color(0xFFFFFFFF),
     transportBadgeContainer: Color(0xFFE0ECFF),
     onTransportBadgeContainer: Color(0xFF1E3A5F),
+    chatCanvasSurface: Color(0xFFEDF2F8),
+    outgoingBubbleSurface: Color(0xFFD4E7FF),
+    onOutgoingBubble: Color(0xFF0B2545),
+    incomingBubbleSurface: Color(0xFFFFFFFF),
+    onIncomingBubble: Color(0xFF141923),
+    incomingBubbleBorder: Color(0xFFD5DEE9),
+    callDockSurface: Color(0xFF18202A),
+    callControlSurface: Color(0xFF263140),
+    callControlActiveSurface: Color(0xFFF1F5F9),
+    onCallControlActive: Color(0xFF0F1419),
+    callDangerSurface: Color(0xFFDC2626),
+    onCallDanger: Color(0xFFFFFFFF),
+    callSidebarSurface: Color(0xFF151B23),
+    callReturnBarSurface: Color(0xFF166534),
+    onCallReturnBar: Color(0xFFFFFFFF),
   );
 
   static const AppSemanticColors dark = AppSemanticColors(
@@ -118,6 +163,21 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     onTransferAccent: Color(0xFFE0F2FE),
     transportBadgeContainer: Color(0xFF1C3554),
     onTransportBadgeContainer: Color(0xFFCFE2FF),
+    chatCanvasSurface: Color(0xFF0D1117),
+    outgoingBubbleSurface: Color(0xFF1A457A),
+    onOutgoingBubble: Color(0xFFEAF2FF),
+    incomingBubbleSurface: Color(0xFF1E2532),
+    onIncomingBubble: Color(0xFFE6ECF5),
+    incomingBubbleBorder: Color(0xFF2B3445),
+    callDockSurface: Color(0xFF141A22),
+    callControlSurface: Color(0xFF242E3D),
+    callControlActiveSurface: Color(0xFFF1F5F9),
+    onCallControlActive: Color(0xFF0F1419),
+    callDangerSurface: Color(0xFFDC2626),
+    onCallDanger: Color(0xFFFFFFFF),
+    callSidebarSurface: Color(0xFF12171F),
+    callReturnBarSurface: Color(0xFF14532D),
+    onCallReturnBar: Color(0xFFDCFCE7),
   );
 
   /// Resolves [AppSemanticColors] from [Theme], falling back cleanly by brightness.
@@ -156,6 +216,21 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     Color? onTransferAccent,
     Color? transportBadgeContainer,
     Color? onTransportBadgeContainer,
+    Color? chatCanvasSurface,
+    Color? outgoingBubbleSurface,
+    Color? onOutgoingBubble,
+    Color? incomingBubbleSurface,
+    Color? onIncomingBubble,
+    Color? incomingBubbleBorder,
+    Color? callDockSurface,
+    Color? callControlSurface,
+    Color? callControlActiveSurface,
+    Color? onCallControlActive,
+    Color? callDangerSurface,
+    Color? onCallDanger,
+    Color? callSidebarSurface,
+    Color? callReturnBarSurface,
+    Color? onCallReturnBar,
   }) {
     return AppSemanticColors(
       callStageSurface: callStageSurface ?? this.callStageSurface,
@@ -185,6 +260,21 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
       onTransferAccent: onTransferAccent ?? this.onTransferAccent,
       transportBadgeContainer: transportBadgeContainer ?? this.transportBadgeContainer,
       onTransportBadgeContainer: onTransportBadgeContainer ?? this.onTransportBadgeContainer,
+      chatCanvasSurface: chatCanvasSurface ?? this.chatCanvasSurface,
+      outgoingBubbleSurface: outgoingBubbleSurface ?? this.outgoingBubbleSurface,
+      onOutgoingBubble: onOutgoingBubble ?? this.onOutgoingBubble,
+      incomingBubbleSurface: incomingBubbleSurface ?? this.incomingBubbleSurface,
+      onIncomingBubble: onIncomingBubble ?? this.onIncomingBubble,
+      incomingBubbleBorder: incomingBubbleBorder ?? this.incomingBubbleBorder,
+      callDockSurface: callDockSurface ?? this.callDockSurface,
+      callControlSurface: callControlSurface ?? this.callControlSurface,
+      callControlActiveSurface: callControlActiveSurface ?? this.callControlActiveSurface,
+      onCallControlActive: onCallControlActive ?? this.onCallControlActive,
+      callDangerSurface: callDangerSurface ?? this.callDangerSurface,
+      onCallDanger: onCallDanger ?? this.onCallDanger,
+      callSidebarSurface: callSidebarSurface ?? this.callSidebarSurface,
+      callReturnBarSurface: callReturnBarSurface ?? this.callReturnBarSurface,
+      onCallReturnBar: onCallReturnBar ?? this.onCallReturnBar,
     );
   }
 
@@ -192,38 +282,56 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
   AppSemanticColors lerp(covariant ThemeExtension<AppSemanticColors>? other, double t) {
     if (other is! AppSemanticColors) return this;
     return AppSemanticColors(
-      callStageSurface: Color.lerp(callStageSurface, other.callStageSurface, t)!,
-      callTileSurface: Color.lerp(callTileSurface, other.callTileSurface, t)!,
-      callTileScrim: Color.lerp(callTileScrim, other.callTileScrim, t)!,
-      onCallScrim: Color.lerp(onCallScrim, other.onCallScrim, t)!,
-      activeSpeakerRing: Color.lerp(activeSpeakerRing, other.activeSpeakerRing, t)!,
-      activeSpeakerText: Color.lerp(activeSpeakerText, other.activeSpeakerText, t)!,
-      successContainer: Color.lerp(successContainer, other.successContainer, t)!,
-      onSuccessContainer: Color.lerp(onSuccessContainer, other.onSuccessContainer, t)!,
-      warningContainer: Color.lerp(warningContainer, other.warningContainer, t)!,
-      onWarningContainer: Color.lerp(onWarningContainer, other.onWarningContainer, t)!,
-      screenShareAccent: Color.lerp(screenShareAccent, other.screenShareAccent, t)!,
-      onScreenShareAccent: Color.lerp(onScreenShareAccent, other.onScreenShareAccent, t)!,
-      hoverSurface: Color.lerp(hoverSurface, other.hoverSurface, t)!,
-      focusRing: Color.lerp(focusRing, other.focusRing, t)!,
-      e2eeVerifiedContainer: Color.lerp(e2eeVerifiedContainer, other.e2eeVerifiedContainer, t)!,
+      callStageSurface: _lerpColor(callStageSurface, other.callStageSurface, t),
+      callTileSurface: _lerpColor(callTileSurface, other.callTileSurface, t),
+      callTileScrim: _lerpColor(callTileScrim, other.callTileScrim, t),
+      onCallScrim: _lerpColor(onCallScrim, other.onCallScrim, t),
+      activeSpeakerRing: _lerpColor(activeSpeakerRing, other.activeSpeakerRing, t),
+      activeSpeakerText: _lerpColor(activeSpeakerText, other.activeSpeakerText, t),
+      successContainer: _lerpColor(successContainer, other.successContainer, t),
+      onSuccessContainer: _lerpColor(onSuccessContainer, other.onSuccessContainer, t),
+      warningContainer: _lerpColor(warningContainer, other.warningContainer, t),
+      onWarningContainer: _lerpColor(onWarningContainer, other.onWarningContainer, t),
+      screenShareAccent: _lerpColor(screenShareAccent, other.screenShareAccent, t),
+      onScreenShareAccent: _lerpColor(onScreenShareAccent, other.onScreenShareAccent, t),
+      hoverSurface: _lerpColor(hoverSurface, other.hoverSurface, t),
+      focusRing: _lerpColor(focusRing, other.focusRing, t),
+      e2eeVerifiedContainer: _lerpColor(e2eeVerifiedContainer, other.e2eeVerifiedContainer, t),
       onE2eeVerifiedContainer:
-          Color.lerp(onE2eeVerifiedContainer, other.onE2eeVerifiedContainer, t)!,
-      e2eeStageAccent: Color.lerp(e2eeStageAccent, other.e2eeStageAccent, t)!,
-      e2eeWarningContainer: Color.lerp(e2eeWarningContainer, other.e2eeWarningContainer, t)!,
-      onE2eeWarningContainer: Color.lerp(onE2eeWarningContainer, other.onE2eeWarningContainer, t)!,
-      desyncSurface: Color.lerp(desyncSurface, other.desyncSurface, t)!,
-      onDesyncSurface: Color.lerp(onDesyncSurface, other.onDesyncSurface, t)!,
+          _lerpColor(onE2eeVerifiedContainer, other.onE2eeVerifiedContainer, t),
+      e2eeStageAccent: _lerpColor(e2eeStageAccent, other.e2eeStageAccent, t),
+      e2eeWarningContainer: _lerpColor(e2eeWarningContainer, other.e2eeWarningContainer, t),
+      onE2eeWarningContainer: _lerpColor(onE2eeWarningContainer, other.onE2eeWarningContainer, t),
+      desyncSurface: _lerpColor(desyncSurface, other.desyncSurface, t),
+      onDesyncSurface: _lerpColor(onDesyncSurface, other.onDesyncSurface, t),
       storageCriticalContainer:
-          Color.lerp(storageCriticalContainer, other.storageCriticalContainer, t)!,
+          _lerpColor(storageCriticalContainer, other.storageCriticalContainer, t),
       onStorageCriticalContainer:
-          Color.lerp(onStorageCriticalContainer, other.onStorageCriticalContainer, t)!,
-      transferAccent: Color.lerp(transferAccent, other.transferAccent, t)!,
-      onTransferAccent: Color.lerp(onTransferAccent, other.onTransferAccent, t)!,
+          _lerpColor(onStorageCriticalContainer, other.onStorageCriticalContainer, t),
+      transferAccent: _lerpColor(transferAccent, other.transferAccent, t),
+      onTransferAccent: _lerpColor(onTransferAccent, other.onTransferAccent, t),
       transportBadgeContainer:
-          Color.lerp(transportBadgeContainer, other.transportBadgeContainer, t)!,
+          _lerpColor(transportBadgeContainer, other.transportBadgeContainer, t),
       onTransportBadgeContainer:
-          Color.lerp(onTransportBadgeContainer, other.onTransportBadgeContainer, t)!,
+          _lerpColor(onTransportBadgeContainer, other.onTransportBadgeContainer, t),
+      chatCanvasSurface: _lerpColor(chatCanvasSurface, other.chatCanvasSurface, t),
+      outgoingBubbleSurface: _lerpColor(outgoingBubbleSurface, other.outgoingBubbleSurface, t),
+      onOutgoingBubble: _lerpColor(onOutgoingBubble, other.onOutgoingBubble, t),
+      incomingBubbleSurface: _lerpColor(incomingBubbleSurface, other.incomingBubbleSurface, t),
+      onIncomingBubble: _lerpColor(onIncomingBubble, other.onIncomingBubble, t),
+      incomingBubbleBorder: _lerpColor(incomingBubbleBorder, other.incomingBubbleBorder, t),
+      callDockSurface: _lerpColor(callDockSurface, other.callDockSurface, t),
+      callControlSurface: _lerpColor(callControlSurface, other.callControlSurface, t),
+      callControlActiveSurface:
+          _lerpColor(callControlActiveSurface, other.callControlActiveSurface, t),
+      onCallControlActive: _lerpColor(onCallControlActive, other.onCallControlActive, t),
+      callDangerSurface: _lerpColor(callDangerSurface, other.callDangerSurface, t),
+      onCallDanger: _lerpColor(onCallDanger, other.onCallDanger, t),
+      callSidebarSurface: _lerpColor(callSidebarSurface, other.callSidebarSurface, t),
+      callReturnBarSurface: _lerpColor(callReturnBarSurface, other.callReturnBarSurface, t),
+      onCallReturnBar: _lerpColor(onCallReturnBar, other.onCallReturnBar, t),
     );
   }
+
+  static Color _lerpColor(Color a, Color b, double t) => Color.lerp(a, b, t)!;
 }

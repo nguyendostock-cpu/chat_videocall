@@ -157,6 +157,8 @@ class CallSessionView {
     this.remoteTextureId,
     this.iceServers = const <IceServerViewDto>[],
     this.errorMessage,
+    this.peerReconnecting = false,
+    this.graceTimeoutSecs,
   });
 
   factory CallSessionView.idle() {
@@ -189,6 +191,8 @@ class CallSessionView {
   final int? remoteTextureId;
   final List<IceServerViewDto> iceServers;
   final String? errorMessage;
+  final bool peerReconnecting;
+  final int? graceTimeoutSecs;
 
   bool get isActiveSession => phase != CallUiPhase.idle && phase != CallUiPhase.ended;
 
@@ -211,6 +215,9 @@ class CallSessionView {
     List<IceServerViewDto>? iceServers,
     String? errorMessage,
     bool clearError = false,
+    bool? peerReconnecting,
+    int? graceTimeoutSecs,
+    bool clearGraceTimeout = false,
   }) {
     return CallSessionView(
       callId: callId ?? this.callId,
@@ -230,6 +237,45 @@ class CallSessionView {
       remoteTextureId: remoteTextureId ?? this.remoteTextureId,
       iceServers: iceServers ?? this.iceServers,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      peerReconnecting: peerReconnecting ?? this.peerReconnecting,
+      graceTimeoutSecs: clearGraceTimeout ? null : (graceTimeoutSecs ?? this.graceTimeoutSecs),
+    );
+  }
+}
+
+/// Immutable prompt model for voluntarily rejoining a live SFU group call (`HRK-W5-01`).
+class ActiveSfuRoomPrompt {
+  const ActiveSfuRoomPrompt({
+    required this.roomId,
+    required this.conversationId,
+    required this.roomTitle,
+    required this.participantCount,
+    required this.sframeRequired,
+    this.isJoining = false,
+  });
+
+  final String roomId;
+  final String conversationId;
+  final String roomTitle;
+  final int participantCount;
+  final bool sframeRequired;
+  final bool isJoining;
+
+  ActiveSfuRoomPrompt copyWith({
+    String? roomId,
+    String? conversationId,
+    String? roomTitle,
+    int? participantCount,
+    bool? sframeRequired,
+    bool? isJoining,
+  }) {
+    return ActiveSfuRoomPrompt(
+      roomId: roomId ?? this.roomId,
+      conversationId: conversationId ?? this.conversationId,
+      roomTitle: roomTitle ?? this.roomTitle,
+      participantCount: participantCount ?? this.participantCount,
+      sframeRequired: sframeRequired ?? this.sframeRequired,
+      isJoining: isJoining ?? this.isJoining,
     );
   }
 }

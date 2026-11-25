@@ -62,4 +62,9 @@ abstract final class AppBreakpoints {
       WindowSizeClass.expanded => AppSpacing.xxl,
     };
   }
+
+  /// Returns an OS-idiomatic keyboard shortcut label (`⌘K` on macOS, `Ctrl+K` elsewhere).
+  static String shortcutLabel(BuildContext context, String key) {
+    return Theme.of(context).platform == TargetPlatform.macOS ? '⌘$key' : 'Ctrl+$key';
+  }
 }

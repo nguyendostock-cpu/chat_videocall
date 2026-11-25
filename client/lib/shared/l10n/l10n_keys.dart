@@ -59,6 +59,12 @@ abstract final class L10nKeys {
   static const String callEndedDurationLabel = 'call.ended.duration_label';
   static const String callAudioFirstBanner = 'call.banner.audio_first_fallback';
   static const String callReconnectingBanner = 'call.banner.reconnecting';
+  static const String callPeerReconnectingBanner = 'call.banner.peer_reconnecting';
+  static const String callRecoveringLocalBanner = 'call.banner.recovering_local';
+  static const String callEndedPeerDisconnected = 'call.ended.peer_disconnected';
+  static const String callSfuRejoinBanner = 'call.sfu.rejoin_banner';
+  static const String callSfuRejoinAction = 'call.sfu.rejoin_action';
+  static const String callSfuRejoinDismiss = 'call.sfu.rejoin_dismiss';
   static const String callBannerTapToReturn = 'call.banner.tap_to_return';
   static const String callBannerOtherCallActive = 'call.banner.other_call_active';
   static const String callRemoteMicMuted = 'call.remote.mic_muted';

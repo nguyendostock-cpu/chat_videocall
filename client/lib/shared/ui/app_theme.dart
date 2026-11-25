@@ -1,13 +1,25 @@
+import 'package:chat_client/shared/ui/app_component_themes.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
-import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
-/// Application Material 3 light and dark theme definitions with Vietnamese typography metrics.
+/// Application Material 3 light and dark theme definitions with Curated 5-Level Surface Ladder.
 abstract final class AppTheme {
   static const Color _seedColor = Color(0xFF1A73E8);
 
   static ThemeData light() {
-    final colorScheme = ColorScheme.fromSeed(seedColor: _seedColor);
+    final colorScheme = ColorScheme.fromSeed(seedColor: _seedColor).copyWith(
+      surface: const Color(0xFFF8FAFC),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFEEF2F7),
+      surfaceContainerHigh: const Color(0xFFE4EAF2),
+      surfaceContainerHighest: const Color(0xFFD8E1EC),
+      onSurface: const Color(0xFF141923),
+      onSurfaceVariant: const Color(0xFF4B5565),
+      secondaryContainer: const Color(0xFFDBE7FB),
+      onSecondaryContainer: const Color(0xFF132645),
+      outline: const Color(0xFF6E7A8D),
+      outlineVariant: const Color(0xFFD5DEE9),
+    );
     return _buildTheme(colorScheme, AppSemanticColors.light);
   }
 
@@ -15,6 +27,18 @@ abstract final class AppTheme {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: _seedColor,
       brightness: Brightness.dark,
+    ).copyWith(
+      surface: const Color(0xFF151A23),
+      surfaceContainerLowest: const Color(0xFF1B222E),
+      surfaceContainerLow: const Color(0xFF10141C),
+      surfaceContainerHigh: const Color(0xFF222A38),
+      surfaceContainerHighest: const Color(0xFF2B3445),
+      onSurface: const Color(0xFFE6ECF5),
+      onSurfaceVariant: const Color(0xFFA6B1C2),
+      secondaryContainer: const Color(0xFF223552),
+      onSecondaryContainer: const Color(0xFFD8E6FF),
+      outline: const Color(0xFF8492A6),
+      outlineVariant: const Color(0xFF2B3445),
     );
     return _buildTheme(colorScheme, AppSemanticColors.dark);
   }
@@ -27,75 +51,11 @@ abstract final class AppTheme {
       useMaterial3: true,
       colorScheme: colorScheme,
     );
-
-    final outlineBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(AppRadii.md),
-      borderSide: BorderSide(color: colorScheme.outlineVariant),
-    );
-
-    return base.copyWith(
-      focusColor: semanticColors.focusRing.withValues(alpha: 0.24),
-      hoverColor: semanticColors.hoverSurface,
-      textTheme: _buildVietnameseTextTheme(base.textTheme, colorScheme),
-      appBarTheme: AppBarTheme(
-        elevation: AppElevation.flat,
-        scrolledUnderElevation: AppElevation.flat,
-        surfaceTintColor: Colors.transparent,
-        backgroundColor: colorScheme.surface,
-        foregroundColor: colorScheme.onSurface,
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        elevation: AppElevation.flat,
-        surfaceTintColor: Colors.transparent,
-        backgroundColor: colorScheme.surfaceContainerLow,
-        indicatorColor: colorScheme.secondaryContainer,
-      ),
-      cardTheme: CardThemeData(
-        elevation: AppElevation.flat,
-        surfaceTintColor: Colors.transparent,
-        color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadii.md),
-          side: BorderSide(color: colorScheme.outlineVariant),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.md,
-        ),
-        border: outlineBorder,
-        enabledBorder: outlineBorder,
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadii.md),
-          borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadii.md),
-          borderSide: BorderSide(color: colorScheme.error),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadii.md),
-          borderSide: BorderSide(color: colorScheme.error, width: 1.5),
-        ),
-      ),
-      scrollbarTheme: ScrollbarThemeData(
-        thickness: const WidgetStatePropertyAll<double>(AppSpacing.sm),
-        radius: const Radius.circular(AppRadii.xs),
-        thumbColor: WidgetStateProperty.resolveWith<Color?>((states) {
-          if (states.contains(WidgetState.hovered) || states.contains(WidgetState.dragged)) {
-            return colorScheme.onSurfaceVariant.withValues(alpha: 0.65);
-          }
-          return colorScheme.onSurfaceVariant.withValues(alpha: 0.35);
-        }),
-      ),
-      extensions: <ThemeExtension<dynamic>>[semanticColors],
-    );
+    final textTheme = _buildVietnameseTextTheme(base.textTheme, colorScheme);
+    return buildAppComponentThemes(colorScheme, semanticColors, textTheme);
   }
 
-  /// Ensures `line-height >= 1.35x` so stacked Vietnamese diacritics (`ậ`, `ệ`, `ộ`, `ử`) never clip.
+  /// Ensures `line-height >= 1.35x` so stacked Vietnamese diacritics never clip.
   static TextTheme _buildVietnameseTextTheme(TextTheme base, ColorScheme colors) {
     return base.copyWith(
       headlineSmall: base.headlineSmall?.copyWith(
