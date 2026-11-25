@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/screen_share_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
+import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/screen_share_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
@@ -9,6 +10,10 @@ import 'package:chat_client/features/settings/telemetry_transport_controller.dar
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/shared/ui/adaptive_controls.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
+import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/call/call_banners.dart';
 import 'package:chat_client/widgets/call/call_controls_bar.dart';
 import 'package:chat_client/widgets/call/call_stage_colors.dart';
@@ -150,35 +155,31 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
   Widget build(BuildContext context) {
     _listenControllerEvents();
 
-    final phase = ref.watch(groupCallControllerProvider.select((s) => s.phase));
-    final participants = ref.watch(groupCallControllerProvider.select((s) => s.participants));
-    final currentPage = ref.watch(groupCallControllerProvider.select((s) => s.currentPage));
-    final totalPages = ref.watch(groupCallControllerProvider.select((s) => s.totalPages));
-    final localControls = ref.watch(groupCallControllerProvider.select((s) => s.localControls));
-    final activeShare = ref.watch(groupCallControllerProvider.select((s) => s.activeScreenShare));
-    final localSelfAudioFirst = ref.watch(
-      groupCallControllerProvider.select((s) => s.localSelfAudioFirst),
-    );
-    final emptyCountdown = ref.watch(
-      groupCallControllerProvider.select((s) => s.emptyRoomCountdownSecs),
-    );
-    final bannerNoticeKey = ref.watch(groupCallControllerProvider.select((s) => s.bannerNoticeKey));
-    final errorMessage = ref.watch(groupCallControllerProvider.select((s) => s.errorMessage));
-    final upgradeNotice = ref.watch(
-      groupCallControllerProvider.select((s) => s.upgradeFallbackNotice),
-    );
-    final roomTitle = ref.watch(groupCallControllerProvider.select((s) => s.roomTitle));
-    final connectedAtMs = ref.watch(groupCallControllerProvider.select((s) => s.connectedAtMs));
+    final semantic = AppSemanticColors.of(context);
+    final gc = groupCallControllerProvider;
+    final phase = ref.watch(gc.select((s) => s.phase));
+    final participants = ref.watch(gc.select((s) => s.participants));
+    ref
+      ..watch(gc.select((s) => s.currentPage))
+      ..watch(gc.select((s) => s.totalPages))
+      ..watch(gc.select((s) => s.localControls))
+      ..watch(gc.select((s) => s.activeScreenShare))
+      ..watch(gc.select((s) => s.localSelfAudioFirst))
+      ..watch(gc.select((s) => s.emptyRoomCountdownSecs))
+      ..watch(gc.select((s) => s.bannerNoticeKey))
+      ..watch(gc.select((s) => s.errorMessage))
+      ..watch(gc.select((s) => s.upgradeFallbackNotice))
+      ..watch(gc.select((s) => s.roomTitle))
+      ..watch(gc.select((s) => s.connectedAtMs));
+    final session = ref.read(gc);
     final shareStatus = ref.watch(screenShareControllerProvider.select((s) => s.status));
     final e2ee = ref.watch(e2eeControllerProvider(widget.conversationId));
-    final transportStatus = ref.watch(
-      telemetryTransportControllerProvider.select((s) => s.transport),
-    );
+    final transport = ref.watch(telemetryTransportControllerProvider.select((s) => s.transport));
 
     final width = MediaQuery.sizeOf(context).width;
     final isDesktop = isGroupCallDesktopWidth(width);
     final isExpanded = width >= kGroupCallExpandedBreakpoint;
-    final notifier = ref.read(groupCallControllerProvider.notifier);
+    final notifier = ref.read(gc.notifier);
     final canMinimize = phase != GroupCallPhase.ended && phase != GroupCallPhase.kicked;
 
     return CallStageKeyboardShortcuts(
@@ -189,72 +190,27 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
       onPreviousPage: notifier.previousPage,
       onNextPage: notifier.nextPage,
       child: Scaffold(
+        backgroundColor: semantic.callStageSurface,
         appBar: GroupCallAppBar(
-          roomTitle: roomTitle,
+          roomTitle: session.roomTitle,
           fallbackTitle: widget.roomTitle,
           participantCount: participants.length,
           isExpanded: isExpanded,
           locale: widget.locale,
-          connectedAtMs: connectedAtMs,
+          connectedAtMs: session.connectedAtMs,
           onMinimizePressed: canMinimize ? _exitGroupCall : null,
           e2eeSframeEnabled: e2ee.enabled || e2ee.sframeEnabled,
-          transportStatus: transportStatus,
-          onTapSframe: () => unawaited(
-            showSafetyNumberDialog(
-              context: context,
-              conversationId: widget.conversationId,
-              locale: widget.locale,
-            ),
-          ),
+          transportStatus: transport,
+          onTapSframe: () => unawaited(_openSafetyNumbers()),
           onToggleSidebar: () => setState(() => _showSidebar = !_showSidebar),
         ),
         body: Column(
           children: <Widget>[
-            if (e2ee.activeKeyChanges.isNotEmpty)
-              E2eeKeyChangeBanner(
-                notice: e2ee.activeKeyChanges.first,
-                locale: widget.locale,
-                onVerifySafetyNumber: () => unawaited(
-                  showSafetyNumberDialog(
-                    context: context,
-                    conversationId: widget.conversationId,
-                    peerUserId: e2ee.activeKeyChanges.first.peerUserId,
-                    locale: widget.locale,
-                  ),
-                ),
-                onAcceptNewKey: () => unawaited(
-                  ref
-                      .read(e2eeControllerProvider(widget.conversationId).notifier)
-                      .acceptKeyChange(e2ee.activeKeyChanges.first.peerUserId),
-                ),
-              ),
-            if (phase == GroupCallPhase.reconnectingMedia)
-              ReconnectingSfuBanner(locale: widget.locale),
-            if (localSelfAudioFirst)
-              Semantics(liveRegion: true, child: CallAudioFirstBanner(locale: widget.locale)),
-            if (shareStatus == ScreenShareUiStatus.awaitingOsPicker)
-              WaylandWaitingBanner(locale: widget.locale),
-            if (bannerNoticeKey != null && phase != GroupCallPhase.reconnectingMedia)
-              GroupCallNoticeBanner(
-                message: L10nKeys.resolve(bannerNoticeKey, locale: widget.locale),
-                onDismiss: notifier.dismissBannerNotice,
-              ),
-            if (upgradeNotice != null)
-              GroupCallNoticeBanner(message: upgradeNotice, onDismiss: notifier.clearUpgradeNotice),
+            ..._buildBanners(session, shareStatus, e2ee, notifier),
             Expanded(
               child: Row(
                 children: <Widget>[
-                  Expanded(
-                    child: _buildStageBody(
-                      phase: phase,
-                      participants: participants,
-                      currentPage: currentPage,
-                      totalPages: totalPages,
-                      activeShare: activeShare,
-                      emptyCountdown: emptyCountdown,
-                      errorMessage: errorMessage,
-                    ),
-                  ),
+                  Expanded(child: _buildStageBody(semantic, session)),
                   if (isExpanded && _showSidebar && phase == GroupCallPhase.active)
                     GroupCallParticipantSidebar(
                       participants: participants,
@@ -267,9 +223,12 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
             SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isDesktop ? AppSpacing.lg : AppSpacing.md,
+                  vertical: AppSpacing.md,
+                ),
                 child: GroupCallControlsBar(
-                  controls: localControls,
+                  controls: session.localControls,
                   isDesktop: isDesktop,
                   locale: widget.locale,
                   onToggleMic: () => unawaited(notifier.toggleMic()),
@@ -291,6 +250,53 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
     );
   }
 
+  Future<void> _openSafetyNumbers({String? peerUserId}) {
+    return showSafetyNumberDialog(
+      context: context,
+      conversationId: widget.conversationId,
+      peerUserId: peerUserId,
+      locale: widget.locale,
+    );
+  }
+
+  List<Widget> _buildBanners(
+    GroupCallSessionState s,
+    ScreenShareUiStatus shareStatus,
+    ConversationE2eeState e2ee,
+    GroupCallController notifier,
+  ) {
+    return <Widget>[
+      if (e2ee.activeKeyChanges.isNotEmpty)
+        E2eeKeyChangeBanner(
+          notice: e2ee.activeKeyChanges.first,
+          locale: widget.locale,
+          onVerifySafetyNumber: () =>
+              unawaited(_openSafetyNumbers(peerUserId: e2ee.activeKeyChanges.first.peerUserId)),
+          onAcceptNewKey: () => unawaited(
+            ref
+                .read(e2eeControllerProvider(widget.conversationId).notifier)
+                .acceptKeyChange(e2ee.activeKeyChanges.first.peerUserId),
+          ),
+        ),
+      if (s.phase == GroupCallPhase.reconnectingMedia) ReconnectingSfuBanner(locale: widget.locale),
+      if (s.localSelfAudioFirst) CallAudioFirstBanner(locale: widget.locale),
+      if (shareStatus == ScreenShareUiStatus.awaitingOsPicker)
+        WaylandWaitingBanner(locale: widget.locale),
+      if (s.bannerNoticeKey != null && s.phase != GroupCallPhase.reconnectingMedia)
+        GroupCallNoticeBanner(
+          message: L10nKeys.resolve(s.bannerNoticeKey!, locale: widget.locale),
+          locale: widget.locale,
+          onDismiss: notifier.dismissBannerNotice,
+        ),
+      if (s.upgradeFallbackNotice != null)
+        GroupCallNoticeBanner(
+          message: s.upgradeFallbackNotice!,
+          locale: widget.locale,
+          onDismiss: notifier.clearUpgradeNotice,
+        ),
+    ];
+  }
+
   void _openInvite() {
     unawaited(
       showGroupCallInviteSheet(
@@ -303,31 +309,21 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
     );
   }
 
-  Widget _buildStageBody({
-    required GroupCallPhase phase,
-    required List<SfuParticipantView> participants,
-    required int currentPage,
-    required int totalPages,
-    required ActiveScreenShareView? activeShare,
-    required int? emptyCountdown,
-    required String? errorMessage,
-  }) {
+  Widget _buildStageBody(AppSemanticColors semantic, GroupCallSessionState s) {
     final notifier = ref.read(groupCallControllerProvider.notifier);
-    if (phase == GroupCallPhase.joining) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const CircularProgressIndicator.adaptive(),
-            const SizedBox(height: 12),
-            Text(L10nKeys.resolve(L10nKeys.callGroupJoining, locale: widget.locale)),
-          ],
+    if (s.phase == GroupCallPhase.joining) {
+      return AppEmptyState(
+        customLeading: ProgressIndicatorTheme(
+          data: ProgressIndicatorThemeData(color: semantic.onCallScrim),
+          child: const AdaptiveLoadingIndicator(size: 32),
         ),
+        title: L10nKeys.resolve(L10nKeys.callGroupJoining, locale: widget.locale),
+        onDarkStage: true,
       );
     }
-    if (phase == GroupCallPhase.ended && errorMessage != null) {
+    if (s.phase == GroupCallPhase.ended && s.errorMessage != null) {
       return GroupCallCapacityOrErrorView(
-        message: errorMessage,
+        message: s.errorMessage!,
         locale: widget.locale,
         onRetry: () => unawaited(
           notifier.joinOrStartGroupCall(
@@ -338,19 +334,19 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
         onBackToChat: _exitGroupCall,
       );
     }
-    if (participants.length <= 1 && activeShare == null) {
+    if (s.participants.length <= 1 && s.activeScreenShare == null) {
       return GroupCallEmptyWaitingView(
-        countdownSecs: emptyCountdown,
+        countdownSecs: s.emptyRoomCountdownSecs,
         locale: widget.locale,
         onInviteMore: _openInvite,
       );
     }
+    final activeShare = s.activeScreenShare;
     if (activeShare != null && !_preferGridOverStage) {
-      final speakers = participants.where((p) => p.isActiveSpeaker).toList();
-      final strip = speakers.isNotEmpty ? speakers : participants.take(4).toList();
+      final speakers = s.participants.where((p) => p.isActiveSpeaker).toList();
       return ScreenShareStage(
         activeShare: activeShare,
-        speakerStrip: strip,
+        speakerStrip: speakers.isNotEmpty ? speakers : s.participants.take(4).toList(),
         locale: widget.locale,
         onSwitchToGrid: () => setState(() => _preferGridOverStage = true),
         onTogglePin: (uid) => unawaited(notifier.togglePinParticipant(uid)),
@@ -360,9 +356,9 @@ class _GroupCallPageState extends ConsumerState<GroupCallPage> with WidgetsBindi
       );
     }
     return SfuVideoGrid(
-      participants: participants,
-      currentPage: currentPage,
-      totalPages: totalPages,
+      participants: s.participants,
+      currentPage: s.currentPage,
+      totalPages: s.totalPages,
       locale: widget.locale,
       onPageChanged: notifier.setPage,
       onTogglePin: (uid) => unawaited(notifier.togglePinParticipant(uid)),

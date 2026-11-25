@@ -157,10 +157,12 @@ class _ScreenShareStageState extends State<ScreenShareStage> {
               ),
             ),
             TextButton(
+              style: TextButton.styleFrom(foregroundColor: palette.onScrim),
               onPressed: () => _setScale(1.0),
               child: Text(L10nKeys.resolve(L10nKeys.screenShareZoomReset, locale: widget.locale)),
             ),
             TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: palette.onScrim),
               onPressed: widget.onSwitchToGrid,
               icon: const Icon(Icons.grid_view, size: 16),
               label: Text(L10nKeys.resolve(L10nKeys.screenShareBackToGrid, locale: widget.locale)),

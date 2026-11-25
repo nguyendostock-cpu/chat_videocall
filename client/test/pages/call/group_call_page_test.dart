@@ -6,6 +6,13 @@ import 'package:chat_client/features/call/screen_share_controller.dart';
 import 'package:chat_client/pages/call/group_call_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/shared/ui/app_avatar.dart';
+import 'package:chat_client/shared/ui/app_call_action_button.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
+import 'package:chat_client/shared/ui/app_search_field.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
+import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:chat_client/widgets/call/invite_third_party_sheet.dart';
 import 'package:chat_client/widgets/call/linux_portal_error_dialog.dart';
 import 'package:chat_client/widgets/call/macos_tcc_preflight_dialog.dart';
@@ -458,6 +465,128 @@ void main() {
         // Assert 2: minimized without calling leaveCall
         expect(find.text('OPEN_GROUP_CALL'), findsOneWidget);
         expect(activeCtrl.leftCall, isFalse);
+      },
+    );
+
+    testWidgets(
+      'Wave 5: unifies dark callStageSurface, AppCallControlDock, AppAvatar & AppNoticeBanner',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final activeCtrl = _FakeGroupCallController(
+          const GroupCallSessionState(
+            callId: 'c-w5',
+            roomId: 'r-w5',
+            conversationId: 'conv-w5',
+            roomTitle: 'Họp Wave 5',
+            phase: GroupCallPhase.active,
+            bannerNoticeKey: L10nKeys.callGroupUpgradeFallbackP2p,
+            participants: <SfuParticipantView>[
+              SfuParticipantView(userId: 'u-1', displayName: 'Minh Anh', isLocal: true),
+              SfuParticipantView(userId: 'u-2', displayName: 'Lan Phương'),
+            ],
+            viewportProfile: SfuViewportProfile.desktop,
+            localControls: CallMediaControlsState(),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [groupCallControllerProvider.overrideWith(() => activeCtrl)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const GroupCallPage(conversationId: 'conv-w5'),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+        expect(scaffold.backgroundColor, AppSemanticColors.light.callStageSurface);
+        expect(find.byType(AppCallControlDock), findsOneWidget);
+        expect(find.byType(AppCallActionButton), findsNWidgets(7));
+        expect(find.byType(AppAvatar), findsNWidgets(2));
+        expect(find.byIcon(Icons.person), findsNothing);
+        expect(find.byType(MaterialBanner), findsNothing);
+        expect(find.byType(AppNoticeBanner), findsOneWidget);
+
+        // Verify dark empty waiting and capacity views use AppEmptyState / AppErrorState
+        final waitingCtrl = _FakeGroupCallController(
+          const GroupCallSessionState(
+            callId: 'c-wait',
+            roomId: 'r-wait',
+            conversationId: 'conv-wait',
+            roomTitle: 'Phòng chờ',
+            phase: GroupCallPhase.active,
+            emptyRoomCountdownSecs: 45,
+            participants: <SfuParticipantView>[
+              SfuParticipantView(userId: 'u-1', displayName: 'Minh Anh', isLocal: true),
+            ],
+            localControls: CallMediaControlsState(),
+          ),
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey<String>('w5-waiting-scope'),
+            overrides: [groupCallControllerProvider.overrideWith(() => waitingCtrl)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const GroupCallPage(conversationId: 'conv-wait'),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final emptyState = tester.widget<AppEmptyState>(find.byType(AppEmptyState));
+        expect(emptyState.onDarkStage, isTrue);
+        expect(find.text('45s'), findsOneWidget);
+
+        // Verify dark capacity error view uses AppErrorState(onDarkStage: true)
+        final errorCtrl = _FakeGroupCallController(
+          GroupCallSessionState(
+            callId: 'c-err',
+            roomId: 'r-err',
+            conversationId: 'conv-err',
+            roomTitle: 'Phòng đầy',
+            phase: GroupCallPhase.ended,
+            errorMessage: L10nKeys.resolve(L10nKeys.errorRoomCapacityReached),
+            localControls: const CallMediaControlsState(),
+          ),
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey<String>('w5-error-scope'),
+            overrides: [groupCallControllerProvider.overrideWith(() => errorCtrl)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const GroupCallPage(conversationId: 'conv-err'),
+            ),
+          ),
+        );
+        await tester.pump();
+        final errorState = tester.widget<AppErrorState>(find.byType(AppErrorState));
+        expect(errorState.onDarkStage, isTrue);
+
+        // Verify InviteThirdPartySheet uses AppSearchField
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: InviteThirdPartySheet(
+                candidates: const <InviteCandidateItem>[
+                  InviteCandidateItem(userId: 'u-a', displayName: 'An', username: 'an'),
+                ],
+                onConfirmInvite: (_) {},
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(AppSearchField), findsOneWidget);
       },
     );
   });

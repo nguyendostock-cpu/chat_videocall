@@ -1,5 +1,6 @@
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
@@ -139,27 +140,40 @@ class CallVideoSurface extends StatelessWidget {
               ),
             ),
           if (showLocalPip)
-            Positioned(
-              top: AppSpacing.lg,
-              right: AppSpacing.lg,
-              width: 112,
-              height: 156,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppRadii.lg),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: semantic.callTileSurface,
-                    border: Border.all(
-                      color: semantic.onCallScrim.withValues(alpha: 0.28),
-                      width: 2,
-                    ),
-                    borderRadius: BorderRadius.circular(AppRadii.lg),
-                  ),
-                  child: Texture(textureId: localTextureId!),
-                ),
-              ),
+            _buildLocalPip(
+              context: context,
+              semantic: semantic,
+              textureId: localTextureId!,
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLocalPip({
+    required BuildContext context,
+    required AppSemanticColors semantic,
+    required int textureId,
+  }) {
+    final isWide = AppBreakpoints.sizeClassOf(context) != WindowSizeClass.compact;
+    return Positioned(
+      top: AppSpacing.lg,
+      right: AppSpacing.lg,
+      width: isWide ? 160 : 108,
+      height: isWide ? 112 : 148,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: semantic.callTileSurface,
+            border: Border.all(
+              color: semantic.onCallScrim.withValues(alpha: 0.24),
+              width: 1.5,
+            ),
+            borderRadius: BorderRadius.circular(AppRadii.lg),
+          ),
+          child: Texture(textureId: textureId),
+        ),
       ),
     );
   }
@@ -235,6 +249,7 @@ class CallEndedSummaryCard extends StatelessWidget {
       'DECLINED' || 'REJECT' || 'REJECTED' => L10nKeys.callEventRejected,
       'CANCEL' || 'CANCELED' => L10nKeys.callEventCanceled,
       'MISSED' || 'TIMEOUT' => L10nKeys.callEventMissed,
+      'PEER_DISCONNECTED' => L10nKeys.callEndedPeerDisconnected,
       _ => L10nKeys.callPhaseEnded,
     };
     return L10nKeys.resolve(key, locale: locale);

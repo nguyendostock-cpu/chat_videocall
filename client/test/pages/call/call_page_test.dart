@@ -5,6 +5,9 @@ import 'package:chat_client/pages/call/call_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/ui/app_call_action_button.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
+import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:chat_client/widgets/call/call_event_bubble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -698,5 +701,128 @@ void main() {
       expect(controller.hungUp, isFalse);
       expect(controller.dismissed, isFalse);
     });
+
+    testWidgets(
+      'Wave 5: shows callPeerReconnectingBanner with liveRegion and keeps Hangup enabled',
+      (tester) async {
+        final controller = _FakeCallController(
+          const CallSessionView(
+            callId: 'call-peer-rec',
+            conversationId: 'conv-peer-rec',
+            peerUserId: 'u-peer',
+            peerDisplayName: 'An Nguyễn',
+            mediaKind: CallMediaKind.video,
+            phase: CallUiPhase.reconnecting,
+            isIncoming: false,
+            peerReconnecting: true,
+            graceTimeoutSecs: 20,
+            controls: CallMediaControlsState(cameraEnabled: true),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [callControllerProvider.overrideWith(() => controller)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const CallPage(callId: 'call-peer-rec'),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(AppNoticeBanner), findsOneWidget);
+        expect(find.byType(MaterialBanner), findsNothing);
+        expect(find.text(L10nKeys.resolve(L10nKeys.callPeerReconnectingBanner)), findsOneWidget);
+        final semanticsList = tester.widgetList<Semantics>(find.byType(Semantics));
+        expect(semanticsList.any((s) => s.properties.liveRegion == true), isTrue);
+
+        await tester.tap(find.text(L10nKeys.resolve(L10nKeys.callActionHangup)));
+        await tester.pump();
+        expect(controller.hungUp, isTrue);
+      },
+    );
+
+    testWidgets(
+      'Wave 5: maps PEER_DISCONNECTED to callEndedPeerDisconnected on CallEndedSummaryCard',
+      (tester) async {
+        final controller = _FakeCallController(
+          const CallSessionView(
+            callId: 'call-peer-disc',
+            conversationId: 'conv-peer-disc',
+            peerUserId: 'u-peer',
+            peerDisplayName: 'Minh Kỹ sư',
+            mediaKind: CallMediaKind.audio,
+            phase: CallUiPhase.ended,
+            isIncoming: false,
+            endReason: 'PEER_DISCONNECTED',
+            controls: CallMediaControlsState(),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [callControllerProvider.overrideWith(() => controller)],
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: const CallPage(callId: 'call-peer-disc'),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text(L10nKeys.resolve(L10nKeys.callEndedPeerDisconnected)), findsOneWidget);
+        expect(find.text('PEER_DISCONNECTED'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Wave 5: fits 5 ActiveCallControlsBar buttons on 1 row at 390x844 with 0 overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final controller = _FakeCallController(
+          const CallSessionView(
+            callId: 'call-390',
+            conversationId: 'conv-390',
+            peerUserId: 'u-390',
+            peerDisplayName: 'Thanh Hà',
+            mediaKind: CallMediaKind.video,
+            phase: CallUiPhase.active,
+            isIncoming: false,
+            errorMessage: 'Cảnh báo kết nối tạm thời',
+            controls: CallMediaControlsState(cameraEnabled: true),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [callControllerProvider.overrideWith(() => controller)],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: const CallPage(callId: 'call-390'),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(MaterialBanner), findsNothing);
+        expect(find.byType(AppNoticeBanner), findsOneWidget);
+        expect(find.text('Cảnh báo kết nối tạm thời'), findsOneWidget);
+        expect(find.byType(AppCallControlDock), findsOneWidget);
+        final buttons = find.byType(AppCallActionButton);
+        expect(buttons, findsNWidgets(5));
+        final firstY = tester.getTopLeft(buttons.at(0)).dy;
+        for (var i = 1; i < 5; i++) {
+          expect(tester.getTopLeft(buttons.at(i)).dy, closeTo(firstY, 0.5));
+        }
+      },
+    );
   });
 }

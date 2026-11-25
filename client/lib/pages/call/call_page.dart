@@ -10,7 +10,9 @@ import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/contacts/contacts_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/call/call_banners.dart';
@@ -43,7 +45,6 @@ class _CallPageState extends ConsumerState<CallPage> {
   int? _cachedConnectedAtMs;
   int? _cachedEndedAtMs;
   String? _cachedEndReason;
-
   Timer? _durationTimer;
   Timer? _autoCloseTimer;
   int _elapsedSeconds = 0;
@@ -65,58 +66,49 @@ class _CallPageState extends ConsumerState<CallPage> {
     super.dispose();
   }
 
+  String _tr(String key) => L10nKeys.resolve(key, locale: widget.locale);
   bool _isLivePhase(CallUiPhase p) => p != CallUiPhase.idle && p != CallUiPhase.ended;
-
   bool _isConnectedPhase(CallUiPhase p) => p == CallUiPhase.active || p == CallUiPhase.reconnecting;
 
-  void _syncSessionCache(CallSessionView session) {
-    if (session.conversationId.isNotEmpty) _cachedConversationId = session.conversationId;
-    if (session.peerUserId.isNotEmpty) _cachedPeerUserId = session.peerUserId;
-    if (session.phase != CallUiPhase.idle) _cachedMediaKind = session.mediaKind;
-    if (session.connectedAtMs != null) _cachedConnectedAtMs = session.connectedAtMs;
-    if (session.endedAtMs != null) _cachedEndedAtMs = session.endedAtMs;
-    if (session.endReason != null && session.endReason!.isNotEmpty) {
-      _cachedEndReason = session.endReason;
-    }
-    final cleanName = _pickCleanPeerName(session);
+  void _syncSessionCache(CallSessionView s) {
+    if (s.conversationId.isNotEmpty) _cachedConversationId = s.conversationId;
+    if (s.peerUserId.isNotEmpty) _cachedPeerUserId = s.peerUserId;
+    if (s.phase != CallUiPhase.idle) _cachedMediaKind = s.mediaKind;
+    if (s.connectedAtMs != null) _cachedConnectedAtMs = s.connectedAtMs;
+    if (s.endedAtMs != null) _cachedEndedAtMs = s.endedAtMs;
+    if (s.endReason != null && s.endReason!.isNotEmpty) _cachedEndReason = s.endReason;
+    final cleanName = _pickCleanPeerName(s);
     if (cleanName != null) _cachedPeerName = cleanName;
   }
 
-  String? _pickCleanPeerName(CallSessionView session, {bool watch = false}) {
-    final trimmed = session.peerDisplayName.trim();
+  String? _pickCleanPeerName(CallSessionView s, {bool watch = false}) {
+    final trimmed = s.peerDisplayName.trim();
     if (trimmed.isNotEmpty && trimmed != 'Người dùng' && !looksLikeRawUuid(trimmed)) {
       return trimmed;
     }
-    final convId =
-        session.conversationId.isNotEmpty ? session.conversationId : _cachedConversationId;
-    return _lookupConversationTitle(convId, watch: watch);
-  }
-
-  String? _lookupConversationTitle(String conversationId, {bool watch = false}) {
-    if (conversationId.isEmpty || !ref.exists(conversationListProvider)) return null;
-    final asyncValue =
-        watch ? ref.watch(conversationListProvider) : ref.read(conversationListProvider);
-    final match = asyncValue.asData?.value.where((c) => c.id == conversationId).firstOrNull;
-    final title = match?.title.trim() ?? '';
+    final convId = s.conversationId.isNotEmpty ? s.conversationId : _cachedConversationId;
+    if (convId.isEmpty || !ref.exists(conversationListProvider)) return null;
+    final list = watch ? ref.watch(conversationListProvider) : ref.read(conversationListProvider);
+    final title = list.asData?.value.where((c) => c.id == convId).firstOrNull?.title.trim() ?? '';
     return title.isNotEmpty && !looksLikeRawUuid(title) ? title : null;
   }
 
-  String _resolvePeerName(CallSessionView session) {
-    final direct = _pickCleanPeerName(session, watch: true);
+  String _resolvePeerName(CallSessionView s) {
+    final direct = _pickCleanPeerName(s, watch: true);
     if (direct != null) return direct;
     return (_cachedPeerName.isNotEmpty && !looksLikeRawUuid(_cachedPeerName))
         ? _cachedPeerName
         : _kFallbackCallPeerName;
   }
 
-  void _syncDurationTimer(CallSessionView session) {
-    if (!_isConnectedPhase(session.phase)) {
+  void _syncDurationTimer(CallSessionView s) {
+    if (!_isConnectedPhase(s.phase)) {
       _durationTimer?.cancel();
       _durationTimer = null;
       return;
     }
     if (_durationTimer != null) return;
-    final connectedAt = session.connectedAtMs ?? _cachedConnectedAtMs;
+    final connectedAt = s.connectedAtMs ?? _cachedConnectedAtMs;
     if (connectedAt != null) {
       final wallSecs = (DateTime.now().millisecondsSinceEpoch - connectedAt) ~/ 1000;
       _elapsedSeconds = math.max(_elapsedSeconds, math.max(0, wallSecs));
@@ -195,12 +187,12 @@ class _CallPageState extends ConsumerState<CallPage> {
       CallUiPhase.active => L10nKeys.callPhaseActive,
       CallUiPhase.reconnecting => L10nKeys.callPhaseReconnecting,
     };
-    return L10nKeys.resolve(key, locale: widget.locale);
+    return _tr(key);
   }
 
-  Duration? _resolveEndedDuration(CallSessionView session) {
-    final connected = session.connectedAtMs ?? _cachedConnectedAtMs;
-    final ended = session.endedAtMs ?? _cachedEndedAtMs;
+  Duration? _resolveEndedDuration(CallSessionView s) {
+    final connected = s.connectedAtMs ?? _cachedConnectedAtMs;
+    final ended = s.endedAtMs ?? _cachedEndedAtMs;
     if (connected != null && ended != null && ended >= connected) {
       return Duration(seconds: math.max(_elapsedSeconds, (ended - connected) ~/ 1000));
     }
@@ -222,6 +214,7 @@ class _CallPageState extends ConsumerState<CallPage> {
     final session = ref.watch(callControllerProvider);
     _syncSessionCache(session);
     final semantic = AppSemanticColors.of(context);
+    final isCompact = AppBreakpoints.sizeClassOf(context) == WindowSizeClass.compact;
     final upgradeNotice = session.phase == CallUiPhase.active
         ? ref.watch(groupCallControllerProvider.select((s) => s.upgradeFallbackNotice))
         : null;
@@ -232,61 +225,34 @@ class _CallPageState extends ConsumerState<CallPage> {
     final peerSeedId = _cachedPeerUserId.isNotEmpty
         ? _cachedPeerUserId
         : (_cachedConversationId.isNotEmpty ? _cachedConversationId : peerName);
-    final isEndedOrIdle = session.phase == CallUiPhase.ended || session.phase == CallUiPhase.idle;
+    final isLive = _isLivePhase(session.phase);
     final showDuration = _isConnectedPhase(session.phase);
     final durationText = formatCallDuration(Duration(seconds: _elapsedSeconds));
-
-    final isLive = !isEndedOrIdle;
-    final canToggleShortcuts = isLive && session.phase != CallUiPhase.incomingRinging;
+    final canShortcut = isLive && session.phase != CallUiPhase.incomingRinging;
     final callNotifier = ref.read(callControllerProvider.notifier);
 
     return CallStageKeyboardShortcuts(
-      onToggleMic: canToggleShortcuts ? () => unawaited(callNotifier.toggleMic()) : null,
-      onToggleCamera: canToggleShortcuts ? () => unawaited(callNotifier.toggleCamera()) : null,
+      onToggleMic: canShortcut ? () => unawaited(callNotifier.toggleMic()) : null,
+      onToggleCamera: canShortcut ? () => unawaited(callNotifier.toggleCamera()) : null,
       onEscape: isLive ? _navigateAway : null,
       child: Scaffold(
         backgroundColor: semantic.callStageSurface,
         appBar: CallStageAppBar(
-          title: L10nKeys.resolve(titleKey, locale: widget.locale),
+          title: _tr(titleKey),
           subtitle: _phaseSubtitle(session.phase),
           durationText: showDuration ? durationText : null,
-          minimizeTooltip: L10nKeys.resolve(L10nKeys.callActionMinimize, locale: widget.locale),
+          minimizeTooltip: _tr(L10nKeys.callActionMinimize),
           onMinimizePressed: isLive ? _navigateAway : null,
-          inviteTooltip: L10nKeys.resolve(
-            L10nKeys.callGroupInviteSheetTitle,
-            locale: widget.locale,
-          ),
+          inviteTooltip: _tr(L10nKeys.callGroupInviteSheetTitle),
           onInvitePressed: session.phase == CallUiPhase.active
               ? () => unawaited(_openInviteSheet(context, session, peerName))
               : null,
         ),
         body: Column(
           children: <Widget>[
-            if (session.phase == CallUiPhase.reconnecting)
-              CallReconnectingBanner(locale: widget.locale),
-            if (session.controls.audioFirstFallbackActive)
-              CallAudioFirstBanner(locale: widget.locale),
-            if (upgradeNotice != null)
-              MaterialBanner(
-                content: Text(upgradeNotice),
-                actions: <Widget>[
-                  TextButton(
-                    onPressed: () =>
-                        ref.read(groupCallControllerProvider.notifier).clearUpgradeNotice(),
-                    child: Text(L10nKeys.resolve(L10nKeys.callActionClose, locale: widget.locale)),
-                  ),
-                ],
-              ),
-            if (session.errorMessage != null)
-              Padding(
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                child: Text(
-                  session.errorMessage!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
+            ..._buildStageBanners(session, upgradeNotice),
             Expanded(
-              child: isEndedOrIdle
+              child: !isLive
                   ? CallEndedSummaryCard(
                       peerName: peerName,
                       peerSeedId: peerSeedId,
@@ -317,7 +283,10 @@ class _CallPageState extends ConsumerState<CallPage> {
               SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isCompact ? AppSpacing.md : AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
                   child: _buildLiveControls(session),
                 ),
               ),
@@ -325,6 +294,35 @@ class _CallPageState extends ConsumerState<CallPage> {
         ),
       ),
     );
+  }
+
+  List<Widget> _buildStageBanners(CallSessionView session, String? upgradeNotice) {
+    return <Widget>[
+      if (session.phase == CallUiPhase.reconnecting)
+        CallReconnectingBanner(
+          locale: widget.locale,
+          peerReconnecting: session.peerReconnecting,
+          graceTimeoutSecs: session.graceTimeoutSecs,
+        ),
+      if (session.controls.audioFirstFallbackActive) CallAudioFirstBanner(locale: widget.locale),
+      if (upgradeNotice != null)
+        AppNoticeBanner(
+          message: upgradeNotice,
+          tone: AppNoticeTone.callStage,
+          variant: AppNoticeVariant.topStrip,
+          liveRegion: true,
+          onDismiss: () => ref.read(groupCallControllerProvider.notifier).clearUpgradeNotice(),
+          dismissTooltip: _tr(L10nKeys.callActionClose),
+        ),
+      if (session.errorMessage != null)
+        AppNoticeBanner(
+          message: session.errorMessage!,
+          tone: AppNoticeTone.callStage,
+          variant: AppNoticeVariant.topStrip,
+          icon: Icons.error_outline,
+          liveRegion: true,
+        ),
+    ];
   }
 
   Widget _buildLiveControls(CallSessionView session) {
@@ -349,27 +347,23 @@ class _CallPageState extends ConsumerState<CallPage> {
     );
   }
 
-  Future<void> _openInviteSheet(
-    BuildContext context,
-    CallSessionView session,
-    String peerName,
-  ) async {
-    final baseCandidates = await ref
+  Future<void> _openInviteSheet(BuildContext ctx, CallSessionView s, String peerName) async {
+    final base = await ref
         .read(callInviteCandidatesProvider.future)
         .catchError((Object _) => const <InviteCandidateItem>[]);
-    if (!context.mounted) return;
-    final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
+    if (!ctx.mounted) return;
+    final me = ref.read(authSessionProvider)?.user.id ?? '';
     final candidates = mergeInviteCandidates(
-      baseCandidates: baseCandidates,
+      baseCandidates: base,
       searchedContacts: ref.read(userSearchProvider).results,
       excludedUserIds: <String>{
-        if (localUserId.isNotEmpty) localUserId,
-        if (session.peerUserId.isNotEmpty) session.peerUserId,
-        if (session.conversationId.isNotEmpty) session.conversationId,
+        if (me.isNotEmpty) me,
+        if (s.peerUserId.isNotEmpty) s.peerUserId,
+        if (s.conversationId.isNotEmpty) s.conversationId,
       },
     );
     await showModalBottomSheet<void>(
-      context: context,
+      context: ctx,
       isScrollControlled: true,
       builder: (sheetCtx) => InviteThirdPartySheet(
         candidates: candidates,
@@ -378,11 +372,11 @@ class _CallPageState extends ConsumerState<CallPage> {
           Navigator.of(sheetCtx).pop();
           unawaited(
             ref.read(groupCallControllerProvider.notifier).upgradeFromP2p(
-                  p2pCallId: session.callId,
-                  conversationId: session.conversationId,
+                  p2pCallId: s.callId,
+                  conversationId: s.conversationId,
                   roomTitle: peerName,
                   inviteUserIds: userIds,
-                  existingControls: session.controls,
+                  existingControls: s.controls,
                 ),
           );
         },

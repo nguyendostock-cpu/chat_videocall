@@ -1,4 +1,5 @@
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:flutter/material.dart';
 
 /// Displays the Audio-First Fallback notice when bandwidth degrades (`US-019`).
@@ -12,57 +13,40 @@ class CallAudioFirstBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return MaterialBanner(
-      backgroundColor: colors.tertiaryContainer,
-      leading: Icon(Icons.network_check, color: colors.onTertiaryContainer),
-      content: Text(
-        L10nKeys.resolve(L10nKeys.callAudioFirstBanner, locale: locale),
-        style: TextStyle(color: colors.onTertiaryContainer),
-      ),
-      actions: const <Widget>[SizedBox.shrink()],
+    return AppNoticeBanner(
+      message: L10nKeys.resolve(L10nKeys.callAudioFirstBanner, locale: locale),
+      tone: AppNoticeTone.callStage,
+      variant: AppNoticeVariant.topStrip,
+      icon: Icons.network_check,
+      liveRegion: true,
     );
   }
 }
 
-/// Displays the ICE Reconnecting banner during Wi-Fi <-> 4G/5G handover (`US-020`).
+/// Displays local ICE or remote peer reconnecting banner on the dark call stage (`US-020`).
 class CallReconnectingBanner extends StatelessWidget {
   const CallReconnectingBanner({
     this.locale = L10nKeys.localeVi,
+    this.peerReconnecting = false,
+    this.graceTimeoutSecs,
     super.key,
   });
 
   final String locale;
+  final bool peerReconnecting;
+  final int? graceTimeoutSecs;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return ColoredBox(
-      color: colors.secondaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: colors.onSecondaryContainer,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              L10nKeys.resolve(L10nKeys.callReconnectingBanner, locale: locale),
-              style: TextStyle(
-                color: colors.onSecondaryContainer,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
+    final messageKey = peerReconnecting
+        ? L10nKeys.callPeerReconnectingBanner
+        : L10nKeys.callReconnectingBanner;
+    return AppNoticeBanner(
+      message: L10nKeys.resolve(messageKey, locale: locale),
+      tone: AppNoticeTone.callStage,
+      variant: AppNoticeVariant.topStrip,
+      isLoading: true,
+      liveRegion: true,
     );
   }
 }

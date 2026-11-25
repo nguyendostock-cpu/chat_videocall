@@ -1,11 +1,11 @@
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/ui/app_call_action_button.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
-import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Shared keyboard shortcut wrapper (`M`, `V`, `S`, `Escape`, `PageUp`/`PageDown`) for call stages.
+/// Keyboard shortcuts (`M`, `V`, `S`, `Escape`, `PageUp`/`PageDown`) for call stages.
 class CallStageKeyboardShortcuts extends StatelessWidget {
   const CallStageKeyboardShortcuts({
     required this.child,
@@ -149,7 +149,7 @@ class CallStageAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-/// Action bar for incoming 1-1 call (Accept Audio, Accept Video, Decline).
+/// Action dock for incoming 1-1 call (Decline, Accept Audio, Accept Video).
 class IncomingCallControls extends StatelessWidget {
   const IncomingCallControls({
     required this.isVideoCall,
@@ -168,52 +168,33 @@ class IncomingCallControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final semantic = AppSemanticColors.of(context);
-    return _CallControlsDock(
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        spacing: AppSpacing.md,
-        runSpacing: AppSpacing.sm,
-        children: <Widget>[
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: onDecline,
-            icon: const Icon(Icons.call_end),
-            label: Text(L10nKeys.resolve(L10nKeys.callActionDecline, locale: locale)),
+    return AppCallControlDock(
+      children: <Widget>[
+        AppCallActionButton(
+          icon: Icons.call_end,
+          label: L10nKeys.resolve(L10nKeys.callActionDecline, locale: locale),
+          role: AppCallActionRole.danger,
+          onPressed: onDecline,
+        ),
+        AppCallActionButton(
+          icon: Icons.call,
+          label: L10nKeys.resolve(L10nKeys.callActionAcceptAudio, locale: locale),
+          role: isVideoCall ? AppCallActionRole.standard : AppCallActionRole.positive,
+          onPressed: onAcceptAudio,
+        ),
+        if (isVideoCall)
+          AppCallActionButton(
+            icon: Icons.videocam,
+            label: L10nKeys.resolve(L10nKeys.callActionAcceptVideo, locale: locale),
+            role: AppCallActionRole.positive,
+            onPressed: onAcceptVideo,
           ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: semantic.onCallScrim.withValues(alpha: 0.16),
-              foregroundColor: semantic.onCallScrim,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: onAcceptAudio,
-            icon: const Icon(Icons.call),
-            label: Text(L10nKeys.resolve(L10nKeys.callActionAcceptAudio, locale: locale)),
-          ),
-          if (isVideoCall)
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: semantic.activeSpeakerRing,
-                foregroundColor: semantic.callStageSurface,
-                shape: const StadiumBorder(),
-              ),
-              onPressed: onAcceptVideo,
-              icon: const Icon(Icons.videocam),
-              label: Text(L10nKeys.resolve(L10nKeys.callActionAcceptVideo, locale: locale)),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }
 
-/// Active / outgoing in-call toolbar (Mic, Camera, Flip Camera, Audio Route, Hangup, `US-020`).
+/// Active / outgoing in-call circular dock (Mic, Camera, Flip Camera, Audio Route, Hangup).
 class ActiveCallControlsBar extends StatelessWidget {
   const ActiveCallControlsBar({
     required this.controls,
@@ -236,7 +217,6 @@ class ActiveCallControlsBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final routeIcon = switch (controls.audioRoute) {
       CallAudioRoute.earpiece => Icons.hearing,
       CallAudioRoute.speaker => Icons.volume_up,
@@ -247,112 +227,49 @@ class ActiveCallControlsBar extends StatelessWidget {
       CallAudioRoute.speaker => L10nKeys.callActionRouteSpeaker,
       CallAudioRoute.bluetooth => L10nKeys.callActionRouteBluetooth,
     };
+    final isNonDefaultRoute = controls.audioRoute != CallAudioRoute.earpiece;
 
-    return _CallControlsDock(
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        spacing: AppSpacing.sm,
-        runSpacing: AppSpacing.sm,
-        children: <Widget>[
-          _ControlChipButton(
-            icon: controls.micMuted ? Icons.mic_off : Icons.mic,
-            label: L10nKeys.resolve(
-              controls.micMuted ? L10nKeys.callActionUnmute : L10nKeys.callActionMute,
-              locale: locale,
-            ),
-            selected: controls.micMuted,
-            onPressed: onToggleMic,
+    return AppCallControlDock(
+      children: <Widget>[
+        AppCallActionButton(
+          icon: controls.micMuted ? Icons.mic_off : Icons.mic,
+          label: L10nKeys.resolve(
+            controls.micMuted ? L10nKeys.callActionUnmute : L10nKeys.callActionMute,
+            locale: locale,
           ),
-          _ControlChipButton(
-            icon: controls.cameraEnabled ? Icons.videocam : Icons.videocam_off,
-            label: L10nKeys.resolve(
-              controls.cameraEnabled ? L10nKeys.callActionCameraOff : L10nKeys.callActionCameraOn,
-              locale: locale,
-            ),
-            selected: controls.cameraEnabled,
-            onPressed: onToggleCamera,
+          role: controls.micMuted ? AppCallActionRole.active : AppCallActionRole.standard,
+          toggled: controls.micMuted,
+          onPressed: onToggleMic,
+        ),
+        AppCallActionButton(
+          icon: controls.cameraEnabled ? Icons.videocam : Icons.videocam_off,
+          label: L10nKeys.resolve(
+            controls.cameraEnabled ? L10nKeys.callActionCameraOff : L10nKeys.callActionCameraOn,
+            locale: locale,
           ),
-          _ControlChipButton(
-            icon: Icons.cameraswitch,
-            label: L10nKeys.resolve(L10nKeys.callActionFlipCamera, locale: locale),
-            selected: false,
-            onPressed: controls.cameraEnabled ? onFlipCamera : null,
-          ),
-          _ControlChipButton(
-            icon: routeIcon,
-            label: L10nKeys.resolve(routeLabelKey, locale: locale),
-            selected: controls.audioRoute != CallAudioRoute.earpiece,
-            onPressed: onCycleAudioRoute,
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: onHangup,
-            icon: const Icon(Icons.call_end),
-            label: Text(L10nKeys.resolve(L10nKeys.callActionHangup, locale: locale)),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CallControlsDock extends StatelessWidget {
-  const _CallControlsDock({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = AppSemanticColors.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: semantic.callTileSurface,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: semantic.onCallScrim.withValues(alpha: 0.12)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
-        child: child,
-      ),
-    );
-  }
-}
-
-class _ControlChipButton extends StatelessWidget {
-  const _ControlChipButton({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = AppSemanticColors.of(context);
-    final background =
-        selected ? semantic.onCallScrim : semantic.onCallScrim.withValues(alpha: 0.14);
-    final foreground = selected ? semantic.callStageSurface : semantic.onCallScrim;
-
-    return FilledButton.icon(
-      style: FilledButton.styleFrom(
-        backgroundColor: background,
-        foregroundColor: foreground,
-        disabledBackgroundColor: semantic.onCallScrim.withValues(alpha: 0.06),
-        disabledForegroundColor: semantic.onCallScrim.withValues(alpha: 0.38),
-        shape: const StadiumBorder(),
-      ),
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      label: Text(label),
+          role: controls.cameraEnabled ? AppCallActionRole.active : AppCallActionRole.standard,
+          toggled: controls.cameraEnabled,
+          onPressed: onToggleCamera,
+        ),
+        AppCallActionButton(
+          icon: Icons.cameraswitch,
+          label: L10nKeys.resolve(L10nKeys.callActionFlipCamera, locale: locale),
+          onPressed: controls.cameraEnabled ? onFlipCamera : null,
+        ),
+        AppCallActionButton(
+          icon: routeIcon,
+          label: L10nKeys.resolve(routeLabelKey, locale: locale),
+          role: isNonDefaultRoute ? AppCallActionRole.active : AppCallActionRole.standard,
+          toggled: isNonDefaultRoute,
+          onPressed: onCycleAudioRoute,
+        ),
+        AppCallActionButton(
+          icon: Icons.call_end,
+          label: L10nKeys.resolve(L10nKeys.callActionHangup, locale: locale),
+          role: AppCallActionRole.danger,
+          onPressed: onHangup,
+        ),
+      ],
     );
   }
 }
