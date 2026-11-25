@@ -104,14 +104,14 @@ impl CallRegistry {
                 return None;
             };
 
-        let (phase, grace_remaining_secs) = match session.reconnecting_since_ms {
-            Some(since_ms) if session.reconnecting_device.is_some() => {
+        let (phase, grace_remaining_secs) = match session.earliest_reconnecting_since_ms() {
+            Some(since_ms) => {
                 let elapsed_ms = now_ms.saturating_sub(since_ms).max(0);
                 let remaining_ms = grace_window_ms.max(0).saturating_sub(elapsed_ms).max(0);
                 let secs = u32::try_from(remaining_ms.saturating_add(999) / 1_000).unwrap_or(0);
                 (ActiveP2pPhase::Reconnecting, secs)
             }
-            _ => (ActiveP2pPhase::Active, 0),
+            None => (ActiveP2pPhase::Active, 0),
         };
 
         Some(ActiveP2pSnapshot {

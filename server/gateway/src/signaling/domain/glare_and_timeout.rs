@@ -11,7 +11,8 @@ use crate::push::CallPushMediaKind;
 
 use super::super::outcomes::{InviteDecision, TimeoutOutcome};
 use super::super::types::{
-    CallEndOutcome, CallEventRecord, CallPhase, CallSession, GLARE_WINDOW_MS, ValidatedCallInvite,
+    CallEndOutcome, CallEventRecord, CallPhase, CallSession, GLARE_WINDOW_MS,
+    ParticipantDisconnectState, ValidatedCallInvite,
 };
 use super::{CallRegistry, resolve_glare_winner};
 
@@ -143,10 +144,8 @@ pub(super) fn build_ringing_session(
         created_at_ms: now_ms,
         answered_at_ms: None,
         pending_sdp_offer: Some(invite.sdp_offer.clone()),
-        disconnect_epoch: 0,
         activity_seq: 0,
-        resumed_since_disconnect: false,
-        reconnecting_device: None,
-        reconnecting_since_ms: None,
+        caller_disconnect: ParticipantDisconnectState::default(),
+        callee_disconnect: ParticipantDisconnectState::default(),
     }
 }

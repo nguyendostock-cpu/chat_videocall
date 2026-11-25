@@ -8,15 +8,44 @@ use uuid::Uuid;
 use super::super::outcomes::{
     ReconnectGraceStart, RelayTarget, TerminateOutcome, build_terminate_outcome,
 };
-use super::super::types::{CallEndOutcome, CallPhase, CallSession};
+use super::super::types::{CallEndOutcome, CallPhase, CallSession, ParticipantDisconnectState};
 use super::{CallRegistry, session_matches_disconnect_device};
+
+impl CallSession {
+    /// Returns the disconnect grace slot owned by `user_id`, if participating in this call.
+    #[must_use]
+    pub fn participant_disconnect(&self, user_id: Uuid) -> Option<&ParticipantDisconnectState> {
+        if self.caller_user_id == user_id {
+            Some(&self.caller_disconnect)
+        } else if self.callee_user_id == user_id {
+            Some(&self.callee_disconnect)
+        } else {
+            None
+        }
+    }
+
+    /// Returns a mutable disconnect grace slot owned by `user_id`, if participating in this call.
+    pub fn participant_disconnect_mut(
+        &mut self,
+        user_id: Uuid,
+    ) -> Option<&mut ParticipantDisconnectState> {
+        if self.caller_user_id == user_id {
+            Some(&mut self.caller_disconnect)
+        } else if self.callee_user_id == user_id {
+            Some(&mut self.callee_disconnect)
+        } else {
+            None
+        }
+    }
+}
 
 impl CallRegistry {
     /// Marks `(user_id, device_id)` as reconnecting when it owns an `Active` 1-1 P2P call.
     ///
-    /// Increments `disconnect_epoch`, resets `resumed_since_disconnect = false`, records
-    /// `reconnecting_device` + `reconnecting_since_ms`, and returns the captured 4-tuple
-    /// along with the peer's [`RelayTarget`] for `CallPeerReconnecting` notification.
+    /// Updates strictly the participant's own [`ParticipantDisconnectState`] slot (`HRK-G3-W5-01`):
+    /// increments `disconnect_epoch`, resets `resumed_since_disconnect = false`, records
+    /// `reconnecting_since_ms`, and returns the captured 4-tuple along with the peer's
+    /// [`RelayTarget`] for `CallPeerReconnecting` notification.
     pub fn mark_device_reconnecting(
         &mut self,
         user_id: Uuid,
@@ -30,10 +59,6 @@ impl CallRegistry {
         {
             return None;
         }
-        session.disconnect_epoch = session.disconnect_epoch.saturating_add(1);
-        session.resumed_since_disconnect = false;
-        session.reconnecting_device = Some((user_id, device_id));
-        session.reconnecting_since_ms = Some(now_ms);
         let peer_relay_target = if session.caller_user_id == user_id {
             RelayTarget {
                 user_id: session.callee_user_id,
@@ -45,19 +70,24 @@ impl CallRegistry {
                 device_id: Some(session.caller_device_id),
             }
         };
+        let slot = session.participant_disconnect_mut(user_id)?;
+        slot.disconnect_epoch = slot.disconnect_epoch.saturating_add(1);
+        slot.resumed_since_disconnect = false;
+        slot.reconnecting_since_ms = Some(now_ms);
+        let captured_epoch = slot.disconnect_epoch;
         Some(ReconnectGraceStart {
             call_id: session.call_id.clone(),
             disconnected_user_id: user_id,
             disconnected_device_id: device_id,
-            captured_epoch: session.disconnect_epoch,
+            captured_epoch,
             peer_relay_target,
         })
     }
 
     /// Confirms media recovery strictly upon a valid `CallIceRestart` from `(user_id, device_id)`.
     ///
-    /// Sets `resumed_since_disconnect = true`, increments `activity_seq`, and clears
-    /// `reconnecting_device` / `reconnecting_since_ms` when the reconnecting device resumes.
+    /// Increments `activity_seq` and updates only the sender's own [`ParticipantDisconnectState`]
+    /// slot without clearing or mutating the peer's disconnect grace state (`HRK-G3-W5-01`).
     pub fn mark_device_resumed(
         &mut self,
         call_id: &str,
@@ -74,13 +104,12 @@ impl CallRegistry {
             return false;
         }
         session.activity_seq = session.activity_seq.saturating_add(1);
-        let matches_reconnecting = session.reconnecting_device.is_some_and(|(u, d)| {
-            u == user_id && (device_id.is_nil() || d.is_nil() || d == device_id)
-        });
-        if matches_reconnecting {
-            session.resumed_since_disconnect = true;
-            session.reconnecting_device = None;
-            session.reconnecting_since_ms = None;
+        let Some(slot) = session.participant_disconnect_mut(user_id) else {
+            return false;
+        };
+        if slot.reconnecting_since_ms.is_some() {
+            slot.resumed_since_disconnect = true;
+            slot.reconnecting_since_ms = None;
             return true;
         }
         false
@@ -88,7 +117,7 @@ impl CallRegistry {
 
     /// Evicts an active 1-1 P2P call by exact 4-tuple `(call_id, user_id, device_id, captured_epoch)`
     /// looking up directly in `self.by_call_id` (NEVER `self.by_user`) to eliminate cross-call
-    /// race conditions (`BLK-W5-03`).
+    /// race conditions (`BLK-W5-03`) and checking strictly the participant's own slot (`HRK-G3-W5-01`).
     pub fn evict_orphaned_call_by_epoch(
         &mut self,
         call_id: &str,
@@ -102,10 +131,11 @@ impl CallRegistry {
         if !session_matches_disconnect_device(session, user_id, device_id) {
             return None;
         }
-        if session.disconnect_epoch != captured_epoch {
+        let slot = session.participant_disconnect(user_id)?;
+        if slot.disconnect_epoch != captured_epoch {
             return None;
         }
-        if device_online && session.resumed_since_disconnect {
+        if device_online && slot.resumed_since_disconnect {
             return None;
         }
         let removed = self.remove_session(call_id)?;

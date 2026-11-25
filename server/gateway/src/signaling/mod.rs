@@ -54,8 +54,9 @@ pub use sfu_upgrade::{
 pub use types::{
     CallEndOutcome, CallEventRecord, CallPhase, CallSession, DEFAULT_ACTIVE_CALL_GRACE_MS,
     DEFAULT_ACTIVE_CALL_GRACE_SECS, DEFAULT_RING_TIMEOUT_MS, DirectRoomInfo, GLARE_WINDOW_MS,
-    MAX_ACTIVE_CALLS, MAX_CALL_ID_CHARS, MAX_REASON_CHARS, RecordedCallEvent, ValidatedCallAnswer,
-    ValidatedCallInvite, ValidatedIceCandidate, ValidatedIceRestart, sanitize_reason,
+    MAX_ACTIVE_CALLS, MAX_CALL_ID_CHARS, MAX_REASON_CHARS, ParticipantDisconnectState,
+    RecordedCallEvent, ValidatedCallAnswer, ValidatedCallInvite, ValidatedIceCandidate,
+    ValidatedIceRestart, sanitize_reason,
 };
 
 #[cfg(test)]
