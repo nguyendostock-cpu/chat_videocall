@@ -67,8 +67,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
 
   void _pushCallIfNeeded(String targetPath) {
     final router = GoRouter.maybeOf(context);
-    if (router != null &&
-        router.routerDelegate.currentConfiguration.uri.path != Uri.parse(targetPath).path) {
+    if (router != null && currentRouterUri(router).path != Uri.parse(targetPath).path) {
       unawaited(router.push(targetPath));
     }
   }

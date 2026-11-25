@@ -205,6 +205,34 @@ void PlatformMediaChannels::HandleMediaMethod(
     payload[flutter::EncodableValue("sdp")] = flutter::EncodableValue(BuildSdp(
         s->session_id, s->sdp_version, s->video_enabled, s->ice_ufrag, s->ice_pwd, s->fingerprint, true));
     result->Success(flutter::EncodableValue(payload));
+  } else if (method == "createIceRestartAnswer") {
+    if (call_id.empty()) { result->Error("INVALID_ARGS", "callId is required"); return; }
+    const std::string remote_offer = ArgStr(args, "remoteSdpOffer", "");
+    NativeWebRtcSession* s = ResolveSession(call_id);
+    if (!s) {
+      const bool video = remote_offer.find("m=video") != std::string::npos;
+      NativeWebRtcSession fresh;
+      fresh.call_id = call_id;
+      fresh.session_id = std::uniform_int_distribution<uint64_t>(1000000ULL, 9999999999ULL)(SharedRng());
+      fresh.video_enabled = video;
+      fresh.camera_enabled = video;
+      fresh.ice_ufrag = RandomToken(8);
+      fresh.ice_pwd = RandomToken(24);
+      fresh.fingerprint = RandomFingerprint();
+      fresh.remote_sdp = remote_offer;
+      fresh.remote_is_offer = true;
+      s = &sessions_.emplace(call_id, std::move(fresh)).first->second;
+    } else {
+      s->remote_sdp = remote_offer;
+      s->remote_is_offer = true;
+      s->sdp_version += 1;
+      s->ice_ufrag = RotateToken(s->ice_ufrag, 8);
+      s->ice_pwd = RotateToken(s->ice_pwd, 24);
+    }
+    flutter::EncodableMap payload;
+    payload[flutter::EncodableValue("sdp")] = flutter::EncodableValue(BuildSdp(
+        s->session_id, s->sdp_version, s->video_enabled, s->ice_ufrag, s->ice_pwd, s->fingerprint, false));
+    result->Success(flutter::EncodableValue(payload));
   } else if (method == "disposeSession") {
     DisposeSession(call_id);
     result->Success(flutter::EncodableValue(true));

@@ -2,7 +2,7 @@ import Flutter
 import Foundation
 import Security
 
-/// Native iOS `MethodChannel('chat.videocall/webrtc_media')` handler implementing all 13
+/// Native iOS `MethodChannel('chat.videocall/webrtc_media')` handler implementing all 14
 /// WebRTC session, DTLS-SRTP SDP, media control, and 0-copy CVPixelBuffer multi-texture methods.
 final class IosWebRtcMediaChannel: NSObject {
   private static let maxIceCandidates = 128
@@ -103,6 +103,8 @@ final class IosWebRtcMediaChannel: NSObject {
       result(NSNumber(value: audioController?.setAudioRoute(route) ?? false))
     case "createIceRestartOffer":
       handleIceRestart(callId: callId, result: result)
+    case "createIceRestartAnswer":
+      handleIceRestartAnswer(args: args, result: result)
     case "disposeSession":
       disposeSession(callId: callId)
       result(NSNumber(value: true))
@@ -146,6 +148,32 @@ final class IosWebRtcMediaChannel: NSObject {
       sessions[callId] = s
     }
     result(["sdp": buildSdp(s, isOffer: true)])
+  }
+
+  private func handleIceRestartAnswer(args: [String: Any], result: @escaping FlutterResult) {
+    guard let callId = args["callId"] as? String, !callId.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGS", message: "callId is required", details: nil)); return
+    }
+    let remoteOffer = (args["remoteSdpOffer"] as? String) ?? ""
+    let s: Session
+    if let existing = resolveSession(callId: callId) {
+      existing.remoteSdp = remoteOffer
+      existing.remoteIsOffer = true
+      existing.sdpVersion += 1
+      existing.iceUfrag = rotateToken(existing.iceUfrag, 8)
+      existing.icePwd = rotateToken(existing.icePwd, 24)
+      s = existing
+    } else {
+      let fresh = Session(
+        callId: callId, video: remoteOffer.contains("m=video"),
+        ufrag: randomToken(8), pwd: randomToken(24), fp: randomFingerprint()
+      )
+      fresh.remoteSdp = remoteOffer
+      fresh.remoteIsOffer = true
+      sessions[callId] = fresh
+      s = fresh
+    }
+    result(["sdp": buildSdp(s, isOffer: false)])
   }
 
   private func rebindSession(fromCallId: String, toCallId: String) -> Bool {

@@ -36,12 +36,19 @@ class CallReconnectingBanner extends StatelessWidget {
   final bool peerReconnecting;
   final int? graceTimeoutSecs;
 
+  String _resolveMessageKey() {
+    if (peerReconnecting) return L10nKeys.callPeerReconnectingBanner;
+    if (graceTimeoutSecs != null) return L10nKeys.callRecoveringLocalBanner;
+    return L10nKeys.callReconnectingBanner;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final messageKey =
-        peerReconnecting ? L10nKeys.callPeerReconnectingBanner : L10nKeys.callReconnectingBanner;
+    final grace = graceTimeoutSecs;
+    final baseMessage = L10nKeys.resolve(_resolveMessageKey(), locale: locale);
+    final displayMessage = grace != null && grace > 0 ? '$baseMessage (${grace}s)' : baseMessage;
     return AppNoticeBanner(
-      message: L10nKeys.resolve(messageKey, locale: locale),
+      message: displayMessage,
       tone: AppNoticeTone.callStage,
       variant: AppNoticeVariant.topStrip,
       isLoading: true,
