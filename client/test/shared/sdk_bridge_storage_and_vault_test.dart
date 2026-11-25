@@ -1,9 +1,14 @@
 import 'package:chat_client/shared/sdk/mobile_secret_token_vault.dart';
 import 'package:chat_client/shared/sdk/platform_storage_paths.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
 import '../support/frb_sdk_fixtures.dart';
+
+class _MockFlutterSecureStorage extends Mock implements FlutterSecureStorage {}
 
 void main() {
   group('Platform storage paths & MobileSecretTokenVault', () {
@@ -93,6 +98,35 @@ void main() {
       expect(await vault.readRefreshToken(), isNull);
       await vault.saveRefreshToken('rt-temp');
       await vault.deleteRefreshToken();
+      expect(await vault.readRefreshToken(), isNull);
+    });
+
+    test('should self-heal corrupted Android Keystore entries on PlatformException (MED-W5-02)',
+        () async {
+      // Arrange
+      final secureStorage = _MockFlutterSecureStorage();
+      when(() => secureStorage.read(key: MobileSecretTokenVault.refreshTokenKey)).thenThrow(
+        PlatformException(
+          code: 'read_error',
+          message: 'GeneralSecurityException: decryption failed',
+        ),
+      );
+      when(() => secureStorage.delete(key: MobileSecretTokenVault.refreshTokenKey))
+          .thenAnswer((_) async {});
+      final adapter = FlutterKeyValueSecretStorage(storage: secureStorage);
+      final vault = MobileSecretTokenVault(storage: adapter);
+
+      // Act
+      final token = await vault.readRefreshToken();
+
+      // Assert
+      expect(token, isNull);
+      verify(() => secureStorage.delete(key: MobileSecretTokenVault.refreshTokenKey)).called(1);
+
+      // Also resilient if delete itself throws PlatformException
+      when(() => secureStorage.delete(key: MobileSecretTokenVault.refreshTokenKey)).thenThrow(
+        PlatformException(code: 'delete_error', message: 'keystore unavailable'),
+      );
       expect(await vault.readRefreshToken(), isNull);
     });
   });

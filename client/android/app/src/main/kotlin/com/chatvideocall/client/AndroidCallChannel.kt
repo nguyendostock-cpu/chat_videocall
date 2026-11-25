@@ -69,6 +69,7 @@ class AndroidCallChannel(
         val includeCamera = call.argument<Boolean>("includeCamera")
           ?: call.argument<Boolean>("hasVideo")
           ?: false
+        val isGroup = call.argument<Boolean>("isGroup") ?: false
         result.success(
           CallForegroundService.start(
             context = context,
@@ -76,6 +77,7 @@ class AndroidCallChannel(
             callerName = callerName,
             includeMic = includeMic,
             includeCamera = includeCamera,
+            isGroup = isGroup,
           )
         )
       }

@@ -71,6 +71,14 @@ class GroupCallTestHarness {
     ).thenAnswer((_) async => true);
     when(() => callKit.endCall(callId: any(named: 'callId'), reason: any(named: 'reason')))
         .thenAnswer((_) async {});
+    when(
+      () => androidCall.startCallForegroundService(
+        callId: any(named: 'callId'),
+        hasVideo: any(named: 'hasVideo'),
+        callerName: any(named: 'callerName'),
+        isGroup: any(named: 'isGroup'),
+      ),
+    ).thenAnswer((_) async {});
     when(() => androidCall.stopCallForegroundService(callId: any(named: 'callId')))
         .thenAnswer((_) async {});
     when(

@@ -186,6 +186,24 @@ class WebRtcMediaBridge {
     return sdp is String && sdp.isNotEmpty ? sdp : null;
   }
 
+  Future<String> createIceRestartAnswer({
+    required String callId,
+    required String remoteSdpOffer,
+  }) async {
+    final raw = await _invokeMap('createIceRestartAnswer', <String, Object?>{
+      'callId': callId,
+      'remoteSdpOffer': remoteSdpOffer,
+    });
+    final sdp = raw?['sdp'];
+    if (sdp is String && sdp.isNotEmpty) {
+      return sdp;
+    }
+    return _buildFallbackSdp(
+      isAnswer: true,
+      videoEnabled: remoteSdpOffer.contains('m=video'),
+    );
+  }
+
   Future<void> disposeSession({required String callId}) async {
     await _invokeVoid('disposeSession', <String, Object?>{'callId': callId});
   }

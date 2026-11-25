@@ -60,11 +60,27 @@ class MainActivity : FlutterActivity() {
 
   private fun dispatchCallIntent(incomingIntent: Intent?) {
     val action = incomingIntent?.action ?: return
-    val callId = incomingIntent.getStringExtra(IncomingCallPushService.EXTRA_CALL_ID).orEmpty()
+    val callId = incomingIntent.getStringExtra(CallForegroundService.EXTRA_CALL_ID)
+      ?.takeIf { it.isNotEmpty() }
+      ?: incomingIntent.getStringExtra(IncomingCallPushService.EXTRA_CALL_ID).orEmpty()
     if (callId.isEmpty()) {
       return
     }
     when (action) {
+      CallForegroundService.ACTION_OPEN_ACTIVE_CALL -> {
+        val isGroup = incomingIntent.getBooleanExtra(
+          CallForegroundService.EXTRA_IS_GROUP,
+          false,
+        )
+        AndroidCallChannel.emitEvent(
+          mapOf(
+            "type" to "active_call_opened",
+            "callId" to callId,
+            "isGroup" to isGroup,
+          )
+        )
+      }
+
       IncomingCallPushService.ACTION_ACCEPT_CALL -> {
         IncomingCallPushService.dismissIncomingNotification(applicationContext, callId)
         AndroidCallChannel.emitEvent(

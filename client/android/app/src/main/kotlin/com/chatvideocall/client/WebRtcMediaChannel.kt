@@ -90,6 +90,7 @@ class WebRtcMediaChannel(
         result.success(applyAudioRoute(route))
       }
       "createIceRestartOffer" -> handleIceRestart(callId, result)
+      "createIceRestartAnswer" -> handleIceRestartAnswer(call, result)
       "disposeSession" -> {
         if (synchronized(lock) { disposeSessionLocked(callId); sessions.isEmpty() }) resetAudioManager()
         result.success(true)
@@ -133,6 +134,22 @@ class WebRtcMediaChannel(
         sdpVersion += 1; iceUfrag = rotateToken(iceUfrag, 8); icePwd = rotateToken(icePwd, 24)
       } ?: newSession(callId, false).also { sessions[callId] = it }
       buildSdp(s, true)
+    }
+    result.success(mapOf("sdp" to sdp))
+  }
+
+  private fun handleIceRestartAnswer(call: MethodCall, result: MethodChannel.Result) {
+    val callId = call.argument<String>("callId").orEmpty()
+    if (callId.isEmpty()) { result.error("INVALID_ARGS", "callId is required", null); return }
+    val remoteOffer = call.argument<String>("remoteSdpOffer").orEmpty()
+    val sdp = synchronized(lock) {
+      val s = resolveSessionLocked(callId)?.apply {
+        remoteSdp = remoteOffer; remoteIsOffer = true
+        sdpVersion += 1; iceUfrag = rotateToken(iceUfrag, 8); icePwd = rotateToken(icePwd, 24)
+      } ?: newSession(callId, remoteOffer.contains("m=video")).apply {
+        remoteSdp = remoteOffer; remoteIsOffer = true
+      }.also { sessions[callId] = it }
+      buildSdp(s, isOffer = false)
     }
     result.success(mapOf("sdp" to sdp))
   }

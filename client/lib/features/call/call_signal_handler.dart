@@ -38,15 +38,21 @@ class CallSignalCoordinator {
     await androidCall.startCallForegroundService(
       callId: callId,
       hasVideo: hasVideo,
+      callerName: calleeName,
     );
   }
 
   Future<void> notifyCallAccepted({
     required String callId,
     required bool hasVideo,
+    String? callerName,
   }) async {
     await androidCall.dismissIncomingCallNotification(callId: callId);
-    await androidCall.startCallForegroundService(callId: callId, hasVideo: hasVideo);
+    await androidCall.startCallForegroundService(
+      callId: callId,
+      hasVideo: hasVideo,
+      callerName: callerName,
+    );
   }
 
   Future<void> setMicMuted({
@@ -120,6 +126,18 @@ class CallSignalCoordinator {
     await androidCall.stopCallForegroundService(callId: callId);
   }
 
+  Future<void> releaseCutoverMedia({
+    required String legacyCallId,
+    required List<int> textures,
+  }) async {
+    if (textures.isNotEmpty) {
+      await webRtc.disposeRendererTextures(textures);
+    }
+    if (legacyCallId.isNotEmpty) {
+      await webRtc.disposeSession(callId: legacyCallId);
+    }
+  }
+
   /// Applies an incoming signaling event to [current], returning updated state or `null` if ignored.
   Future<({CallSessionView? nextState, String? pendingOfferSdp, bool ended})> applySignal({
     required CallSessionView current,
@@ -190,6 +208,8 @@ class CallSignalCoordinator {
           current.copyWith(
             phase: CallUiPhase.active,
             connectedAtMs: current.connectedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+            peerReconnecting: false,
+            clearGraceTimeout: true,
           ),
         );
       case 'CONNECTED':
@@ -200,9 +220,22 @@ class CallSignalCoordinator {
           current.copyWith(
             phase: CallUiPhase.active,
             connectedAtMs: current.connectedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+            peerReconnecting: false,
+            clearGraceTimeout: true,
+          ),
+        );
+      case 'PEER_RECONNECTING':
+        if (current.callId != event.callId || !current.isActiveSession) return _noop();
+        return _update(
+          current.copyWith(
+            phase: CallUiPhase.reconnecting,
+            peerReconnecting: true,
+            graceTimeoutSecs: parsed.graceTimeoutSecs,
           ),
         );
       case 'RECONNECTING':
+        if (current.callId != event.callId) return _noop();
+        return _update(current.copyWith(phase: CallUiPhase.reconnecting));
       case 'ICE_RESTART':
         if (current.callId != event.callId) return _noop();
         if (parsed.sdp != null) {
@@ -210,6 +243,17 @@ class CallSignalCoordinator {
             callId: event.callId,
             sdp: parsed.sdp!,
             isOffer: !parsed.isAnswer,
+          );
+        }
+        if (parsed.isAnswer) {
+          await callKit.reportCallConnected(callId: event.callId);
+          return _update(
+            current.copyWith(
+              phase: CallUiPhase.active,
+              connectedAtMs: current.connectedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+              peerReconnecting: false,
+              clearGraceTimeout: true,
+            ),
           );
         }
         return _update(current.copyWith(phase: CallUiPhase.reconnecting));

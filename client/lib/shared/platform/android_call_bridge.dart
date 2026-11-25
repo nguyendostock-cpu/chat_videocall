@@ -69,11 +69,15 @@ class AndroidCallBridge {
   Future<void> startCallForegroundService({
     required String callId,
     required bool hasVideo,
+    String? callerName,
+    bool isGroup = false,
   }) async {
     if (!isAndroid) return;
     await _invokeSafe<void>('startCallForegroundService', <String, Object?>{
       'callId': callId,
       'hasVideo': hasVideo,
+      if (callerName != null && callerName.isNotEmpty) 'callerName': callerName,
+      'isGroup': isGroup,
     });
   }
 
@@ -169,6 +173,7 @@ class AndroidCallBridge {
   }
 
   void _ensureEventListener() {
+    if (!isAndroid) return;
     if (_listenerRegistered) return;
     _listenerRegistered = true;
     try {

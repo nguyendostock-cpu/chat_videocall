@@ -6,12 +6,6 @@ import 'package:chat_client/shared/platform/callkit_bridge.dart';
 import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
 import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
 
-typedef OutgoingCallStartResult = ({
-  String callId,
-  WebRtcSessionResult session,
-  List<IceServerViewDto> iceServers,
-});
-
 typedef IncomingCallAnswerResult = ({
   WebRtcSessionResult answer,
   List<IceServerViewDto> iceServers,
@@ -36,12 +30,14 @@ class CallSessionActions {
     return config.iceServers.map(IceServerViewDto.fromSdk).toList();
   }
 
-  Future<OutgoingCallStartResult?> startOutgoingSession({
+  Future<CallSessionView?> startOutgoingSession({
     required String conversationId,
+    required String peerUserId,
     required String peerDisplayName,
-    required bool videoEnabled,
+    required CallMediaKind mediaKind,
     required bool Function() isMounted,
   }) async {
+    final videoEnabled = mediaKind == CallMediaKind.video;
     final iceServers = await loadIceServers();
     if (!isMounted()) return null;
 
@@ -68,7 +64,21 @@ class CallSessionActions {
     );
     if (!isMounted()) return null;
 
-    return (callId: callId, session: session, iceServers: iceServers);
+    return CallSessionView(
+      callId: callId,
+      conversationId: conversationId,
+      peerUserId: peerUserId,
+      peerDisplayName: peerDisplayName,
+      mediaKind: mediaKind,
+      phase: CallUiPhase.outgoingRinging,
+      isIncoming: false,
+      startedAtMs: DateTime.now().millisecondsSinceEpoch,
+      localTextureId: session.localTextureId,
+      remoteTextureId: session.remoteTextureId,
+      iceServers: iceServers,
+      controls: CallMediaControlsState(cameraEnabled: videoEnabled),
+      remoteMedia: RemoteCallMediaState(cameraEnabled: videoEnabled),
+    );
   }
 
   Future<IncomingCallAnswerResult?> acceptIncomingSession({
@@ -77,6 +87,7 @@ class CallSessionActions {
     required bool withVideo,
     required List<IceServerViewDto> existingIceServers,
     required bool Function() isMounted,
+    String? callerName,
   }) async {
     final iceServers = existingIceServers.isNotEmpty ? existingIceServers : await loadIceServers();
     final answer = await webRtc.createAnswer(
@@ -86,11 +97,50 @@ class CallSessionActions {
       iceServers: iceServers.map((s) => s.toWebRtcMap()).toList(),
     );
     await callSdk.callAnswer(callId: callId, sdpAnswer: answer.sdp);
-    await coordinator.notifyCallAccepted(callId: callId, hasVideo: withVideo);
+    await coordinator.notifyCallAccepted(
+      callId: callId,
+      hasVideo: withVideo,
+      callerName: callerName,
+    );
     if (!isMounted()) return null;
     await callKit.reportCallConnected(callId: callId);
     if (!isMounted()) return null;
     return (answer: answer, iceServers: iceServers);
+  }
+
+  Future<CallSessionView?> registerIncomingPush({
+    required String callId,
+    required String conversationId,
+    required String callerUserId,
+    required String callerDisplayName,
+    required CallMediaKind mediaKind,
+    required int createdAtMs,
+    required bool Function() isMounted,
+    String? sdpOffer,
+  }) async {
+    final hasVideo = mediaKind == CallMediaKind.video;
+    await callSdk.handleIncomingCallPush(
+      callId: callId,
+      conversationId: conversationId,
+      callerUserId: callerUserId,
+      callerDisplayName: callerDisplayName,
+      mediaKind: hasVideo ? CallMediaKindDto.video : CallMediaKindDto.audio,
+      createdAtMs: createdAtMs,
+      sdpOffer: sdpOffer,
+    );
+    if (!isMounted()) return null;
+    return CallSessionView(
+      callId: callId,
+      conversationId: conversationId,
+      peerUserId: callerUserId,
+      peerDisplayName: callerDisplayName,
+      mediaKind: mediaKind,
+      phase: CallUiPhase.incomingRinging,
+      isIncoming: true,
+      startedAtMs: DateTime.now().millisecondsSinceEpoch,
+      controls: CallMediaControlsState(cameraEnabled: hasVideo),
+      remoteMedia: RemoteCallMediaState(cameraEnabled: hasVideo),
+    );
   }
 
   Future<void> syncCachedVoipToken({required bool Function() isMounted}) async {

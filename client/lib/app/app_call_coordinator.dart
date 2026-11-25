@@ -4,8 +4,10 @@ import 'package:chat_client/app/router.dart';
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/active_sfu_rooms_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
+import 'package:chat_client/features/call/pending_call_navigation_provider.dart';
 import 'package:chat_client/features/call/pending_chat_navigation_provider.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:flutter/widgets.dart';
@@ -23,6 +25,7 @@ class AppCallCoordinator extends ConsumerWidget {
     ref.watch(connectionStateProvider);
     final session = ref.watch(authSessionProvider);
     if (session != null) {
+      ref.watch(activeSfuRoomsProvider);
       ref.listen<CallSessionView>(callControllerProvider, (prev, next) {
         _handleCallTransition(ref: ref, prev: prev, next: next);
       });
@@ -31,6 +34,9 @@ class AppCallCoordinator extends ConsumerWidget {
       });
       ref.listen<PendingChatNavigationRequest?>(pendingChatNavigationProvider, (_, next) {
         _handleChatNotificationNavigation(ref: ref, request: next);
+      });
+      ref.listen<PendingCallNavigationRequest?>(pendingCallNavigationProvider, (_, next) {
+        _handleActiveCallNotificationNavigation(ref: ref, request: next);
       });
     }
     return child;
@@ -104,10 +110,27 @@ class AppCallCoordinator extends ConsumerWidget {
     }
   }
 
+  void _handleActiveCallNotificationNavigation({
+    required WidgetRef ref,
+    required PendingCallNavigationRequest? request,
+  }) {
+    if (request == null) {
+      return;
+    }
+    ref.read(pendingCallNavigationProvider.notifier).clear();
+    final targetPath = AppRoutes.callPath(request.callId, isGroup: request.isGroup);
+    final router = ref.read(appRouterProvider);
+    final currentUri = router.routerDelegate.currentConfiguration.uri.toString();
+    if (currentUri != targetPath) {
+      unawaited(router.push(targetPath));
+    }
+  }
+
   bool _isAutoNavigationPhase(CallUiPhase phase) {
     return phase == CallUiPhase.incomingRinging ||
         phase == CallUiPhase.outgoingRinging ||
         phase == CallUiPhase.connecting ||
-        phase == CallUiPhase.active;
+        phase == CallUiPhase.active ||
+        phase == CallUiPhase.reconnecting;
   }
 }

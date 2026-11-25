@@ -106,6 +106,12 @@ void main() {
       );
       final dismissed = await bridge.dismissIncomingCallNotification(callId: 'c-and-2');
       final ended = await bridge.endTelecomConnection(callId: 'c-and-1');
+      await bridge.startCallForegroundService(
+        callId: 'sfu-room-1',
+        hasVideo: true,
+        callerName: 'Backend Team',
+        isGroup: true,
+      );
 
       // Assert
       expect(health.hasPostNotifications, isTrue);
@@ -126,12 +132,19 @@ void main() {
           'showIncomingCallNotification',
           'dismissIncomingCallNotification',
           'endTelecomConnection',
+          'startCallForegroundService',
         ]),
       );
       expect(recordedArgs['registerTelecomConnection'], <String, Object?>{
         'callId': 'c-and-1',
         'callerName': 'Alice',
         'isOutgoing': true,
+      });
+      expect(recordedArgs['startCallForegroundService'], <String, Object?>{
+        'callId': 'sfu-room-1',
+        'hasVideo': true,
+        'callerName': 'Backend Team',
+        'isGroup': true,
       });
     });
 
@@ -174,10 +187,15 @@ void main() {
         'callId': 'c-a1',
         'reason': 'remote_ended',
       });
+      await emitEventChannelPayload(messenger, eventChannelName, <String, Object?>{
+        'type': 'active_call_opened',
+        'callId': 'sfu-room-9',
+        'isGroup': true,
+      });
       await Future<void>.delayed(Duration.zero);
 
       // Assert
-      expect(received, hasLength(4));
+      expect(received, hasLength(5));
       expect(received[0].kind, AndroidCallEventKind.incomingPush);
       expect(received[0].callerUserId, 'u-alice-and');
       expect(received[0].callerName, 'Alice');
@@ -188,6 +206,28 @@ void main() {
       expect(received[2].audioRoute, 'speaker');
       expect(received[3].kind, AndroidCallEventKind.telecomDisconnected);
       expect(received[3].reason, 'remote_ended');
+      expect(received[4].kind, AndroidCallEventKind.activeCallOpened);
+      expect(received[4].callId, 'sfu-room-9');
+      expect(received[4].isGroup, isTrue);
+    });
+
+    test('should skip EventChannel subscription on non-Android platforms', () async {
+      // Arrange
+      final invoked = <String>[];
+      messenger.setMockMethodCallHandler(const MethodChannel(eventChannelName), (call) async {
+        invoked.add(call.method);
+        return null;
+      });
+      final bridge = AndroidCallBridge(isAndroidOverride: false);
+      final sub = bridge.events.listen((_) {});
+      addTearDown(() async {
+        await sub.cancel();
+        await bridge.dispose();
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      // Assert
+      expect(invoked, isEmpty);
     });
   });
 

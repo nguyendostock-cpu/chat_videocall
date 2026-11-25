@@ -56,6 +56,12 @@ class GroupCallSessionCoordinator {
       action: 'JOIN',
       params: <String, Object?>{'call_join_token': joinInfo.callJoinToken},
     );
+    await androidCall.startCallForegroundService(
+      callId: joinInfo.roomId,
+      hasVideo: localVideoEnabled,
+      callerName: localDisplayName,
+      isGroup: true,
+    );
     final initial = await buildInitialParticipants(
       joinInfo: joinInfo,
       seedParticipants: seedParticipants,
