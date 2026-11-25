@@ -12,7 +12,9 @@ import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_search_field.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
@@ -239,43 +241,15 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
     AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
     ConnectionStateDto connectionState,
   ) {
-    final colors = Theme.of(context).colorScheme;
-    final pillBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(AppRadii.pill),
-      borderSide: BorderSide.none,
-    );
-
     return Column(
       children: <Widget>[
         Padding(
           padding:
               const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, AppSpacing.sm),
-          child: TextField(
+          child: AppSearchField(
             controller: _filterController,
-            decoration: InputDecoration(
-              hintText: 'Tìm cuộc trò chuyện...',
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _filterQuery.isNotEmpty
-                  ? IconButton(
-                      tooltip: 'Xóa lọc',
-                      onPressed: () {
-                        _filterController.clear();
-                        setState(() => _filterQuery = '');
-                      },
-                      icon: const Icon(Icons.close, size: 18),
-                    )
-                  : null,
-              border: pillBorder,
-              enabledBorder: pillBorder,
-              focusedBorder: pillBorder.copyWith(
-                borderSide: BorderSide(color: colors.primary, width: 1.4),
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.sm,
-              ),
-              isDense: true,
-            ),
+            hintText: 'Tìm cuộc trò chuyện...',
+            clearTooltip: 'Xóa lọc',
             onChanged: (value) => setState(() => _filterQuery = value.trim().toLowerCase()),
           ),
         ),
@@ -285,21 +259,10 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
         Expanded(
           child: switch (conversationsAsync) {
             AsyncLoading() => const ConversationSkeletonList(),
-            AsyncError(:final error) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(resolveCoreErrorMessage(error), textAlign: TextAlign.center),
-                      const SizedBox(height: AppSpacing.md),
-                      FilledButton(
-                        onPressed: () => ref.read(conversationListProvider.notifier).refresh(),
-                        child: const Text('Thử lại'),
-                      ),
-                    ],
-                  ),
-                ),
+            AsyncError(:final error) => AppErrorState(
+                message: resolveCoreErrorMessage(error),
+                retryLabel: 'Thử lại',
+                onRetry: () => unawaited(ref.read(conversationListProvider.notifier).refresh()),
               ),
             AsyncData(:final value) => _buildConversationList(context, value),
           },
@@ -315,27 +278,19 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: <Widget>[
-            SizedBox(
-              height: 320,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Text('Chưa có cuộc trò chuyện nào.'),
-                    const SizedBox(height: AppSpacing.md),
-                    FilledButton.icon(
-                      onPressed: () => unawaited(_showCreateConversationDialog()),
-                      icon: const Icon(Icons.add_comment),
-                      label: const Text('Tạo hội thoại'),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    TextButton.icon(
-                      onPressed: () => ref.read(conversationListProvider.notifier).refresh(),
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Làm mới'),
-                    ),
-                  ],
-                ),
+            const SizedBox(height: AppSpacing.xxl),
+            AppEmptyState(
+              icon: Icons.chat_bubble_outline_rounded,
+              title: 'Chưa có cuộc trò chuyện nào.',
+              primaryAction: FilledButton.icon(
+                onPressed: () => unawaited(_showCreateConversationDialog()),
+                icon: const Icon(Icons.add_comment),
+                label: const Text('Tạo hội thoại'),
+              ),
+              secondaryAction: TextButton.icon(
+                onPressed: () => unawaited(ref.read(conversationListProvider.notifier).refresh()),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Làm mới'),
               ),
             ),
           ],
@@ -345,21 +300,14 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
 
     final filtered = _filterConversations(all);
     if (filtered.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Text('Không tìm thấy cuộc trò chuyện phù hợp.'),
-              const SizedBox(height: AppSpacing.sm),
-              TextButton.icon(
-                onPressed: () => setState(() => _navIndex = 2),
-                icon: const Icon(Icons.manage_search),
-                label: const Text('Tìm trong nội dung tin nhắn'),
-              ),
-            ],
-          ),
+      return AppEmptyState(
+        compact: true,
+        icon: Icons.search_off_rounded,
+        title: 'Không tìm thấy cuộc trò chuyện phù hợp.',
+        primaryAction: TextButton.icon(
+          onPressed: () => setState(() => _navIndex = 2),
+          icon: const Icon(Icons.manage_search),
+          label: const Text('Tìm trong nội dung tin nhắn'),
         ),
       );
     }

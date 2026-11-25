@@ -61,42 +61,12 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
   Widget build(BuildContext context) {
     final isDesktop = AppBreakpoints.isDesktopContext(context);
     final colors = Theme.of(context).colorScheme;
-    final pillBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(24),
-      borderSide: BorderSide.none,
-    );
-
-    final textField = TextField(
-      controller: widget.controller,
-      focusNode: _effectiveFocusNode,
-      enabled: widget.enabled,
-      minLines: 1,
-      maxLines: isDesktop ? 5 : 4,
-      keyboardType: isDesktop ? TextInputType.multiline : TextInputType.text,
-      textInputAction: isDesktop ? TextInputAction.newline : TextInputAction.send,
-      decoration: InputDecoration(
-        hintText:
-            isDesktop ? 'Nhập tin nhắn... (Enter gửi, Shift+Enter xuống dòng)' : 'Nhập tin nhắn...',
-        filled: true,
-        fillColor: colors.surfaceContainerHigh,
-        border: pillBorder,
-        enabledBorder: pillBorder,
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide(color: colors.primary.withValues(alpha: 0.6)),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        isDense: true,
-      ),
-      onSubmitted: isDesktop ? null : (_) => widget.onSendText(),
-    );
+    final targetSize = isDesktop ? 36.0 : AppSpacing.minTouchTarget;
 
     return Material(
       color: colors.surfaceContainerLow,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.6))),
-        ),
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: colors.outlineVariant))),
         child: SafeArea(
           top: false,
           child: Padding(
@@ -106,30 +76,86 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
               children: <Widget>[
                 IconButton(
                   tooltip: 'Đính kèm tệp',
+                  style: IconButton.styleFrom(minimumSize: Size.square(targetSize)),
                   onPressed: widget.enabled ? widget.onAttachMedia : null,
                   icon: const Icon(Icons.attach_file),
                 ),
-                Expanded(
-                  child: isDesktop
-                      ? Focus(onKeyEvent: _handleDesktopKeyEvent, child: textField)
-                      : textField,
-                ),
+                Expanded(child: _buildPillField(colors, isDesktop)),
                 const SizedBox(width: AppSpacing.sm),
-                IconButton.filled(
-                  tooltip: 'Gửi',
-                  style: IconButton.styleFrom(
-                    shape: const CircleBorder(),
-                    backgroundColor: colors.primary,
-                    foregroundColor: colors.onPrimary,
-                  ),
-                  onPressed: widget.enabled ? widget.onSendText : null,
-                  icon: const Icon(Icons.send, size: 18),
-                ),
+                _buildSendButton(colors, isDesktop, targetSize),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildPillField(ColorScheme colors, bool isDesktop) {
+    final textField = TextField(
+      controller: widget.controller,
+      focusNode: _effectiveFocusNode,
+      enabled: widget.enabled,
+      minLines: 1,
+      maxLines: isDesktop ? 5 : 4,
+      keyboardType: isDesktop ? TextInputType.multiline : TextInputType.text,
+      textInputAction: isDesktop ? TextInputAction.newline : TextInputAction.send,
+      decoration: const InputDecoration(
+        hintText: 'Nhập tin nhắn...',
+        filled: false,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        isDense: true,
+      ),
+      onSubmitted: isDesktop ? null : (_) => widget.onSendText(),
+    );
+
+    return ListenableBuilder(
+      listenable: _effectiveFocusNode,
+      builder: (context, child) {
+        final hasFocus = _effectiveFocusNode.hasFocus && widget.enabled;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: hasFocus ? colors.primary : colors.outlineVariant,
+              width: hasFocus ? 1.5 : 1.0,
+            ),
+          ),
+          child: child,
+        );
+      },
+      child: isDesktop ? Focus(onKeyEvent: _handleDesktopKeyEvent, child: textField) : textField,
+    );
+  }
+
+  Widget _buildSendButton(ColorScheme colors, bool isDesktop, double targetSize) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: widget.controller,
+      builder: (context, value, _) {
+        final isActive = widget.enabled && value.text.trim().isNotEmpty;
+        final bg = isActive ? colors.primary : colors.surfaceContainerHigh;
+        final fg = isActive ? colors.onPrimary : colors.onSurfaceVariant;
+        return AnimatedContainer(
+          duration: AppDurations.resolve(context, AppDurations.fast),
+          curve: AppDurations.curve,
+          decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+          child: IconButton(
+            tooltip: isDesktop ? 'Gửi (Enter · Shift+Enter xuống dòng)' : 'Gửi',
+            style: IconButton.styleFrom(
+              shape: const CircleBorder(),
+              minimumSize: Size.square(targetSize),
+              foregroundColor: fg,
+              disabledForegroundColor: colors.onSurfaceVariant,
+            ),
+            onPressed: isActive ? widget.onSendText : null,
+            icon: const Icon(Icons.send, size: 18),
+          ),
+        );
+      },
     );
   }
 }

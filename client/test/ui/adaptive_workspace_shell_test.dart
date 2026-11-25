@@ -4,6 +4,8 @@ import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/pages/chat/adaptive_workspace_shell.dart';
 import 'package:chat_client/pages/chat/chat_room_page.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/ui/app_search_field.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:chat_client/widgets/chat/conversation_master_pane.dart';
 import 'package:chat_client/widgets/chat/group_inspector_panel.dart';
@@ -257,8 +259,69 @@ void main() {
 
       expect(find.text('Tạo hội thoại'), findsOneWidget);
       expect(find.text('Tìm kiếm (Ctrl+K)'), findsOneWidget);
+      final canvasBox = tester.widget<ColoredBox>(
+        find
+            .descendant(
+              of: find.byType(AdaptiveWorkspaceShell),
+              matching: find.byWidgetPredicate(
+                (w) => w is ColoredBox && w.color == AppSemanticColors.light.chatCanvasSurface,
+              ),
+            )
+            .first,
+      );
+      expect(canvasBox.color, AppSemanticColors.light.chatCanvasSurface);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      '(w5) ConversationMasterPane AppSearchField displays ⌘K on macOS and Ctrl+K on Windows/Linux',
+      (tester) async {
+        Future<void> pumpMasterForPlatform(TargetPlatform platform) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.light().copyWith(platform: platform),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 320,
+                  height: 600,
+                  child: ConversationMasterPane(
+                    conversationsAsync: const AsyncData<List<ConversationSummaryDto>>(
+                      <ConversationSummaryDto>[],
+                    ),
+                    connectionState: ConnectionStateDto.connected,
+                    onSelectConversation: (_) {},
+                    onCreateConversation: () {},
+                    onRefresh: () async {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await pumpMasterForPlatform(TargetPlatform.macOS);
+        expect(find.byType(AppSearchField), findsOneWidget);
+        expect(
+          find.descendant(of: find.byType(AppSearchField), matching: find.text('⌘K')),
+          findsOneWidget,
+        );
+        expect(find.text('Ctrl+K'), findsNothing);
+
+        await pumpMasterForPlatform(TargetPlatform.windows);
+        expect(
+          find.descendant(of: find.byType(AppSearchField), matching: find.text('Ctrl+K')),
+          findsOneWidget,
+        );
+        expect(find.text('⌘K'), findsNothing);
+
+        await pumpMasterForPlatform(TargetPlatform.linux);
+        expect(
+          find.descendant(of: find.byType(AppSearchField), matching: find.text('Ctrl+K')),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets(
       '(d) handles Ctrl+K quick search, Escape LIFO, and Group SFU button disabled on removal',

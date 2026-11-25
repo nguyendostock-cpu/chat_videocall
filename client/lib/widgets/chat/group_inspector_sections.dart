@@ -1,7 +1,9 @@
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_section_header.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
@@ -174,13 +176,11 @@ class GroupInspectorMembersSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(
-          'Thành viên (${members.length})',
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-          ),
+        AppSectionHeader(
+          icon: Icons.group_outlined,
+          title: 'Thành viên (${members.length})',
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const SizedBox(height: AppSpacing.xs),
         Card(
           margin: EdgeInsets.zero,
           clipBehavior: Clip.antiAlias,
@@ -296,12 +296,16 @@ class GroupInspectorMediaSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('Media & tệp gần đây', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: AppSpacing.sm),
+        const AppSectionHeader(
+          icon: Icons.photo_library_outlined,
+          title: 'Media & tệp gần đây',
+        ),
+        const SizedBox(height: AppSpacing.xs),
         if (mediaItems.isEmpty)
-          Text(
-            'Chưa có ảnh hoặc tệp nào trong cuộc trò chuyện',
-            style: Theme.of(context).textTheme.bodySmall,
+          const AppEmptyState(
+            compact: true,
+            icon: Icons.photo_library_outlined,
+            title: 'Chưa có ảnh hoặc tệp nào.',
           )
         else
           Card(
@@ -351,24 +355,12 @@ class GroupInspectorErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(message, textAlign: TextAlign.center),
-            const SizedBox(height: AppSpacing.md),
-            Wrap(
-              spacing: AppSpacing.sm,
-              children: <Widget>[
-                FilledButton(onPressed: onRetry, child: const Text('Thử lại')),
-                OutlinedButton(onPressed: onClose, child: const Text('Đóng ngăn')),
-              ],
-            ),
-          ],
-        ),
-      ),
+    return AppErrorState(
+      compact: true,
+      message: message,
+      retryLabel: 'Thử lại',
+      onRetry: onRetry,
+      secondaryAction: OutlinedButton(onPressed: onClose, child: const Text('Đóng ngăn')),
     );
   }
 }

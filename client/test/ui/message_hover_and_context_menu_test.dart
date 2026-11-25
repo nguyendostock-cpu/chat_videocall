@@ -1,5 +1,8 @@
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/shared/ui/app_avatar.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
+import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
 import 'package:chat_client/widgets/chat/message_composer_bar.dart';
@@ -268,5 +271,160 @@ void main() {
       await tester.pump();
       expect(sendCount, 1);
     });
+
+    testWidgets(
+      '(w5a) MessageBubbleList uses chatCanvasSurface, Welcome Card, and bottom group avatar',
+      (tester) async {
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: MessageBubbleList(
+                messages: const <MessageDto>[],
+                currentUserId: 'u-me',
+                isGroup: true,
+                roomTitle: 'Nhóm Wave 5',
+                conversationId: 'g-w5',
+                highlightedRowId: null,
+                mediaExpiredIds: const <String>{},
+                hasMoreOlder: false,
+                isLoadingMore: false,
+                onLoadOlder: () {},
+                onRetryOutbox: (_) {},
+                onEditMessage: (_) {},
+                onRevokeMessage: (_) {},
+                onOpenMedia: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        final emptyCanvas = tester.widget<ColoredBox>(
+          find
+              .descendant(of: find.byType(MessageBubbleList), matching: find.byType(ColoredBox))
+              .first,
+        );
+        expect(emptyCanvas.color, AppSemanticColors.light.chatCanvasSurface);
+        expect(find.byType(AppEmptyState), findsOneWidget);
+        expect(find.byType(AppAvatar), findsOneWidget);
+        expect(find.text('Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên.'), findsOneWidget);
+
+        // Populated grouped messages from same peer: 1 avatar anchored at isLastInGroup (end).
+        final grouped = <MessageDto>[
+          MessageDto(
+            localRowId: 1,
+            serverMsgId: 'm1',
+            conversationId: 'g-w5',
+            senderId: 'u-minh',
+            bodyText: 'Tin cụm 1',
+            sendStatus: 'SENT',
+            createdAtMs: nowMs,
+          ),
+          MessageDto(
+            localRowId: 2,
+            serverMsgId: 'm2',
+            conversationId: 'g-w5',
+            senderId: 'u-minh',
+            bodyText: 'Tin cụm 2',
+            sendStatus: 'SENT',
+            createdAtMs: nowMs + 1000,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: MessageBubbleList(
+                messages: grouped,
+                currentUserId: 'u-me',
+                isGroup: true,
+                memberNamesById: const <String, String>{'u-minh': 'Minh'},
+                highlightedRowId: null,
+                mediaExpiredIds: const <String>{},
+                hasMoreOlder: false,
+                isLoadingMore: false,
+                onLoadOlder: () {},
+                onRetryOutbox: (_) {},
+                onEditMessage: (_) {},
+                onRevokeMessage: (_) {},
+                onOpenMedia: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        final populatedCanvas = tester.widget<ColoredBox>(
+          find
+              .descendant(of: find.byType(MessageBubbleList), matching: find.byType(ColoredBox))
+              .first,
+        );
+        expect(populatedCanvas.color, AppSemanticColors.light.chatCanvasSurface);
+        expect(find.byType(AppAvatar), findsOneWidget);
+        final avatarRow = tester.widget<Row>(
+          find.ancestor(of: find.byType(AppAvatar), matching: find.byType(Row)).first,
+        );
+        expect(avatarRow.crossAxisAlignment, CrossAxisAlignment.end);
+      },
+    );
+
+    testWidgets(
+      '(w5b) MessageComposerBar keeps Icons.send and updates color via ValueListenableBuilder',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        final theme = AppTheme.light();
+        var parentBuilds = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  parentBuilds++;
+                  return MessageComposerBar(
+                    controller: controller,
+                    enabled: true,
+                    onAttachMedia: () {},
+                    onSendText: () {},
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(parentBuilds, 1);
+        final sendIconFinder = find.byIcon(Icons.send);
+        expect(sendIconFinder, findsOneWidget);
+
+        final sendContainerFinder = find.ancestor(
+          of: sendIconFinder,
+          matching: find.byType(AnimatedContainer),
+        );
+        final emptyDecoration =
+            tester.widget<AnimatedContainer>(sendContainerFinder).decoration! as BoxDecoration;
+        expect(emptyDecoration.color, theme.colorScheme.surfaceContainerHigh);
+        final emptyBtn = tester.widget<IconButton>(
+          find.ancestor(of: sendIconFinder, matching: find.byType(IconButton)),
+        );
+        expect(emptyBtn.onPressed, isNull);
+
+        await tester.enterText(find.byType(TextField), 'Xin chào Wave 5');
+        await tester.pumpAndSettle();
+
+        expect(parentBuilds, 1);
+        expect(sendIconFinder, findsOneWidget);
+        final activeDecoration =
+            tester.widget<AnimatedContainer>(sendContainerFinder).decoration! as BoxDecoration;
+        expect(activeDecoration.color, theme.colorScheme.primary);
+        final activeBtn = tester.widget<IconButton>(
+          find.ancestor(of: sendIconFinder, matching: find.byType(IconButton)),
+        );
+        expect(activeBtn.onPressed, isNotNull);
+      },
+    );
   });
 }
