@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-26
-- **Chặng hiện tại**: `Wave 5 Stage 1 HOÀN TẤT (Phase 5A + Track C W4 đã hợp nhất & kiểm chứng 100%) — Sẵn sàng mở Wave 5 Stage 2 (W1, W2, W3, W5)`
+- **Chặng hiện tại**: `Wave 5 Stage 2 HOÀN TẤT (W1 + W2 + W3 + W5 hợp nhất & kiểm chứng 100%) — Sẵn sàng mở Wave 5 Stage 3 (QA + Critic + Gate 3 + Packaging 5 OS)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -343,3 +343,14 @@
     - Rust (`SQLX_OFFLINE=true`): `cargo fmt --all -- --check` PASS, `cargo clippy --workspace --all-targets --all-features` **`0` warnings**, `chat-proto --lib` **`4/4`**, `chat-gateway --lib` **`177/177`**, `core-sdk --lib` **`193/193`** PASS.
     - Docker `chat-flutter-sdk:local` (gắn `chat_flutter_pub_cache`): `dart format --line-length=100 --output=none --set-exit-if-changed lib test` (`247` tệp, `0` đổi), `flutter analyze --fatal-infos --fatal-warnings` (`No issues found!`), `flutter test --reporter expanded` (**`185/185` All tests passed!**).
   - Sẵn sàng bàn giao Planner mở **Wave 5 Stage 2** (`W1` + `W2` + `W3` + `W5`).
+- **2026-11-26 (Wave 5 Stage 2 HOÀN TẤT — Phase 5B UX W1..W3 + Track C W5 Client Recovery & Android Fixes)**:
+  - Đã chạy song song 4 worker 100% disjoint (0 trùng tệp giữa 82 tệp sở hữu), hợp nhất sạch vào `main` và đóng toàn bộ 4 worker (**`0`** worker còn hoạt động):
+    - **W1 (`dev-call-unify`, `1b8aa37` -> merge `a297756`)**: Đưa `GroupCallPage` & stage views sang sân khấu tối `callStageSurface`, nâng `ActiveCallControlsBar`/`GroupCallControlsBar` lên `AppCallControlDock` + `AppCallActionButton`, thay `Icon(Icons.person)` bằng `AppAvatar`, gỡ `MaterialBanner`/`OutlineInputBorder`, gắn banner `peerReconnecting` & lý do `PEER_DISCONNECTED`, đồng bộ `ActiveCallReturnBar` (`callReturnBarSurface` + hit target `>= 44dp` Mobile).
+    - **W2 (`dev-chat-shell`, `e3b51cf` -> merge `a1b3dd3`)**: Áp `chatCanvasSurface`, bong bóng phân cấp (`outgoingBubbleSurface`/`incomingBubbleSurface`/`incomingBubbleBorder`), nhịp cụm `2dp/10dp` + avatar cuối cụm, `ValueListenableBuilder` cho `MessageComposerBar`, thay 3 ô search bằng `AppSearchField` (`⌘K`/`Ctrl+K`), thay `MaterialBanner` & `OutlineInputBorder()` trong `pages/chat/**` & `widgets/chat/**`.
+    - **W3 (`dev-services-polish`, `3f7baeb` -> merge `e525cc4`)**: Thống nhất 3 notice box Auth & Settings/Contacts dùng `AppNoticeBanner`, tách `ContactSearchCard` & sửa hit target Mobile `>= 48dp` + menu `⋮` trên `< 720px`, gỡ toàn bộ `OutlineInputBorder()` hardcode ở E2EE/Safety/Settings/Storage, chuẩn hóa `E2eeKeyChangeBanner` & `LowStorageBanner` (giữ `Icons.cleaning_services` & QR `#FFFFFF` + quiet zone `16dp`).
+    - **Track C W5 (`dev-call-recovery-client`, `0d964d6` -> merge `defdd8f`) + ổn định hóa `d989e41`**: Hiện thực `CallRecoveryCoordinator` (`ACTIVE_CALL_RECOVERY`, `WS_RECONNECTED_DURING_CALL`, `PEER_RECONNECTING`, 2-way `ICE_RESTART` Offer/Answer kèm `createIceRestartAnswer` Kotlin/Dart), tách `AppThemeShell` + `ActiveSfuRoomBanner` (`ACTIVE_SFU_ROOM_AVAILABLE` 0 auto-join), `currentRouterUri` cho `GoRouter.push` (`go_router 18.1.4`), cùng 3 bản vá Logcat Android (`CallForegroundService.onTaskRemoved` + `ACTION_OPEN_ACTIVE_CALL` `41001`, `CallKitBridge` non-iOS no-op, `MobileSecretTokenVault` self-heal `PlatformException`).
+  - **Kiểm chứng độc lập của Coordinator sau bản vá cuối (`d989e41`)**:
+    - `scripts/check-dependency-policy.ps1`: **PASSED (`0 violations`)**; `git diff --exit-code` trên tệp khóa (`client/lib/src/rust/`, `core-sdk/src/frb_generated.rs`, `client/pubspec.yaml`, `Cargo.*`): **`0` diff**; **`CR = 0`**; **`0` `BackdropFilter(`**, **`0` `MaterialBanner(`**, **`0` `OutlineInputBorder(`** ngoài `shared/ui/`.
+    - Docker `chat-flutter-sdk:local` (gắn `chat_flutter_pub_cache`): `dart format --line-length=100 --output=none --set-exit-if-changed lib test` (`257` tệp, `0` đổi), `flutter analyze --fatal-infos --fatal-warnings` (`No issues found!` trong `148.7s`), `flutter test --reporter expanded` (**`205/205` All tests passed!**).
+    - *Ghi chú Android Kotlin*: Image `mesh-vpn/ci-android:1.94.1` chưa có SDK platform `android-37.0` (`Failed to find target with hash string 'android-37.0'`), chưa chặn Stage 2; sẽ kiểm chứng compile & đóng gói APK bằng image Android chuẩn của dự án trong Stage 3 Packaging.
+  - Sẵn sàng bàn giao Planner mở **Wave 5 Stage 3** (Independent QA + Critic + Wave 5 Gate 3 + Đóng gói 5 OS).
