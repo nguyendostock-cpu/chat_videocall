@@ -26,6 +26,10 @@ pub struct ConversationSummaryResponse {
     pub last_read_seq_id: Option<u64>,
     #[serde(default)]
     pub unread_count: Option<u32>,
+    #[serde(default)]
+    pub last_message_at: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
 }
 
 /// `GET /api/v1/conversations`.
@@ -53,6 +57,8 @@ pub struct ConversationMemberResponse {
     pub username: Option<String>,
     #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_media_id: Option<String>,
     pub role: String,
 }
 

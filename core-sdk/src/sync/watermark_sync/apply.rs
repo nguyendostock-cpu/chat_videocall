@@ -3,7 +3,7 @@
 
 use chat_proto::v1 as proto;
 
-use crate::storage::SyncStateRow;
+use crate::storage::{NewMessageRecord, SyncStateRow};
 use crate::transport::{SdkEvent, TransportError, WsTransport};
 
 use super::domain::{
@@ -11,6 +11,12 @@ use super::domain::{
     convert_proto_message, plan_live_message_advance, should_apply_edit,
 };
 use super::{InboundDecryptResult, WatermarkSyncEngine};
+
+pub(super) struct PersistMessagesOutcome {
+    pub(super) persisted: usize,
+    pub(super) last_record: Option<NewMessageRecord>,
+    pub(super) any_existing_server_id: bool,
+}
 
 impl WatermarkSyncEngine {
     /// Applies a `SyncWatermarksResponse` into `SQLite` and fetches any required `DeltaBatch` pages.
@@ -63,7 +69,7 @@ impl WatermarkSyncEngine {
             .reader()
             .get_sync_state(&item.conversation_id)
             .await?;
-        let _ = self
+        let outcome = self
             .persist_incoming_messages(&item.conversation_id, std::slice::from_ref(item))
             .await?;
 
@@ -76,8 +82,8 @@ impl WatermarkSyncEngine {
             .and_then(|s| u64::try_from(s.local_last_seq).ok())
             .unwrap_or(0);
 
-        match plan_live_message_advance(item, prev_epoch, prev_seq) {
-            LiveMessageAdvance::GapDetected(req) => Ok(Some(req)),
+        let gap_req = match plan_live_message_advance(item, prev_epoch, prev_seq) {
+            LiveMessageAdvance::GapDetected(req) => Some(req),
             LiveMessageAdvance::AdvanceCursor { new_seq } => {
                 self.storage
                     .writer()
@@ -91,9 +97,18 @@ impl WatermarkSyncEngine {
                         last_synced_at_ms: now_ms,
                     })
                     .await?;
-                Ok(None)
+                None
             }
-        }
+        };
+
+        self.update_header_after_live_message(
+            item,
+            outcome.last_record.as_ref(),
+            outcome.any_existing_server_id,
+            now_ms,
+        )
+        .await?;
+        Ok(gap_req)
     }
 
     /// Applies a live `MessageEditedEvent` push frame.
@@ -145,14 +160,19 @@ impl WatermarkSyncEngine {
         &self,
         conversation_id: &str,
         items: &[proto::MessageItem],
-    ) -> Result<usize, TransportError> {
+    ) -> Result<PersistMessagesOutcome, TransportError> {
         if items.is_empty() {
-            return Ok(0);
+            return Ok(PersistMessagesOutcome {
+                persisted: 0,
+                last_record: None,
+                any_existing_server_id: false,
+            });
         }
 
         let existing_client_ids = self
             .lookup_existing_client_ids_by_server_id(conversation_id, items)
             .await?;
+        let any_existing_server_id = !existing_client_ids.is_empty();
         let mut records = Vec::with_capacity(items.len());
         let mut system_events = Vec::new();
         let mut upserted_events = Vec::new();
@@ -172,6 +192,7 @@ impl WatermarkSyncEngine {
             }
         }
 
+        let last_record = records.last().cloned();
         let persisted = self.storage.writer().upsert_messages_batch(records).await?;
         for ev in upserted_events {
             self.emit_event(ev);
@@ -180,7 +201,11 @@ impl WatermarkSyncEngine {
             self.apply_conversation_event(&sys_evt, created_at_ms)
                 .await?;
         }
-        Ok(persisted)
+        Ok(PersistMessagesOutcome {
+            persisted,
+            last_record,
+            any_existing_server_id,
+        })
     }
 
     async fn apply_removed_conversations(

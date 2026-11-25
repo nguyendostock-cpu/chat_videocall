@@ -3,7 +3,13 @@
 use chrono::Utc;
 use tempfile::TempDir;
 
+use crate::storage::ConversationRow;
+use crate::transport::{
+    ConversationDetailResponse, ConversationMemberResponse, ConversationSummaryResponse,
+};
+
 use super::super::calls::handle_incoming_call_push;
+use super::super::conversation_sync::{conversation_row_changed, persist_conversation_detail};
 use super::super::conversations::list_conversations;
 use super::super::dto::{
     AppLifecyclePhase, ClientPlatform, ConnectionStateDto, CoreEvent, NetworkStatus,
@@ -190,5 +196,171 @@ async fn handle_incoming_call_push_filters_stale_and_emits_fresh_event() {
     assert!(has_active_after_fresh);
     assert!(saw_stale);
     assert!(saw_invite);
+    shutdown_core_sdk().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn send_text_and_mark_read_emit_conversation_upserted_events() {
+    // Arrange
+    let _guard = runtime_test_lock().lock().await;
+    let temp = TempDir::new().expect("tempdir");
+    init_core_sdk(sample_config(&temp, ClientPlatform::Windows))
+        .await
+        .expect("init");
+    seed_vietnamese_conversation("conv-ev-1").await;
+    let mut rx = subscribe_event_bus();
+
+    // Act
+    let _ = send_text_message("conv-ev-1".to_owned(), "Tin nhắn mới nhất".to_owned(), None)
+        .await
+        .expect("send");
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    let mut saw_preview_update = false;
+    while let Ok(ev) = rx.try_recv() {
+        if let CoreEvent::ConversationUpserted { conversation } = ev
+            && conversation.id == "conv-ev-1"
+            && conversation.last_message_preview.as_deref() == Some("Tin nhắn mới nhất")
+        {
+            saw_preview_update = true;
+        }
+    }
+
+    mark_conversation_read("conv-ev-1".to_owned(), 2)
+        .await
+        .expect("mark read");
+    let mut saw_unread_zero = false;
+    while let Ok(ev) = rx.try_recv() {
+        if let CoreEvent::ConversationUpserted { conversation } = ev
+            && conversation.id == "conv-ev-1"
+            && conversation.unread_count == 0
+        {
+            saw_unread_zero = true;
+        }
+    }
+
+    // Assert
+    assert!(saw_preview_update);
+    assert!(saw_unread_zero);
+    shutdown_core_sdk().await.expect("shutdown");
+}
+
+#[test]
+fn conversation_row_changed_ignores_updated_at_and_detects_metadata_diff() {
+    let base = ConversationRow {
+        id: "conv-grp-1".to_owned(),
+        conv_type: "GROUP".to_owned(),
+        title: Some("Backend Team".to_owned()),
+        avatar_media_id: Some("media-av-1".to_owned()),
+        my_role: "OWNER".to_owned(),
+        current_epoch: 1,
+        server_head_seq: 10,
+        last_read_seq_id: 8,
+        unread_count: 2,
+        muted_until_ms: None,
+        last_message_preview: Some("hello".to_owned()),
+        last_message_at_ms: Some(1_700_000_000_000),
+        updated_at_ms: 1_700_000_000_000,
+    };
+
+    assert!(conversation_row_changed(None, &base));
+
+    let same_only_timestamp = ConversationRow {
+        updated_at_ms: base.updated_at_ms + 60_000,
+        ..base.clone()
+    };
+    assert!(!conversation_row_changed(Some(&base), &same_only_timestamp));
+
+    let mut mutated = base.clone();
+    mutated.title = Some("Backend Core".to_owned());
+    assert!(conversation_row_changed(Some(&base), &mutated));
+
+    let mut role_changed = base.clone();
+    role_changed.my_role = "ADMIN".to_owned();
+    assert!(conversation_row_changed(Some(&base), &role_changed));
+
+    let mut seq_changed = base.clone();
+    seq_changed.server_head_seq = 11;
+    assert!(conversation_row_changed(Some(&base), &seq_changed));
+}
+
+fn sample_group_detail(conv_id: &str, title: &str) -> ConversationDetailResponse {
+    ConversationDetailResponse {
+        summary: ConversationSummaryResponse {
+            id: conv_id.to_owned(),
+            conv_type: "GROUP".to_owned(),
+            title: Some(title.to_owned()),
+            avatar_media_id: Some("media-av-1".to_owned()),
+            my_role: Some("OWNER".to_owned()),
+            timeline_epoch: Some(1),
+            head_seq_id: Some(5),
+            last_read_seq_id: Some(5),
+            unread_count: Some(0),
+            last_message_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            created_at: Some("2026-01-01T00:00:00Z".to_owned()),
+        },
+        members: vec![ConversationMemberResponse {
+            user_id: "u-owner".to_owned(),
+            username: Some("owner".to_owned()),
+            display_name: Some("Group Owner".to_owned()),
+            avatar_media_id: None,
+            role: "OWNER".to_owned(),
+        }],
+    }
+}
+
+fn drain_upserted_titles(
+    rx: &mut tokio::sync::broadcast::Receiver<CoreEvent>,
+    conv_id: &str,
+) -> Vec<String> {
+    let mut titles = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let CoreEvent::ConversationUpserted { conversation } = ev
+            && conversation.id == conv_id
+        {
+            titles.push(conversation.title);
+        }
+    }
+    titles
+}
+
+#[tokio::test]
+async fn persist_conversation_detail_suppresses_redundant_upserted_events() {
+    // Arrange
+    let _guard = runtime_test_lock().lock().await;
+    let temp = TempDir::new().expect("tempdir");
+    init_core_sdk(sample_config(&temp, ClientPlatform::Windows))
+        .await
+        .expect("init");
+    let rt = get_runtime().expect("runtime");
+    let mut rx = subscribe_event_bus();
+    let now_ms = Utc::now().timestamp_millis();
+    let detail = sample_group_detail("conv-grp-sync-1", "Sprint Review");
+
+    // Act 1: first persist inserts a new row -> emits exactly 1 ConversationUpserted event.
+    persist_conversation_detail(&rt, &detail, now_ms)
+        .await
+        .expect("first persist");
+    let first_events = drain_upserted_titles(&mut rx, "conv-grp-sync-1");
+
+    // Act 2: repeated persist with identical metadata (newer updated_at_ms) -> 0 events.
+    persist_conversation_detail(&rt, &detail, now_ms + 5_000)
+        .await
+        .expect("repeat persist 1");
+    persist_conversation_detail(&rt, &detail, now_ms + 10_000)
+        .await
+        .expect("repeat persist 2");
+    let repeat_events = drain_upserted_titles(&mut rx, "conv-grp-sync-1");
+
+    // Act 3: metadata change (title updated) -> emits exactly 1 ConversationUpserted event.
+    let changed_detail = sample_group_detail("conv-grp-sync-1", "Sprint Review v2");
+    persist_conversation_detail(&rt, &changed_detail, now_ms + 15_000)
+        .await
+        .expect("changed persist");
+    let changed_events = drain_upserted_titles(&mut rx, "conv-grp-sync-1");
+
+    // Assert
+    assert_eq!(first_events, vec!["Sprint Review".to_owned()]);
+    assert!(repeat_events.is_empty());
+    assert_eq!(changed_events, vec!["Sprint Review v2".to_owned()]);
     shutdown_core_sdk().await.expect("shutdown");
 }

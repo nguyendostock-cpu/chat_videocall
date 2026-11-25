@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/call_notification_prefs.dart';
+import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_os_event_router.dart';
 import 'package:chat_client/features/call/call_session_actions.dart';
 import 'package:chat_client/features/call/call_signal_handler.dart';
+import 'package:chat_client/features/call/call_signal_parser.dart';
 import 'package:chat_client/features/call/pending_chat_navigation_provider.dart';
 import 'package:chat_client/shared/platform/android_call_bridge.dart';
 import 'package:chat_client/shared/platform/callkit_bridge.dart';
@@ -14,6 +17,7 @@ import 'package:chat_client/shared/platform/webrtc_media_bridge.dart';
 import 'package:chat_client/shared/sdk/sdk_call_interface.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Reactive controller managing 1-1 Audio/Video Call UI state, WebRTC textures, and OS bridges.
@@ -52,18 +56,22 @@ class CallController extends Notifier<CallSessionView> {
 
   @override
   CallSessionView build() {
-    final callSub = ref.watch(chatCallSdkProvider).watchCallEvents().listen(
-          (event) => unawaited(handleSignalEvent(event)),
-        );
-    final kitSub = ref.watch(callKitBridgeProvider).actions.listen(
-          (action) => unawaited(_osEventRouter.handleCallKitAction(action)),
-        );
-    final androidSub = ref.watch(androidCallBridgeProvider).events.listen(
-          (event) => unawaited(_osEventRouter.handleAndroidCallEvent(event)),
-        );
-    final desktopSub = ref.watch(desktopNotificationBridgeProvider).events.listen(
-          (event) => unawaited(_osEventRouter.handleDesktopNotificationEvent(event)),
-        );
+    final callSub = ref
+        .watch(chatCallSdkProvider)
+        .watchCallEvents()
+        .listen((event) => unawaited(handleSignalEvent(event)));
+    final kitSub = ref
+        .watch(callKitBridgeProvider)
+        .actions
+        .listen((action) => unawaited(_osEventRouter.handleCallKitAction(action)));
+    final androidSub = ref
+        .watch(androidCallBridgeProvider)
+        .events
+        .listen((event) => unawaited(_osEventRouter.handleAndroidCallEvent(event)));
+    final desktopSub = ref
+        .watch(desktopNotificationBridgeProvider)
+        .events
+        .listen((event) => unawaited(_osEventRouter.handleDesktopNotificationEvent(event)));
     ref.listen<AuthSessionDto?>(authSessionProvider, (prev, next) {
       if (prev == null && next != null) {
         unawaited(_actions.syncCachedVoipToken(isMounted: () => ref.mounted));
@@ -110,6 +118,7 @@ class CallController extends Notifier<CallSessionView> {
         remoteTextureId: started.session.remoteTextureId,
         iceServers: started.iceServers,
         controls: CallMediaControlsState(cameraEnabled: videoEnabled),
+        remoteMedia: RemoteCallMediaState(cameraEnabled: videoEnabled),
       );
       return started.callId;
     } on Object catch (error) {
@@ -131,13 +140,17 @@ class CallController extends Notifier<CallSessionView> {
     bool notifyAndroidIncoming = true,
   }) async {
     try {
+      final resolvedCallerName = _resolveCallerDisplayName(
+        rawName: callerDisplayName,
+        conversationId: conversationId,
+      );
+      final hasVideo = mediaKind == CallMediaKind.video;
       await ref.read(chatCallSdkProvider).handleIncomingCallPush(
             callId: callId,
             conversationId: conversationId,
             callerUserId: callerUserId,
-            callerDisplayName: callerDisplayName,
-            mediaKind:
-                mediaKind == CallMediaKind.video ? CallMediaKindDto.video : CallMediaKindDto.audio,
+            callerDisplayName: resolvedCallerName,
+            mediaKind: hasVideo ? CallMediaKindDto.video : CallMediaKindDto.audio,
             createdAtMs: createdAtMs,
             sdpOffer: sdpOffer,
           );
@@ -147,18 +160,19 @@ class CallController extends Notifier<CallSessionView> {
         callId: callId,
         conversationId: conversationId,
         peerUserId: callerUserId,
-        peerDisplayName: callerDisplayName,
+        peerDisplayName: resolvedCallerName,
         mediaKind: mediaKind,
         phase: CallUiPhase.incomingRinging,
         isIncoming: true,
         startedAtMs: DateTime.now().millisecondsSinceEpoch,
-        controls: CallMediaControlsState(cameraEnabled: mediaKind == CallMediaKind.video),
+        controls: CallMediaControlsState(cameraEnabled: hasVideo),
+        remoteMedia: RemoteCallMediaState(cameraEnabled: hasVideo),
       );
       await _coordinator.notifyIncomingBridges(
         callId: callId,
         conversationId: conversationId,
-        callerDisplayName: callerDisplayName,
-        hasVideo: mediaKind == CallMediaKind.video,
+        callerDisplayName: resolvedCallerName,
+        hasVideo: hasVideo,
         activeConversationId: ref.read(activeConversationIdProvider),
         isAppForeground: ref.read(appIsForegroundProvider),
         isDndEnabled: ref.read(dndEnabledProvider),
@@ -266,6 +280,7 @@ class CallController extends Notifier<CallSessionView> {
   }
 
   void dismissEndedCall() {
+    if (!ref.mounted) return;
     _pendingRemoteOfferSdp = null;
     state = CallSessionView.idle();
   }
@@ -300,9 +315,10 @@ class CallController extends Notifier<CallSessionView> {
   }
 
   Future<void> handleSignalEvent(CallSignalEventDto event) async {
+    final enrichedEvent = _enrichIncomingSignalEvent(event);
     final result = await _coordinator.applySignal(
       current: state,
-      event: event,
+      event: enrichedEvent,
       activeConversationId: ref.read(activeConversationIdProvider),
       isAppForeground: ref.read(appIsForegroundProvider),
       isDndEnabled: ref.read(dndEnabledProvider),
@@ -314,9 +330,47 @@ class CallController extends Notifier<CallSessionView> {
     } else if (result.ended) {
       _pendingRemoteOfferSdp = null;
     }
-    if (result.nextState != null) {
-      state = result.nextState!;
+    if (result.nextState != null) state = result.nextState!;
+  }
+
+  CallSignalEventDto _enrichIncomingSignalEvent(CallSignalEventDto event) {
+    final kind = event.eventType.trim().toUpperCase();
+    if (kind != 'INCOMING_INVITE' && kind != 'INVITE') return event;
+    final parsed = ParsedCallSignalPayload.parse(event.payloadJson);
+    final rawName = parsed.callerDisplayName ?? '';
+    final resolved = _resolveCallerDisplayName(
+      rawName: rawName,
+      conversationId: parsed.conversationId ?? '',
+    );
+    if (resolved == rawName) return event;
+    try {
+      final decoded = jsonDecode(event.payloadJson);
+      if (decoded is! Map<Object?, Object?>) return event;
+      final updated = <String, Object?>{
+        for (final e in decoded.entries)
+          if (e.key is String) e.key! as String: e.value,
+        'caller_display_name': resolved,
+      };
+      return CallSignalEventDto(
+        callId: event.callId,
+        eventType: event.eventType,
+        payloadJson: jsonEncode(updated),
+      );
+    } on FormatException {
+      return event;
     }
+  }
+
+  String _resolveCallerDisplayName({required String rawName, required String conversationId}) {
+    final trimmed = rawName.trim();
+    if (trimmed.isNotEmpty && trimmed != 'Người dùng' && !looksLikeRawUuid(trimmed)) return trimmed;
+    if (conversationId.isNotEmpty && ref.exists(conversationListProvider)) {
+      final list = ref.read(conversationListProvider).asData?.value;
+      final match = list?.where((c) => c.id == conversationId && !c.isGroup).firstOrNull;
+      final title = match?.title.trim() ?? '';
+      if (title.isNotEmpty && !looksLikeRawUuid(title)) return title;
+    }
+    return trimmed == 'Người dùng' ? trimmed : 'Cuộc gọi';
   }
 
   void _activateConversation(String conversationId) {

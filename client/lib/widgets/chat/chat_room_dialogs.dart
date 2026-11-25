@@ -1,7 +1,9 @@
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/user_picker_sheet.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,7 +63,7 @@ class _MediaPathPickerDialogState extends State<MediaPathPickerDialog> {
   }
 }
 
-/// Dialog for creating a new 1-1 or group conversation.
+/// Dialog for creating a new 1-1 or group conversation by searching `@username` / display name.
 class CreateConversationDialog extends StatefulWidget {
   const CreateConversationDialog({super.key});
 
@@ -70,43 +72,94 @@ class CreateConversationDialog extends StatefulWidget {
 }
 
 class _CreateConversationDialogState extends State<CreateConversationDialog> {
-  final _membersController = TextEditingController();
+  final _searchController = TextEditingController();
   final _titleController = TextEditingController();
+  List<UserProfileDto> _selectedUsers = const <UserProfileDto>[];
   var _isGroup = false;
 
   @override
   void dispose() {
-    _membersController.dispose();
+    _searchController.dispose();
     _titleController.dispose();
     super.dispose();
+  }
+
+  void _onModeChanged(Set<bool> selection) {
+    final nextIsGroup = selection.first;
+    setState(() {
+      _isGroup = nextIsGroup;
+      if (!nextIsGroup && _selectedUsers.length > 1) {
+        _selectedUsers = <UserProfileDto>[_selectedUsers.first];
+      }
+    });
+  }
+
+  void _submit() {
+    final ids = resolvePickedUserIds(
+      selectedUsers: _selectedUsers,
+      fallbackRawInput: _searchController.text,
+    );
+    if (ids.isEmpty) return;
+    final title = _titleController.text.trim();
+    Navigator.of(context).pop(
+      (
+        isGroup: _isGroup,
+        title: _isGroup && title.isNotEmpty ? title : null,
+        memberIds: _isGroup ? ids : <String>[ids.first],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Tạo cuộc trò chuyện'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            SwitchListTile.adaptive(
-              title: const Text('Nhóm chat'),
-              value: _isGroup,
-              onChanged: (value) => setState(() => _isGroup = value),
-            ),
-            if (_isGroup)
-              TextField(
-                controller: _titleController,
-                decoration: const InputDecoration(labelText: 'Tên nhóm'),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              SegmentedButton<bool>(
+                segments: const <ButtonSegment<bool>>[
+                  ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.person_outline, size: 18),
+                    label: Text('Nhắn 1-1'),
+                  ),
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: Icon(Icons.group_outlined, size: 18),
+                    label: Text('Tạo nhóm'),
+                  ),
+                ],
+                selected: <bool>{_isGroup},
+                onSelectionChanged: _onModeChanged,
               ),
-            const SizedBox(height: AppSpacing.sm),
-            TextField(
-              controller: _membersController,
-              decoration: const InputDecoration(
-                labelText: 'User ID thành viên (cách nhau bằng dấu phẩy)',
+              const SizedBox(height: AppSpacing.md),
+              UserSearchPickerPanel(
+                multiSelect: _isGroup,
+                searchController: _searchController,
+                selectedUsers: _selectedUsers,
+                hintText: _isGroup
+                    ? 'Tìm thành viên theo @username hoặc tên...'
+                    : 'Tìm người nhận theo @username hoặc tên...',
+                onSelectionChanged: (users) => setState(() => _selectedUsers = users),
               ),
-            ),
-          ],
+              if (_isGroup) ...<Widget>[
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: _titleController,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên nhóm',
+                    hintText: 'Nhập tên nhóm chat...',
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
       actions: <Widget>[
@@ -115,22 +168,7 @@ class _CreateConversationDialogState extends State<CreateConversationDialog> {
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: () {
-            final ids = _membersController.text
-                .split(',')
-                .map((e) => e.trim())
-                .where((e) => e.isNotEmpty)
-                .toList();
-            if (ids.isEmpty) return;
-            final title = _titleController.text.trim();
-            Navigator.of(context).pop(
-              (
-                isGroup: _isGroup,
-                title: _isGroup && title.isNotEmpty ? title : null,
-                memberIds: ids,
-              ),
-            );
-          },
+          onPressed: _submit,
           child: const Text('Tạo'),
         ),
       ],

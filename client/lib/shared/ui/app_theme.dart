@@ -28,10 +28,59 @@ abstract final class AppTheme {
       colorScheme: colorScheme,
     );
 
+    final outlineBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(AppRadii.md),
+      borderSide: BorderSide(color: colorScheme.outlineVariant),
+    );
+
     return base.copyWith(
       focusColor: semanticColors.focusRing.withValues(alpha: 0.24),
       hoverColor: semanticColors.hoverSurface,
       textTheme: _buildVietnameseTextTheme(base.textTheme, colorScheme),
+      appBarTheme: AppBarTheme(
+        elevation: AppElevation.flat,
+        scrolledUnderElevation: AppElevation.flat,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: colorScheme.surface,
+        foregroundColor: colorScheme.onSurface,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        elevation: AppElevation.flat,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: colorScheme.surfaceContainerLow,
+        indicatorColor: colorScheme.secondaryContainer,
+      ),
+      cardTheme: CardThemeData(
+        elevation: AppElevation.flat,
+        surfaceTintColor: Colors.transparent,
+        color: colorScheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          side: BorderSide(color: colorScheme.outlineVariant),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.md,
+        ),
+        border: outlineBorder,
+        enabledBorder: outlineBorder,
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          borderSide: BorderSide(color: colorScheme.error),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          borderSide: BorderSide(color: colorScheme.error, width: 1.5),
+        ),
+      ),
       scrollbarTheme: ScrollbarThemeData(
         thickness: const WidgetStatePropertyAll<double>(AppSpacing.sm),
         radius: const Radius.circular(AppRadii.xs),

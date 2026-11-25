@@ -1,20 +1,27 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/chat/group_details_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/group_details_dialogs.dart';
+import 'package:chat_client/widgets/chat/group_inspector_sections.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -55,15 +62,57 @@ class GroupDetailsPage extends ConsumerWidget {
         );
   }
 
-  Future<void> _showAddMembersDialog(BuildContext context, WidgetRef ref) async {
-    final raw = await showDialog<String>(
+  Future<void> _showAddMembersDialog(
+    BuildContext context,
+    WidgetRef ref,
+    ConversationDetailDto detail,
+  ) async {
+    final existingIds = detail.members.map((m) => m.userId).toSet();
+    final ids = await showDialog<List<String>>(
       context: context,
-      builder: (_) => const AddMembersDialog(),
+      builder: (_) => AddMembersDialog(excludedUserIds: existingIds),
     );
-    if (raw == null || !context.mounted) return;
-    final ids = raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
-    if (ids.isEmpty) return;
+    if (ids == null || ids.isEmpty || !context.mounted) return;
     await ref.read(groupDetailsProvider(conversationId).notifier).addMembers(ids);
+  }
+
+  Future<void> _createGroupInvite(BuildContext context, WidgetRef ref) async {
+    final invite =
+        await ref.read(groupDetailsProvider(conversationId).notifier).createGroupInvite();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Mã mời nhóm: ${invite.code}'),
+        action: SnackBarAction(
+          label: 'Sao chép',
+          onPressed: () => unawaited(Clipboard.setData(ClipboardData(text: invite.code))),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _startDirectCall(
+    BuildContext context,
+    WidgetRef ref,
+    ConversationDetailDto detail,
+    CallMediaKind kind,
+  ) async {
+    final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
+    final peerUserId = findDirectPeerUserId(detail: detail, localUserId: localUserId) ?? '';
+    final peerDisplayName = safeConversationTitle(
+      title: detail.summary.title,
+      isGroup: false,
+    );
+    final callId = await ref.read(callControllerProvider.notifier).startOutgoingCall(
+          conversationId: conversationId,
+          peerUserId: peerUserId,
+          peerDisplayName: peerDisplayName,
+          mediaKind: kind,
+        );
+    if (!context.mounted || callId == null) return;
+    if (GoRouter.maybeOf(context) != null) {
+      unawaited(context.push(AppRoutes.callPath(callId)));
+    }
   }
 
   Future<void> _leaveGroup(
@@ -74,6 +123,7 @@ class GroupDetailsPage extends ConsumerWidget {
   ) async {
     final me = _findMember(detail.members, currentUserId);
     final others = detail.members.where((m) => m.userId != currentUserId).toList();
+    final safeTitle = safeConversationTitle(title: detail.summary.title, isGroup: true);
     String? successorId;
 
     if (me?.role == MemberRoleDto.owner && others.isNotEmpty) {
@@ -86,7 +136,7 @@ class GroupDetailsPage extends ConsumerWidget {
       final confirmed = await showAdaptiveConfirmDialog(
         context: context,
         title: 'Rời nhóm',
-        message: 'Bạn có chắc chắn muốn rời khỏi "${detail.summary.title}"?',
+        message: 'Bạn có chắc chắn muốn rời khỏi "$safeTitle"?',
         confirmLabel: 'Rời nhóm',
         isDestructive: true,
       );
@@ -98,7 +148,9 @@ class GroupDetailsPage extends ConsumerWidget {
           successorId: successorId,
         );
     if (!context.mounted) return;
-    context.go(AppRoutes.home);
+    if (GoRouter.maybeOf(context) != null) {
+      context.go(AppRoutes.home);
+    }
   }
 
   Future<void> _handleMemberAction(
@@ -124,29 +176,50 @@ class GroupDetailsPage extends ConsumerWidget {
     final detailAsync = ref.watch(groupDetailsProvider(conversationId));
     final e2eeState = ref.watch(e2eeControllerProvider(conversationId));
     final currentUserId = ref.watch(authSessionProvider)?.user.id;
+    final connectionState = ref.watch(connectionStateProvider);
+    final pageTitle =
+        detailAsync.value?.summary.isGroup == false ? 'Thông tin liên hệ' : 'Chi tiết hội thoại';
 
     return Scaffold(
-      appBar: embeddedMode
-          ? null
-          : AppBar(
-              title: const Text('Chi tiết hội thoại'),
-            ),
-      body: switch (detailAsync) {
-        AsyncLoading() => const Center(child: AdaptiveLoadingIndicator()),
-        AsyncError(:final error) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.xxl),
-              child: Text(resolveCoreErrorMessage(error)),
+      appBar: embeddedMode ? null : AppBar(title: Text(pageTitle)),
+      body: Column(
+        children: <Widget>[
+          if (detailAsync.isRefreshing) const LinearProgressIndicator(minHeight: 2),
+          Expanded(
+            child: detailAsync.when(
+              skipLoadingOnRefresh: true,
+              skipLoadingOnReload: true,
+              loading: () => const Center(child: AdaptiveLoadingIndicator()),
+              error: (error, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.xxl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(resolveCoreErrorMessage(error), textAlign: TextAlign.center),
+                      const SizedBox(height: AppSpacing.md),
+                      FilledButton(
+                        onPressed: () => unawaited(
+                          ref.read(groupDetailsProvider(conversationId).notifier).refresh(),
+                        ),
+                        child: const Text('Thử lại'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              data: (detail) => _buildContent(
+                context,
+                ref,
+                detail,
+                e2eeState,
+                currentUserId,
+                connectionState == ConnectionStateDto.offline,
+              ),
             ),
           ),
-        AsyncData(value: final detail) => _buildContent(
-            context,
-            ref,
-            detail,
-            e2eeState,
-            currentUserId,
-          ),
-      },
+        ],
+      ),
     );
   }
 
@@ -156,14 +229,16 @@ class GroupDetailsPage extends ConsumerWidget {
     ConversationDetailDto detail,
     ConversationE2eeState e2eeState,
     String? currentUserId,
+    bool isOffline,
   ) {
     final me = _findMember(detail.members, currentUserId);
     final canManage = me?.role == MemberRoleDto.owner || me?.role == MemberRoleDto.admin;
-    final canToggleE2ee = !detail.summary.isGroup || canManage;
+    final canToggleE2ee = (!detail.summary.isGroup || canManage) && !isOffline;
     final isOwner = me?.role == MemberRoleDto.owner;
     final horizontalPadding = AppBreakpoints.horizontalPaddingFor(
       MediaQuery.sizeOf(context).width,
     );
+    final hasRouter = GoRouter.maybeOf(context) != null;
 
     return AdaptiveScrollbar(
       builder: (context, scrollController) => Center(
@@ -177,130 +252,114 @@ class GroupDetailsPage extends ConsumerWidget {
               vertical: AppSpacing.lg,
             ),
             children: <Widget>[
-              ListTile(
-                title: Text(
-                  detail.summary.title,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                subtitle: Text(
-                  '${detail.members.length} thành viên',
-                  style: const TextStyle(
-                    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+              GroupInspectorHeaderSection(
+                detail: detail,
+                currentUserId: currentUserId,
+                canManage: canManage,
+                isOffline: isOffline,
+                onEditGroup: () => unawaited(
+                  _showUpdateTitleDialog(
+                    context,
+                    ref,
+                    safeConversationTitle(
+                      title: detail.summary.title,
+                      isGroup: detail.summary.isGroup,
+                    ),
                   ),
                 ),
-                trailing: canManage
-                    ? IconButton(
-                        tooltip: 'Sửa thông tin nhóm',
-                        onPressed: () => _showUpdateTitleDialog(
-                          context,
-                          ref,
-                          detail.summary.title,
-                        ),
-                        icon: const Icon(Icons.edit),
-                      )
-                    : null,
-              ),
-              if (canManage) ...<Widget>[
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.sm,
-                  children: <Widget>[
-                    FilledButton.icon(
-                      onPressed: () => _showAddMembersDialog(context, ref),
-                      icon: const Icon(Icons.person_add),
-                      label: const Text('Thêm thành viên'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final invite = await ref
-                            .read(groupDetailsProvider(conversationId).notifier)
-                            .createGroupInvite();
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Mã mời nhóm: ${invite.code}')),
-                        );
-                      },
-                      icon: const Icon(Icons.link),
-                      label: const Text('Tạo mã mời'),
-                    ),
-                  ],
-                ),
-              ],
-              const Divider(height: AppSpacing.xxl),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: Text(L10nKeys.resolve(L10nKeys.e2eeToggleTitle)),
-                subtitle: Text(L10nKeys.resolve(L10nKeys.e2eeToggleSubtitle)),
-                value: e2eeState.enabled,
-                onChanged: canToggleE2ee && !e2eeState.isToggling
-                    ? (next) async {
-                        if (next) {
-                          final ok = await showAdaptiveConfirmDialog(
-                            context: context,
-                            title: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmTitle),
-                            message: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmBody),
-                            confirmLabel: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmAction),
-                          );
-                          if (ok != true || !context.mounted) return;
-                        }
-                        await ref
-                            .read(e2eeControllerProvider(conversationId).notifier)
-                            .setE2eeEnabled(next);
-                      }
-                    : null,
-              ),
-              if (e2eeState.enabled)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: () => unawaited(
-                      showSafetyNumberDialog(context: context, conversationId: conversationId),
-                    ),
-                    icon: const Icon(Icons.qr_code_2),
-                    label: Text(L10nKeys.resolve(L10nKeys.e2eeSafetyNumberTitle)),
-                  ),
-                ),
-              const Divider(height: AppSpacing.xxl),
-              Text('Thành viên', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: AppSpacing.sm),
-              for (final member in detail.members)
-                ListTile(
-                  title: Text(member.displayName),
-                  subtitle: Text('@${member.username} • ${member.role.name.toUpperCase()}'),
-                  trailing: (canManage && member.userId != currentUserId)
-                      ? PopupMenuButton<String>(
-                          onSelected: (value) => _handleMemberAction(ref, member.userId, value),
-                          itemBuilder: (_) => <PopupMenuEntry<String>>[
-                            if (isOwner) ...<PopupMenuEntry<String>>[
-                              const PopupMenuItem<String>(
-                                value: 'owner',
-                                child: Text('Chuyển quyền OWNER'),
-                              ),
-                              const PopupMenuItem<String>(
-                                value: 'admin',
-                                child: Text('Đặt làm ADMIN'),
-                              ),
-                              const PopupMenuItem<String>(
-                                value: 'member',
-                                child: Text('Đặt làm MEMBER'),
-                              ),
-                            ],
-                            const PopupMenuItem<String>(
-                              value: 'remove',
-                              child: Text('Xóa khỏi nhóm'),
-                            ),
-                          ],
+                onAddMembers: () => unawaited(_showAddMembersDialog(context, ref, detail)),
+                onCreateInvite: () => unawaited(_createGroupInvite(context, ref)),
+                onStartAudioCall: detail.summary.isGroup
+                    ? null
+                    : () => unawaited(_startDirectCall(context, ref, detail, CallMediaKind.audio)),
+                onStartVideoCall: detail.summary.isGroup
+                    ? null
+                    : () => unawaited(_startDirectCall(context, ref, detail, CallMediaKind.video)),
+                onSearchInConversation: (!detail.summary.isGroup && hasRouter)
+                    ? () => unawaited(
+                          context.push(AppRoutes.searchPath(conversationId: conversationId)),
                         )
-                      : null,
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(L10nKeys.resolve(L10nKeys.e2eeToggleTitle)),
+                        subtitle: Text(L10nKeys.resolve(L10nKeys.e2eeToggleSubtitle)),
+                        value: e2eeState.enabled,
+                        onChanged: canToggleE2ee && !e2eeState.isToggling
+                            ? (next) async {
+                                if (next) {
+                                  final ok = await showAdaptiveConfirmDialog(
+                                    context: context,
+                                    title: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmTitle),
+                                    message: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmBody),
+                                    confirmLabel:
+                                        L10nKeys.resolve(L10nKeys.e2eeEnableConfirmAction),
+                                  );
+                                  if (ok != true || !context.mounted) return;
+                                }
+                                await ref
+                                    .read(e2eeControllerProvider(conversationId).notifier)
+                                    .setE2eeEnabled(next);
+                              }
+                            : null,
+                      ),
+                      if (e2eeState.enabled)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: () => unawaited(
+                                showSafetyNumberDialog(
+                                  context: context,
+                                  conversationId: conversationId,
+                                ),
+                              ),
+                              icon: const Icon(Icons.qr_code_2),
+                              label: Text(L10nKeys.resolve(L10nKeys.e2eeSafetyNumberTitle)),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              if (detail.summary.isGroup && currentUserId != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.xxl),
-                OutlinedButton.icon(
-                  onPressed: () => _leaveGroup(context, ref, detail, currentUserId),
-                  icon: const Icon(Icons.exit_to_app),
-                  label: const Text('Rời nhóm'),
+              ),
+              if (detail.summary.isGroup) ...<Widget>[
+                const SizedBox(height: AppSpacing.xl),
+                GroupInspectorMembersSection(
+                  members: detail.members,
+                  currentUserId: currentUserId,
+                  canManage: canManage,
+                  isOwner: isOwner,
+                  isOffline: isOffline,
+                  onMemberAction: (userId, action) =>
+                      unawaited(_handleMemberAction(ref, userId, action)),
                 ),
+                if (currentUserId != null) ...<Widget>[
+                  const SizedBox(height: AppSpacing.xxl),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                    onPressed: isOffline
+                        ? null
+                        : () => unawaited(_leaveGroup(context, ref, detail, currentUserId)),
+                    icon: const Icon(Icons.exit_to_app),
+                    label: const Text('Rời nhóm'),
+                  ),
+                ],
               ],
             ],
           ),

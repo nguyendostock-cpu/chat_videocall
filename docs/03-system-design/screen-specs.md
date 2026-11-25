@@ -1,9 +1,9 @@
 # Đặc Tả Màn Hình, Luồng Tương Tác & 5 Trạng Thái UI Giai Đoạn 3 & 4 (`screen-specs.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Ubuntu/Debian Linux, Android, iOS)
-- **Giai đoạn**: Giai đoạn 3 (`GĐ3`: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**) & Giai đoạn 4 (`GĐ4` — Wave 0A: **E2EE/SFrame**, **Encrypted SQLite/Backup/QR LAN Transfer**, **Low Storage `< 50 MB`**, **Telemetry Opt-in & QUIC/Geo-Region**)
-- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`, `ui-ux-p4`)
-- **Cập nhật lần cuối**: `2026-11-24`
+- **Giai đoạn**: Giai đoạn 3 (`GĐ3`: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**), Giai đoạn 4 (`GĐ4`: **E2EE/SFrame**, **Encrypted SQLite/Backup/QR LAN Transfer**, **Low Storage `< 50 MB`**, **Telemetry Opt-in & QUIC/Geo-Region**) & **Wave 5 End-to-End Screen Redesign**
+- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`, `ui-ux-p4`, `ui-ux-lead`)
+- **Cập nhật lần cuối**: `2026-11-25`
 - **Tài liệu Liên kết**:
   - [ui-ux-design-system.md](./ui-ux-design-system.md) (Semantic Tokens GĐ3–GĐ4, Breakpoints `<720` / `720..1099` / `>=1100`, `.adaptive`, Desktop Affordances, WCAG 2.2 AA)
   - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node`, `UI-D1`; `ADR-010`: Pure-Rust Encrypting SQLite VFS `encrypted_vfs.rs`, X3DH/DR/Sender Keys/SFrame/iOS NSE Spool, `quinn` QUIC/Smart Heartbeat, `ClusterBroker`, Geo-SFU/TURN)
@@ -1008,3 +1008,446 @@ Tương tự cấu trúc `L10nPhase2Messages` và `L10nPhase3Messages` trong [l1
 - [ ] **Low Storage `< 50 MB` (`US-031` AC#3)**: Xác minh `LowStorageBanner` hiện khi `< 50 MB`, khẳng định rõ **giữ nguyên 100% tin nhắn văn bản**, nút `"Dọn nhanh bộ đệm media"` chạy thành công và báo số MB đã giải phóng.
 - [ ] **Telemetry Opt-in & QUIC / Geo-Region (`US-043`..`US-045`)**: Xác minh `SwitchListTile.adaptive` Telemetry mặc định **`false`**, có xem mẫu JSON Zero-PII; pill `QUIC`/`WSS` + `Geo-Region` nằm gọn không làm phình AppBar hay `SfuVideoGrid` ở cả 3 breakpoints (`390×844`, `900×700`, `1280×800`).
 - [ ] **WCAG 2.2 AA, `.adaptive`, `0` Package Mới & FSD 6 Tầng**: Tương phản chữ `>= 4.5:1`, QR `19.32:1`, hit target Mobile `>= 48×48dp` & Desktop `>= 32×32dp`, đủ `Semantics` labels & `liveRegion` cho cả 4 cụm mới, **0 thay đổi `client/pubspec.yaml`**, toàn bộ tệp Dart `<= 400` dòng, hàm `<= 60` dòng, `dart format -l 100`, `flutter analyze --fatal-infos --fatal-warnings`, và `check-dependency-policy.{ps1,sh}` đạt `0` vi phạm.
+
+---
+
+## 7. Wave 4.1 UX Polish & Anti-UUID Redesign
+
+Bổ sung chuẩn tương tác và khắc phục triệt để 2 lỗi nghiêm trọng + rò rỉ raw UUID trên toàn bộ màn hình Chat & Video Call:
+
+1. **Triệt tiêu Raw UUID & Chuẩn hóa Avatar / Thời gian**:
+   - Mọi tiêu đề hội thoại, thanh tiêu đề `ChatRoomAppBar`, màn hình `CallPage` / `GroupCallPage` và `GroupDetailsPage` bắt buộc đi qua `safeConversationTitle` + `AppAvatar` (`app_avatar.dart`) + `formatConversationTime` (`app_formatters.dart`); **không bao giờ** hiển thị UUID thô hay `"Phòng <uuid>"`.
+   - Sửa lỗi `GroupDetailsPage` quay vòng vô hạn khi mở chi tiết nhóm: đảm bảo chuyển trạng thái rõ ràng từ `Loading` sang `Populated` hoặc `Error` (kèm nút `"Thử lại"`), không kẹt spinner.
+2. **Ended Call Auto-Return (`1.5s`) & Sửa Lỗi Close Call Hiện ID**:
+   - Khi cuộc gọi chuyển sang trạng thái kết thúc (`Ended`), hiển thị `AppAvatar` + tên hiển thị sạch của đối phương/nhóm (tuyệt đối không lộ `peerId`/`callId` khi đóng), thời lượng cuộc gọi (`callEndedDurationLabel`), thông báo `callPhaseReturning` (`"Đang quay về phòng chat..."`), nút `Gọi lại` (`callActionRedial`) và tự động quay về phòng chat sau **`1.5s`** (hoặc ngay lập tức khi bấm `Đóng`).
+3. **`@username` Picker cho Hội thoại & Thêm Thành viên**:
+   - Luồng tạo trò chuyện 1-1 / tạo nhóm / thêm thành viên sử dụng bộ chọn tìm kiếm theo `@username` và `displayName` kèm `AppAvatar`, loại bỏ yêu cầu nhập UUID thủ công.
+4. **Message Grouping & Date Separators**:
+   - Trong `MessageBubbleList`, các tin nhắn liên tiếp cùng người gửi trong cùng một ngày (`isSameCalendarDay`) được gom cụm gọn gàng (chỉ hiển thị avatar/tên ở đầu cụm, bo góc liền mạch, `formatMessageClockTime` `HH:mm`), tách ngày bằng `formatDateSeparator` (`Hôm nay`, `Hôm qua`, `dd/MM/yyyy`).
+
+---
+
+## 8. Wave 4.2 — Global Active-Call Bar, Call Stage Remote Indicators, Smart Re-entry & Contacts Direct Calling
+
+Mở rộng trải nghiệm gọi thoại/video 1-1 và họp nhóm SFU theo tiêu chuẩn đa nhiệm mượt mà trên Mobile & Desktop:
+
+1. **Tách biệt trạng thái Media đối phương (`RemoteCallMediaState`) trên `CallVideoSurface`**:
+   - Trạng thái micro, camera và Audio-First của đối phương (`session.remoteMedia`) tách biệt hoàn toàn với bộ điều khiển cục bộ (`session.controls`).
+   - `CallVideoSurface` ẩn luồng video đối phương khi `!remoteCameraEnabled` hoặc `remoteAudioFirstFallbackActive` mà vẫn giữ nguyên khung PiP và thanh điều khiển cục bộ; đồng thời hiển thị badge trạng thái đối phương rõ ràng (`callRemoteMicMuted`, `callRemoteCameraOff`, `callRemoteAudioFirst`).
+2. **Thanh gọi nổi toàn cục (`ActiveCallReturnBar`) & Thu nhỏ cuộc gọi không ngắt kết nối**:
+   - `CallPage` (`CallStageAppBar`) và `GroupCallPage` (`GroupCallAppBar`) bổ sung nút **Thu nhỏ cuộc gọi** (`Icons.keyboard_arrow_down_rounded`, tooltip `callActionMinimize`) và phím tắt `Escape` (khi không nhập văn bản) giúp quay về màn hình trước mà **không** gọi `hangup()` / `leaveCall()`. `GroupCallAppBar` đồng thời hiển thị bộ đếm thời lượng `MM:SS` (`CallLiveDurationText`) khi đã kết nối.
+   - Tại shell toàn cục trong `router.dart` (`_LocalThemeShell`), khi đã đăng nhập và đang ở tuyến ngoài `/calls/...`, nếu tồn tại cuộc gọi nhóm SFU hoặc cuộc gọi 1-1 đang hoạt động thì tự động hiển thị `ActiveCallReturnBar` độ tương phản cao phía trên mọi màn hình (ưu tiên nhóm SFU trước 1-1), kèm `MediaQuery.removePadding(removeTop: true)` cho nội dung bên dưới:
+     - Hiển thị avatar, biểu tượng thoại/video/nhóm, tên sạch (chặn raw UUID), thời lượng `MM:SS` theo `Timer.periodic(1s)` (không dùng animation lặp vô hạn), gợi ý `callBannerTapToReturn`.
+     - Cuộc gọi đang đến (`incomingRinging`): nút nhanh Nghe thoại, Nhận video (nếu video) và Từ chối.
+     - Cuộc gọi đang gọi / đang kết nối: nút tắt/bật mic nhanh và nút kết thúc nhanh; chạm vào thanh để quay thẳng lại `/calls/:id` (`?group=1` với nhóm SFU).
+     - Tự động ẩn khi chưa đăng nhập, khi đang ở `/calls/...`, hoặc khi phiên ở trạng thái `idle`/`ended`/`kicked`.
+3. **Smart Re-entry & Chống xung đột cuộc gọi**:
+   - Từ `ChatRoomPage`, menu ngữ cảnh của `AdaptiveWorkspaceShell` và kết quả tìm kiếm của `ContactsPage`: nếu người dùng bấm gọi trên **chính hội thoại đang có cuộc gọi sống**, ứng dụng quay thẳng về màn hình cuộc gọi hiện tại thay vì tạo cuộc gọi trùng gây lỗi Conflict.
+   - Nếu đang có cuộc gọi sống ở **hội thoại khác**, hiển thị `SnackBar` (`callBannerOtherCallActive`) kèm nút hành động `callActionReturnToCall` để chuyển ngay về cuộc gọi đang mở.
+   - `AppCallCoordinator` tự động điều hướng trên cả pha `outgoingRinging` (có chống double-push theo đường dẫn hiện tại).
+4. **Gọi nhanh trực tiếp từ `ContactsPage`**:
+   - Mỗi dòng kết quả tìm kiếm người dùng trên `ContactsPage` bổ sung nút **Gọi thoại** (`Icons.call_outlined`) và **Gọi video** (`Icons.videocam_outlined`), dùng chung luồng tạo/mở hội thoại 1-1 và cơ chế Smart Re-entry.
+
+---
+
+## 9. Wave 5 End-to-End Screen Redesign Blueprint
+
+Áp dụng trọn vẹn **Wave 5 Unified Visual Design System v2** ([ui-ux-design-system.md §10](./ui-ux-design-system.md#10-wave-5-unified-visual-design-system-v2-5-os-production-overhaul)) lên toàn bộ 9 nhóm màn hình của ứng dụng, bảo đảm **đủ 5 trạng thái giao diện (`Loading / Empty / Populated / Partial / Error`)**, cảm giác bản địa 5 OS, và tương thích 100% với bộ 178 tests hiện hữu.
+
+---
+
+### 9.1. Nhóm 1 — Auth Suite (`LoginPage`, `RegisterPage`, `ForgotPasswordPage`, `ResetPasswordPage`, `ChangePasswordPage`)
+
+#### Wireframe ASCII (Centered Tonal Card — Mobile & Desktop)
+```text
++--------------------------------------------------+
+| Chat & Video Call                                |  <- AppBar (surface #F8FAFC / #151A23)
++--------------------------------------------------+
+|                                                  |
+|        ┌────────────────────────────────┐        |  <- Card (surfaceContainerLowest,
+|        │         ( 💬 Brand )           │        |     maxWidth: 420dp / 440dp Register,
+|        │           Đăng nhập            │        |     border 1dp outlineVariant)
+|        │                                │        |
+|        │ ┌────────────────────────────┐ │        |  <- AppNoticeBanner(inlineCard)
+|        │ │ ℹ Phiên cũ đã đăng xuất [×]│ │        |     thay 3 private notice box cũ!
+|        │ └────────────────────────────┘ │        |
+|        │                                │        |
+|        │ [ 👤 Tên đăng nhập hoặc Email ]│        |  <- InputDecorationTheme thống nhất
+|        │ [ 🔒 Mật khẩu            [👁] ]│        |     (textInputAction: next -> done)
+|        │                                │        |
+|        │ [          Đăng nhập          ]│        |  <- FilledButton (height >= 44-48dp)
+|        │                                │        |
+|        │  Quên mật khẩu?    Đăng ký TK  │        |
+|        └────────────────────────────────┘        |
++--------------------------------------------------+
+```
+
+#### Đặc tả Tương tác & 5 Trạng thái UI (`Auth Suite`)
+- **Chuẩn hóa**: Xóa bỏ hoàn toàn `_TonalNoticeBox`, `_RegisterNoticeBox`, `_buildNotice` và thay bằng `AppNoticeBanner(variant: inlineCard)` (`info`/`warning`/`error`/`success`). Toàn bộ ô mật khẩu có toggle ẩn/hiện (`Icons.visibility`/`visibility_off`) đạt `>= 48dp` Mobile / `>= 36dp` Desktop. Vừa gọn khung `800×600` Desktop mà không tràn, có `AdaptiveScrollbar` cho màn hình nhỏ.
+
+| Trạng thái | Hành vi Cụ thể |
+| :--- | :--- |
+| **`Loading`** | Nút submit (`Đăng nhập` / `Tạo tài khoản` / `Đổi mật khẩu`) khóa chống double-submit và hiện `AdaptiveLoadingIndicator(size: 18)` ở trung tâm nút; giữ nguyên nội dung các ô đang nhập. |
+| **`Empty`** | Form sẵn sàng nhập với label rõ ràng, không hiện lỗi trước khi người dùng bấm gửi hoặc tương tác; tự động focus hợp lý không cướp focus gây khó chịu cho Screen Reader. |
+| **`Populated`** | Nhấn `Enter` chuyển qua `next` → `done` và gọi `_submit()`; đăng nhập/đăng ký thành công chuyển thẳng `AppRoutes.home`; đổi/đặt lại mật khẩu hiện `AppNoticeBanner(tone: success)` rõ ràng. |
+| **`Partial / Degraded`** | Khi bị `forceLogoutBannerKey` (`SESSION_REVOKED` / `SESSION_COMPROMISED`), hiện `AppNoticeBanner(tone: info/warning)` có nút đóng; khi mạng chập chờn vẫn giữ dữ liệu form người dùng đã điền. |
+| **`Error`** | Lỗi trường hợp lệ (trống, sai định dạng, xác nhận mật khẩu lệch) gắn ngay dưới trường form; lỗi từ máy chủ (`errorMessage`) hiện bằng `AppNoticeBanner(tone: error, liveRegion: true)` ở đầu card. |
+
+---
+
+### 9.2. Nhóm 2 — Mobile 4-Tab (`< 720px`) & Desktop 3-Pane Workspace Shell (`720..1099px` / `>= 1100px`)
+
+#### Wireframe ASCII (Surface Ladder 5 Bậc Thấy Rõ Ranh Giới)
+```text
+[Mobile < 720px]                          [Desktop >= 1100px — 3-Pane Surface Ladder]
++----------------------------------+      +------+--------------------+-------------------------------+--------------------+
+| Hội thoại                    [+] |      | Rail | Hội thoại   [⌘K][+]| Phòng Chat / Welcome Detail   | Thông tin      [×] |
+| [🔍 Tìm nhanh...            [×]] |      | Bậc1 | [🔍 Tìm nhanh...  ]|   (Bậc 3: chatCanvasSurface   | (Bậc 2: surface    |
+|----------------------------------|      |#EEF2 |--------------------|    #EDF2F8 / #0D1117)         |  #F8FAFC/#151A23)  |
+| (AN) An Nguyễn             10:22 |      | [💬3]| [● An Nguyễn  10:22|                               |  (Avatar 56dp)     |
+|      Đã gửi bản thiết kế    (2)  |      | Chat |    Đã gửi bản... 2]|        ┌──────────────┐       |  Nhóm Backend      |
+|----------------------------------|      |      |--------------------|        │  (💬 72dp)   │       |  [🔒 E2EE Bật]     |
+| (👥) Nhóm Backend          09:15 |      | [👥] | (👥) Nhóm Backend  |        │ Bắt đầu trò  │       |--------------------|
+|      Minh: Test SFU xong         |      | D.bạ |    Minh: Test SFU  |        │   chuyện     │       | THÀNH VIÊN (12)    |
+|----------------------------------|      |      |--------------------|        │ [Tạo HT]     │       | • Lan [OWNER]      |
+| ● Trực tuyến    [⚡QUIC • ap-se] |      | [🔍] |                    |        │ [Tìm (Ctrl+K)]       | • Minh [ADMIN]     |
++----------------------------------+      | Tìm  |                    |        └──────────────┘       |--------------------|
+| [💬3]   [👥]    [🔍]    [⚙]      |      | [⚙]  | ● Trực tuyến [QUIC]|                               | MEDIA GẦN ĐÂY      |
++----------------------------------+      +------+--------------------+-------------------------------+--------------------+
+ ^ NavigationBar (Bậc 1)                   72dp        320dp (Bậc 2)          Expanded (Bậc 3)             300dp (Bậc 2)
+```
+
+#### Đặc tả Tương tác & 5 Trạng thái UI (`Workspace Shell`)
+- **Surface Demarcation**: `NavRail` / `BottomBar` (Bậc 1) tách bằng `VerticalDivider(width: 1)` với `MasterPane` (Bậc 2), tách bằng `VerticalDivider(width: 1)` với `ChatCanvas` (Bậc 3), tách bằng `VerticalDivider(width: 1)` với `GroupInspectorPanel` (Bậc 2).
+- **`AppSearchField`**: Đồng nhất giữa `ConversationListPage` (Mobile) & `ConversationMasterPane` (Desktop), tự hiện `Icons.close` khi có từ khóa, badge phím tắt **`⌘K`** trên macOS / **`Ctrl+K`** trên Win-Linux. `EmptyWorkspaceDetail` dùng `AppEmptyState` giữ nguyên `'Bắt đầu trò chuyện'`, `'Tạo hội thoại'`, `'Tìm kiếm (Ctrl+K)'`.
+
+| Trạng thái | Hành vi Cụ thể |
+| :--- | :--- |
+| **`Loading`** | `ConversationSkeletonList` cố định `6` hàng cao `72dp` bằng khối tonal tĩnh (0 CLS, 0 shimmer lặp vô hạn). |
+| **`Empty`** | (a) Danh sách hội thoại trống: `AppEmptyState` giữ đúng chuỗi `'Chưa có cuộc trò chuyện nào.'` + CTA `'Tạo hội thoại'`, `'Nhập mã mời'`, `'Làm mới'`. (b) Lọc cục bộ 0 kết quả: `AppEmptyState(compact: true)` kèm nút `'Tìm sâu trong tin nhắn FTS5'`. (c) Desktop chưa chọn phòng: `EmptyWorkspaceDetail`. |
+| **`Populated`** | `ConversationMasterTile` bo `12dp`, mục đang chọn tô `secondaryContainer`/`onSecondaryContainer`, hover `hoverSurface`, badge unread `tabularFigures`, phím mũi tên `Up/Down/Enter`, chuột phải/nhấn giữ mở `showAdaptiveActionMenu`. |
+| **`Partial / Degraded`** | Ngoại tuyến / Đang bảo trì (`draining`): hiện `AppNoticeBanner(tone: warning, variant: inlineCard)` ngay dưới thanh tìm kiếm + `MasterConnectionFooter` đổi icon/màu + giữ nguyên đọc & tìm FTS5 cục bộ. Nếu `< 50 MB`, hiện `LowStorageBanner` (xây trên `AppNoticeBanner(tone: storageCritical)`). |
+| **`Error`** | `AsyncError` hiển thị `AppErrorState` kèm `resolveCoreErrorMessage(error)` và nút `'Thử lại'` gọi `onRefresh()`. |
+
+---
+
+### 9.3. Nhóm 3 — Chat Room + Grouped Bubbles + Media Cards + Smart Composer
+
+#### Wireframe ASCII (`ChatRoomPage` trên `chatCanvasSurface` Tinted)
+```text
++-------------------------------------------------------------------+
+| [<-] (👥) Nhóm Backend [🔒E2EE]     [📹 Họp nhóm SFU] [🔍][⚑][ℹ] |  <- ChatRoomAppBar (surface)
++-------------------------------------------------------------------+
+| [AppNoticeBanner: LowStorage / E2EE KeyChange / Removed (nếu có)] |  <- topStrip thống nhất
++-------------------------------------------------------------------+
+|                         ( Hôm nay )                               |  <- Timeline chip (surfaceContainerHigh)
+|      ┌─────────────────────────────────┐                          |
+|      │ Minh                            │                          |  <- isFirstInGroup: tên tác giả
+|      │ Mình vừa gửi ảnh chụp DPI mới!  │  [✎][↩][📋][⚑]          |  <- Incoming (#FFFFFF + border #D5DEE9)
+|      │                            10:14│  ^ Hover Toolbar Desktop |     & khoảng cách nội cụm 2dp
+|      └─────────────────────────────────┘                          |
+| (MN) ┌─────────────────────────────────┐                          |  <- Avatar neo ĐÁY (isLastInGroup)
+|      │ [🖼] report_dpi_150.png         │                          |     khớp đuôi bong bóng 4dp!
+|      │      2.4 MB                     │                          |  <- Media Card phân cấp rõ
+|      │                            10:14│                          |
+|      └─────────────────────────────────┘                          |
+|                    (Khoảng tách cụm 10dp)                         |
+|                                 ┌───────────────────────────────┐ |
+|                                 │ Đã nhận, chữ nét lắm!         │ |  <- Outgoing (#D4E7FF / #0B2545 Light)
+|                                 │          (đã chỉnh sửa) 10:15✓│ |     (#1A457A / #EAF2FF Dark)
+|                                 └───────────────────────────────┘ |
+|                                                        [↓ Mới nhất]| <- Pill nổi khi cuộn lên > 180dp
++-------------------------------------------------------------------+
+| [📎]  [ Nhập tin nhắn...                                  ]  [➤]  |  <- Smart Composer (Bậc 1)
++-------------------------------------------------------------------+     [➤] tonal mờ khi rỗng -> primary khi có text
+```
+
+#### Đặc tả Tương tác & 5 Trạng thái UI (`ChatRoomPage`)
+- **Banners hợp nhất**: `room.conversationRemoved`, `room.errorMessage`, `E2eeKeyChangeBanner` và `LowStorageBanner` dùng chung ngôn ngữ `AppNoticeBanner(variant: topStrip)` gọn gàng, 0 `MaterialBanner` nặng nề, 0 `Text` đỏ trần.
+- **Smart Composer**: `ValueListenableBuilder<TextEditingValue>` chỉ rebuild nút Gửi; `IconButton(Icons.send)` luôn có mặt trong cây widget; `Enter` gửi / `Shift+Enter` xuống dòng trên Desktop.
+
+| Trạng thái | Hành vi Cụ thể |
+| :--- | :--- |
+| **`Loading`** | Khung giữa hiện `AdaptiveLoadingIndicator` trên `chatCanvasSurface`; AppBar & `MessageComposerBar` cố định vị trí tránh nhảy layout; khi tải tin cũ hơn hiện nút trạng thái `'Đang tải...'` ở đầu danh sách. |
+| **`Empty`** | Hiển thị Welcome Card (`AppEmptyState` với `AppAvatar(radius: 32)`, tiêu đề phòng, chip E2EE nếu bật, giữ nguyên văn bản `'Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên.'`). |
+| **`Populated`** | Tin nhắn nhóm cụm (`3 phút`, cùng ngày), avatar đối phương neo đáy cụm (`isLastInGroup`), dải phân cách ngày (`Hôm nay`/`Hôm qua`/`dd/MM/yyyy`), `CallEventBubble`, `E2eeDesyncMessageCard`, hover toolbar & context menu hoạt động mượt. |
+| **`Partial / Degraded`** | (a) Ngoại tuyến: tin mới hiện icon `Icons.schedule` (`Đang gửi...`), nút `Họp nhóm SFU` vô hiệu hóa. (b) Outbox lỗi `FAILED`: hiện `Gửi thất bại` + nút `Thử lại`; `FAILED_NO_PERMISSION` ẩn `Thử lại`. (c) Media hết hạn hiện thẻ `errorContainer` `MEDIA_EXPIRED`. (d) `conversationRemoved`: `AppNoticeBanner(tone: warning)` khóa composer & khóa nút gọi. |
+| **`Error`** | `room.errorMessage != null` hiển thị `AppNoticeBanner(tone: error, liveRegion: true)` có nút `'Thử lại'` / `'Đóng'`, không xóa nội dung đang soạn trong composer. |
+
+---
+
+### 9.4. Nhóm 4 — Unified 1-1 & Group SFU Call Stage + `ActiveCallReturnBar`
+
+#### Wireframe ASCII (Đồng Bộ 100% Sân Khấu Tối `callStageSurface` & Circular Control Dock)
+```text
+[Global ActiveCallReturnBar — trên mọi màn hình khi thu nhỏ cuộc gọi]
++----------------------------------------------------------------------+
+| ● (AV) Nhóm Backend · 04:18  — Chạm để quay lại        [🎤]  [📞]   | <- #166534/#14532D, nút tròn >=44-48dp Mobile
++----------------------------------------------------------------------+
+
+[CallPage 1-1 P2P — callStageSurface #0F1419]       [GroupCallPage SFU 3-16 — CÙNG callStageSurface #0F1419]
++----------------------------------------+          +----------------------------------------------------+----------------+
+| [⌄] Gọi video                [👤+]     |          | [⌄] Nhóm Backend                  [🔒SFrame][12/16]| Thành viên (12)|
+|     Đang kết nối · 04:18               |          |     04:18 · ap-southeast                      [👥] | (callSidebar   |
++----------------------------------------+          +----------------------------------------------------|  #151B23)      |
+|  [AppNoticeBanner(tone: callStage)]    |          |  [AppNoticeBanner(tone: callStage / reconnecting)] | 🔊 Minh        |
+|                             ┌────────┐ |          |  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐| 🎤 Hùng (Bạn)  |
+|                             │ Local  │ |          |  │█ 🔊 Minh    █│ │  (AppAvatar) │ │  (AppAvatar) │| 🔇 Lan [4G↓]   |
+|       (Remote Video /       │  PiP   │ |          |  │█ [Texture]  █│ │  🔇 Lan [4G↓]│ │  🎤 Thảo     │| ⏸  Nam         |
+|        AppAvatar 48dp +     │ 16dp r │ |          |  └──────────────┘ └──────────────┘ └──────────────┘| ...            |
+|        Peer Name + Timer)   └────────┘ |          |  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐|                |
+|                                        |          |  │  [Texture]   │ │  [Texture]   │ │  ⏸ Trang 2   │|                |
+|    [🔇 Đối phương tắt mic] (pills)     |          |  └──────────────┘ └──────────────┘ └──────────────┘| [+ Mời thêm]   |
+|                                        |          |                     1 / 2                          |                |
+|  ┌──────────────────────────────────┐  |          |  ┌──────────────────────────────────────────────┐  |                |
+|  │ (🎤)  (📹)  (🔄)  (🔊)   (📞🔴) │  |          |  │ (🎤) (📹) (🔄) (🔊) (🖥) (👤+)  (📞🔴)       │  |                |
+|  │ Tắt   Tắt   Lật   Loa    Kết     │  |          |  │ Tắt  Tắt  Lật  Loa  Chia  Mời    Kết         │  |                |
+|  │ mic   cam   cam   ngoài  thúc    │  |          |  │ mic  cam  cam  ngoài sẻ   thêm   thúc        │  |                |
+|  └──────────────────────────────────┘  |          |  └──────────────────────────────────────────────┘  |                |
++----------------------------------------+          +----------------------------------------------------+----------------+
+  ^ AppCallControlDock (#18202A) + AppCallActionButton (48dp Mobile / 44dp Desktop + nhãn L10n bên dưới)
+```
+
+#### Đặc tả Tương tác & 5 Trạng thái UI (`CallPage`, `GroupCallPage` & `ActiveCallReturnBar`)
+- **Đồng nhất tuyệt đối**: `CallPage` (1-1), `GroupCallPage` (SFU), `ScreenShareStage`, `CallEndedSummaryCard`, `GroupCallEmptyWaitingView`, `GroupCallCapacityOrErrorView`, và `GroupCallParticipantSidebar` đều chạy trên hệ màu tối sân khấu (`callStageSurface`, `callTileSurface`, `callDockSurface`, `callSidebarSurface`).
+- **Tách trạng thái đối phương & Smart Re-entry**: Giữ nguyên toàn bộ hành vi Wave 4.2 (`session.remoteMedia` tách khỏi `controls`, `Escape`/nút `keyboard_arrow_down_rounded` thu nhỏ không ngắt máy, `ActiveCallReturnBar` ưu tiên SFU trước 1-1, `handleActiveCallGuard` chống xung đột).
+
+| Trạng thái | Hành vi trên `CallPage` & `GroupCallPage` |
+| :--- | :--- |
+| **`Loading`** | (a) `CallPage` `outgoingRinging`/`connecting`: `CallVideoSurface` tối hiện `AppAvatar` + phụ đề pha + `AppCallControlDock` sẵn sàng `Kết thúc`. (b) `GroupCallPage` `joining`: `AdaptiveLoadingIndicator` sáng trên `callStageSurface` + chuỗi `callGroupJoining`, giữ sẵn dock `Kết thúc`. |
+| **`Empty`** | `GroupCallEmptyWaitingView` nằm trong thẻ tối `callTileSurface` (`AppEmptyState(onDarkStage: true)`) hiển thị `AppAvatar(isGroup: true)`, thông điệp `callGroupEmptyWaiting`, bộ đếm ngược `60s` (`tabularFigures`) và nút `Mời thêm`. |
+| **`Populated`** | (a) 1-1: remote `Texture` + local PiP góc phải + remote badges (`micMuted`, `cameraOff`, `audioFirst`) + dock 5 nút tròn (`IncomingCallControls` có 2–3 nút tròn: Từ chối đỏ, Nghe thoại, Nghe video xanh). (b) Nhóm SFU: `SfuVideoGrid` (`4` ô Mobile `1 / 3` / `9` ô Desktop `1 / 2`) hoặc `ScreenShareStage`, mỗi ô tắt cam hiển thị `AppAvatar`, sidebar tối `Thành viên (N)`, dock 7 nút tròn. |
+| **`Partial / Degraded`** | `RECONNECT_MEDIA` (`CallReconnectingBanner` / `ReconnectingSfuBanner`), `Audio-First` (riêng ô mạng yếu & banner toàn cục), `WaylandWaitingBanner`, `E2eeKeyChangeBanner` — tất cả hiển thị bằng `AppNoticeBanner(tone: callStage / warning / e2ee)` tương phản cao trên nền tối, không đóng cuộc gọi. |
+| **`Error`** | (a) `GroupCallCapacityOrErrorView` (`ROOM_CAPACITY_REACHED` 16/16 hoặc lỗi SFU): thẻ tối `callTileSurface` dùng `AppErrorState(onDarkStage: true)` với 2 nút `Thử lại` & `Quay về phòng chat`. (b) `PEER_KICKED`: đóng sạch media & hiện `SnackBar` nổi. (c) `CallPage` `ended`: `CallEndedSummaryCard` tối gọn + auto-return `1.5s` + nút `Gọi lại` / `Đóng`. |
+
+#### 9.4.5. Trải nghiệm Khôi phục & Quay lại Cuộc gọi Sau Khi Tắt/Mở lại App (Call Recovery & Rejoin — 5 OS)
+
+Xử lý dứt điểm trải nghiệm khi một bên bất ngờ tắt ứng dụng (*swipe-kill / Quit*) hoặc rớt kết nối giữa cuộc gọi đang diễn ra mà không để lại cuộc gọi ma (*zombie call*), không tự bật mic/camera bất ngờ, và đồng bộ toàn diện trên cả **5 hệ điều hành**:
+
+##### A. Wireframe ASCII — Khôi Phục 1-1 P2P (Cửa Sổ Chờ `20s`) & Banner Tham Gia Lại SFU
+```text
+[Bên B ở lại 1-1 — khi WS A ngắt (< 1s)]              [Bên A mở lại app trong <= 20s — Auto-Recover]
++----------------------------------------+            +----------------------------------------+
+| [⌄] Gọi video                [👤+]     |            | [⌄] Gọi video                          |
+|     Đang kết nối lại · 04:18           |            |     Đang kết nối lại · 04:21           |
++----------------------------------------+            +----------------------------------------+
+| [⏳ Đối phương đang kết nối lại...]    | <- topStrip| [⏳ Đang kết nối lại cuộc gọi...]      |
++----------------------------------------+  callStage +----------------------------------------+
+|                                        |            |                                        |
+|          (AppAvatar / Video cuối)      |            |          (AppAvatar / Tên sạch)        |
+|               An Nguyễn                |            |               Minh Kỹ sư               |
+|           Đang kết nối lại...          |            |     Đang khôi phục âm thanh/video...   |
+|                                        |            |                                        |
+|  ┌──────────────────────────────────┐  |            |  ┌──────────────────────────────────┐  |
+|  │ (🎤)  (📹)  (🔄)  (🔊)   (📞🔴) │  |            |  │ (🎤)  (📹)  (🔄)  (🔊)   (📞🔴) │  |
+|  │ Tắt   Tắt   Lật   Loa    Kết     │  |            |  │ Tắt   Tắt   Lật   Loa    Kết     │  |
+|  │ mic   cam   cam   ngoài  thúc    │  |            |  │ mic   cam   cam   ngoài  thúc    │  |
+|  └──────────────────────────────────┘  |            |  └──────────────────────────────────┘  |
++----------------------------------------+            +----------------------------------------+
+  * Nút Đỏ [Kết thúc] luôn bấm được ngay!               * Xong ICE_RESTART -> tự về pha active!
+
+[Bên A mở lại app khi phòng Nhóm SFU vẫn còn mở — ActiveSfuRoomBanner trên Workspace]
++----------------------------------------------------------------------+
+| (👥) Cuộc gọi nhóm đang diễn ra · Nhóm Backend (5/16)                | <- AppNoticeBanner(tone: info)
+|      Chưa bật mic/camera — chọn Tham gia lại nếu muốn quay về phòng  |    (KHÔNG tự động kéo vào!)
+|                                       [ Tham gia lại ]   [ Bỏ qua ]  |
++----------------------------------------------------------------------+
+```
+
+##### B. Luồng UX 2 Phía Cho Cuộc Gọi 1-1 P2P (Cửa Sổ Chờ `20s`) & Notification Android `41001`
+1. **Bên B (đang ở lại cuộc gọi khi bên A tắt app / rớt WS)**:
+   - Trong **`< 1s`** kể từ lúc WS của thiết bị A ngắt, máy chủ giữ phiên `Active` trong cửa sổ tối đa **`20s`** và gửi sự kiện `CallPeerReconnecting` (`PEER_RECONNECTING`) tới B.
+   - Màn hình B **giữ nguyên sân khấu `callStageSurface`** (không đóng cuộc gọi đột ngột), chuyển pha `CallUiPhase.reconnecting` nhẹ nhàng và hiển thị `AppNoticeBanner(tone: callStage, variant: topStrip, isLoading: true, liveRegion: true)` với chuỗi `L10nKeys.callPeerReconnectingBanner` (**`"Đối phương đang kết nối lại..."`**).
+   - **Quyền chủ động của B**: Nút Đỏ `Kết thúc` (`callDangerSurface`) trong `AppCallControlDock` (và trên `ActiveCallReturnBar` nếu B đang thu nhỏ) **luôn hoạt động tức thì** để B có thể cúp máy ngay nếu không muốn chờ `20s`.
+   - **Hết cửa sổ `20s`**: Nếu A không quay lại và không gửi tín hiệu `CallIceRestart` xác nhận khôi phục, máy chủ đóng phiên sạch với lý do `PEER_DISCONNECTED`; B tự chuyển sang `CallEndedSummaryCard` hiển thị tên đối phương sạch (**0 UUID thô**), thời lượng cuộc gọi, lý do kết nối gián đoạn qua khóa **`L10nKeys.callEndedPeerDisconnected`** (ví dụ `"Kết nối đối phương đã bị gián đoạn"`), nút `Gọi lại` / `Đóng` và tự quay về phòng chat sau `1.5s`.
+2. **Bên A (mở lại app trong vòng `20s`) — 2-Way `CallIceRestart` (Audio + Video/TURN)**:
+   - Ngay khi cold-start khôi phục kết nối WS, `core-sdk` gọi `GET /api/v1/calls/active` (**endpoint thuần chỉ-đọc**, không tự đánh dấu khôi phục trên server; chỉ khung `CallIceRestart` gửi qua WSS mới xác nhận khôi phục thành công tại server) và phát sự kiện `ACTIVE_CALL_RECOVERY` cho phiên 1-1 thuộc thiết bị này.
+   - Ứng dụng A tự nạp `CallSessionView(phase: CallUiPhase.reconnecting)` với tên đối phương/phòng sạch (đi qua `safeConversationTitle` — 0 UUID thô), **tải lại cấu hình ICE/TURN + cấp phát lại `localTextureId` / `remoteTextureId` cho cuộc gọi video** khi khởi tạo WebRTC `ICE_RESTART` Offer (`CallIceRestart(isAnswer: false)`), bật lại `CallForegroundService` trên Android (khi app đã ở foreground), và **tự động điều hướng thẳng về `CallPage` (`/calls/:callId`)** kèm `AppNoticeBanner(tone: callStage, variant: topStrip, isLoading: true, liveRegion: true)` với chuỗi `L10nKeys.callRecoveringLocalBanner` (**`"Đang kết nối lại cuộc gọi..."`**).
+   - Bên B khi nhận `CallIceRestart(isAnswer: false)` tạo SDP Answer **giữ nguyên luồng media & texture đang hoạt động** và gửi lại qua **`CallIceRestart(isAnswer: true)`**; ngay khi 2 chiều `CallIceRestart` hoàn tất và media (cả âm thanh lẫn video) nối lại, cả 2 bên tự chuyển về `CallUiPhase.active` và ẩn banner mượt mà. Nếu người dùng A thu nhỏ trong lúc đang khôi phục hoặc sau khi đã kết nối, `ActiveCallReturnBar` hiển thị đồng bộ ở đỉnh màn hình.
+   - Nếu A mở lại **sau khi đã quá `20s`** (hoặc B đã bấm `Kết thúc`): `GET /api/v1/calls/active` trả `active_p2p_call: null` → app A vào thẳng màn hình chính bình thường (**0 cuộc gọi ma**, **0 điều hướng lạc vào màn gọi đã chết**).
+3. **Hành vi Notification Android `41001` (`ACTION_OPEN_ACTIVE_CALL`) cho cả 1-1 & SFU**:
+   - `CallForegroundService` (thông báo `41001`) được kích hoạt đồng bộ cho **cả cuộc gọi 1-1 P2P lẫn họp nhóm SFU** với khóa Intent chuẩn `EXTRA_CALL_ID = "extra_call_id"` và `EXTRA_IS_GROUP`. Khi app thu nhỏ xuống nền hoặc đang mở ở màn khác, chạm vào thông báo `41001` (`ACTION_OPEN_ACTIVE_CALL`) sẽ đưa app lên trước và mở thẳng đúng màn gọi (`/calls/:callId` hoặc `/calls/:callId?group=1`).
+   - Khi người dùng **vuốt tắt hẳn ứng dụng khỏi Recents trên Android**, `CallForegroundService.onTaskRemoved()` chủ động hủy sạch thông báo `41001` qua `NotificationManager.cancel(ONGOING_NOTIFICATION_ID)` + `stopForegroundSafely()` + `stopSelf()`, ngăn chặn hoàn toàn tình trạng thông báo ma tự hồi sinh sau `1s`.
+
+##### C. Luồng UX Cho Cuộc Gọi Nhóm SFU (`ActiveSfuRoomBanner` — Tự Nguyện, Không Tự Bật Mic/Cam)
+- Khi app A tắt và mở lại trong lúc một hoặc nhiều phòng họp nhóm SFU mà người dùng vẫn là thành viên hợp lệ (chưa bị `PEER_KICKED`) đang còn người hoạt động (`GET /api/v1/calls/active` trả `active_sfu_rooms` khác rỗng), `core-sdk` phát `ACTIVE_SFU_ROOM_AVAILABLE`.
+- UI hiển thị **`ActiveSfuRoomBanner`** (xây dựng trên `AppNoticeBanner(tone: info, variant: topStrip, liveRegion: true)`) ngay đầu `AdaptiveWorkspaceShell` / `ConversationListPage` (hoặc đầu `ChatRoomPage` của đúng phòng đó) với nội dung **`"Cuộc gọi nhóm đang diễn ra · Tham gia lại"`** kèm tên phòng sạch, số người tham gia `tabularFigures`, nút **`"Tham gia lại"`** (gọi `joinOrStartGroupCall` và mở `GroupCallPage`) và nút **`"Bỏ qua"`** (ẩn banner cho phiên đó mà không ảnh hưởng phòng họp).
+- **Quy tắc riêng tư bất biến**: **Tuyệt đối không** tự động điều hướng hoặc tự động kéo người dùng vào phòng nhóm SFU khi chưa bấm `"Tham gia lại"` để tránh tự bật micro/camera ngoài ý muốn.
+
+##### D. Ma Trận Hành Vi 5 Hệ Điều Hành (Swipe-Kill / Quit App vs Minimize / Home / Escape)
+| Hệ điều hành | Thu nhỏ (`Minimize` / `Home` / nút `⌄` / `Escape`) | Tắt hẳn App (`Swipe-Kill` / `Quit`) | Mở lại App Trong `20s` (1-1 P2P) | Mở lại App Khi Còn Phòng Nhóm SFU |
+| :--- | :--- | :--- | :--- | :--- |
+| **Android** | Giữ cuộc gọi sống cho cả 1-1 & SFU qua `CallForegroundService` (`41001`, `EXTRA_CALL_ID`, `EXTRA_IS_GROUP`) + `ActiveCallReturnBar` trong app; bấm notif `41001` (`ACTION_OPEN_ACTIVE_CALL`) mở thẳng `CallPage`/`GroupCallPage`. | `onTaskRemoved()` gọi `NotificationManager.cancel(41001)` + `stopForegroundSafely()` + `stopSelf()` (0 notif ma); WS ngắt → server giữ phiên `20s` & báo `CallPeerReconnecting` cho B. | Cold-start → `GET /api/v1/calls/active` (chỉ-đọc) → nạp lại ICE/TURN & texture video, bật lại FGS (foreground), gửi `CallIceRestart` 2 chiều, tự mở `CallPage` nối lại âm thanh & video. | Hiện `ActiveSfuRoomBanner` (`Tham gia lại` / `Bỏ qua`), **không** tự kéo vào phòng. |
+| **iOS** | Giữ cuộc gọi sống qua CallKit / VoIP audio session + `ActiveCallReturnBar` khi quay lại app; chạm thanh trạng thái xanh hệ thống về ngay màn gọi. | Đóng tiến trình → WS ngắt → server giữ phiên `20s` & báo `CallPeerReconnecting` cho B. | Cold-start → `ACTIVE_CALL_RECOVERY` → tự mở `CallPage` + `ICE_RESTART` khôi phục phiên & đồng bộ lại trạng thái CallKit. | Hiện `ActiveSfuRoomBanner` (`Tham gia lại` / `Bỏ qua`), **không** tự kéo vào phòng. |
+| **Windows** | Thu nhỏ cửa sổ (`Minimize`) hoặc bấm `⌄`/`Esc` → giữ cuộc gọi sống + `ActiveCallReturnBar` ở đỉnh cửa sổ Workspace; SFU tự `PAUSE_CONSUMER` khi cửa sổ bị ẩn. | Đóng cửa sổ / Thoát tiến trình → WS ngắt → server giữ phiên `20s` & báo `CallPeerReconnecting` cho B. | Mở lại app → `ACTIVE_CALL_RECOVERY` → tự mở `CallPage` + `ICE_RESTART` nối lại. | Hiện `ActiveSfuRoomBanner` đầu Workspace (`Tham gia lại` / `Bỏ qua`). |
+| **macOS** | `Cmd+H` / Minimize / bấm `⌄`/`Esc` → giữ cuộc gọi sống + `ActiveCallReturnBar`. | `Cmd+Q` / Force Quit → WS ngắt → server giữ phiên `20s` & báo `CallPeerReconnecting` cho B. | Mở lại app → `ACTIVE_CALL_RECOVERY` → tự mở `CallPage` + `ICE_RESTART` nối lại. | Hiện `ActiveSfuRoomBanner` đầu Workspace (`Tham gia lại` / `Bỏ qua`). |
+| **Ubuntu / Linux** | Minimize cửa sổ / bấm `⌄`/`Esc` → giữ cuộc gọi sống + `ActiveCallReturnBar`. | Đóng ứng dụng / `SIGTERM` → WS ngắt → server giữ phiên `20s` & báo `CallPeerReconnecting` cho B. | Mở lại app → `ACTIVE_CALL_RECOVERY` → tự mở `CallPage` + `ICE_RESTART` nối lại. | Hiện `ActiveSfuRoomBanner` đầu Workspace (`Tham gia lại` / `Bỏ qua`). |
+
+##### E. Đủ 5 Trạng Thái Giao Diện Chuyên Biệt (`Call Recovery & Rejoin`)
+| Trạng thái UI | Điều kiện Kích hoạt | Hành vi Hiển thị & Tương tác |
+| :--- | :--- | :--- |
+| **1. `Loading`** | App A vừa mở lại và đang đồng bộ phiên ban đầu (`finish_ws_connected` → `GET /api/v1/calls/active`), hoặc người dùng vừa bấm `"Tham gia lại"` trên `ActiveSfuRoomBanner`. | Giữ luồng khởi động mượt (không chặn màn hình chính); nếu là thao tác bấm `"Tham gia lại"` SFU, khóa nút kèm `AdaptiveLoadingIndicator(size: 16)` chống double-tap và chuyển sang `GroupCallPage(phase: joining)`. |
+| **2. `ReconnectingPeer`** | Bên B đang ở `CallPage` (hoặc thu nhỏ có `ActiveCallReturnBar`) và nhận `CallPeerReconnecting` khi WS A ngắt (`< 1s`). | Giữ nguyên `callStageSurface`, hiện `AppNoticeBanner(tone: callStage, variant: topStrip, isLoading: true, liveRegion: true)` `"Đối phương đang kết nối lại..."`; nút Đỏ `Kết thúc` luôn hoạt động ngay lập tức. Nếu B thu nhỏ, `ActiveCallReturnBar` cập nhật phụ đề trạng thái kết nối lại. |
+| **3. `RecoveringLocal`** | Bên A mở lại trong cửa sổ `20s`, nhận `ACTIVE_CALL_RECOVERY` và đang thực thi 2-way `ICE_RESTART`. | Tự điều hướng tới `CallPage` với tên sạch + `AppAvatar`, hiện `AppNoticeBanner(tone: callStage, variant: topStrip, isLoading: true, liveRegion: true)` `"Đang kết nối lại cuộc gọi..."`; giữ dock điều khiển (nút `Kết thúc` luôn bấm được); tự ẩn banner khi chuyển sang `active`. |
+| **4. `RecoveryExpired`** | Quá `20s` A không quay lại (hoặc B cúp máy giữa chừng / lỗi `ICE_RESTART`), server đóng phiên `PEER_DISCONNECTED`. | Bên B chuyển sang `CallEndedSummaryCard` tối với thông điệp lý do sạch (**0 UUID thô**), nút `Gọi lại` / `Đóng` và auto-return `1.5s`. Bên A nếu mở lại sau `20s` nhận `active_p2p_call: null` và ở lại Workspace sạch (**0 zombie call**); nếu rớt ngay giữa lúc đang `RecoveringLocal` thì chuyển `CallEndedSummaryCard` có nút `Gọi lại`. |
+| **5. `SfuRejoinPrompt`** | App A mở lại và nhận `ACTIVE_SFU_ROOM_AVAILABLE` (phòng SFU còn người hoạt động, chưa bị kick). | Hiển thị `ActiveSfuRoomBanner` (`AppNoticeBanner(tone: info, variant: topStrip, liveRegion: true)`) với `"Cuộc gọi nhóm đang diễn ra · Tham gia lại"`, nút `"Tham gia lại"` & `"Bỏ qua"`. Không tự vào phòng; tự động ẩn nếu người dùng bấm `"Bỏ qua"` hoặc phòng kết thúc. |
+
+---
+
+### 9.5. Nhóm 5 — Group Details & Desktop Inspector (`GroupDetailsPage`, `GroupInspectorPanel`)
+
+#### Wireframe ASCII
+```text
++-----------------------------------+
+| Thông tin phòng              [×]  |  <- Inspector header (Desktop) / AppBar (Mobile)
+|-----------------------------------|
+|          (Avatar 56dp)            |
+|        Nhóm Backend GĐ3           |
+|     12 thành viên • RBAC          |
+|    [+ Thêm]  [🔗 Mã mời]  [✎ Sửa] |  <- Hoặc [📞][📹][🔍] cho chat 1-1
+|-----------------------------------|
+| ┌───────────────────────────────┐ |  <- Card (surfaceContainerLowest)
+| │ Mã hóa đầu-cuối (E2EE)  [●──] │ |  <- SwitchListTile.adaptive
+| │ [📱 Xác minh Mã An Toàn]      │ |
+| └───────────────────────────────┘ |
+|                                   |
+| 👥 THÀNH VIÊN (12)                |  <- AppSectionHeader
+| ┌───────────────────────────────┐ |
+| │ (LP) Lan PM          [OWNER]  │ |
+| │ (MN) Minh            [ADMIN]⋮ │ |
+| └───────────────────────────────┘ |
+|                                   |
+| 🖼 MEDIA & TỆP GẦN ĐÂY            |  <- AppSectionHeader
+| [AppEmptyState compact hoặc list] |
+|                                   |
+| [ 🚪 Rời nhóm ] (destructive)     |
++-----------------------------------+
+```
+
+#### 5 Trạng thái UI (`GroupDetailsPage` & `GroupInspectorPanel`)
+| Trạng thái | Hành vi Cụ thể |
+| :--- | :--- |
+| **`Loading`** | Lần tải đầu hiện `AdaptiveLoadingIndicator` ở trung tâm; khi refresh giữ nguyên nội dung cũ (`skipLoadingOnRefresh: true`) kèm `LinearProgressIndicator(minHeight: 2)` phía trên — 0 chớp trắng, 0 spinner kẹt vô hạn. |
+| **`Empty`** | Khi phòng chưa có ảnh/tệp: `AppEmptyState(compact: true)` hiển thị icon `Icons.photo_library_outlined` + `'Chưa có ảnh hoặc tệp nào.'`. |
+| **`Populated`** | Header sạch qua `safeConversationTitle` + `AppAvatar`, thẻ E2EE bật/tắt có `showAdaptiveConfirmDialog`, danh sách thành viên phân vai trò RBAC (`OWNER`/`ADMIN`/`MEMBER`), media gần đây, nút `Rời nhóm` nhắc chọn chủ phòng kế nhiệm nếu là `OWNER`. |
+| **`Partial / Degraded`** | Khi ngoại tuyến: vẫn hiển thị đầy đủ dữ liệu cache cục bộ; khóa các nút sửa đổi (`Thêm thành viên`, `Tạo mã mời`, công tắc E2EE, `Rời nhóm`, menu đổi vai trò) và giữ trạng thái disabled rõ ràng. |
+| **`Error`** | `AsyncError` hiển thị `AppErrorState` kèm `resolveCoreErrorMessage(error)` và nút `'Thử lại'` (+ `'Đóng'` trên Desktop Inspector). |
+
+---
+
+### 9.6. Nhóm 6 — Contacts & Profile (`ContactsPage`, `EditProfileDialog`)
+
+#### Wireframe ASCII (Responsive Action Row — Khắc phục Hit Target `< 48dp` Mobile)
+```text
++----------------------------------------------------+
+| Hồ sơ, Danh bạ & Chặn                              |
++----------------------------------------------------+
+| 👤 Hồ sơ cá nhân                                   |  <- AppSectionHeader
+| ┌────────────────────────────────────────────────┐ |
+| │ (AN) An Nguyễn  (@an_nguyen)              [✎]  │ |  <- Card (surfaceContainerLowest)
+| └────────────────────────────────────────────────┘ |
+|                                                    |
+| 🔍 Tìm người dùng                                  |  <- AppSectionHeader
+| ┌────────────────────────────────────────────────┐ |
+| │ [🔍 Nhập @username hoặc tên...      [×] [→]]   │ |  <- AppSearchField
+| │------------------------------------------------│ |
+| │ (MN) Minh (@minh)       [📞] [📹] [💬] [⋮]     │ |  <- Mobile <720px: 3 nút >=48dp + [⋮] (Chặn/Báo cáo)
+| │                         (Desktop: 5 nút >=32dp)│ |
+| └────────────────────────────────────────────────┘ |
+|                                                    |
+| 🔗 Mã mời kết nối         | 🚫 Người dùng đã chặn  |  <- AppSectionHeader + Card + AppEmptyState
++----------------------------------------------------+
+```
+
+#### 5 Trạng thái UI (`ContactsPage`)
+| Trạng thái | Hành vi Cụ thể |
+| :--- | :--- |
+| **`Loading`** | Profile/Blocked dùng `AdaptiveLoadingIndicator` trong card; tìm người dùng hiện `LinearProgressIndicator(minHeight: 2)` ngay dưới `AppSearchField`. |
+| **`Empty`** | Danh sách chặn trống hiển thị `AppEmptyState(compact: true)` (`Icons.shield_outlined`, `'Danh sách chặn đang trống.'`); tìm người dùng chưa nhập hoặc 0 kết quả hiển thị gợi ý nhập `@username`. |
+| **`Populated`** | Profile cá nhân mở `EditProfileDialog`; mỗi kết quả tìm kiếm hỗ trợ gọi thoại/video trực tiếp (có `handleActiveCallGuard` Smart Re-entry), nhắn tin 1-1, chặn và báo cáo vi phạm; tạo & đổi mã mời kèm chip sao chép nhanh. |
+| **`Partial / Degraded`** | Android thiếu quyền Thông báo / Full-Screen Intent / Pin: hiển thị `PermissionHealthWizardCard` chuẩn `AppNoticeBanner` / `Card` ngay cuối trang với nút mở cài đặt từng quyền. |
+| **`Error`** | Lỗi tải profile/blocked/search/invite hiển thị bằng `AppNoticeBanner(tone: error, variant: inlineCard)` trong đúng section bị lỗi, không làm trắng các section khác. |
+
+---
+
+### 9.7. Nhóm 7 — Full-Text Search FTS5 (`FtsSearchPage`)
+
+#### Wireframe ASCII & 5 Trạng thái UI
+```text
++----------------------------------------------------+
+| Tìm kiếm tin nhắn                              [×] |  <- Hoặc 'Tìm trong cuộc trò chuyện'
++----------------------------------------------------+
+| [🔍 Nhập từ khóa tiếng Việt có hoặc không dấu [×]→]|  <- AppSearchField (Icons.close tự động)
+| ══════════════════════════════════════════════════ |  <- LinearProgressIndicator khi isLoading
+| ┌────────────────────────────────────────────────┐ |
+| │ (MN) ...đã test [150% DPI] trên Windows... 10h>│ |  <- Highlight tertiaryContainer + tabular time
+| │      Nhóm Backend GĐ3                          │ |
+| └────────────────────────────────────────────────┘ |
++----------------------------------------------------+
+```
+
+| Trạng thái | Hành vi Cụ thể |
+| :--- | :--- |
+| **`Loading`** | `LinearProgressIndicator(minHeight: 2)` dưới `AppSearchField`, giữ danh sách kết quả cũ trong lúc gõ/tìm lại tránh nhấp nháy. |
+| **`Empty`** | Dùng `AppEmptyState`: (a) `query.isEmpty` → `Icons.manage_search_rounded` + `'Nhập từ khóa để bắt đầu tìm kiếm.'`; (b) `query.isNotEmpty && hits.isEmpty` → `Icons.search_off_rounded` + `'Không có kết quả.'` + nút xóa bộ lọc. |
+| **`Populated`** | Danh sách `ListTile` phân cách bằng `Divider(height: 1)`, có `AppAvatar`, đoạn trích FTS5 highlight màu `tertiaryContainer`, tiêu đề phòng sạch (`safeConversationTitle`), thời gian `tabularFigures`, chạm để nhảy thẳng tới `anchorRowId` (và unfocus bàn phím). |
+| **`Partial / Degraded`** | Hoạt động 100% offline trên SQLite FTS5 nội bộ kể cả khi mất mạng (`ConnectionStateDto.offline`), hỗ trợ tiếng Việt có dấu & không dấu (`đ/Đ ↔ d`). |
+| **`Error`** | `errorMessage != null` hiển thị `AppNoticeBanner(tone: error, variant: inlineCard)` ngay trên vùng kết quả. |
+
+---
+
+### 9.8. Nhóm 8 — Settings & Device Management (`SettingsPage`, `DeviceManagementPage`)
+
+#### Wireframe ASCII & 5 Trạng thái UI
+```text
+[SettingsPage — maxWidth: 760dp]                      [DeviceManagementPage — maxWidth: 760dp]
++------------------------------------------------+    +------------------------------------------------+
+| Cài đặt & Chẩn đoán                            |    | Quản lý thiết bị                           [↻] |
++------------------------------------------------+    +------------------------------------------------+
+| [AppNoticeBanner: Linux Keyring / Error]       |    | ════════════════ (LinearProgress khi refresh)  |
+| ┌────────────────────────────────────────────┐ |    | ┌────────────────────────────────────────────┐ |
+| │ 🎨 Giao diện & Thông báo                   │ |    | │ [💻] Windows Desktop · Thiết bị này        │ |
+| │    [Hệ thống | Sáng | Tối]                 │ |    | │      Đăng nhập: 10:05 · Đang hoạt động     │ |
+| │    Không làm phiền (DND)            [○───] │ |    | └────────────────────────────────────────────┘ |
+| └────────────────────────────────────────────┘ |    | ┌────────────────────────────────────────────┐ |
+| ┌────────────────────────────────────────────┐ |    | │ [📱] Android · Pixel 8                     │ |
+| │ 🛡 Tài khoản & Bảo mật (Thiết bị, MK, DB…) │ |    | │      Hoạt động gần nhất: Hôm qua  [Đăng xuất]|
+| └────────────────────────────────────────────┘ |    | └────────────────────────────────────────────┘ |
+| ┌────────────────────────────────────────────┐ |    +------------------------------------------------+
+| │ 💓 Mạng & Chẩn đoán (Telemetry, QUIC, Log) │ |
+| └────────────────────────────────────────────┘ |
+| ┌────────────────────────────────────────────┐ |
+| │ 👤 Phiên & Tài khoản (Đăng xuất, Xóa TK)   │ |
+| └────────────────────────────────────────────┘ |
++------------------------------------------------+
+```
+
+- **Giữ nguyên hợp đồng test `SettingsPage`**: Đúng 4 `SettingsSectionCard` (`Giao diện & Thông báo`, `Tài khoản & Bảo mật`, `Mạng & Chẩn đoán`, `Phiên & Tài khoản`), đúng 2 `SwitchListTile` (DND & Telemetry Opt-in mặc định `false`), ẩn `'Hồ sơ, Danh bạ & Chặn'` khi `embeddedMode == true`. Thay `Card(errorContainer)` bằng `AppNoticeBanner(tone: warning/error)`.
+
+| Trạng thái | Hành vi trên `SettingsPage` & `DeviceManagementPage` |
+| :--- | :--- |
+| **`Loading`** | `SettingsPage`: nút bảo trì/xuất log hiện `AdaptiveLoadingIndicator(size: 16)`. `DeviceManagementPage`: lần đầu hiện `AdaptiveLoadingIndicator`; khi refresh **giữ nguyên danh sách thiết bị cũ** + hiện `LinearProgressIndicator(minHeight: 2)` phía trên (0 chớp trắng). |
+| **`Empty`** | `DeviceManagementPage` khi danh sách trống hiện `AppEmptyState` (`Icons.devices_other`, mô tả ngắn, nút `'Làm mới'`). |
+| **`Populated`** | `SettingsPage` đủ 4 section gọn gàng; `DeviceManagementPage` hiện thẻ thiết bị có icon chuẩn từng OS (`android`, `ios`, `windows`, `macos`, `linux`), badge thiết bị hiện tại, nút đăng xuất từ xa xác nhận qua `showAdaptiveConfirmDialog(isDestructive: true)`. |
+| **`Partial / Degraded`** | Linux thiếu Keyring/Secret Service hiện `AppNoticeBanner(tone: warning)` giải thích phiên tạm trên RAM; Android thiếu quyền hiện `PermissionHealthWizardCard`; mạng chặn UDP tự chuyển pill `WSS`. |
+| **`Error`** | Lỗi tải thiết bị / lỗi bảo trì / lỗi xuất log hiển thị `AppErrorState` hoặc `AppNoticeBanner(tone: error)` kèm nút `'Thử lại'`. |
+
+---
+
+### 9.9. Nhóm 9 — E2EE Safety Number, Encrypted Storage, Backup & LAN QR Transfer
+
+#### Đặc tả Hợp Nhất Wave 5 (`SafetyNumberDialog`, `StorageSecurityPage`, `EncryptedBackupWizardPage`, `LanQrTransferPage`)
+- **Đồng bộ hệ thống**: Toàn bộ các màn hình GĐ4 áp dụng `AppSectionHeader`, `Card` tonal (`surfaceContainerLowest`), `AppNoticeBanner` (`tone: e2ee / warning / error / storageCritical`), và **gỡ bỏ hoàn toàn `OutlineInputBorder()` hardcode** ở `SafetyNumberViewPage` (`safety_number_dialog.dart`), `BackupPasswordForm`, `TransportDiagnosticsCard`, `ReportAbuseDialog`, `DeleteAccountDialog`.
+- **Bất biến QR**: Khung `QrMatrixPainter` giữ nền trắng cố định `#FFFFFF`, module `#0B0E14` (`19.32:1`) và quiet zone trắng tối thiểu `16dp` ở **cả Light lẫn Dark Mode**.
+- **5 Trạng thái UI**: Giữ trọn vẹn đặc tả 5 trạng thái (`Loading / Empty / Populated / Partial / Error`) đã khóa tại **§6.3** (gồm Encrypt-in-Place, Backup Export/Import 2 pha, gián đoạn LAN Transfer tại `60%` với 2 nhánh `Nối lại từ 60%` & `Hủy & Khôi phục sạch (Rollback)`, và `LowStorageBanner < 50 MB` cam kết giữ nguyên 100% tin nhắn văn bản).
+
+---
+
+### 9.10. Hợp Đồng Bảo Toàn 178 Tests & Tiêu Chí Nghiệm Thu Wave 5
+
+Mọi bản triển khai Wave 5 bắt buộc vượt qua toàn bộ 178 tests hiện hữu và bổ sung test cho các primitive mới:
+1. **Theme & Tokens**: `AppSemanticColors.light.activeSpeakerRing == Color(0xFF22C55E)`, `dark == Color(0xFF4ADE80)`; `bodyLarge.height >= 1.35`, `headlineSmall.height >= 1.35`; `0` `BackdropFilter`; `0` package ngoài `client/pubspec.yaml`.
+2. **Call & Group Call**: `AppCallActionButton` luôn hiển thị đúng chuỗi L10n bên dưới vòng tròn (`callActionMute`, `callActionCameraOff`, `callActionFlipCamera`, `callActionRouteEarpiece`, `callActionHangup`, `callActionAcceptAudio/Video`, `callActionDecline`, `callActionClose`, `callActionRedial`, `screenShareActionStart`, `callGroupInviteMore`); giữ `Icons.keyboard_arrow_down_rounded`, `Icons.person_add_alt_1_outlined`, `Thành viên (N)`, `1 / 3`, `1 / 2`, định dạng `MM:SS` và ` · MM:SS` trên `ActiveCallReturnBar`. Với **Call Recovery & Rejoin (§9.4.5)**: khóa đủ **6 khóa L10n mới** (`callPeerReconnectingBanner`, `callRecoveringLocalBanner`, `callEndedPeerDisconnected`, `callSfuRejoinBanner`, `callSfuRejoinAction`, `callSfuRejoinDismiss`); xác minh `GET /api/v1/calls/active` thuần chỉ-đọc (chỉ `CallIceRestart` qua WSS xác nhận khôi phục server), banner `CallPeerReconnecting` giữ nút `Kết thúc` hoạt động, `ACTIVE_CALL_RECOVERY` nạp lại ICE/TURN + texture video mở `CallPage` không lộ raw UUID, `PEER_DISCONNECTED` hiển thị `callEndedPeerDisconnected` trên `CallEndedSummaryCard`, Android FGS `41001` hoạt động cho cả 1-1 & SFU (`EXTRA_CALL_ID`, `EXTRA_IS_GROUP`), và `ActiveSfuRoomBanner` (`Tham gia lại` / `Bỏ qua`) không tự động join phòng SFU khi chưa bấm.
+3. **Chat & Shell**: Giữ `NavigationBar` / `NavigationRail` + unread badge, `ConversationMasterTile`, `Họp nhóm SFU` + Semantics `'Bắt đầu họp nhóm video SFU'`, `IconButton(Icons.send)` luôn tồn tại trong `MessageComposerBar`, `Icons.info_outline`, `'Tạo hội thoại'`, `'Tìm kiếm (Ctrl+K)'`, `'Chưa có cuộc trò chuyện nào.'`, `'Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên.'`, `MessageHoverToolbar` (`edit_outlined`, `undo`, `copy_outlined`, `flag_outlined`).
+4. **Auth / Search / Settings / E2EE**: Giữ `FilledButton('Đăng nhập')`, `Icons.visibility`/`visibility_off`, 4 `SettingsSectionCard` đúng tiêu đề, đúng 2 `SwitchListTile` trên `SettingsPage`, `'Tìm kiếm tin nhắn'` + `Icons.close`, và `QrMatrixSurface` nền `#FFFFFF` + quiet zone `16dp` trên Dark mode.
+5. **Kỷ luật Mã Nguồn**: Mọi tệp `.dart` `<= 400` dòng, hàm `<= 60` dòng, kết thúc dòng LF (`CR = 0`), FSD 1 chiều (`check-dependency-policy.ps1` `0` vi phạm), `dart format -l 100`, `flutter analyze --fatal-infos --fatal-warnings`, và WCAG 2.2 AA đạt `100%`.

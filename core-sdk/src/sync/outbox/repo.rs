@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension as _, params};
 
 use crate::storage::{MessageRow, NewMessageRecord};
-use crate::transport::TransportError;
+use crate::transport::{SdkEvent, TransportError};
 
 use super::dispatcher::OutboxDispatcher;
 
@@ -107,6 +107,64 @@ impl OutboxDispatcher {
             .writer()
             .upsert_messages_batch(vec![record])
             .await?;
+        Ok(())
+    }
+
+    pub(super) async fn update_conversation_on_outbound_send(
+        &self,
+        conversation_id: &str,
+        preview: Option<String>,
+        msg_ts_ms: i64,
+    ) -> Result<(), TransportError> {
+        let Some(mut conv) = self
+            .storage
+            .reader()
+            .get_conversation(conversation_id)
+            .await?
+        else {
+            return Ok(());
+        };
+        if preview.is_some() {
+            conv.last_message_preview = preview;
+        }
+        conv.last_message_at_ms = Some(conv.last_message_at_ms.unwrap_or(0).max(msg_ts_ms));
+        conv.updated_at_ms = msg_ts_ms;
+        self.storage.writer().upsert_conversation(conv).await?;
+        self.emit_event(SdkEvent::ConversationUpserted {
+            conversation_id: conversation_id.to_owned(),
+        });
+        Ok(())
+    }
+
+    pub(super) async fn update_conversation_on_send_ack(
+        &self,
+        conversation_id: &str,
+        epoch: i64,
+        seq_id: i64,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        let Some(mut conv) = self
+            .storage
+            .reader()
+            .get_conversation(conversation_id)
+            .await?
+        else {
+            return Ok(());
+        };
+        if epoch > conv.current_epoch {
+            conv.current_epoch = epoch;
+            conv.server_head_seq = seq_id;
+            conv.last_read_seq_id = seq_id;
+        } else if epoch == conv.current_epoch {
+            conv.server_head_seq = conv.server_head_seq.max(seq_id);
+            conv.last_read_seq_id = conv.last_read_seq_id.max(seq_id);
+        }
+        conv.unread_count = 0;
+        conv.updated_at_ms = now_ms;
+        self.storage.writer().upsert_conversation(conv).await?;
+        self.emit_event(SdkEvent::ConversationUpserted {
+            conversation_id: conversation_id.to_owned(),
+        });
         Ok(())
     }
 }

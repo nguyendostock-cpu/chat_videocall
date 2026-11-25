@@ -6,9 +6,107 @@ use uuid::Uuid;
 
 use chat_common::error::AppError;
 
-use super::super::types::{ConversationSummaryDto, ConversationTypeDto};
+use crate::modules::invites::canonical_direct_pair_key;
+
+use super::super::types::{
+    ConversationSummaryDto, ConversationTypeDto, CreateConversationOutcome, MemberRoleDto,
+};
 use super::in_memory_members::summary_from_conv;
-use super::in_memory_repo::InMemoryConversationsInner;
+use super::in_memory_repo::{InMemoryConversation, InMemoryConversationsInner, InMemoryMember};
+
+pub(super) fn create_direct_local(
+    guard: &mut InMemoryConversationsInner,
+    creator_id: Uuid,
+    peer_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<CreateConversationOutcome, AppError> {
+    if guard.blocked_pairs.contains(&(creator_id, peer_id))
+        || guard.blocked_pairs.contains(&(peer_id, creator_id))
+    {
+        return Err(AppError::Forbidden);
+    }
+    if !guard.users.contains_key(&peer_id) {
+        return Err(AppError::NotFound);
+    }
+    let pair_key = canonical_direct_pair_key(creator_id, peer_id);
+    if let Some(&existing_id) = guard.direct_by_pair.get(&pair_key)
+        && let Some(conv) = guard.conversations.get(&existing_id)
+    {
+        return Ok(CreateConversationOutcome {
+            conversation: summary_from_conv_for_user(
+                guard,
+                conv,
+                creator_id,
+                MemberRoleDto::Member,
+            ),
+            created: false,
+            events: Vec::new(),
+        });
+    }
+
+    let conv_id = Uuid::now_v7();
+    let mut members = std::collections::HashMap::new();
+    for uid in [creator_id, peer_id] {
+        members.insert(
+            uid,
+            InMemoryMember {
+                role: MemberRoleDto::Member,
+                joined_at: now,
+            },
+        );
+    }
+    let conv = InMemoryConversation {
+        id: conv_id,
+        conv_type: ConversationTypeDto::Direct,
+        title: None,
+        avatar_media_id: None,
+        head_seq_id: 0,
+        timeline_epoch: 1,
+        last_message_at: None,
+        created_at: now,
+        members,
+        system_messages: Vec::new(),
+    };
+    let summary = summary_from_conv_for_user(guard, &conv, creator_id, MemberRoleDto::Member);
+    guard.direct_by_pair.insert(pair_key, conv_id);
+    guard.conversations.insert(conv_id, conv);
+    Ok(CreateConversationOutcome {
+        conversation: summary,
+        created: true,
+        events: Vec::new(),
+    })
+}
+
+pub(super) fn summary_from_conv_for_user(
+    guard: &InMemoryConversationsInner,
+    conv: &InMemoryConversation,
+    viewer_id: Uuid,
+    my_role: MemberRoleDto,
+) -> ConversationSummaryDto {
+    let mut dto = summary_from_conv(conv, my_role);
+    if conv.conv_type == ConversationTypeDto::Direct
+        && dto.title.is_none()
+        && let Some(peer) = conv
+            .members
+            .keys()
+            .find(|&&uid| uid != viewer_id)
+            .and_then(|peer_id| guard.users.get(peer_id))
+    {
+        let display = peer.display_name.trim();
+        let fallback = if display.is_empty() {
+            peer.username.trim()
+        } else {
+            display
+        };
+        if !fallback.is_empty() {
+            dto.title = Some(fallback.to_owned());
+        }
+        if dto.avatar_media_id.is_none() {
+            dto.avatar_media_id = peer.avatar_media_id;
+        }
+    }
+    dto
+}
 
 pub(super) fn list_for_user(
     guard: &InMemoryConversationsInner,
@@ -25,7 +123,7 @@ pub(super) fn list_for_user(
             if cursor.is_some_and(|cur| activity >= cur) {
                 return None;
             }
-            Some(summary_from_conv(c, member.role))
+            Some(summary_from_conv_for_user(guard, c, user_id, member.role))
         })
         .collect();
 

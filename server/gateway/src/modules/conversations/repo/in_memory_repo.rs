@@ -12,7 +12,6 @@ use chat_common::error::AppError;
 use chat_proto::v1 as proto;
 
 use crate::modules::blocks::UserBlockChecker;
-use crate::modules::invites::canonical_direct_pair_key;
 
 use super::super::domain::SystemEventSpec;
 use super::super::types::{
@@ -148,57 +147,7 @@ impl ConversationsRepository for InMemoryConversationsRepository {
                 .await?;
         }
         let mut guard = self.inner.lock().await;
-        if guard.blocked_pairs.contains(&(creator_id, peer_id))
-            || guard.blocked_pairs.contains(&(peer_id, creator_id))
-        {
-            return Err(AppError::Forbidden);
-        }
-        if !guard.users.contains_key(&peer_id) {
-            return Err(AppError::NotFound);
-        }
-
-        let pair_key = canonical_direct_pair_key(creator_id, peer_id);
-        if let Some(&existing_id) = guard.direct_by_pair.get(&pair_key)
-            && let Some(conv) = guard.conversations.get(&existing_id)
-        {
-            return Ok(CreateConversationOutcome {
-                conversation: summary_from_conv(conv, MemberRoleDto::Member),
-                created: false,
-                events: Vec::new(),
-            });
-        }
-
-        let conv_id = Uuid::now_v7();
-        let mut members = HashMap::new();
-        for uid in [creator_id, peer_id] {
-            members.insert(
-                uid,
-                InMemoryMember {
-                    role: MemberRoleDto::Member,
-                    joined_at: now,
-                },
-            );
-        }
-        let conv = InMemoryConversation {
-            id: conv_id,
-            conv_type: ConversationTypeDto::Direct,
-            title: None,
-            avatar_media_id: None,
-            head_seq_id: 0,
-            timeline_epoch: 1,
-            last_message_at: None,
-            created_at: now,
-            members,
-            system_messages: Vec::new(),
-        };
-        let summary = summary_from_conv(&conv, MemberRoleDto::Member);
-        guard.direct_by_pair.insert(pair_key, conv_id);
-        guard.conversations.insert(conv_id, conv);
-        Ok(CreateConversationOutcome {
-            conversation: summary,
-            created: true,
-            events: Vec::new(),
-        })
+        in_memory_queries::create_direct_local(&mut guard, creator_id, peer_id, now)
     }
 
     async fn create_group(

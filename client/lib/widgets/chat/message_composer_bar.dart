@@ -3,7 +3,7 @@ import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Bottom message composer bar with attachment picker and desktop `Enter` / `Shift+Enter` handling.
+/// Bottom tonal message composer bar with attachment picker and desktop `Enter` / `Shift+Enter`.
 class MessageComposerBar extends StatefulWidget {
   const MessageComposerBar({
     required this.controller,
@@ -60,6 +60,11 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
   @override
   Widget build(BuildContext context) {
     final isDesktop = AppBreakpoints.isDesktopContext(context);
+    final colors = Theme.of(context).colorScheme;
+    final pillBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(24),
+      borderSide: BorderSide.none,
+    );
 
     final textField = TextField(
       controller: widget.controller,
@@ -72,40 +77,57 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
       decoration: InputDecoration(
         hintText:
             isDesktop ? 'Nhập tin nhắn... (Enter gửi, Shift+Enter xuống dòng)' : 'Nhập tin nhắn...',
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadii.sm),
+        filled: true,
+        fillColor: colors.surfaceContainerHigh,
+        border: pillBorder,
+        enabledBorder: pillBorder,
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide(color: colors.primary.withValues(alpha: 0.6)),
         ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         isDense: true,
       ),
       onSubmitted: isDesktop ? null : (_) => widget.onSendText(),
     );
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.sm),
-        child: Row(
-          children: <Widget>[
-            IconButton(
-              tooltip: 'Đính kèm tệp',
-              onPressed: widget.enabled ? widget.onAttachMedia : null,
-              icon: const Icon(Icons.attach_file),
+    return Material(
+      color: colors.surfaceContainerLow,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.6))),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                IconButton(
+                  tooltip: 'Đính kèm tệp',
+                  onPressed: widget.enabled ? widget.onAttachMedia : null,
+                  icon: const Icon(Icons.attach_file),
+                ),
+                Expanded(
+                  child: isDesktop
+                      ? Focus(onKeyEvent: _handleDesktopKeyEvent, child: textField)
+                      : textField,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                IconButton.filled(
+                  tooltip: 'Gửi',
+                  style: IconButton.styleFrom(
+                    shape: const CircleBorder(),
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                  ),
+                  onPressed: widget.enabled ? widget.onSendText : null,
+                  icon: const Icon(Icons.send, size: 18),
+                ),
+              ],
             ),
-            Expanded(
-              child: isDesktop
-                  ? Focus(
-                      onKeyEvent: _handleDesktopKeyEvent,
-                      child: textField,
-                    )
-                  : textField,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            IconButton(
-              tooltip: 'Gửi',
-              onPressed: widget.enabled ? widget.onSendText : null,
-              icon: const Icon(Icons.send),
-            ),
-          ],
+          ),
         ),
       ),
     );

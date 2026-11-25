@@ -292,3 +292,71 @@ async fn remove_member_triggers_sfu_kick_hook_only_on_authorized_removal() -> Te
     assert_eq!(*hook.calls.lock().await, vec![(conv_id, member)]);
     Ok(())
 }
+
+#[tokio::test]
+async fn direct_conversation_resolves_peer_title_and_notifies_peer_on_create() -> TestResult {
+    // Arrange
+    let harness = build_harness()?;
+    let (alice, bob) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.register_user(alice, "alice", "Alice A").await;
+    harness.repo.register_user(bob, "bob", "Bob B").await;
+    let alice_jwt = issue_token(&harness.jwt, &harness.clock, alice)?;
+    let bob_jwt = issue_token(&harness.jwt, &harness.clock, bob)?;
+    let mut bob_sub = harness.broker.subscribe(BrokerTopic::User(bob)).await?;
+
+    // Act
+    let (create_st, create_json) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/conversations",
+        &alice_jwt,
+        Some(json!({ "conv_type": "DIRECT", "member_user_ids": [bob] })),
+    )
+    .await?;
+    let conv_id = create_json["id"].as_str().ok_or("missing id")?.to_owned();
+    let bob_evt = bob_sub
+        .recv()
+        .await
+        .map_err(|e| format!("bob broker recv failed: {e:?}"))?;
+    let (list_st, list_json) = send_json(
+        &harness.app,
+        Method::GET,
+        "/api/v1/conversations",
+        &bob_jwt,
+        None,
+    )
+    .await?;
+    let (detail_alice_st, detail_alice_json) = send_json(
+        &harness.app,
+        Method::GET,
+        &format!("/api/v1/conversations/{conv_id}"),
+        &alice_jwt,
+        None,
+    )
+    .await?;
+    let (detail_bob_st, detail_bob_json) = send_json(
+        &harness.app,
+        Method::GET,
+        &format!("/api/v1/conversations/{conv_id}"),
+        &bob_jwt,
+        None,
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(create_st, StatusCode::CREATED);
+    assert_eq!(create_json["title"], "Bob B");
+    assert!(matches!(
+        bob_evt.event,
+        BrokerEvent::ConversationUpdated(ref ev)
+            if ev.conversation_id == conv_id && ev.event_kind == "CREATED"
+    ));
+    assert_eq!(list_st, StatusCode::OK);
+    assert_eq!(list_json["conversations"][0]["id"], conv_id);
+    assert_eq!(list_json["conversations"][0]["title"], "Alice A");
+    assert_eq!(detail_alice_st, StatusCode::OK);
+    assert_eq!(detail_alice_json["title"], "Bob B");
+    assert_eq!(detail_bob_st, StatusCode::OK);
+    assert_eq!(detail_bob_json["title"], "Alice A");
+    Ok(())
+}

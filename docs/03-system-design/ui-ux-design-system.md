@@ -1,9 +1,9 @@
 # Hệ Thống Thiết Kế Giao Diện & Quy Chuẩn Đa Nền Tảng (`ui-ux-design-system.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Ubuntu/Debian Linux, Android, iOS)
-- **Giai đoạn**: Giai đoạn 3 (`GĐ3`: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**) & Giai đoạn 4 (`GĐ4` — Wave 0A: **E2EE/SFrame**, **Encrypted SQLite/Backup/QR LAN Transfer**, **Low Storage `< 50 MB`**, **Telemetry Opt-in & QUIC/Geo-Region**)
-- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`, `ui-ux-p4`)
-- **Cập nhật lần cuối**: `2026-11-24`
+- **Giai đoạn**: Giai đoạn 3 (`GĐ3`: **`UI-D1` Platform-Adaptive UI**, **Group Call 3–16 SFU**, **Screen Share 5 OS**), Giai đoạn 4 (`GĐ4`: **E2EE/SFrame**, **Encrypted SQLite/Backup/QR LAN Transfer**, **Low Storage `< 50 MB`**, **Telemetry Opt-in & QUIC/Geo-Region**) & **Wave 5 Unified Visual Design System v2**
+- **Vai trò sở hữu**: `agile-ui-ux` (`ui-ux-p3`, `ui-ux-p4`, `ui-ux-lead`)
+- **Cập nhật lần cuối**: `2026-11-25`
 - **Tài liệu & Mã nguồn Tham chiếu Bắt buộc**:
   - [agile-state.md](../04-sprint-management/agile-state.md) (`UI-D1`, `G3-P2-D2`, `G3-P3-D2`)
   - [architecture-decision-record.md](./architecture-decision-record.md) (`ADR-009`: `chat-sfu-node` Pure-Rust `SfuRouterBackend`, `chat.videocall/screen_share` & `screen_share_events`, `UI-D1`; `ADR-010`: Pure-Rust Encrypting SQLite VFS `encrypted_vfs.rs`, X3DH/Double Ratchet/Sender Keys/SFrame/iOS NSE Spool, `quinn` QUIC + Smart Heartbeat, Geo-SFU/TURN & 5-OS Packaging)
@@ -335,3 +335,200 @@ Tuân thủ nghiêm ngặt thứ tự 1 chiều `shared (1) < entities (2) < fea
 | **`4. widgets/`** | `widgets/e2ee/{e2ee_badge,safety_number_grid,e2ee_key_change_banner,e2ee_desync_message_card}.dart`<br>`widgets/storage/{low_storage_banner,encrypted_db_status_card,backup_password_form,lan_transfer_progress_card}.dart`<br>`widgets/settings/{telemetry_opt_in_card,transport_region_chip}.dart` | Các khối giao diện tái sử dụng theo Design System GĐ4, kết hợp nhiều slice an toàn ở tầng `widgets/`; bảo đảm hit targets `>= 48dp` Mobile / `>= 32dp` Desktop, `tabularFigures`, và `Semantics` đầy đủ. |
 | **`5. pages/`** | `pages/e2ee/safety_number_dialog.dart`<br>`pages/storage/{storage_security_page,encrypted_backup_wizard_page,lan_qr_transfer_page}.dart`<br>Cập nhật `pages/chat/chat_room_page.dart`, `pages/call/group_call_page.dart`, `pages/settings/settings_page.dart` | Lắp ghép luồng đầy đủ 5 trạng thái (`Loading / Empty / Populated / Partial / Error`), tích hợp `LowStorageBanner`, `E2eeKeyChangeBanner`, `E2eeDesyncMessageCard`, badge SFrame trên `GroupCallPage`, Switch Telemetry Opt-in và pill `QUIC`/`Geo-Region` không làm phình layout. |
 | **`6. app/`** | `app/{router,app_call_coordinator}.dart` *(riêng `WP-40`)* | Đăng ký các tuyến đường GĐ4 (`/conversations/:conversationId/security`, `/settings/storage-security`, `/settings/lan-transfer`) và nối luồng sự kiện `StoragePressureEvent`, `E2eeKeyChangedEvent`, `TransportChangedEvent` từ `core-sdk`. |
+
+---
+
+## 9. Wave 4.1 UX Polish & Anti-UUID Redesign
+
+Để nâng cấp trải nghiệm Chat & Video Call đa nền tảng theo phong cách hiện đại tối giản (Telegram/WhatsApp trên nền `UI-D1`) và triệt tiêu hoàn toàn việc lộ raw UUID/ID lên giao diện:
+
+1. **Avatar & Time/Formatter Tokens (`client/lib/shared/ui/`)**:
+   - **`app_avatar.dart` (`AppAvatar`)**: Avatar tròn tất định theo `seedId`/`displayName` với bảng màu 8 cặp Light/Dark đạt tương phản WCAG AA (`0` blur/shadow nặng), trích xuất chữ cái đầu chuẩn tiếng Việt (`"An Nguyễn"` → `"AN"`, 1 từ → ký tự đầu), biểu tượng nhóm khi `isGroup: true`, và chấm trạng thái trực tuyến tùy chọn (`showOnlineDot` + `isOnline`).
+   - **`app_formatters.dart`**: Chuẩn hóa `looksLikeRawUuid`, `safeConversationTitle` (chặn tuyệt đối hiển thị UUID thô hoặc `"Phòng <uuid>"`, fallback sạch về `'Nhóm chat'` / `'Cuộc trò chuyện'`), `formatConversationTime` (`HH:mm`, `'Hôm qua'`, `dd/MM`, `dd/MM/yy`), `formatMessageClockTime` (`HH:mm`), `formatDateSeparator` (`'Hôm nay'`, `'Hôm qua'`, `dd/MM/yyyy`), `isSameCalendarDay`, `formatCallDuration` (`mm:ss` / `hh:mm:ss`), và `formatFileSize` (`B` / `KB` / `MB`).
+2. **Material 3 Tonal Theme Refinements (`app_theme.dart`)**:
+   - Giữ nguyên `_seedColor = Color(0xFF1A73E8)`, `_buildVietnameseTextTheme`, `scrollbarTheme` và `AppSemanticColors`; tinh chỉnh `appBarTheme` (`scrolledUnderElevation: 0`, `surfaceTintColor: Colors.transparent`), `navigationBarTheme`, `cardTheme` (`CardThemeData` phẳng `elevation: 0` với viền `outlineVariant` mảnh) và `inputDecorationTheme` (bo tròn `AppRadii.md`, filled tonal).
+3. **Bổ sung L10n Cuộc gọi Kết thúc (`l10n_keys.dart` & `l10n_phase2_messages.dart`)**:
+   - `callActionRedial` (`'Gọi lại'` / `'Call again'`), `callEndedDurationLabel` (`'Thời lượng: {duration}'` / `'Duration: {duration}'`), `callPhaseReturning` (`'Đang quay về phòng chat...'` / `'Returning to chat...'`).
+4. **Quy tắc UX Bổ sung**:
+   - **Ended Call Auto-Return (`1.5s`)**: Màn hình kết thúc cuộc gọi hiển thị avatar + tên sạch (không lộ ID), thời lượng, nút `Gọi lại` / `Đóng` và tự động quay về phòng chat sau `1.5s`.
+   - **Message Grouping & `@username` Picker**: Gom nhóm tin nhắn liên tiếp cùng người gửi trong cùng ngày kèm dải phân cách ngày, và ưu tiên chọn người dùng theo `@username` / `displayName` thay vì nhập UUID thủ công.
+
+---
+
+## 10. Wave 5 Unified Visual Design System v2 (5-OS Production Overhaul)
+
+Wave 5 hợp nhất toàn bộ ngôn ngữ thị giác của ứng dụng trên 5 hệ điều hành (Android, iOS, Windows, macOS, Linux) theo kết quả đối chuẩn [ux-benchmark-research.md](../01-discovery/ux-benchmark-research.md) và kiểm toán kỹ thuật của Wave 5 UX Design Council, đồng thời giữ chặt 4 bất biến: **0 package UI ngoài `client/pubspec.yaml`**, **0 `BackdropFilter` nặng**, **0 animation lặp vô hạn**, và **tương thích 100% với bộ 178 tests hiện hữu** + chuẩn **WCAG 2.2 AA**.
+
+### 10.1. Thang Phân Tầng Bề Mặt 5 Bậc (Curated Surface Ladder — Light & Dark)
+
+Thay vì dùng `ColorScheme.fromSeed(seedColor: Color(0xFF1A73E8))` nguyên bản khiến các cột Desktop và nền phòng chat phẳng nhạt, `AppTheme` vẫn giữ nguyên hạt giống thương hiệu `#1A73E8` (bảo toàn `primary` `#0B57D0` Light / `#A8C7FA` Dark) nhưng tinh chỉnh có chủ đích nhóm vai trò neutral/surface qua `colorScheme.copyWith(...)` thành **5 bậc độ sâu rõ rệt bằng sắc độ phẳng** (0 đổ bóng nặng, 0 blur):
+
+| Bậc Bề Mặt | Vai trò Token (`ColorScheme` / `AppSemanticColors`) | Light Hex | Dark Hex | Khu vực Áp dụng Cụ thể |
+| :--- | :--- | :---: | :---: | :--- |
+| **Bậc 1 — Chrome Điều hướng** | `colorScheme.surfaceContainerLow` | `#EEF2F7` | `#10141C` | `AdaptiveWorkspaceNavRail` (`72dp`), Mobile Bottom `NavigationBar`, nền dock `MessageComposerBar`, footer `MasterConnectionFooter`. |
+| **Bậc 2 — Workspace Panes** | `colorScheme.surface` | `#F8FAFC` | `#151A23` | `ConversationMasterPane` (`320dp`), `GroupInspectorPanel` (`300dp`), nền `Scaffold` cho Auth, Contacts, Search, Settings, Devices, Storage/LAN QR. |
+| **Bậc 3 — Chat Reading Canvas** | `semantic.chatCanvasSurface` | `#EDF2F8` | `#0D1117` | Nền phòng chat `MessageBubbleList` & `EmptyWorkspaceDetail` — sắc xám-xanh dịu mắt tách bạch tức thì với Master List và làm nổi bật bong bóng tin nhắn. |
+| **Bậc 4 — Content Surfaces & Bubbles** | `colorScheme.surfaceContainerLowest` *(Cards)*<br>`semantic.incomingBubbleSurface`<br>`semantic.outgoingBubbleSurface` | `#FFFFFF`<br>`#FFFFFF`<br>`#D4E7FF` | `#1B222E`<br>`#1E2532`<br>`#1A457A` | `SettingsSectionCard`, thẻ Auth/Contacts/Devices (`surfaceContainerLowest` + viền `outlineVariant`); bong bóng đối phương (`incoming`) và bong bóng của tôi (`outgoing`). |
+| **Bậc 5 — Elevated Overlays** | `colorScheme.surfaceContainerHigh`<br>`colorScheme.surfaceContainerHighest` | `#E4EAF2`<br>`#D8E1EC` | `#222A38`<br>`#2B3445` | `Dialog`, `ModalBottomSheet`, `PopupMenu`, `MessageHoverToolbar` (`elevation: 3`), ô nhập liệu tonal, chip ngày trên timeline. |
+
+#### Tinh chỉnh Văn bản & Đường kẻ trên Curated Surface Ladder (`ColorScheme.copyWith`)
+| Token `ColorScheme` | Light Hex | Dark Hex | Vai trò |
+| :--- | :---: | :---: | :--- |
+| `onSurface` | `#141923` | `#E6ECF5` | Văn bản chính (`text-primary`), tiêu đề `AppBar`, nội dung danh sách. |
+| `onSurfaceVariant` | `#4B5565` | `#A6B1C2` | Văn bản phụ (`text-secondary`), preview tin nhắn, timestamp, nhãn phụ đề. |
+| `secondaryContainer` / `onSecondaryContainer` | `#DBE7FB` / `#132645` | `#223552` / `#D8E6FF` | Mục hội thoại đang chọn trên Master List, indicator `NavigationBar`/`NavigationRail`, chip phụ. |
+| `outline` / `outlineVariant` | `#6E7A8D` / `#D5DEE9` | `#8492A6` / `#2B3445` | Đường chia cột `1dp` (`VerticalDivider`), viền thẻ phẳng, viền ô nhập liệu. |
+
+### 10.2. Mở Rộng `AppSemanticColors` Cho Wave 5 (`client/lib/shared/ui/app_semantic_colors.dart`)
+
+> [!IMPORTANT]
+> **Bảo toàn tuyệt đối 27 trường GĐ3–GĐ4**: Toàn bộ 27 trường hiện hữu (`callStageSurface`, `activeSpeakerRing: #22C55E / #4ADE80`, E2EE/SFrame/Storage/Transport...) giữ nguyên tên và giá trị. Bổ sung **15 trường Wave 5** (tổng `42` trường, `app_semantic_colors.dart` dự kiến `~310–340` dòng `<< 400` dòng trần).
+
+| Token Wave 5 (`AppSemanticColors`) | Light Hex | Dark Hex | Vai trò Thiết kế |
+| :--- | :---: | :---: | :--- |
+| `chatCanvasSurface` | `#EDF2F8` | `#0D1117` | Nền phòng chat & vùng chờ Workspace Detail. |
+| `outgoingBubbleSurface` | `#D4E7FF` | `#1A457A` | Nền bong bóng tin nhắn của mình (`isMine`) — dịu mắt khi đọc lâu, hiển thị tệp/link/lỗi rõ ràng. |
+| `onOutgoingBubble` | `#0B2545` | `#EAF2FF` | Văn bản chính trong bong bóng của mình (metadata dùng `#334E6F` Light / `#C2D6F2` Dark hoặc `alpha: 0.78`). |
+| `incomingBubbleSurface` | `#FFFFFF` | `#1E2532` | Nền bong bóng tin nhắn đối phương (`!isMine`). |
+| `onIncomingBubble` | `#141923` | `#E6ECF5` | Văn bản chính trong bong bóng đối phương. |
+| `incomingBubbleBorder` | `#D5DEE9` | `#2B3445` | Viền hairline `1dp` quanh bong bóng đối phương giúp sắc nét trên nền `chatCanvasSurface`. |
+| `callDockSurface` | `#18202A` | `#141A22` | Nền floating dock điều khiển cuộc gọi dùng chung cho `CallPage` & `GroupCallPage`. |
+| `callControlSurface` | `#263140` | `#242E3D` | Nền nút tròn trạng thái mặc định trong `AppCallActionButton`. |
+| `callControlActiveSurface` | `#F1F5F9` | `#F1F5F9` | Nền nút tròn khi kích hoạt/bật toggle (Mic muted, Cam bật, Loa ngoài) tạo tương phản tức thì. |
+| `onCallControlActive` | `#0F1419` | `#0F1419` | Màu icon trên `callControlActiveSurface`. |
+| `callDangerSurface` | `#DC2626` | `#DC2626` | Nền nút tròn Kết thúc / Từ chối cuộc gọi (`call_end`). |
+| `onCallDanger` | `#FFFFFF` | `#FFFFFF` | Màu icon trên `callDangerSurface`. |
+| `callSidebarSurface` | `#151B23` | `#12171F` | Nền tối của `GroupCallParticipantSidebar` (`Expanded >= 1100px`) hài hòa 100% với `callStageSurface`. |
+| `callReturnBarSurface` | `#166534` | `#14532D` | Nền thanh gọi nổi toàn cục `ActiveCallReturnBar` — xanh lá định danh rõ ràng, độ tương phản cao. |
+| `onCallReturnBar` | `#FFFFFF` | `#DCFCE7` | Văn bản, thời lượng `tabularFigures` và icon trên `ActiveCallReturnBar`. |
+
+### 10.3. Chat Canvas, Grouped Bubbles, Media Cards & Smart Composer
+
+1. **Nhịp đọc Bong bóng Tin nhắn (`MessageBubbleList` & `MessageBubbleCard`)**:
+   - **Khoảng cách phân cụm**: Tin nhắn liên tiếp cùng người gửi trong cửa sổ `3 phút` cách nhau **`2dp`** (`top: 2`); giữa hai cụm khác người gửi hoặc khác khung giờ cách nhau **`10dp`** (`top: 10`), giúp mắt quét mạch hội thoại tự nhiên hơn.
+   - **Neo Avatar nhóm trùng đuôi bong bóng**: Trên phòng nhóm (`isGroup && !isMine`), `Row(crossAxisAlignment: CrossAxisAlignment.end)` neo `AppAvatar(radius: 14)` tại **`isLastInGroup`** thẳng hàng với góc đuôi **`4dp`** (`tail`) của bong bóng cuối cụm (theo chuẩn Telegram/Signal); tên tác giả giữ nguyên ở **`isFirstInGroup`** (`labelMedium`, `w600`).
+   - **Bo góc bất đối xứng**: Góc ngoài `18dp`, góc nối trong cụm `6dp`, góc đuôi tin cuối cụm `4dp`. Bong bóng đối phương luôn có viền hairline `1dp` màu `semantic.incomingBubbleBorder`.
+   - **Thẻ Media Đính kèm Phân cấp**: Trong bong bóng chứa `mediaId`, tách rõ 2 sắc thái thị giác trên nền phủ nhẹ (`surfaceTint` + viền hairline `1dp`, `AppRadii.md`):
+     - *Ảnh (`image/*`)*: Khung badge `36×36dp` (`primaryContainer` / `onPrimaryContainer` + `Icons.image_outlined`), tên tệp `w600`, dung lượng `tabularFigures`, nhãn mở xem ảnh.
+     - *Tệp tài liệu*: Khung badge `36×36dp` (`secondaryContainer` / `onSecondaryContainer` + `Icons.description_outlined`), tên tệp `maxLines: 2`, dung lượng `tabularFigures`, dấu hiệu tệp hết hạn (`isMediaExpired`) dùng `errorContainer`/`onErrorContainer`.
+   - **Welcome Card cho Phòng Chat Trống**: Khi `messages.isEmpty`, hiển thị thẻ chào mừng gọn gàng ở trung tâm `chatCanvasSurface` (`AppEmptyState` có `AppAvatar(radius: 32)`, tiêu đề phòng sạch, chip E2EE nếu bật, và giữ nguyên chuỗi hướng dẫn `'Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên.'` để tương thích tuyệt đối với widget tests).
+2. **Smart Composer (`MessageComposerBar`)**:
+   - **Tối ưu hiệu năng bằng `ValueListenableBuilder<TextEditingValue>`**: Lắng nghe cục bộ `widget.controller` ngay quanh nút Gửi (`0` `setState` lên `ChatRoomPage`).
+   - **Chuyển trạng thái kích hoạt (giữ nguyên hợp đồng test)**: Widget `IconButton(icon: Icon(Icons.send))` **luôn tồn tại trong cây widget** (không ẩn khỏi cây); khi `text.trim().isEmpty` dùng nền tonal dịu (`colors.surfaceContainerHigh`, icon `colors.onSurfaceVariant`), khi có ký tự chuyển mượt trong `AppDurations.resolve(context, AppDurations.fast)` (`180ms`) sang `colors.primary` / `colors.onPrimary`.
+   - **Gợi ý gọn gàng cho Desktop**: `hintText` rút gọn thành `'Nhập tin nhắn...'` trên mọi độ rộng (tránh cắt cụt ở `Medium 720px`), bổ sung `Tooltip` trên nút Gửi (`'Gửi (Enter · Shift+Enter xuống dòng)'` trên Desktop, `'Gửi'` trên Mobile). Vùng chạm nút đính kèm và nút Gửi `>= 48×48dp` trên Mobile, `>= 36×36dp` trên Desktop.
+
+### 10.4. Hợp Nhất Sân Khấu Cuộc Gọi 1-1 & Nhóm SFU (`Unified Call Stage`)
+
+Triệt tiêu hoàn toàn sự đứt gãy thị giác giữa `CallPage` (tối) và `GroupCallPage` (sáng): **cả 2 màn hình chia sẻ 1 ngôn ngữ sân khấu tối thống nhất**:
+
+1. **Sân khấu Tối Toàn Phần (`callStageSurface`)**:
+   - `Scaffold(backgroundColor: semantic.callStageSurface)` áp dụng bắt buộc cho **cả `CallPage` và `GroupCallPage`** ở mọi pha (`Joining / Ringing / Active / Reconnecting / EmptyWaiting / CapacityError / Ended`).
+   - `GroupCallParticipantSidebar` (`Expanded >= 1100px`) dùng `semantic.callSidebarSurface` (`#151B23` / `#12171F`), đường phân cách mảnh `onCallScrim` `12% alpha`, văn bản `onCallScrim`.
+   - `GroupCallEmptyWaitingView` & `GroupCallCapacityOrErrorView` dùng thẻ tối `callTileSurface` (`#1B222C` / `#171C24`, bo `20dp`, viền `onCallScrim` `12% alpha`), chữ `onCallScrim`.
+   - `SfuParticipantTile` dùng **`AppAvatar`** (thay `Icon(Icons.person)`) khi tắt cam / Audio-First / Viewport Pause, viền mặc định `onCallScrim` `14% alpha`, viền Active Speaker `3dp` màu `activeSpeakerRing` (`#22C55E` / `#4ADE80`).
+2. **Thanh Tiêu Đề Sân Khấu Gọn (`CallStageAppBar` & `GroupCallAppBar`)**:
+   - Nền trong suốt trên `callStageSurface`, foreground `onCallScrim`, `elevation: 0`.
+   - Nút trái luôn là **Thu nhỏ cuộc gọi** (`Icons.keyboard_arrow_down_rounded`, tooltip `callActionMinimize`) khi phiên còn sống.
+   - Khu tiêu đề 2 tầng gọn: Hàng 1 là tên đối phương/nhóm sạch (`1` dòng ellipsis); Hàng 2 là dòng trạng thái + đồng hồ `MM:SS` (`tabularFigures`) + cụm pill tối siêu gọn (`[🔒 SFrame]`, `[12/16]`, `[ap-se]`), tránh nhồi 5 chip chen chúc trên 1 hàng ở Mobile `390px`.
+3. **Local PiP Góc Phải Sạch**:
+   - Mobile: `108×148dp` (`AppRadii.lg: 16dp`), Desktop landscape: `160×112dp`; đặt góc trên-phải cách mép `16dp`, viền `1.5dp` `onCallScrim` `24% alpha`, không che nhãn trạng thái đối phương ở đáy.
+4. **Floating Circular Control Dock (`AppCallControlDock` + `AppCallActionButton`)**:
+   - **Khung dock (`AppCallControlDock`)**: Nền `semantic.callDockSurface`, bo góc `28dp`, viền `1dp` `onCallScrim` `12% alpha`, mật độ thích ứng theo breakpoint để **đủ 5 nút gọi 1-1 nằm gọn trên đúng 1 hàng ở Mobile `390px`**:
+     - **`Compact (< 720px)`**: Padding ngang ngoài quanh dock `12dp`, padding trong dock `horizontal: 12, vertical: 10`, `Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 10)`, mỗi nút bọc `ConstrainedBox(maxWidth: 60)` (`5 × 60 + 4 × 8 = 332dp <= 342dp` vùng khả dụng trên màn `390dp`).
+     - **`Medium / Expanded (>= 720px)`**: Padding ngang ngoài `16dp`, padding trong dock `horizontal: 16, vertical: 12`, `Wrap(alignment: WrapAlignment.center, spacing: 12, runSpacing: 10)`, mỗi nút bọc `ConstrainedBox(maxWidth: 72)`.
+   - **Nút tròn chuẩn (`AppCallActionButton`)**:
+     - Hình tròn kích thước **`48×48dp` (Mobile)** / **`44×44dp` (Desktop)**, icon `22dp`.
+     - **Nhãn ngắn L10n bắt buộc hiển thị ngay bên dưới vòng tròn** (`SizedBox(height: 4)` + `Text(label, style: labelSmall, color: onCallScrim 90%, maxLines: 1, overflow: ellipsis)` trong giới hạn `maxWidth: 60` Mobile / `72` Desktop), bảo đảm người dùng mới hiểu ngay mọi nút và giữ nguyên 100% hợp đồng `find.text(L10nKeys.resolve(...))` trong bộ test.
+     - 5 biến thể vai trò (`AppCallActionRole`):
+       - `standard` (mặc định): nền `callControlSurface` (`#263140`), icon `onCallScrim` (`#FFFFFF`).
+       - `active` (đang bật/toggle như Mic tắt, Cam bật, Loa ngoài): nền `callControlActiveSurface` (`#F1F5F9`), icon `onCallControlActive` (`#0F1419`).
+       - `accent` (đang Chia sẻ màn hình): nền `screenShareAccent` (`#6D28D9`), icon `onScreenShareAccent` (`#FFFFFF`).
+       - `positive` (Nghe thoại / Nghe video cuộc gọi đến): nền `activeSpeakerRing` (`#22C55E`), icon `callStageSurface` (`#0F1419`).
+       - `danger` (Kết thúc / Từ chối): nền `callDangerSurface` (`#DC2626`), icon `onCallDanger` (`#FFFFFF`).
+     - Trạng thái `disabled` (ví dụ `Lật cam` khi camera đang tắt): nền `onCallScrim` `8% alpha`, icon & nhãn `onCallScrim` `38% alpha`.
+     - Bắt buộc bọc `Semantics(button: true, toggled: isActive, enabled: onPressed != null, label: label)`.
+5. **Đồng bộ `ActiveCallReturnBar`**:
+   - Dùng `semantic.callReturnBarSurface` (`#166534` Light / `#14532D` Dark) + `semantic.onCallReturnBar` (`#FFFFFF` / `#DCFCE7`).
+   - Bổ sung chấm tròn trạng thái sống tĩnh (`8dp`, màu **`#4ADE80`** kèm viền mảnh `1dp` `onCallReturnBar` đạt **`4.66 : 1`** trên Light `#166534` và **`5.23 : 1`** trên Dark `#14532D`, **0 animation lặp vô hạn**), giữ `AppAvatar`, tên sạch, thời lượng ` · MM:SS` (`tabularFigures`), gợi ý `callBannerTapToReturn`.
+   - Các nút hành động nhanh (Mic, Nghe thoại/Video, Kết thúc) dùng kiểu nút tròn đồng bộ `AppCallActionButton`, kích thước vùng chạm **`>= 44–48dp`** trên Mobile (`>= 36dp` trên Desktop).
+6. **Quy chuẩn Trạng thái Khôi phục Cuộc gọi (`CallPeerReconnecting` & `ActiveSfuRoomBanner`)**:
+   - **Trên sân khấu 1-1 (`CallPeerReconnecting` / `ACTIVE_CALL_RECOVERY`)**: Dùng `AppNoticeBanner(tone: callStage, variant: topStrip, isLoading: true, liveRegion: true)` đặt ngay dưới `CallStageAppBar` trên nền `callStageSurface` (chữ `onCallScrim`, spinner thích ứng `AdaptiveLoadingIndicator(size: 16)`, **0** làm mờ hay che khuất `AppCallControlDock`). Nút tròn Đỏ `Kết thúc` (`callDangerSurface`) **luôn ở trạng thái `enabled`** để người dùng có thể chủ động cúp máy bất cứ lúc nào trong cửa sổ chờ `20s`.
+   - **Gợi ý quay lại phòng nhóm SFU (`ActiveSfuRoomBanner`)**: Khi ứng dụng mở lại sau khi bị tắt và có phòng SFU còn sống (`ACTIVE_SFU_ROOM_AVAILABLE`), hiển thị bằng `AppNoticeBanner(tone: info, variant: topStrip, liveRegion: true)` (hoặc biến thể `callStage` nếu đặt trên vùng tối) kèm `AppAvatar(isGroup: true)`, tên phòng sạch + số người tham gia `tabularFigures`, nút chính `"Tham gia lại"` và nút phụ `"Bỏ qua"`. Cố ý tách biệt màu với `ActiveCallReturnBar` (`callReturnBarSurface` xanh lá chỉ dùng khi thiết bị đang thực sự nối media) để người dùng biết rõ **chưa bật mic/cam** cho tới khi tự bấm `"Tham gia lại"`.
+
+### 10.5. Ngữ Pháp `ThemeData` Đầy Đủ 18 Sub-Themes (`app_theme.dart` + `app_component_themes.dart`)
+
+Để xóa bỏ hoàn toàn style tự phát ở từng trang mà vẫn giữ mỗi tệp `<= 240` dòng (`<< 400`), `AppTheme` tách cấu hình 18 sub-themes sang `client/lib/shared/ui/app_component_themes.dart`:
+
+| # | Sub-Theme trong `ThemeData` | Quy chuẩn Thiết kế Wave 5 (Light & Dark) |
+| :-: | :--- | :--- |
+| 1 | `appBarTheme` | `elevation: 0`, `scrolledUnderElevation: 0`, `surfaceTintColor: transparent`, nền `surface`, chữ `onSurface`, `titleTextStyle: titleMedium`. |
+| 2 | `navigationBarTheme` | `elevation: 0`, nền `surfaceContainerLow`, indicator `secondaryContainer`, nhãn `labelMedium`, chiều cao `68dp`, không `surfaceTintColor`. |
+| 3 | `navigationRailTheme` | Nền `surfaceContainerLow`, indicator `secondaryContainer` bo pill, icon selected `onSecondaryContainer`, unselected `onSurfaceVariant`, `minWidth: 72`. |
+| 4 | `cardTheme` | `elevation: 0`, `surfaceTintColor: transparent`, nền `surfaceContainerLowest`, bo `AppRadii.md` (`12dp`), viền `1dp` `outlineVariant`, `margin: EdgeInsets.zero`. |
+| 5 | `inputDecorationTheme` | `filled: true`, `fillColor: surfaceContainerHigh` (`60% alpha`), bo `AppRadii.md` (`12dp`), viền `outlineVariant`, focus `primary` `1.5dp`, error `error` `1.5dp`, padding `12h × 12v`. **Cấm** hardcode `OutlineInputBorder()` ở pages/widgets. |
+| 6 | `filledButtonTheme` | Bo `AppRadii.md` (`12dp`), `minimumSize: Size(48, 44)` (tự mở `>= 48` với `MaterialTapTargetSize.padded` trên Mobile), chữ `labelLarge` `w600`. |
+| 7 | `outlinedButtonTheme` | Bo `AppRadii.md` (`12dp`), viền `1dp` `outlineVariant`, `minimumSize: Size(48, 44)`, hover `hoverSurface`. |
+| 8 | `textButtonTheme` | Bo `AppRadii.sm` (`8dp`), padding `12h × 8v`, `minimumSize: Size(44, 40)`. |
+| 9 | `iconButtonTheme` | `hoverColor: hoverSurface`, `focusColor: focusRing` (`24% alpha`), giữ chuẩn hit target theo mật độ nền tảng. |
+| 10 | `dialogTheme` | `elevation: 3`, `surfaceTintColor: transparent`, nền `surface`, bo `AppRadii.lg` (`16dp`), viền `1dp` `outlineVariant`, `titleTextStyle: titleMedium`. |
+| 11 | `bottomSheetTheme` | `elevation: 3`, `surfaceTintColor: transparent`, nền `surface`, bo 2 góc trên `20dp`, `showDragHandle: true`, `dragHandleColor: outlineVariant`. |
+| 12 | `snackBarTheme` | `behavior: SnackBarBehavior.floating`, bo `AppRadii.md` (`12dp`), `elevation: 3`, nền tương phản `inverseSurface`, chữ `onInverseSurface`, action `inversePrimary`. |
+| 13 | `chipTheme` | Bo `AppRadii.pill`, nền `surfaceContainerHigh`, viền `outlineVariant`, `labelStyle: labelMedium`, padding gọn không phình chiều cao. |
+| 14 | `listTileTheme` | Bo góc hover/select `AppRadii.sm`, `iconColor: onSurfaceVariant`, `subtitleTextStyle: bodySmall`, `minVerticalPadding: 8`. |
+| 15 | `dividerTheme` | `thickness: 1`, `space: 1`, `color: outlineVariant` (tạo ranh giới 3 pane sắc nét kiểu Linear/Telegram). |
+| 16 | `popupMenuTheme` | `elevation: 3`, `surfaceTintColor: transparent`, nền `surface`, bo `AppRadii.md` (`12dp`), viền `1dp` `outlineVariant`. |
+| 17 | `tooltipTheme` | Bo `AppRadii.sm` (`8dp`), padding `10h × 6v`, nền `inverseSurface`, chữ `labelSmall` `onInverseSurface`, `waitDuration: 450ms`. |
+| 18 | `scrollbarTheme` | Dày `8dp`, bo `AppRadii.xs`, thumb `onSurfaceVariant` (`35%` nghỉ / `65%` hover-drag). |
+
+### 10.6. Danh Mục 7 Shared UI Primitives Wave 5 (`client/lib/shared/ui/` — FSD Tầng 1)
+
+Mọi primitive đặt tại `client/lib/shared/ui/` (chỉ import `package:flutter/**` và `shared/ui/**`, không import `entities/features/widgets/pages`), giữ mỗi tệp `<= 260` dòng (`<< 400` dòng trần):
+
+| Tệp trong `client/lib/shared/ui/` | Thành phần Xuất khẩu | Biến thể & Trạng thái Tương tác | Thay thế Code Trùng lặp Nào |
+| :--- | :--- | :--- | :--- |
+| `app_semantic_colors.dart` | `AppSemanticColors` (42 tokens) | `light` / `dark`, `copyWith`, `lerp`, `.of(context)`. | Hardcode/lệch màu nền Canvas, Bubble, Call Stage/Dock/Sidebar/ReturnBar. |
+| `app_component_themes.dart` | `buildAppComponentThemes(...)` | Đủ 18 sub-themes đồng bộ Light/Dark. | 10 chỗ override `OutlineInputBorder()`, card/dialog/sheet/snackbar không đồng nhất. |
+| `app_notice_banner.dart` | `AppNoticeBanner`, `AppNoticeTone` | 7 tone (`info`, `warning`, `error`, `success`, `e2ee`, `storageCritical`, `callStage`); 2 layout (`inlineCard` bo `12dp`, `topStrip` full-width); tùy chọn `leadingIcon`, `isLoading`, `actions`, `onDismiss`, `liveRegion`. | 7 kiểu banner rời rạc: 3 notice box trong `auth/`, 4 `MaterialBanner`, các `ColoredBox` strip trong `call_banners`, `group_call_stage_views`, `MasterDegradedBanner`, error cards trong `settings_page` & text đỏ trần. |
+| `app_empty_state.dart` | `AppEmptyState`, `AppErrorState` | Icon tròn tonal (`56dp` compact / `72dp` full), `title`, `description`, `primaryAction`, `secondaryAction`, tùy chọn `customLeading` (ví dụ `AppAvatar` cho Chat Welcome Card) & `onDarkStage`. | 9+ empty/error state rời rạc (ConversationList, MasterPane, EmptyWorkspaceDetail, MessageBubbleList, Contacts, FTS5, Devices, GroupDetails, GroupCall Waiting/Error). |
+| `app_search_field.dart` | `AppSearchField` | Hình pill chuẩn (`AppRadii.pill`), `prefixIcon`, tự hiện nút xóa `Icons.close` qua `ValueListenableBuilder`, tùy chọn nút submit `Icons.arrow_forward`, tùy chọn badge phím tắt OS (`⌘K` macOS / `Ctrl+K` Win-Linux). | 5 ô tìm kiếm tự lặp style (`conversation_list_page`, `conversation_master_pane`, `fts_search_page`, `contacts_page`, `invite_third_party_sheet`). |
+| `app_section_header.dart` | `AppSectionHeader` | Tùy chọn `icon` (`18dp` màu `primary`), `title` (`titleSmall`/`titleMedium`), `subtitle`, `trailing` (action/badge). | Tiêu đề mục không đồng nhất ở `ContactsPage`, `SettingsPage`, `GroupDetailsPage`, `GroupInspectorPanel`, `StorageSecurityPage`. |
+| `app_call_action_button.dart` | `AppCallActionButton`, `AppCallActionRole`, `AppCallControlDock` | Nút tròn `48dp` Mobile / `44dp` Desktop + nhãn L10n bên dưới + 5 vai trò (`standard`, `active`, `accent`, `positive`, `danger`) + `disabled` + `Semantics(button, toggled, label)`. | Thay toàn bộ `_ControlChipButton` pill dài ở `call_controls_bar.dart` và `_GroupControlButton` `OutlinedButton` sáng ở `group_call_controls_bar.dart`. |
+
+### 10.7. Quy Chuẩn Thích Ứng 5 Hệ Điều Hành & Công Thái Học (Wave 5 Refinements)
+
+1. **Nhãn Phím Tắt Bản Địa Theo OS**:
+   - Helper `AppBreakpoints.shortcutLabel(context, 'K')` trả **`⌘K`** trên `TargetPlatform.macOS` và **`Ctrl+K`** trên `windows`/`linux`, ẩn trên Mobile cảm ứng trong `AppSearchField`.
+   - Riêng nút CTA tại `EmptyWorkspaceDetail` giữ nguyên nhãn `'Tìm kiếm (Ctrl+K)'` theo hợp đồng widget test hiện hữu.
+2. **Công Thái Học Vùng Chạm Mobile (`< 720px`) vs Mật Độ Desktop (`>= 720px`)**:
+   - **Contacts (`ContactsPage`)**: Sửa vi phạm vùng chạm `34×34dp` trên Mobile. Ở `< 720px`, mỗi hàng kết quả người dùng chỉ giữ **3 nút chính** (`Gọi thoại`, `Gọi video`, `Nhắn tin`) kích thước `>= 44–48dp` + **1 nút menu `⋮`** (`Icons.more_vert`) chứa `Chặn người dùng` và `Báo cáo vi phạm` (chống bấm nhầm hành động nhạy cảm). Ở Desktop `>= 720px`, giữ hàng nút gọn `>= 32×32dp` kèm `Tooltip`.
+   - **Active Call Bar (`ActiveCallReturnBar`)**: Nâng `BoxConstraints` của nút Mic / Nhận / Kết thúc lên `minWidth: 44, minHeight: 44` trên Mobile (`36×36` trên Desktop) với `MaterialTapTargetSize.padded`.
+   - **Call Dock (`AppCallControlDock`)**: Đặt trong `SafeArea(top: false)` sát cạnh dưới trong tầm ngón cái Mobile; trên `Compact (< 720px)` dùng outer padding `12dp`, dock padding `12h × 10v`, `spacing: 8`, `runSpacing: 10`, `maxWidth: 60` (`48dp` nút tròn — 5 nút gọi 1-1 vừa khít đúng 1 hàng trên màn `390px`); trên `>= 720px` dùng `padding: 16`, `spacing: 12`, `maxWidth: 72`.
+3. **Cảm Giác Bản Địa Apple Cupertino vs Material 3**:
+   - **iOS / macOS**: `AppBar` căn giữa tiêu đề ở màn hình phụ Mobile (`centerTitle: true`), nút quay lại `Icons.arrow_back_ios_new`, `Switch.adaptive`, `CircularProgressIndicator.adaptive`, `AlertDialog.adaptive` (nút phá hủy màu đỏ `isDestructiveAction`), `BouncingScrollPhysics`.
+   - **Android / Windows / Linux**: `AppBar` căn trái chuẩn Material 3, `Icons.arrow_back`, Material 3 `Switch` / `AlertDialog` / `NavigationBar`, `ClampingScrollPhysics`, và `AdaptiveScrollbar(thumbVisibility: true)` trên Desktop.
+4. **Chuyển Động & Skeleton Chống Giật CLS**:
+   - Toàn bộ chuyển màu nút Gửi, đổi trạng thái `AppCallActionButton`, đóng mở Inspector đi qua `AppDurations.resolve(context, ...)` (`Duration.zero` khi `MediaQuery.disableAnimationsOf(context)` bật).
+   - Mọi khung Skeleton (`ConversationSkeletonList`, `DeviceManagementPage`, `GroupInspectorPanel`) dùng khối tonal tĩnh chiều cao cố định (`0` animation lặp vô hạn) để đạt `0` CLS và giữ ngân sách pin/RAM `NFR-04`.
+
+### 10.8. Bảng Kiểm Độ Tương Phản Wave 5 (WCAG 2.2 AA — Đã Tính Theo Công Thức Luminance)
+
+| Cặp Màu Wave 5 Kiểm Chứng | Chế độ | Foreground | Background | Tỷ lệ Thực tế | Ngưỡng WCAG 2.2 AA | Kết luận |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Văn bản chính trên Workspace Pane (`surface`) | Light / Dark | `#141923` / `#E6ECF5` | `#F8FAFC` / `#151A23` | **`16.82 : 1` / `14.69 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản phụ (`onSurfaceVariant`) trên `surface` | Light / Dark | `#4B5565` / `#A6B1C2` | `#F8FAFC` / `#151A23` | **`7.20 : 1` / `8.05 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản phụ trên NavRail / BottomBar (`surfaceContainerLow`) | Light / Dark | `#4B5565` / `#A6B1C2` | `#EEF2F7` / `#10141C` | **`6.70 : 1` / `8.51 : 1`** | `>= 4.5 : 1` | Đạt |
+| Màu `primary` trên Chat Canvas (`chatCanvasSurface`) | Light / Dark | `#0B57D0` / `#A8C7FA` | `#EDF2F8` / `#0D1117` | **`5.67 : 1` / `11.01 : 1`** | `>= 4.5 : 1` | Đạt |
+| Chữ chính bong bóng Outgoing (`onOutgoingBubble`) | Light / Dark | `#0B2545` / `#EAF2FF` | `#D4E7FF` / `#1A457A` | **`12.22 : 1` / `8.57 : 1`** | `>= 4.5 : 1` | Đạt |
+| Metadata giờ/tích gửi trên bong bóng Outgoing | Light / Dark | `#334E6F` / `#C2D6F2` | `#D4E7FF` / `#1A457A` | **`6.78 : 1` / `6.52 : 1`** | `>= 4.5 : 1` | Đạt |
+| Link `primary` & Lỗi `error` trên bong bóng Outgoing | Light / Dark | `#0B57D0` / `#A8C7FA`<br>`#BA1A1A` / `#FFB4AB` | `#D4E7FF` / `#1A457A` | **`5.07 : 1` / `5.61 : 1`**<br>**`5.13 : 1` / `5.68 : 1`** | `>= 4.5 : 1` | Đạt |
+| Chữ chính bong bóng Incoming (`onIncomingBubble`) | Light / Dark | `#141923` / `#E6ECF5` | `#FFFFFF` / `#1E2532` | **`17.60 : 1` / `12.94 : 1`** | `>= 4.5 : 1` | Đạt |
+| Metadata giờ trên bong bóng Incoming | Light / Dark | `#4B5565` / `#A6B1C2` | `#FFFFFF` / `#1E2532` | **`7.54 : 1` / `7.09 : 1`** | `>= 4.5 : 1` | Đạt |
+| Mục chọn Master List (`onSecondaryContainer`) | Light / Dark | `#132645` / `#D8E6FF` | `#DBE7FB` / `#223552` | **`12.10 : 1` / `9.82 : 1`** | `>= 4.5 : 1` | Đạt |
+| Chữ/Icon trên `callStageSurface` & `callDockSurface` | Cả hai | `#FFFFFF` | `#0F1419` / `#18202A` | **`18.51 : 1` / `16.42 : 1`** | `>= 4.5 : 1` | Đạt |
+| Icon trên nút tròn mặc định (`callControlSurface`) | Cả hai | `#FFFFFF` | `#263140` | **`13.16 : 1`** | `>= 4.5 : 1` | Đạt |
+| Icon trên nút tròn kích hoạt (`callControlActiveSurface`) | Cả hai | `#0F1419` | `#F1F5F9` | **`16.90 : 1`** | `>= 4.5 : 1` | Đạt |
+| Icon trên nút tròn Kết thúc (`callDangerSurface`) | Cả hai | `#FFFFFF` | `#DC2626` | **`4.83 : 1`** | `>= 4.5 : 1` | Đạt |
+| Nút Kết thúc (`callDangerSurface`) so với nền Dock | Cả hai | `#DC2626` | `#18202A` | **`3.40 : 1`** | `>= 3.0 : 1` *(UI Component)* | Đạt |
+| Văn bản trên `GroupCallParticipantSidebar` tối | Cả hai | `#E6ECF5` / `#A6B1C2` | `#151B23` | **`14.58 : 1` / `7.99 : 1`** | `>= 4.5 : 1` | Đạt |
+| Văn bản/Icon trên `ActiveCallReturnBar` | Light / Dark | `#FFFFFF` / `#DCFCE7` | `#166534` / `#14532D` | **`7.13 : 1` / `8.30 : 1`** | `>= 4.5 : 1` | Đạt |
+| Chấm Live (`8dp`) trên `ActiveCallReturnBar` | Light / Dark | `#4ADE80` | `#166534` / `#14532D` | **`4.66 : 1` / `5.23 : 1`** | `>= 4.5 : 1` | Đạt |

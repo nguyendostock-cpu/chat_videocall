@@ -8,6 +8,7 @@ import 'package:chat_client/pages/chat/conversation_list_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
+import 'package:chat_client/widgets/chat/conversation_master_tiles.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -80,35 +81,149 @@ void main() {
       expect(updated.map((e) => e.id).toList(), <String>['c2']);
     });
 
-    testWidgets('should render cold-start conversations from local cache', (tester) async {
-      // Arrange
-      when(() => sdk.listConversations(limit: 50)).thenAnswer(
-        (_) async => const <ConversationSummaryDto>[
-          ConversationSummaryDto(
-            id: 'c1',
-            isGroup: true,
-            title: 'Nhóm Dự Án',
-            unreadCount: 3,
-            lastMessagePreview: 'Xin chào mọi người',
-            lastMessageAtMs: 500,
-          ),
-        ],
-      );
+    testWidgets(
+      'should render cold-start conversations with bottom NavigationBar and unread badges',
+      (tester) async {
+        // Arrange
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: <Override>[chatCoreSdkProvider.overrideWithValue(sdk)],
-          child: const MaterialApp(home: ConversationListPage()),
+        when(() => sdk.listConversations(limit: 50)).thenAnswer(
+          (_) async => const <ConversationSummaryDto>[
+            ConversationSummaryDto(
+              id: 'c1',
+              isGroup: true,
+              title: 'Nhóm Dự Án',
+              unreadCount: 3,
+              lastMessagePreview: 'Xin chào mọi người',
+              lastMessageAtMs: 500,
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: <Override>[chatCoreSdkProvider.overrideWithValue(sdk)],
+            child: const MaterialApp(home: ConversationListPage()),
+          ),
+        );
+
+        // Act
+        await tester.pumpAndSettle();
+
+        // Assert
+        expect(find.byType(NavigationBar), findsOneWidget);
+        expect(find.text('Nhóm Dự Án'), findsOneWidget);
+        expect(find.text('Xin chào mọi người'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ConversationMasterTile),
+            matching: find.text('3'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('3'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'should render newly arrived conversation when starting from empty list',
+      (tester) async {
+        // Arrange
+        when(() => sdk.listConversations(limit: 50)).thenAnswer(
+          (_) async => <ConversationSummaryDto>[],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: <Override>[chatCoreSdkProvider.overrideWithValue(sdk)],
+            child: const MaterialApp(home: ConversationListPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Chưa có cuộc trò chuyện nào.'), findsOneWidget);
+
+        // Act
+        eventsController.add(
+          const ConversationUpsertedEvent(
+            conversation: ConversationSummaryDto(
+              id: 'dm-1',
+              isGroup: false,
+              title: 'Alice Nguyễn',
+              unreadCount: 1,
+              lastMessagePreview: 'Chào bạn, mình nhắn thử nhé',
+              lastMessageAtMs: 900,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Assert
+        expect(find.text('Chưa có cuộc trò chuyện nào.'), findsNothing);
+        expect(find.text('Alice Nguyễn'), findsOneWidget);
+        expect(find.text('Chào bạn, mình nhắn thử nhé'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ConversationMasterTile),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test('should buffer ConversationUpsertedEvent arriving while initial load is in flight',
+        () async {
+      // Arrange
+      final completer = Completer<List<ConversationSummaryDto>>();
+      when(() => sdk.listConversations(limit: 50)).thenAnswer((_) => completer.future);
+
+      final container = ProviderContainer(
+        overrides: <Override>[chatCoreSdkProvider.overrideWithValue(sdk)],
+      );
+      addTearDown(container.dispose);
+
+      container.listen(coreEventsProvider, (_, __) {});
+      container.listen(conversationListProvider, (_, __) {});
+      await Future<void>.delayed(Duration.zero);
+
+      // Act: push event BEFORE initial listConversations resolves
+      eventsController.add(
+        const ConversationUpsertedEvent(
+          conversation: ConversationSummaryDto(
+            id: 'dm-race',
+            isGroup: false,
+            title: 'Minh Trần',
+            unreadCount: 1,
+            lastMessagePreview: 'Tin nhắn đến sớm',
+            lastMessageAtMs: 777,
+          ),
         ),
       );
-
-      // Act
-      await tester.pumpAndSettle();
+      await Future<void>.delayed(Duration.zero);
+      completer.complete(<ConversationSummaryDto>[]);
+      final resolved = await container.read(conversationListProvider.future);
 
       // Assert
-      expect(find.text('Nhóm Dự Án'), findsOneWidget);
-      expect(find.text('Xin chào mọi người'), findsOneWidget);
-      expect(find.text('3'), findsOneWidget);
+      expect(resolved.length, 1);
+      expect(resolved.first.id, 'dm-race');
+      expect(resolved.first.title, 'Minh Trần');
     });
   });
 

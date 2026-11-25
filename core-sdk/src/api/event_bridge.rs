@@ -12,6 +12,7 @@ use chat_proto::v1::wire_payload;
 use crate::storage::LocalStorage;
 use crate::transport::{SdkEvent, WsPushEvent, WsTransport as _};
 
+use super::conversation_sync::spawn_hydrate_if_title_missing;
 use super::dto::{ConnectionStateDto, CoreEvent};
 use super::error::CoreErrorCode;
 use super::event_queries::translate_sdk_event;
@@ -198,14 +199,7 @@ async fn handle_server_payload(runtime: &Arc<CoreRuntime>, payload: proto::WireP
             );
         }
         Some(wire_payload::Body::ConversationEvent(evt)) => {
-            let current_user = runtime.current_user_id();
-            log_live_err(
-                "ConversationEvent",
-                runtime
-                    .sync()
-                    .apply_live_conversation_event(&evt, current_user.as_deref(), now_ms)
-                    .await,
-            );
+            handle_live_conversation_event(runtime, &evt, now_ms).await;
         }
         Some(wire_payload::Body::UserBlockSyncEvent(evt)) => {
             log_live_err(
@@ -248,6 +242,24 @@ fn log_live_err<T>(event_name: &'static str, res: Result<T, crate::transport::Tr
     }
 }
 
+async fn handle_live_conversation_event(
+    runtime: &Arc<CoreRuntime>,
+    evt: &proto::ConversationEvent,
+    now_ms: i64,
+) {
+    let needs_title = evt.event_kind == "CREATED" && evt.new_title.trim().is_empty();
+    let current_user = runtime.current_user_id();
+    let res = runtime
+        .sync()
+        .apply_live_conversation_event(evt, current_user.as_deref(), now_ms)
+        .await;
+    let ok = res.is_ok();
+    log_live_err("ConversationEvent", res);
+    if ok && needs_title {
+        spawn_hydrate_if_title_missing(runtime, evt.conversation_id.clone());
+    }
+}
+
 async fn handle_live_message_deliver(
     runtime: &Arc<CoreRuntime>,
     item: &proto::MessageItem,
@@ -256,8 +268,11 @@ async fn handle_live_message_deliver(
     match runtime.sync().apply_live_message(item, now_ms).await {
         Ok(Some(gap_req)) => {
             fill_detected_live_gap(runtime, &gap_req, item.seq_id, now_ms).await;
+            spawn_hydrate_if_title_missing(runtime, item.conversation_id.clone());
         }
-        Ok(None) => {}
+        Ok(None) => {
+            spawn_hydrate_if_title_missing(runtime, item.conversation_id.clone());
+        }
         Err(err) => log_live_err("MessageDeliver", Err::<(), _>(err)),
     }
 }

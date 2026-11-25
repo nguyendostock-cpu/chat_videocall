@@ -5,27 +5,78 @@ import 'package:flutter/material.dart';
 
 /// Empty detail placeholder displayed on desktop `>= 720px` before selecting a room.
 class EmptyWorkspaceDetail extends StatelessWidget {
-  const EmptyWorkspaceDetail({super.key});
+  const EmptyWorkspaceDetail({
+    this.onCreateConversation,
+    this.onOpenQuickSearch,
+    super.key,
+  });
+
+  final VoidCallback? onCreateConversation;
+  final VoidCallback? onOpenQuickSearch;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     return ColoredBox(
       color: colors.surfaceContainerLowest,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.xxl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(Icons.forum_outlined, size: 48, color: colors.onSurfaceVariant),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'Chọn một cuộc trò chuyện hoặc nhấn Ctrl/Cmd+K để tìm kiếm.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: colors.secondaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.forum_outlined,
+                    size: 36,
+                    color: colors.onSecondaryContainer,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Text(
+                  'Bắt đầu trò chuyện',
+                  style: textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Chọn một cuộc trò chuyện hoặc nhấn Ctrl/Cmd+K để tìm kiếm.',
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+                ),
+                if (onCreateConversation != null || onOpenQuickSearch != null) ...<Widget>[
+                  const SizedBox(height: AppSpacing.xl),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    alignment: WrapAlignment.center,
+                    children: <Widget>[
+                      if (onCreateConversation != null)
+                        FilledButton.icon(
+                          onPressed: onCreateConversation,
+                          icon: const Icon(Icons.add_comment_outlined, size: 18),
+                          label: const Text('Tạo hội thoại'),
+                        ),
+                      if (onOpenQuickSearch != null)
+                        OutlinedButton.icon(
+                          onPressed: onOpenQuickSearch,
+                          icon: const Icon(Icons.search, size: 18),
+                          label: const Text('Tìm kiếm (Ctrl+K)'),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -38,15 +89,18 @@ class AdaptiveWorkspaceNavRail extends StatelessWidget {
   const AdaptiveWorkspaceNavRail({
     required this.selectedIndex,
     required this.onDestinationSelected,
+    this.unreadCount = 0,
     super.key,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
+  final int unreadCount;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final badgeLabel = unreadCount > 99 ? '99+' : '$unreadCount';
     return SizedBox(
       width: AppSpacing.navRailWidth,
       child: NavigationRail(
@@ -54,22 +108,40 @@ class AdaptiveWorkspaceNavRail extends StatelessWidget {
         selectedIndex: selectedIndex,
         labelType: NavigationRailLabelType.all,
         onDestinationSelected: onDestinationSelected,
-        destinations: const <NavigationRailDestination>[
+        destinations: <NavigationRailDestination>[
           NavigationRailDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
-            label: Text('Chat'),
+            icon: Badge(
+              isLabelVisible: unreadCount > 0,
+              label: Text(
+                badgeLabel,
+                style: const TextStyle(
+                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                ),
+              ),
+              child: const Icon(Icons.chat_bubble_outline),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: unreadCount > 0,
+              label: Text(
+                badgeLabel,
+                style: const TextStyle(
+                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                ),
+              ),
+              child: const Icon(Icons.chat_bubble),
+            ),
+            label: const Text('Chat'),
           ),
-          NavigationRailDestination(
+          const NavigationRailDestination(
             icon: Icon(Icons.contacts_outlined),
             selectedIcon: Icon(Icons.contacts),
             label: Text('Danh bạ'),
           ),
-          NavigationRailDestination(
+          const NavigationRailDestination(
             icon: Icon(Icons.search),
-            label: Text('Tìm FTS5'),
+            label: Text('Tìm kiếm'),
           ),
-          NavigationRailDestination(
+          const NavigationRailDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
             label: Text('Cài đặt'),

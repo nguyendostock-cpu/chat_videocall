@@ -9,6 +9,7 @@ pub use outbox::{
     OutboxE2eeEncryptor, SEND_STATUS_FAILED_NO_PERMISSION, SEND_STATUS_FAILED_PAYLOAD_TOO_LARGE,
     SEND_STATUS_FAILED_RETRYABLE, SEND_STATUS_SENDING, SEND_STATUS_SENT,
 };
+pub(crate) use watermark_sync::build_message_preview;
 pub use watermark_sync::{
     DEFAULT_FETCH_DELTA_LIMIT, DEFAULT_INLINE_DELTA_THRESHOLD, InboundDecryptResult,
     InboundE2eeDecryptor, MAX_ROOMS_PER_WATERMARK_FRAME, META_LAST_EDIT_CURSOR_MS,

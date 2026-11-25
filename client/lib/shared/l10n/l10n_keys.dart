@@ -39,6 +39,7 @@ abstract final class L10nKeys {
   static const String callPhaseActive = 'call.phase.active';
   static const String callPhaseReconnecting = 'call.phase.reconnecting';
   static const String callPhaseEnded = 'call.phase.ended';
+  static const String callPhaseReturning = 'call.phase.returning';
   static const String callActionAcceptAudio = 'call.action.accept_audio';
   static const String callActionAcceptVideo = 'call.action.accept_video';
   static const String callActionDecline = 'call.action.decline';
@@ -52,8 +53,17 @@ abstract final class L10nKeys {
   static const String callActionRouteSpeaker = 'call.action.route_speaker';
   static const String callActionRouteBluetooth = 'call.action.route_bluetooth';
   static const String callActionClose = 'call.action.close';
+  static const String callActionRedial = 'call.action.redial';
+  static const String callActionMinimize = 'call.action.minimize';
+  static const String callActionReturnToCall = 'call.action.return_to_call';
+  static const String callEndedDurationLabel = 'call.ended.duration_label';
   static const String callAudioFirstBanner = 'call.banner.audio_first_fallback';
   static const String callReconnectingBanner = 'call.banner.reconnecting';
+  static const String callBannerTapToReturn = 'call.banner.tap_to_return';
+  static const String callBannerOtherCallActive = 'call.banner.other_call_active';
+  static const String callRemoteMicMuted = 'call.remote.mic_muted';
+  static const String callRemoteCameraOff = 'call.remote.camera_off';
+  static const String callRemoteAudioFirst = 'call.remote.audio_first';
   static const String callEventMissed = 'call.event.missed';
   static const String callEventCanceled = 'call.event.canceled';
   static const String callEventRejected = 'call.event.rejected';

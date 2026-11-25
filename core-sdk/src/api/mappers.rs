@@ -21,7 +21,7 @@ use super::dto_auth::{
 use super::dto_chat::PageDirectionDto;
 pub(super) use super::mappers_chat::{
     map_conversation_detail, map_conversation_row, map_conversation_summary_resp, map_fts_hit,
-    map_message_row, summary_resp_to_row,
+    map_message_row, merge_remote_summary_row, summary_resp_to_row,
 };
 
 /// Maps API [`ClientPlatform`] to storage [`DeviceMemoryProfile`].

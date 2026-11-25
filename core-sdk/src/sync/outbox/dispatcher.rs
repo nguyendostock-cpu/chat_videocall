@@ -136,7 +136,7 @@ impl OutboxDispatcher {
         let payload = decode_outbox_payload(item)?;
         match transport.send_request(payload).await {
             Ok(reply) => {
-                self.handle_ack_reply(item, reply).await?;
+                self.handle_ack_reply(item, reply, now_ms).await?;
                 Ok(DispatchOutcome::Sent)
             }
             Err(err) if is_permanent_outbox_error(err.code()) => {
@@ -244,9 +244,12 @@ impl OutboxDispatcher {
         &self,
         item: &OutboxItemRow,
         reply: proto::WirePayload,
+        now_ms: i64,
     ) -> Result<(), TransportError> {
         match reply.body {
-            Some(wire_payload::Body::SendMessageAck(ack)) => self.apply_send_ack(item, ack).await,
+            Some(wire_payload::Body::SendMessageAck(ack)) => {
+                self.apply_send_ack(item, ack, now_ms).await
+            }
             Some(wire_payload::Body::EditMessageAck(ack)) => self.apply_edit_ack(item, ack).await,
             Some(wire_payload::Body::RevokeMessageAck(ack)) => {
                 self.apply_revoke_ack(item, ack).await
@@ -262,6 +265,7 @@ impl OutboxDispatcher {
         &self,
         item: &OutboxItemRow,
         ack: proto::SendMessageAck,
+        now_ms: i64,
     ) -> Result<(), TransportError> {
         let epoch = i64::from(ack.timeline_epoch);
         let seq = i64::try_from(ack.seq_id).unwrap_or(i64::MAX);
@@ -282,12 +286,14 @@ impl OutboxDispatcher {
             .delete_outbox_item(&item.client_msg_id)
             .await?;
         self.emit_event(SdkEvent::MessageUpserted {
-            conversation_id: ack.conversation_id,
+            conversation_id: ack.conversation_id.clone(),
             client_msg_id: ack.client_msg_id,
             server_msg_id: Some(ack.server_msg_id),
             seq_id: Some(ack.seq_id),
             send_status: SEND_STATUS_SENT.to_owned(),
         });
+        self.update_conversation_on_send_ack(&ack.conversation_id, epoch, seq, now_ms)
+            .await?;
         Ok(())
     }
 

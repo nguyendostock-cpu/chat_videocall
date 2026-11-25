@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
+import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
@@ -12,16 +14,20 @@ import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/pages/chat/adaptive_workspace_layouts.dart';
 import 'package:chat_client/pages/chat/fts_search_page.dart';
 import 'package:chat_client/pages/storage/storage_security_page.dart';
+import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/conversation_master_pane.dart';
 import 'package:chat_client/widgets/storage/low_storage_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// Platform-adaptive 1/2/3-pane workspace shell (`UI-D1`):
 /// - `< 720px` (`Compact`): 1-column stack navigation
@@ -89,16 +95,54 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     });
   }
 
+  void _pushCallPathIfNeeded(String targetPath) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null &&
+        router.routerDelegate.currentConfiguration.uri.path != Uri.parse(targetPath).path) {
+      unawaited(router.push(targetPath));
+    }
+  }
+
+  bool _guardExistingCall(String conversationId) => handleActiveCallGuard(
+        context,
+        callState: ref.read(callControllerProvider),
+        groupState: ref.read(groupCallControllerProvider),
+        conversationId: conversationId,
+        onNavigateCall: _pushCallPathIfNeeded,
+      );
+
   Future<void> _startGroupSfuFromMenu(ConversationSummaryDto conv) async {
-    final joined = await ref.read(groupCallControllerProvider.notifier).joinOrStartGroupCall(
-          conversationId: conv.id,
-          roomTitle: conv.title,
-        );
+    if (_guardExistingCall(conv.id)) return;
+    final safeTitle = safeConversationTitle(title: conv.title, isGroup: true);
+    final joined = await ref
+        .read(groupCallControllerProvider.notifier)
+        .joinOrStartGroupCall(conversationId: conv.id, roomTitle: safeTitle);
     if (!mounted) return;
     final gs = ref.read(groupCallControllerProvider);
     if (!joined && gs.errorMessage != null && gs.errorMessage!.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(gs.errorMessage!)));
     }
+  }
+
+  Future<void> _startDirectCallFromMenu(ConversationSummaryDto conv) async {
+    if (_guardExistingCall(conv.id)) return;
+    var peerUserId = '';
+    try {
+      final detail = await ref.read(chatCoreSdkProvider).getConversationDetails(conv.id);
+      final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
+      peerUserId = findDirectPeerUserId(detail: detail, localUserId: localUserId) ?? '';
+    } on Object {
+      // Keep empty peerUserId rather than misusing conversationId as userId.
+    }
+    if (!mounted) return;
+    final callId = await ref.read(callControllerProvider.notifier).startOutgoingCall(
+          conversationId: conv.id,
+          peerUserId: peerUserId,
+          peerDisplayName: safeConversationTitle(title: conv.title, isGroup: false),
+          mediaKind: CallMediaKind.video,
+        );
+    if (!mounted || callId == null) return;
+    _pushCallPathIfNeeded(AppRoutes.callPath(callId));
   }
 
   void _handleQuickSearchShortcut(WindowSizeClass sizeClass) {
@@ -158,6 +202,11 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     final transportStatus = ref.watch(
       telemetryTransportControllerProvider.select((s) => s.transport),
     );
+    final totalUnreadCount = conversationsAsync.asData?.value.fold<int>(
+          0,
+          (sum, item) => sum + (item.unreadCount > 0 ? item.unreadCount : 0),
+        ) ??
+        0;
     final selectedId = _selectedConversationId;
     final recentMedia = selectedId == null
         ? const <MessageDto>[]
@@ -170,11 +219,7 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     return LayoutBuilder(
       builder: (context, constraints) {
         final sizeClass = AppBreakpoints.fromWidth(constraints.maxWidth);
-        final masterPane = _buildMasterPane(
-          conversationsAsync,
-          connectionState,
-          transportStatus,
-        );
+        final masterPane = _buildMasterPane(conversationsAsync, connectionState, transportStatus);
         final searchPane = _buildSearchPane();
         final quickSearchPane = _buildSearchPane(quickSearch: true);
 
@@ -185,9 +230,11 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
                 selectedConversationId: _selectedConversationId,
                 selectedAnchorRowId: _selectedAnchorRowId,
                 selectedIsGroup: _selectedIsGroup,
+                totalUnreadCount: totalUnreadCount,
                 masterPane: masterPane,
                 searchPane: searchPane,
                 quickSearchPane: quickSearchPane,
+                onOpenConversation: _selectConversation,
                 onStartGroupSfuCall: widget.onStartGroupSfuCall,
                 onSelectNavIndex: (idx) => setState(() => _navIndex = idx),
                 onBackFromRoom: () => setState(() => _selectedConversationId = null),
@@ -201,10 +248,13 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
                 selectedConversationId: _selectedConversationId,
                 selectedAnchorRowId: _selectedAnchorRowId,
                 selectedIsGroup: _selectedIsGroup,
+                totalUnreadCount: totalUnreadCount,
                 recentMediaMessages: recentMedia,
                 masterPane: masterPane,
                 searchPane: searchPane,
                 quickSearchPane: quickSearchPane,
+                onOpenConversation: _selectConversation,
+                onCreateConversation: () => unawaited(_showCreateConversationDialog()),
                 onStartGroupSfuCall: widget.onStartGroupSfuCall,
                 onSelectNavIndex: (idx) => setState(() {
                   _navIndex = idx;
@@ -293,14 +343,7 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
     } else if (conv.isGroup) {
       unawaited(_startGroupSfuFromMenu(conv));
     } else {
-      unawaited(
-        ref.read(callControllerProvider.notifier).startOutgoingCall(
-              conversationId: conv.id,
-              peerUserId: conv.id,
-              peerDisplayName: conv.title,
-              mediaKind: CallMediaKind.video,
-            ),
-      );
+      unawaited(_startDirectCallFromMenu(conv));
     }
   }
 

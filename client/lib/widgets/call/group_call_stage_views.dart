@@ -1,11 +1,14 @@
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/e2ee/e2ee_badge.dart';
 import 'package:chat_client/widgets/settings/transport_region_chip.dart';
 import 'package:flutter/material.dart';
 
-/// Top AppBar for `GroupCallPage` displaying room title, `[🔒 SFrame]`, geo-region, `N/16`, and sidebar toggle.
+export 'package:chat_client/widgets/call/active_call_return_bar.dart' show CallLiveDurationText;
+
+/// Top AppBar for `GroupCallPage` displaying minimize, title, `[🔒 SFrame]`, geo-region, `N/16`, duration, and sidebar toggle.
 class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
   const GroupCallAppBar({
     required this.roomTitle,
@@ -14,6 +17,8 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.isExpanded,
     required this.locale,
     required this.onToggleSidebar,
+    this.connectedAtMs,
+    this.onMinimizePressed,
     this.e2eeSframeEnabled = false,
     this.onTapSframe,
     this.transportStatus,
@@ -26,6 +31,8 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool isExpanded;
   final String locale;
   final VoidCallback onToggleSidebar;
+  final int? connectedAtMs;
+  final VoidCallback? onMinimizePressed;
   final bool e2eeSframeEnabled;
   final VoidCallback? onTapSframe;
   final TransportRegionStatus? transportStatus;
@@ -41,6 +48,14 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
             ? fallbackTitle
             : L10nKeys.resolve(L10nKeys.callGroupTitle, locale: locale));
     return AppBar(
+      automaticallyImplyLeading: onMinimizePressed == null,
+      leading: onMinimizePressed != null
+          ? IconButton(
+              icon: const Icon(Icons.keyboard_arrow_down_rounded),
+              tooltip: L10nKeys.resolve(L10nKeys.callActionMinimize, locale: locale),
+              onPressed: onMinimizePressed,
+            )
+          : null,
       title: Row(
         children: <Widget>[
           Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)),
@@ -72,6 +87,13 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
               style: const TextStyle(fontFeatures: <FontFeature>[FontFeature.tabularFigures()]),
             ),
           ),
+          if (connectedAtMs != null) ...<Widget>[
+            const SizedBox(width: 6),
+            CallLiveDurationText(
+              connectedAtMs: connectedAtMs!,
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ],
         ],
       ),
       actions: <Widget>[
@@ -88,10 +110,7 @@ class GroupCallAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 /// Live banner displayed during `RECONNECT_MEDIA` (`<= 5s`, `US-025`).
 class ReconnectingSfuBanner extends StatelessWidget {
-  const ReconnectingSfuBanner({
-    required this.locale,
-    super.key,
-  });
+  const ReconnectingSfuBanner({required this.locale, super.key});
 
   final String locale;
 
@@ -111,10 +130,9 @@ class ReconnectingSfuBanner extends StatelessWidget {
               const SizedBox(width: 10),
               Text(
                 L10nKeys.resolve(L10nKeys.callGroupSfuReconnecting, locale: locale),
-                style: Theme.of(context)
-                    .textTheme
-                    .labelMedium
-                    ?.copyWith(color: colors.onSecondaryContainer),
+                style: Theme.of(
+                  context,
+                ).textTheme.labelMedium?.copyWith(color: colors.onSecondaryContainer),
               ),
             ],
           ),
@@ -126,10 +144,7 @@ class ReconnectingSfuBanner extends StatelessWidget {
 
 /// Non-blocking Wayland ScreenCast Portal wait banner (`US-029`).
 class WaylandWaitingBanner extends StatelessWidget {
-  const WaylandWaitingBanner({
-    required this.locale,
-    super.key,
-  });
+  const WaylandWaitingBanner({required this.locale, super.key});
 
   final String locale;
 
@@ -147,10 +162,9 @@ class WaylandWaitingBanner extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               L10nKeys.resolve(L10nKeys.screenShareWaylandWaiting, locale: locale),
-              style: Theme.of(context)
-                  .textTheme
-                  .labelMedium
-                  ?.copyWith(color: colors.onTertiaryContainer),
+              style: Theme.of(
+                context,
+              ).textTheme.labelMedium?.copyWith(color: colors.onTertiaryContainer),
             ),
           ],
         ),
@@ -161,11 +175,7 @@ class WaylandWaitingBanner extends StatelessWidget {
 
 /// Dismissible informational banner for stage auto-revoke or Make-Before-Break fallback notices.
 class GroupCallNoticeBanner extends StatelessWidget {
-  const GroupCallNoticeBanner({
-    required this.message,
-    required this.onDismiss,
-    super.key,
-  });
+  const GroupCallNoticeBanner({required this.message, required this.onDismiss, super.key});
 
   final String message;
   final VoidCallback onDismiss;
@@ -174,9 +184,7 @@ class GroupCallNoticeBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialBanner(
       content: Text(message),
-      actions: <Widget>[
-        TextButton(onPressed: onDismiss, child: const Icon(Icons.close)),
-      ],
+      actions: <Widget>[TextButton(onPressed: onDismiss, child: const Icon(Icons.close))],
     );
   }
 }

@@ -20,6 +20,7 @@ class ParsedCallSignalPayload {
     this.audioFirstFallbackActive,
     this.micMuted,
     this.cameraEnabled,
+    this.screenShareActive,
   });
 
   final String? conversationId;
@@ -37,6 +38,7 @@ class ParsedCallSignalPayload {
   final bool? audioFirstFallbackActive;
   final bool? micMuted;
   final bool? cameraEnabled;
+  final bool? screenShareActive;
 
   static ParsedCallSignalPayload parse(String payloadJson) {
     final trimmed = payloadJson.trim();
@@ -77,6 +79,8 @@ class ParsedCallSignalPayload {
             _readBool(decoded, 'audioFirstFallbackActive'),
         micMuted: _readBool(decoded, 'mic_muted') ?? _readBool(decoded, 'micMuted'),
         cameraEnabled: _readBool(decoded, 'camera_enabled') ?? _readBool(decoded, 'cameraEnabled'),
+        screenShareActive:
+            _readBool(decoded, 'screen_share_active') ?? _readBool(decoded, 'screenShareActive'),
       );
     } on FormatException {
       return const ParsedCallSignalPayload();

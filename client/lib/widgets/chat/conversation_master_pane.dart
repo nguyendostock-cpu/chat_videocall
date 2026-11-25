@@ -6,6 +6,7 @@ import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/conversation_master_tiles.dart';
 import 'package:flutter/material.dart';
@@ -73,9 +74,12 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
   List<ConversationSummaryDto> _filter(List<ConversationSummaryDto> all) {
     if (_filterQuery.isEmpty) return all;
     return all.where((item) {
-      final titleMatch = item.title.toLowerCase().contains(_filterQuery);
+      final safeTitle = safeConversationTitle(
+        title: item.title,
+        isGroup: item.isGroup,
+      ).toLowerCase();
       final previewMatch = item.lastMessagePreview?.toLowerCase().contains(_filterQuery) ?? false;
-      return titleMatch || previewMatch;
+      return safeTitle.contains(_filterQuery) || previewMatch;
     }).toList();
   }
 
@@ -106,10 +110,11 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
     ConversationSummaryDto conv,
     Offset? globalPosition,
   ) async {
+    final safeTitle = safeConversationTitle(title: conv.title, isGroup: conv.isGroup);
     final selected = await showAdaptiveActionMenu(
       context: context,
       globalPosition: globalPosition,
-      sheetTitle: conv.title,
+      sheetTitle: safeTitle,
       actions: <AdaptiveActionItem>[
         const AdaptiveActionItem(
           id: 'open',
@@ -167,7 +172,7 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
                       color: colors.surfaceContainerHigh,
                       borderRadius: BorderRadius.circular(AppRadii.xs),
                     ),
-                    child: Text('Ctrl+K', style: textTheme.labelMedium),
+                    child: Text('Ctrl+K', style: textTheme.labelSmall),
                   ),
                 IconButton(
                   tooltip: 'Tạo hội thoại mới',
@@ -195,7 +200,22 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
                         icon: const Icon(Icons.close, size: 18),
                       )
                     : null,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadii.sm)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
+                  borderSide: BorderSide(color: colors.primary, width: 1.4),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
                 isDense: true,
               ),
               onChanged: (value) => setState(() => _filterQuery = value.trim().toLowerCase()),
@@ -254,6 +274,12 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
                 icon: const Icon(Icons.add_comment),
                 label: const Text('Tạo hội thoại'),
               ),
+              const SizedBox(height: AppSpacing.sm),
+              TextButton.icon(
+                onPressed: () => unawaited(widget.onRefresh()),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Làm mới'),
+              ),
               if (widget.onOpenInviteRedeem != null) ...<Widget>[
                 const SizedBox(height: AppSpacing.sm),
                 OutlinedButton.icon(
@@ -296,11 +322,11 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
       child: AdaptiveScrollbar(
         builder: (context, scrollController) => RefreshIndicator(
           onRefresh: widget.onRefresh,
-          child: ListView.separated(
+          child: ListView.builder(
             controller: scrollController,
             physics: AppBreakpoints.scrollPhysicsFor(context),
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
             itemCount: filtered.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final conv = filtered[index];
               final isSelected = conv.id == widget.selectedConversationId || index == _focusedIndex;

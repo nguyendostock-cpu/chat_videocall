@@ -1,6 +1,9 @@
 import 'package:chat_client/features/auth/auth_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
+import 'package:chat_client/shared/ui/adaptive_controls.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -42,117 +45,188 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final isLoading = ref.watch(authControllerProvider.select((s) => s.isLoading));
     final errorMessage = ref.watch(authControllerProvider.select((s) => s.errorMessage));
     final forceLogoutKey = ref.watch(authControllerProvider.select((s) => s.forceLogoutBannerKey));
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
       appBar: AppBar(title: Text(L10nKeys.resolve(L10nKeys.appTitle))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+      body: AdaptiveScrollbar(
+        builder: (context, scrollController) => Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    'Đăng nhập',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 16),
-                  if (forceLogoutKey != null) ...<Widget>[
-                    MaterialBanner(
-                      content: Text(L10nKeys.resolve(forceLogoutKey)),
-                      actions: <Widget>[
-                        TextButton(
-                          onPressed: () {
-                            ref.read(authControllerProvider.notifier).clearMessages();
+            controller: scrollController,
+            physics: AppBreakpoints.scrollPhysicsFor(context),
+            padding: const EdgeInsets.all(AppSpacing.xxl),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.xxl),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Center(
+                          child: CircleAvatar(
+                            radius: 26,
+                            backgroundColor: colors.primaryContainer,
+                            foregroundColor: colors.onPrimaryContainer,
+                            child: const Icon(Icons.forum_rounded, size: 28),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Text(
+                          'Đăng nhập',
+                          style: textTheme.headlineSmall,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                        if (forceLogoutKey != null) ...<Widget>[
+                          _TonalNoticeBox(
+                            message: L10nKeys.resolve(forceLogoutKey),
+                            backgroundColor: colors.secondaryContainer,
+                            foregroundColor: colors.onSecondaryContainer,
+                            icon: Icons.info_outline,
+                            actionLabel: 'Đóng',
+                            onAction: () {
+                              ref.read(authControllerProvider.notifier).clearMessages();
+                            },
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                        ],
+                        if (errorMessage != null) ...<Widget>[
+                          _TonalNoticeBox(
+                            message: errorMessage,
+                            backgroundColor: colors.errorContainer,
+                            foregroundColor: colors.onErrorContainer,
+                            icon: Icons.error_outline,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                        ],
+                        TextFormField(
+                          controller: _identifierController,
+                          decoration: const InputDecoration(
+                            labelText: 'Tên đăng nhập hoặc Email',
+                            prefixIcon: Icon(Icons.person_outline),
+                          ),
+                          textInputAction: TextInputAction.next,
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Vui lòng nhập tên đăng nhập hoặc email.';
+                            }
+                            return null;
                           },
-                          child: const Text('Đóng'),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _passwordController,
+                          obscureText: _obscurePassword,
+                          decoration: InputDecoration(
+                            labelText: 'Mật khẩu',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                              onPressed: () {
+                                setState(() {
+                                  _obscurePassword = !_obscurePassword;
+                                });
+                              },
+                              icon: Icon(
+                                _obscurePassword ? Icons.visibility : Icons.visibility_off,
+                              ),
+                            ),
+                          ),
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _submit(),
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return 'Vui lòng nhập mật khẩu.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: AppSpacing.xl),
+                        FilledButton(
+                          onPressed: isLoading ? null : _submit,
+                          child: isLoading
+                              ? const AdaptiveLoadingIndicator(size: 18)
+                              : const Text('Đăng nhập'),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.xs,
+                          children: <Widget>[
+                            TextButton(
+                              onPressed: () => context.push(AppRoutes.forgotPassword),
+                              child: const Text('Quên mật khẩu?'),
+                            ),
+                            TextButton(
+                              onPressed: () => context.push(AppRoutes.register),
+                              child: const Text('Đăng ký tài khoản'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (errorMessage != null) ...<Widget>[
-                    Text(
-                      errorMessage,
-                      style: TextStyle(color: Theme.of(context).colorScheme.error),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  TextFormField(
-                    controller: _identifierController,
-                    decoration: const InputDecoration(
-                      labelText: 'Tên đăng nhập hoặc Email',
-                      border: OutlineInputBorder(),
-                    ),
-                    textInputAction: TextInputAction.next,
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Vui lòng nhập tên đăng nhập hoặc email.';
-                      }
-                      return null;
-                    },
                   ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: _obscurePassword,
-                    decoration: InputDecoration(
-                      labelText: 'Mật khẩu',
-                      border: const OutlineInputBorder(),
-                      suffixIcon: IconButton(
-                        onPressed: () {
-                          setState(() {
-                            _obscurePassword = !_obscurePassword;
-                          });
-                        },
-                        icon: Icon(
-                          _obscurePassword ? Icons.visibility : Icons.visibility_off,
-                        ),
-                      ),
-                    ),
-                    textInputAction: TextInputAction.done,
-                    onFieldSubmitted: (_) => _submit(),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return 'Vui lòng nhập mật khẩu.';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: isLoading ? null : _submit,
-                    child: isLoading
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Đăng nhập'),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: <Widget>[
-                      TextButton(
-                        onPressed: () => context.push(AppRoutes.forgotPassword),
-                        child: const Text('Quên mật khẩu?'),
-                      ),
-                      TextButton(
-                        onPressed: () => context.push(AppRoutes.register),
-                        child: const Text('Đăng ký tài khoản'),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TonalNoticeBox extends StatelessWidget {
+  const _TonalNoticeBox({
+    required this.message,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.icon,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final String message;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final IconData icon;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(AppRadii.sm),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(icon, size: 18, color: foregroundColor),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                message,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: foregroundColor),
+              ),
+            ),
+            if (actionLabel != null && onAction != null)
+              TextButton(
+                onPressed: onAction,
+                child: Text(actionLabel!),
+              ),
+          ],
         ),
       ),
     );

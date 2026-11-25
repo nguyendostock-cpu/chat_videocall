@@ -9,6 +9,7 @@ use crate::media::UploadMediaParams;
 use crate::storage::ConversationMemberRow;
 use crate::transport::{CreateConversationRequest, MediaUsageScope, UpdateConversationRequest};
 
+use super::conversation_sync::{persist_conversation_detail, spawn_throttled_remote_sync};
 use super::dto::CoreEvent;
 use super::dto_chat::{
     ConversationDetailDto, ConversationSummaryDto, CreateConversationInput, MemberRoleDto,
@@ -34,6 +35,9 @@ pub async fn list_conversations(
         .reader()
         .list_conversations(clamped, before_ms)
         .await?;
+    if before_ms.is_none() {
+        spawn_throttled_remote_sync(&rt);
+    }
     Ok(rows.into_iter().map(map_conversation_row).collect())
 }
 
@@ -79,23 +83,7 @@ pub async fn get_conversation_details(conv_id: String) -> Result<ConversationDet
     let rt = get_runtime()?;
     let resp = rt.http().get_conversation_details(&conv_id).await?;
     let now_ms = Utc::now().timestamp_millis();
-    rt.storage()
-        .writer()
-        .upsert_conversation(summary_resp_to_row(&resp.summary, now_ms))
-        .await?;
-    for member in &resp.members {
-        rt.storage()
-            .writer()
-            .upsert_conversation_member(ConversationMemberRow {
-                conversation_id: resp.summary.id.clone(),
-                user_id: member.user_id.clone(),
-                role: MemberRoleDto::from_wire_str(&member.role)
-                    .as_wire_str()
-                    .to_owned(),
-                joined_at_ms: now_ms,
-            })
-            .await?;
-    }
+    persist_conversation_detail(&rt, &resp, now_ms).await?;
     Ok(map_conversation_detail(resp))
 }
 

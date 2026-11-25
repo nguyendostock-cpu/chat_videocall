@@ -17,8 +17,9 @@ abstract final class AppRoutes {
   static const String lanTransfer = '/settings/lan-transfer';
   static const String call = '/calls/:callId';
 
-  static String callPath(String callId) {
-    return '/calls/${Uri.encodeComponent(callId)}';
+  static String callPath(String callId, {bool isGroup = false}) {
+    final encodedId = Uri.encodeComponent(callId);
+    return isGroup ? '/calls/$encodedId?group=1' : '/calls/$encodedId';
   }
 
   static String chatRoomPath(

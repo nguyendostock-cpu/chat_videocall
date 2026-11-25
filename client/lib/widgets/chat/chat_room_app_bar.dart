@@ -1,4 +1,5 @@
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/e2ee/e2ee_badge.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,7 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onOpenSearch,
     required this.onOpenReport,
     required this.onToggleInspector,
+    this.conversationId,
     this.e2eeEnabled = false,
     this.hasKeyChangeWarning = false,
     this.onOpenSafetyNumber,
@@ -39,6 +41,7 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenReport;
   final VoidCallback onToggleInspector;
+  final String? conversationId;
   final bool e2eeEnabled;
   final bool hasKeyChangeWarning;
   final VoidCallback? onOpenSafetyNumber;
@@ -47,13 +50,26 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
+  String _resolveSubtitle() {
+    if (conversationRemoved) return 'Đã rời cuộc trò chuyện';
+    if (connectionState == ConnectionStateDto.offline) return 'Ngoại tuyến';
+    if (e2eeEnabled) return 'Mã hóa đầu cuối';
+    if (isGroup) return 'Nhóm chat';
+    return connectionState == ConnectionStateDto.connected ? 'Trực tuyến' : 'Đang kết nối...';
+  }
+
   @override
   Widget build(BuildContext context) {
     final canStartGroupCall = !conversationRemoved && connectionState != ConnectionStateDto.offline;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final subtitleText = _resolveSubtitle();
+    final isOnline = connectionState == ConnectionStateDto.connected && !conversationRemoved;
 
     return AppBar(
       automaticallyImplyLeading: !embeddedMode,
-      centerTitle: isCompactApple,
+      centerTitle: false,
+      titleSpacing: embeddedMode ? AppSpacing.md : 0,
       leading: onBackPressed != null
           ? IconButton(
               tooltip: 'Quay lại danh sách',
@@ -61,27 +77,68 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
               icon: Icon(isCompactApple ? Icons.arrow_back_ios_new : Icons.arrow_back),
             )
           : null,
-      title: Row(
-        children: <Widget>[
-          Flexible(
-            child: Tooltip(
-              message: roomTitle,
-              child: Text(
-                roomTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      title: InkWell(
+        borderRadius: BorderRadius.circular(AppRadii.sm),
+        onTap: onToggleInspector,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: AppSpacing.xs),
+          child: Row(
+            children: <Widget>[
+              AppAvatar(
+                displayName: roomTitle,
+                seedId: conversationId,
+                radius: 18,
+                isGroup: isGroup,
+                showOnlineDot: !isGroup && !conversationRemoved,
+                isOnline: isOnline,
               ),
-            ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Tooltip(
+                            message: roomTitle,
+                            child: Text(
+                              roomTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (e2eeEnabled) ...<Widget>[
+                          const SizedBox(width: AppSpacing.xs),
+                          E2eeBadge(
+                            hasKeyWarning: hasKeyChangeWarning,
+                            compact: true,
+                            onTap: onOpenSafetyNumber,
+                          ),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      subtitleText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: connectionState == ConnectionStateDto.offline
+                            ? colors.error
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          if (e2eeEnabled) ...<Widget>[
-            const SizedBox(width: AppSpacing.xs),
-            E2eeBadge(
-              hasKeyWarning: hasKeyChangeWarning,
-              compact: !showFullGroupCallLabel,
-              onTap: onOpenSafetyNumber,
-            ),
-          ],
-        ],
+        ),
       ),
       actions: <Widget>[
         if (isGroup)
@@ -120,21 +177,56 @@ class ChatRoomAppBar extends StatelessWidget implements PreferredSizeWidget {
             icon: const Icon(Icons.videocam),
           ),
         ],
+        if (showFullGroupCallLabel) ...<Widget>[
+          IconButton(
+            tooltip: 'Tìm trong phòng',
+            onPressed: onOpenSearch,
+            icon: const Icon(Icons.search),
+          ),
+          IconButton(
+            tooltip: 'Báo cáo vi phạm',
+            onPressed: onOpenReport,
+            icon: const Icon(Icons.flag_outlined),
+          ),
+        ],
         IconButton(
-          tooltip: 'Tìm trong phòng',
-          onPressed: onOpenSearch,
-          icon: const Icon(Icons.search),
-        ),
-        IconButton(
-          tooltip: 'Báo cáo vi phạm',
-          onPressed: onOpenReport,
-          icon: const Icon(Icons.flag_outlined),
-        ),
-        IconButton(
-          tooltip: 'Chi tiết nhóm',
+          tooltip: 'Chi tiết phòng',
           onPressed: onToggleInspector,
           icon: const Icon(Icons.info_outline),
         ),
+        if (!showFullGroupCallLabel)
+          PopupMenuButton<String>(
+            tooltip: 'Tùy chọn phòng',
+            onSelected: (value) {
+              if (value == 'search') {
+                onOpenSearch();
+              } else if (value == 'report') {
+                onOpenReport();
+              }
+            },
+            itemBuilder: (_) => const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'search',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.search, size: 18),
+                    SizedBox(width: AppSpacing.sm),
+                    Text('Tìm trong phòng'),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'report',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.flag_outlined, size: 18),
+                    SizedBox(width: AppSpacing.sm),
+                    Text('Báo cáo vi phạm'),
+                  ],
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }

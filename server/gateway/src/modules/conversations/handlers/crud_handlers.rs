@@ -10,10 +10,11 @@ use crate::middleware::auth_jwt::{AuthPrincipal, HttpError, RequestId};
 use crate::middleware::rate_limit::RateLimitBucket;
 
 use super::super::types::{
-    CreateConversationRequest, ListConversationsQuery, ListConversationsResponse,
-    UpdateConversationRequest, ValidatedCreateConversation, ValidatedUpdateGroup,
+    ConversationDetailDto, ConversationTypeDto, CreateConversationRequest, ListConversationsQuery,
+    ListConversationsResponse, UpdateConversationRequest, ValidatedCreateConversation,
+    ValidatedUpdateGroup,
 };
-use super::{ConversationsState, publish_system_events};
+use super::{ConversationsState, notify_direct_conversation_created, publish_system_events};
 
 /// `GET /api/v1/conversations?cursor=<ts>&limit=50`
 pub async fn list_conversations(
@@ -59,18 +60,36 @@ pub async fn create_conversation(
         .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
     let now = state.clock.now_utc();
 
-    let outcome = match cmd {
-        ValidatedCreateConversation::Direct { peer_id } => state
-            .repo
-            .create_direct(principal.user_id, peer_id, now)
-            .await
-            .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?,
-        ValidatedCreateConversation::Group { title, others } => state
-            .repo
-            .create_group(principal.user_id, &title, &others, now)
-            .await
-            .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?,
+    let (outcome, direct_peer_id) = match cmd {
+        ValidatedCreateConversation::Direct { peer_id } => (
+            state
+                .repo
+                .create_direct(principal.user_id, peer_id, now)
+                .await
+                .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?,
+            Some(peer_id),
+        ),
+        ValidatedCreateConversation::Group { title, others } => (
+            state
+                .repo
+                .create_group(principal.user_id, &title, &others, now)
+                .await
+                .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?,
+            None,
+        ),
     };
+
+    if outcome.created
+        && let Some(peer_id) = direct_peer_id
+    {
+        notify_direct_conversation_created(
+            state.broker.as_ref(),
+            principal.user_id,
+            peer_id,
+            &outcome.conversation,
+        )
+        .await;
+    }
 
     publish_system_events(
         state.broker.as_ref(),
@@ -133,7 +152,32 @@ pub async fn get_conversation(
         ));
     }
 
+    let detail = enrich_direct_detail_for_viewer(detail, principal.user_id);
     Ok((StatusCode::OK, Json(detail)))
+}
+
+fn enrich_direct_detail_for_viewer(
+    mut detail: ConversationDetailDto,
+    viewer_id: Uuid,
+) -> ConversationDetailDto {
+    if detail.conv_type == ConversationTypeDto::Direct
+        && detail.title.is_none()
+        && let Some(peer) = detail.members.iter().find(|m| m.user_id != viewer_id)
+    {
+        let display = peer.display_name.trim();
+        let fallback = if display.is_empty() {
+            peer.username.trim()
+        } else {
+            display
+        };
+        if !fallback.is_empty() {
+            detail.title = Some(fallback.to_owned());
+        }
+        if detail.avatar_media_id.is_none() {
+            detail.avatar_media_id = peer.avatar_media_id;
+        }
+    }
+    detail
 }
 
 /// `PATCH /api/v1/conversations/{conversation_id}`

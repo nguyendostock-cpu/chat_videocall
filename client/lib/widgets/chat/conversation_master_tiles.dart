@@ -1,14 +1,16 @@
 import 'package:chat_client/entities/transport/transport_telemetry_entities.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/settings/transport_region_chip.dart';
 import 'package:flutter/material.dart';
 
-/// Individual conversation item tile inside [ConversationMasterPane] with hover,
-/// `tabularFigures` unread badge, desktop tooltip, and context menu triggers.
+/// Telegram/WhatsApp-inspired conversation tile with [AppAvatar], formatted timestamp,
+/// safe title (zero raw UUIDs), bold unread state, hover highlight, and context menus.
 class ConversationMasterTile extends StatelessWidget {
   const ConversationMasterTile({
     required this.conversation,
@@ -28,49 +30,146 @@ class ConversationMasterTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     final semantic = AppSemanticColors.of(context);
     final isDesktop = AppBreakpoints.isDesktopContext(context);
+    final hasUnread = conversation.unreadCount > 0;
+    final displayTitle = safeConversationTitle(
+      title: conversation.title,
+      isGroup: conversation.isGroup,
+    );
+    final timeLabel = formatConversationTime(conversation.lastMessageAtMs);
+    final rawPreview = conversation.lastMessagePreview?.trim() ?? '';
+    final previewText = rawPreview.isNotEmpty
+        ? rawPreview
+        : (conversation.isGroup ? 'Nhóm chat' : 'Bắt đầu cuộc trò chuyện');
+
+    final titleStyle = textTheme.titleSmall?.copyWith(
+      fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
+      color: isSelected ? colors.onSecondaryContainer : colors.onSurface,
+    );
     final titleWidget = Text(
-      conversation.title,
+      displayTitle,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.titleSmall,
+      style: titleStyle,
     );
 
-    return GestureDetector(
-      onSecondaryTapUp: onSecondaryTapUp,
-      child: Material(
-        color: isSelected ? colors.secondaryContainer : Colors.transparent,
-        child: ListTile(
-          hoverColor: semantic.hoverSurface,
-          selected: isSelected,
-          selectedColor: colors.onSecondaryContainer,
-          leading: CircleAvatar(
-            child: Icon(conversation.isGroup ? Icons.group : Icons.person),
-          ),
-          title: isDesktop ? Tooltip(message: conversation.title, child: titleWidget) : titleWidget,
-          subtitle: Text(
-            conversation.lastMessagePreview ??
-                (conversation.isGroup ? 'Nhóm chat' : 'Trò chuyện 1-1'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: conversation.unreadCount > 0
-              ? CircleAvatar(
-                  radius: 12,
-                  backgroundColor: colors.primary,
-                  foregroundColor: colors.onPrimary,
-                  child: Text(
-                    conversation.unreadCount > 99 ? '99+' : '${conversation.unreadCount}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 2),
+      child: GestureDetector(
+        onSecondaryTapUp: onSecondaryTapUp,
+        child: Material(
+          color: isSelected ? colors.secondaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            hoverColor: semantic.hoverSurface,
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: 10,
+              ),
+              child: Row(
+                children: <Widget>[
+                  AppAvatar(
+                    displayName: displayTitle,
+                    seedId: conversation.id,
+                    radius: 22,
+                    isGroup: conversation.isGroup,
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: isDesktop
+                                  ? Tooltip(message: displayTitle, child: titleWidget)
+                                  : titleWidget,
+                            ),
+                            if (timeLabel.isNotEmpty) ...<Widget>[
+                              const SizedBox(width: AppSpacing.sm),
+                              Text(
+                                timeLabel,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: hasUnread ? colors.primary : colors.onSurfaceVariant,
+                                  fontWeight: hasUnread ? FontWeight.w600 : FontWeight.w500,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                previewText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: hasUnread
+                                      ? colors.onSurface
+                                      : (isSelected
+                                          ? colors.onSecondaryContainer.withValues(alpha: 0.85)
+                                          : colors.onSurfaceVariant),
+                                  fontWeight: hasUnread ? FontWeight.w600 : FontWeight.w400,
+                                ),
+                              ),
+                            ),
+                            if (hasUnread) ...<Widget>[
+                              const SizedBox(width: AppSpacing.sm),
+                              _UnreadCountPill(count: conversation.unreadCount),
+                            ],
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                )
-              : null,
-          onTap: onTap,
-          onLongPress: onLongPress,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UnreadCountPill extends StatelessWidget {
+  const _UnreadCountPill({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final label = count > 99 ? '99+' : '$count';
+    return Container(
+      constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: colors.primary,
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: colors.onPrimary,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          height: 1.1,
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -93,7 +192,7 @@ class ConversationSkeletonList extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
             child: Row(
               children: <Widget>[
-                CircleAvatar(backgroundColor: colors.surfaceContainerHigh),
+                CircleAvatar(radius: 22, backgroundColor: colors.surfaceContainerHigh),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
                   child: Column(

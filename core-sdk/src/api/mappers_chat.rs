@@ -12,6 +12,7 @@ use super::dto_chat::{
     ConversationDetailDto, ConversationEventDto, ConversationMemberDto, ConversationSummaryDto,
     FtsSearchHitDto, MediaMetadataDto, MemberRoleDto, MessageDto, MessageTypeDto,
 };
+use super::mappers::parse_rfc3339_ms;
 
 #[derive(Debug, Deserialize)]
 struct StoredMetadataJson {
@@ -64,17 +65,32 @@ pub(super) fn map_conversation_row(row: ConversationRow) -> ConversationSummaryD
     }
 }
 
+fn parse_opt_rfc3339_ms(raw: Option<&str>) -> Option<i64> {
+    raw.map(parse_rfc3339_ms).filter(|&ms| ms > 0)
+}
+
+fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 /// Maps REST [`ConversationSummaryResponse`] to [`ConversationSummaryDto`].
 #[must_use]
 pub(super) fn map_conversation_summary_resp(
     resp: ConversationSummaryResponse,
 ) -> ConversationSummaryDto {
+    let last_message_at_ms = parse_opt_rfc3339_ms(
+        resp.last_message_at
+            .as_deref()
+            .or(resp.created_at.as_deref()),
+    );
     ConversationSummaryDto {
         id: resp.id,
         is_group: resp.conv_type.eq_ignore_ascii_case("GROUP"),
         title: resp.title.unwrap_or_default(),
         unread_count: resp.unread_count.unwrap_or(0),
-        last_message_at_ms: None,
+        last_message_at_ms,
         avatar_media_id: resp.avatar_media_id,
         my_role: resp.my_role.as_deref().map(MemberRoleDto::from_wire_str),
         last_message_preview: None,
@@ -90,27 +106,122 @@ pub(super) fn summary_resp_to_row(
     resp: &ConversationSummaryResponse,
     now_ms: i64,
 ) -> ConversationRow {
+    merge_remote_summary_row(None, resp, None, None, now_ms)
+}
+
+struct MergedConvFields {
+    existing_title: Option<String>,
+    existing_avatar: Option<String>,
+    existing_role: Option<String>,
+    current_epoch: i64,
+    server_head_seq: i64,
+    last_read_seq_id: i64,
+    unread_count: i64,
+    muted_until_ms: Option<i64>,
+    last_message_preview: Option<String>,
+    last_message_at_ms: Option<i64>,
+}
+
+fn extract_merged_fields(
+    existing: Option<ConversationRow>,
+    resp: &ConversationSummaryResponse,
+    remote_ts: Option<i64>,
+) -> MergedConvFields {
+    let remote_epoch = i64::from(resp.timeline_epoch.unwrap_or(1).max(1));
+    let remote_head = i64::try_from(resp.head_seq_id.unwrap_or(0)).unwrap_or(i64::MAX);
+    let remote_last_read = i64::try_from(resp.last_read_seq_id.unwrap_or(0)).unwrap_or(i64::MAX);
+
+    let Some(prev) = existing else {
+        return MergedConvFields {
+            existing_title: None,
+            existing_avatar: None,
+            existing_role: None,
+            current_epoch: remote_epoch,
+            server_head_seq: remote_head,
+            last_read_seq_id: remote_last_read,
+            unread_count: i64::from(resp.unread_count.unwrap_or(0)),
+            muted_until_ms: None,
+            last_message_preview: None,
+            last_message_at_ms: remote_ts,
+        };
+    };
+
+    let current_epoch = prev.current_epoch.max(remote_epoch);
+    let (server_head_seq, last_read_seq_id) = if remote_epoch > prev.current_epoch {
+        (remote_head, remote_last_read)
+    } else {
+        (
+            prev.server_head_seq.max(remote_head),
+            prev.last_read_seq_id.max(remote_last_read),
+        )
+    };
+    let last_message_at_ms = match (prev.last_message_at_ms, remote_ts) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    MergedConvFields {
+        existing_title: non_empty_trimmed(prev.title.as_deref()),
+        existing_avatar: prev.avatar_media_id,
+        existing_role: Some(prev.my_role),
+        current_epoch,
+        server_head_seq,
+        last_read_seq_id,
+        unread_count: resp.unread_count.map_or(prev.unread_count, i64::from),
+        muted_until_ms: prev.muted_until_ms,
+        last_message_preview: prev.last_message_preview,
+        last_message_at_ms,
+    }
+}
+
+/// Merges a server [`ConversationSummaryResponse`] into an existing local [`ConversationRow`]
+/// without clobbering `last_message_preview`, local `unread_count`, or `muted_until_ms`.
+#[must_use]
+pub(super) fn merge_remote_summary_row(
+    existing: Option<ConversationRow>,
+    resp: &ConversationSummaryResponse,
+    fallback_title: Option<&str>,
+    fallback_avatar: Option<&str>,
+    now_ms: i64,
+) -> ConversationRow {
+    let conv_type = if resp.conv_type.eq_ignore_ascii_case("GROUP") {
+        "GROUP".to_owned()
+    } else {
+        "DIRECT".to_owned()
+    };
+    let remote_ts = parse_opt_rfc3339_ms(
+        resp.last_message_at
+            .as_deref()
+            .or(resp.created_at.as_deref()),
+    );
+    let merged = extract_merged_fields(existing, resp, remote_ts);
     let role = resp
         .my_role
         .as_deref()
-        .map_or("MEMBER", |r| MemberRoleDto::from_wire_str(r).as_wire_str());
+        .map(|r| MemberRoleDto::from_wire_str(r).as_wire_str().to_owned())
+        .or(merged.existing_role)
+        .unwrap_or_else(|| "MEMBER".to_owned());
+    let title = non_empty_trimmed(resp.title.as_deref())
+        .or_else(|| non_empty_trimmed(fallback_title))
+        .or(merged.existing_title);
+    let avatar_media_id = resp
+        .avatar_media_id
+        .clone()
+        .or_else(|| non_empty_trimmed(fallback_avatar))
+        .or(merged.existing_avatar);
+
     ConversationRow {
         id: resp.id.clone(),
-        conv_type: if resp.conv_type.eq_ignore_ascii_case("GROUP") {
-            "GROUP".to_owned()
-        } else {
-            "DIRECT".to_owned()
-        },
-        title: resp.title.clone(),
-        avatar_media_id: resp.avatar_media_id.clone(),
-        my_role: role.to_owned(),
-        current_epoch: i64::from(resp.timeline_epoch.unwrap_or(1)),
-        server_head_seq: i64::try_from(resp.head_seq_id.unwrap_or(0)).unwrap_or(i64::MAX),
-        last_read_seq_id: i64::try_from(resp.last_read_seq_id.unwrap_or(0)).unwrap_or(i64::MAX),
-        unread_count: i64::from(resp.unread_count.unwrap_or(0)),
-        muted_until_ms: None,
-        last_message_preview: None,
-        last_message_at_ms: None,
+        conv_type,
+        title,
+        avatar_media_id,
+        my_role: role,
+        current_epoch: merged.current_epoch,
+        server_head_seq: merged.server_head_seq,
+        last_read_seq_id: merged.last_read_seq_id,
+        unread_count: merged.unread_count,
+        muted_until_ms: merged.muted_until_ms,
+        last_message_preview: merged.last_message_preview,
+        last_message_at_ms: merged.last_message_at_ms,
         updated_at_ms: now_ms,
     }
 }

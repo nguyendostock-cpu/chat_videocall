@@ -20,17 +20,37 @@ use super::system_event_repo::{
 };
 
 const SQL_LIST_USER_CONVERSATIONS: &str = "\
-SELECT c.id, c.conv_type, c.title, c.avatar_media_id, cm.role AS my_role,
+SELECT c.id, c.conv_type,
+       CASE
+           WHEN c.conv_type = 'DIRECT' AND c.title IS NULL
+           THEN COALESCE(NULLIF(peer_u.display_name, ''), peer_u.username)
+           ELSE c.title
+       END AS title,
+       CASE
+           WHEN c.conv_type = 'DIRECT' AND c.avatar_media_id IS NULL
+           THEN peer_u.avatar_media_id
+           ELSE c.avatar_media_id
+       END AS avatar_media_id,
+       cm.role AS my_role,
        c.head_seq_id, c.timeline_epoch, c.last_message_at, c.created_at
 FROM conversation_members cm
 INNER JOIN conversations c ON c.id = cm.conversation_id
+LEFT JOIN LATERAL (
+    SELECT u.display_name, u.username, u.avatar_media_id
+    FROM conversation_members pm
+    INNER JOIN users u ON u.id = pm.user_id
+    WHERE pm.conversation_id = c.id
+      AND pm.user_id <> $1
+    ORDER BY pm.joined_at ASC, pm.user_id ASC
+    LIMIT 1
+) peer_u ON c.conv_type = 'DIRECT'
 WHERE cm.user_id = $1
   AND ($2::TIMESTAMPTZ IS NULL OR COALESCE(c.last_message_at, c.created_at) < $2)
 ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
 LIMIT $3";
 
 const SQL_CHECK_PEER_ACTIVE: &str = "\
-SELECT 1 FROM users WHERE id = $1 AND status <> 'DELETED'";
+SELECT display_name, username, avatar_media_id FROM users WHERE id = $1 AND status <> 'DELETED'";
 
 const SQL_INSERT_DIRECT_CONV: &str = "\
 INSERT INTO conversations (id, conv_type, direct_pair_key, created_by, created_at, updated_at)
@@ -77,6 +97,30 @@ struct ConvSummaryRow {
     timeline_epoch: i32,
     last_message_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct PeerProfileRow {
+    display_name: String,
+    username: String,
+    avatar_media_id: Option<Uuid>,
+}
+
+fn resolve_direct_title(
+    stored_title: Option<String>,
+    display_name: &str,
+    username: &str,
+) -> Option<String> {
+    stored_title.or_else(|| {
+        let trimmed = display_name.trim();
+        if !trimmed.is_empty() {
+            Some(trimmed.to_owned())
+        } else if !username.trim().is_empty() {
+            Some(username.trim().to_owned())
+        } else {
+            None
+        }
+    })
 }
 
 pub(super) async fn list_for_user(
@@ -128,14 +172,12 @@ pub(super) async fn create_direct(
     if is_blocked_between_pg(pool, creator_id, peer_id).await? {
         return Err(AppError::Forbidden);
     }
-    let peer_active: Option<(i32,)> = sqlx::query_as(SQL_CHECK_PEER_ACTIVE)
+    let peer: PeerProfileRow = sqlx::query_as(SQL_CHECK_PEER_ACTIVE)
         .bind(peer_id)
         .fetch_optional(pool)
         .await
-        .map_err(map_sqlx_error)?;
-    if peer_active.is_none() {
-        return Err(AppError::NotFound);
-    }
+        .map_err(map_sqlx_error)?
+        .ok_or(AppError::NotFound)?;
 
     let pair_key = canonical_direct_pair_key(creator_id, peer_id);
     let mut tx = pool.begin().await.map_err(map_sqlx_error)?;
@@ -163,8 +205,8 @@ pub(super) async fn create_direct(
         conversation: ConversationSummaryDto {
             id: conv.id,
             conv_type: ConversationTypeDto::Direct,
-            title: conv.title,
-            avatar_media_id: conv.avatar_media_id,
+            title: resolve_direct_title(conv.title, &peer.display_name, &peer.username),
+            avatar_media_id: conv.avatar_media_id.or(peer.avatar_media_id),
             my_role: MemberRoleDto::Member,
             head_seq_id: conv.head_seq_id,
             timeline_epoch: conv.timeline_epoch,

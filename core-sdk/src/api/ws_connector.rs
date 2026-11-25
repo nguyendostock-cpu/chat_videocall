@@ -13,6 +13,7 @@ use crate::transport::{
     WsClientConfig, WsLifecycleState, WsPushEvent,
 };
 
+use super::conversation_sync::{hydrate_conversation_metadata, sync_remote_conversations};
 use super::dto::{AppLifecyclePhase, ConnectionStateDto, CoreEvent, NetworkStatus};
 use super::error::CoreErrorCode;
 use super::event_bridge::run_ws_push_consumer;
@@ -320,12 +321,57 @@ async fn sync_background_lifecycle(runtime: &Arc<CoreRuntime>, handle: &ActiveTr
 
 async fn run_initial_sync_and_outbox(runtime: &Arc<CoreRuntime>, handle: &ActiveTransportHandle) {
     let now_ms = Utc::now().timestamp_millis();
-    if let Err(err) = runtime.sync().sync_all(handle, now_ms).await {
-        log_connector_warning("initial watermark sync failed", err.code().as_str());
+    let discovered = match runtime.sync().sync_all(handle, now_ms).await {
+        Ok(summary) => summary.discovered_conversation_ids,
+        Err(err) => {
+            log_connector_warning("initial watermark sync failed", err.code().as_str());
+            Vec::new()
+        }
+    };
+    if !discovered.is_empty() {
+        for conv_id in &discovered {
+            let hydrated = hydrate_conversation_metadata(runtime, conv_id).await;
+            if !hydrated {
+                let _ = runtime
+                    .sync()
+                    .ensure_discovered_conversation(conv_id, now_ms)
+                    .await;
+            }
+        }
+        if let Err(err) = runtime
+            .sync()
+            .sync_all(handle, Utc::now().timestamp_millis())
+            .await
+        {
+            log_connector_warning("discovered watermark sync failed", err.code().as_str());
+        }
     }
     if let Err(err) = runtime.outbox().drain_ready(handle, now_ms, 64).await {
         log_connector_warning("post-connect outbox drain failed", err.code().as_str());
     }
+    if rt_has_untitled(runtime).await {
+        let rt_bg = Arc::clone(runtime);
+        let handle_bg = handle.clone();
+        tokio::spawn(async move {
+            if sync_remote_conversations(&rt_bg).await
+                && let Err(err) = rt_bg
+                    .sync()
+                    .sync_all(&handle_bg, Utc::now().timestamp_millis())
+                    .await
+            {
+                log_connector_warning("post-remote-sync watermark failed", err.code().as_str());
+            }
+        });
+    }
+}
+
+async fn rt_has_untitled(runtime: &CoreRuntime) -> bool {
+    runtime
+        .storage()
+        .reader()
+        .has_untitled_conversations()
+        .await
+        .unwrap_or(false)
 }
 
 fn log_connector_warning(message: &str, error_code: &str) {

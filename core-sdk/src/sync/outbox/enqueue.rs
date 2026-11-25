@@ -205,6 +205,8 @@ impl OutboxDispatcher {
     ) -> Result<EnqueuedMessage, TransportError> {
         let conv_id = msg.conversation_id.clone();
         let client_msg_id = msg.client_msg_id.clone();
+        let preview =
+            crate::sync::build_message_preview(&msg.msg_type, msg.body_text.as_deref(), false);
 
         let local_rowid = self.storage.writer().insert_message(msg).await?;
         let outbox_id = self
@@ -228,6 +230,8 @@ impl OutboxDispatcher {
             seq_id: None,
             send_status: SEND_STATUS_SENDING.to_owned(),
         });
+        self.update_conversation_on_outbound_send(&conv_id, preview, now_ms)
+            .await?;
 
         Ok(EnqueuedMessage {
             local_rowid,

@@ -3,12 +3,15 @@
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 
-use crate::storage::{ConversationRow, TimelineCursor};
+use crate::storage::TimelineCursor;
 
+use super::dto::CoreEvent;
 use super::dto_chat::{FtsSearchHitDto, MessageDto, MessageTypeDto, PageDirectionDto};
 use super::error::{CoreError, CoreErrorCode};
-use super::mappers::{map_fts_hit, map_message_row, to_storage_page_direction};
-use super::runtime::get_runtime;
+use super::mappers::{
+    map_conversation_row, map_fts_hit, map_message_row, to_storage_page_direction,
+};
+use super::runtime::{get_runtime, publish_event};
 
 const MAX_PAGE_LIMIT: u32 = 200;
 
@@ -16,14 +19,6 @@ const SQL_GET_ANCHOR_CURSOR: &str = r"
 SELECT timeline_epoch, seq_id, seq_sub_order, local_rowid
 FROM messages
 WHERE conversation_id = ?1 AND local_rowid = ?2
-";
-
-const SQL_GET_CONVERSATION_ROW: &str = r"
-SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
-       server_head_seq, last_read_seq_id, unread_count, muted_until_ms,
-       last_message_preview, last_message_at_ms, updated_at_ms
-FROM conversations
-WHERE id = ?1
 ";
 
 /// Queries a keyset-paginated slice of messages from local `SQLite` (`idx_messages_timeline_page`).
@@ -188,15 +183,20 @@ pub async fn mark_conversation_read(conv_id: String, seq_id: u64) -> Result<(), 
         .record_read(conv_id.clone(), epoch, seq_id)
         .await;
 
-    let conv_lookup = conv_id.clone();
-    if let Some(mut row) = load_conversation_row(&rt, conv_lookup).await? {
+    if let Some(mut row) = rt.storage().reader().get_conversation(&conv_id).await? {
         let seq_i64 = i64::try_from(seq_id).unwrap_or(i64::MAX);
         if seq_i64 > row.last_read_seq_id {
             row.last_read_seq_id = seq_i64;
         }
         row.unread_count = 0;
         row.updated_at_ms = Utc::now().timestamp_millis();
-        rt.storage().writer().upsert_conversation(row).await?;
+        rt.storage()
+            .writer()
+            .upsert_conversation(row.clone())
+            .await?;
+        publish_event(CoreEvent::ConversationUpserted {
+            conversation: map_conversation_row(row),
+        });
     }
     Ok(())
 }
@@ -247,37 +247,4 @@ async fn lookup_anchor_cursor(
         })
         .await?;
     Ok(cursor)
-}
-
-async fn load_conversation_row(
-    rt: &super::runtime::CoreRuntime,
-    conv_id: String,
-) -> Result<Option<ConversationRow>, CoreError> {
-    let row = rt
-        .storage()
-        .reader()
-        .execute(move |conn| {
-            let found = conn
-                .query_row(SQL_GET_CONVERSATION_ROW, params![conv_id], |r| {
-                    Ok(ConversationRow {
-                        id: r.get(0)?,
-                        conv_type: r.get(1)?,
-                        title: r.get(2)?,
-                        avatar_media_id: r.get(3)?,
-                        my_role: r.get(4)?,
-                        current_epoch: r.get(5)?,
-                        server_head_seq: r.get(6)?,
-                        last_read_seq_id: r.get(7)?,
-                        unread_count: r.get(8)?,
-                        muted_until_ms: r.get(9)?,
-                        last_message_preview: r.get(10)?,
-                        last_message_at_ms: r.get(11)?,
-                        updated_at_ms: r.get(12)?,
-                    })
-                })
-                .optional()?;
-            Ok(found)
-        })
-        .await?;
-    Ok(row)
 }

@@ -15,6 +15,7 @@ import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
 import 'package:chat_client/widgets/safety/delete_account_dialog.dart';
+import 'package:chat_client/widgets/settings/settings_section_card.dart';
 import 'package:chat_client/widgets/settings/telemetry_opt_in_card.dart';
 import 'package:chat_client/widgets/settings/transport_diagnostics_card.dart';
 import 'package:flutter/material.dart';
@@ -22,10 +23,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({
-    this.embeddedMode = false,
-    super.key,
-  });
+  const SettingsPage({this.embeddedMode = false, super.key});
 
   final bool embeddedMode;
 
@@ -65,28 +63,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  void _openStorageSecurity(BuildContext context) {
+  void _openRouteOrPage(BuildContext context, String route, Widget fallbackPage) {
     if (GoRouter.maybeOf(context) != null) {
-      unawaited(context.push(AppRoutes.storageSecurity));
+      unawaited(context.push(route));
       return;
     }
-    unawaited(
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const StorageSecurityPage()),
-      ),
-    );
-  }
-
-  void _openLanTransfer(BuildContext context) {
-    if (GoRouter.maybeOf(context) != null) {
-      unawaited(context.push(AppRoutes.lanTransfer));
-      return;
-    }
-    unawaited(
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const LanQrTransferPage()),
-      ),
-    );
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => fallbackPage)));
   }
 
   Future<void> _previewTelemetrySample(BuildContext context) async {
@@ -96,6 +78,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showTelemetrySamplePreviewDialog(context: context, jsonSample: sample);
   }
 
+  Widget _navTile({required IconData icon, required String title, required VoidCallback onTap}) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon),
+      title: Text(title),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
@@ -103,20 +95,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final isRunningMaintenance = ref.watch(
       settingsControllerProvider.select((s) => s.isRunningMaintenance),
     );
-    final isExportingLogs = ref.watch(
-      settingsControllerProvider.select((s) => s.isExportingLogs),
-    );
+    final isExportingLogs = ref.watch(settingsControllerProvider.select((s) => s.isExportingLogs));
     final maintenanceReport = ref.watch(
       settingsControllerProvider.select((s) => s.maintenanceReport),
     );
-    final exportedLogPath = ref.watch(
-      settingsControllerProvider.select((s) => s.exportedLogPath),
-    );
-    final errorMessage = ref.watch(
-      settingsControllerProvider.select((s) => s.errorMessage),
-    );
+    final exportedLogPath = ref.watch(settingsControllerProvider.select((s) => s.exportedLogPath));
+    final errorMessage = ref.watch(settingsControllerProvider.select((s) => s.errorMessage));
     final telemetryTransport = ref.watch(telemetryTransportControllerProvider);
     final telemetryNotifier = ref.read(telemetryTransportControllerProvider.notifier);
+    final permHealth = ref.watch(permissionHealthProvider).value;
+    final permNotifier = ref.read(permissionHealthProvider.notifier);
+    final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
@@ -142,7 +131,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     children: <Widget>[
                       if (linuxKeyringMissing) ...<Widget>[
                         Card(
-                          color: Theme.of(context).colorScheme.errorContainer,
+                          color: colors.errorContainer,
                           child: const Padding(
                             padding: EdgeInsets.all(AppSpacing.md),
                             child: Row(
@@ -162,183 +151,200 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const SizedBox(height: AppSpacing.md),
                       ],
                       if (errorMessage != null) ...<Widget>[
-                        Text(
-                          errorMessage,
-                          style: TextStyle(color: Theme.of(context).colorScheme.error),
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                      ],
-                      Text('Giao diện', style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: AppSpacing.sm),
-                      SegmentedButton<ThemeMode>(
-                        segments: const <ButtonSegment<ThemeMode>>[
-                          ButtonSegment<ThemeMode>(
-                            value: ThemeMode.system,
-                            label: Text('Hệ thống'),
-                          ),
-                          ButtonSegment<ThemeMode>(value: ThemeMode.light, label: Text('Sáng')),
-                          ButtonSegment<ThemeMode>(value: ThemeMode.dark, label: Text('Tối')),
-                        ],
-                        selected: <ThemeMode>{themeMode},
-                        onSelectionChanged: (selection) {
-                          ref.read(themeModeProvider.notifier).setThemeMode(selection.first);
-                        },
-                      ),
-                      const Divider(height: AppSpacing.xxl),
-                      ListTile(
-                        leading: const Icon(Icons.devices),
-                        title: const Text('Quản lý thiết bị'),
-                        onTap: () => context.push(AppRoutes.devices),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.lock_reset),
-                        title: const Text('Đổi mật khẩu'),
-                        onTap: () => context.push(AppRoutes.changePassword),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.contacts),
-                        title: const Text('Hồ sơ, Danh bạ & Chặn'),
-                        onTap: () => context.push(AppRoutes.contacts),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.enhanced_encryption),
-                        title: Text(L10nKeys.resolve(L10nKeys.storageSecurityTitle)),
-                        onTap: () => _openStorageSecurity(context),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.qr_code_2),
-                        title: Text(L10nKeys.resolve(L10nKeys.lanTransferTitle)),
-                        onTap: () => _openLanTransfer(context),
-                      ),
-                      const Divider(height: AppSpacing.xxl),
-                      Text(
-                        'Bảo trì & Nhật ký Zero-PII',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      FilledButton.tonalIcon(
-                        onPressed: isRunningMaintenance
-                            ? null
-                            : () =>
-                                ref.read(settingsControllerProvider.notifier).runIdleMaintenance(),
-                        icon: isRunningMaintenance
-                            ? const AdaptiveLoadingIndicator(size: 16)
-                            : const Icon(Icons.cleaning_services),
-                        label: Text(
-                          isRunningMaintenance
-                              ? 'Đang bảo trì SQLite...'
-                              : 'Chạy bảo trì bộ nhớ đệm',
-                        ),
-                      ),
-                      if (maintenanceReport != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: AppSpacing.sm),
-                          child: Text(
-                            'Đã thu hồi ${maintenanceReport.reclaimedBytes} bytes '
-                            '(WAL checkpoint: '
-                            '${maintenanceReport.walCheckpointed ? 'OK' : 'Skipped'}).',
-                          ),
-                        ),
-                      const SizedBox(height: AppSpacing.md),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: TextField(
-                              controller: _logPathController,
-                              decoration: const InputDecoration(
-                                labelText: 'Đường dẫn xuất log chẩn đoán',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
+                        Card(
+                          color: colors.errorContainer,
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            child: Text(
+                              errorMessage,
+                              style: TextStyle(color: colors.onErrorContainer),
                             ),
                           ),
-                          const SizedBox(width: AppSpacing.sm),
-                          FilledButton(
-                            onPressed: isExportingLogs
-                                ? null
-                                : () {
-                                    unawaited(
-                                      ref
-                                          .read(settingsControllerProvider.notifier)
-                                          .exportDiagnosticLogs(_logPathController.text),
-                                    );
-                                  },
-                            child: const Text('Xuất log'),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                      ],
+                      SettingsSectionCard(
+                        title: 'Giao diện & Thông báo',
+                        icon: Icons.palette_outlined,
+                        children: <Widget>[
+                          SegmentedButton<ThemeMode>(
+                            segments: const <ButtonSegment<ThemeMode>>[
+                              ButtonSegment<ThemeMode>(
+                                value: ThemeMode.system,
+                                label: Text('Hệ thống'),
+                              ),
+                              ButtonSegment<ThemeMode>(value: ThemeMode.light, label: Text('Sáng')),
+                              ButtonSegment<ThemeMode>(value: ThemeMode.dark, label: Text('Tối')),
+                            ],
+                            selected: <ThemeMode>{themeMode},
+                            onSelectionChanged: (selection) {
+                              ref.read(themeModeProvider.notifier).setThemeMode(selection.first);
+                            },
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(L10nKeys.resolve(L10nKeys.settingsDndTitle)),
+                            subtitle: Text(L10nKeys.resolve(L10nKeys.settingsDndSubtitle)),
+                            value: ref.watch(dndEnabledProvider),
+                            onChanged: (enabled) {
+                              ref.read(dndEnabledProvider.notifier).setEnabled(enabled);
+                            },
                           ),
                         ],
                       ),
-                      if (exportedLogPath != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: AppSpacing.sm),
-                          child: Text('Đã xuất nhật ký tại: $exportedLogPath'),
-                        ),
-                      const SizedBox(height: AppSpacing.xxl),
-                      SwitchListTile.adaptive(
-                        title: Text(L10nKeys.resolve(L10nKeys.settingsDndTitle)),
-                        subtitle: Text(L10nKeys.resolve(L10nKeys.settingsDndSubtitle)),
-                        value: ref.watch(dndEnabledProvider),
-                        onChanged: (enabled) {
-                          ref.read(dndEnabledProvider.notifier).setEnabled(enabled);
-                        },
+                      const SizedBox(height: AppSpacing.lg),
+                      SettingsSectionCard(
+                        title: 'Tài khoản & Bảo mật',
+                        icon: Icons.shield_outlined,
+                        children: <Widget>[
+                          _navTile(
+                            icon: Icons.devices,
+                            title: 'Quản lý thiết bị',
+                            onTap: () => unawaited(context.push(AppRoutes.devices)),
+                          ),
+                          _navTile(
+                            icon: Icons.lock_reset,
+                            title: 'Đổi mật khẩu',
+                            onTap: () => unawaited(context.push(AppRoutes.changePassword)),
+                          ),
+                          if (!widget.embeddedMode)
+                            _navTile(
+                              icon: Icons.contacts,
+                              title: 'Hồ sơ, Danh bạ & Chặn',
+                              onTap: () => unawaited(context.push(AppRoutes.contacts)),
+                            ),
+                          _navTile(
+                            icon: Icons.enhanced_encryption,
+                            title: L10nKeys.resolve(L10nKeys.storageSecurityTitle),
+                            onTap: () => _openRouteOrPage(
+                              context,
+                              AppRoutes.storageSecurity,
+                              const StorageSecurityPage(),
+                            ),
+                          ),
+                          _navTile(
+                            icon: Icons.qr_code_2,
+                            title: L10nKeys.resolve(L10nKeys.lanTransferTitle),
+                            onTap: () => _openRouteOrPage(
+                              context,
+                              AppRoutes.lanTransfer,
+                              const LanQrTransferPage(),
+                            ),
+                          ),
+                        ],
                       ),
-                      if (ref.watch(permissionHealthProvider).value case final health?) ...<Widget>[
-                        const SizedBox(height: AppSpacing.md),
-                        PermissionHealthWizardCard(
-                          health: health,
-                          onOpenNotificationSettings: () {
-                            unawaited(
-                              ref
-                                  .read(permissionHealthProvider.notifier)
-                                  .openNotificationSettings(),
-                            );
-                          },
-                          onOpenFullScreenIntentSettings: () {
-                            unawaited(
-                              ref
-                                  .read(permissionHealthProvider.notifier)
-                                  .openFullScreenIntentSettings(),
-                            );
-                          },
-                          onOpenBatterySettings: () {
-                            unawaited(
-                              ref.read(permissionHealthProvider.notifier).openBatterySettings(),
-                            );
-                          },
-                          onRefresh: () {
-                            unawaited(ref.read(permissionHealthProvider.notifier).refresh());
-                          },
-                        ),
-                      ],
-                      const SizedBox(height: AppSpacing.xxl),
-                      TelemetryOptInCard(
-                        telemetry: telemetryTransport.telemetry,
-                        onToggleOptIn: (enabled) => unawaited(
-                          telemetryNotifier.setTelemetryOptIn(enabled),
-                        ),
-                        onPreviewSample: () => unawaited(_previewTelemetrySample(context)),
+                      const SizedBox(height: AppSpacing.lg),
+                      SettingsSectionCard(
+                        title: 'Mạng & Chẩn đoán',
+                        icon: Icons.monitor_heart_outlined,
+                        children: <Widget>[
+                          if (permHealth != null) ...<Widget>[
+                            PermissionHealthWizardCard(
+                              health: permHealth,
+                              onOpenNotificationSettings: () =>
+                                  unawaited(permNotifier.openNotificationSettings()),
+                              onOpenFullScreenIntentSettings: () =>
+                                  unawaited(permNotifier.openFullScreenIntentSettings()),
+                              onOpenBatterySettings: () =>
+                                  unawaited(permNotifier.openBatterySettings()),
+                              onRefresh: () => unawaited(permNotifier.refresh()),
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                          ],
+                          TelemetryOptInCard(
+                            telemetry: telemetryTransport.telemetry,
+                            onToggleOptIn: (enabled) =>
+                                unawaited(telemetryNotifier.setTelemetryOptIn(enabled)),
+                            onPreviewSample: () => unawaited(_previewTelemetrySample(context)),
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          TransportDiagnosticsCard(
+                            status: telemetryTransport.transport,
+                            onSelectRegion: (regionId) =>
+                                unawaited(telemetryNotifier.setPreferredMediaRegion(regionId)),
+                            onRefresh: () => unawaited(telemetryNotifier.refresh()),
+                          ),
+                          const Divider(height: AppSpacing.xxl),
+                          Text(
+                            'Bảo trì & Nhật ký Zero-PII',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          FilledButton.tonalIcon(
+                            onPressed: isRunningMaintenance
+                                ? null
+                                : () => ref
+                                    .read(settingsControllerProvider.notifier)
+                                    .runIdleMaintenance(),
+                            icon: isRunningMaintenance
+                                ? const AdaptiveLoadingIndicator(size: 16)
+                                : const Icon(Icons.cleaning_services),
+                            label: Text(
+                              isRunningMaintenance
+                                  ? 'Đang bảo trì SQLite...'
+                                  : 'Chạy bảo trì bộ nhớ đệm',
+                            ),
+                          ),
+                          if (maintenanceReport != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: AppSpacing.sm),
+                              child: Text(
+                                'Đã thu hồi ${maintenanceReport.reclaimedBytes} bytes '
+                                '(WAL checkpoint: '
+                                '${maintenanceReport.walCheckpointed ? 'OK' : 'Skipped'}).',
+                              ),
+                            ),
+                          const SizedBox(height: AppSpacing.md),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: TextField(
+                                  controller: _logPathController,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Đường dẫn xuất log chẩn đoán',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              FilledButton(
+                                onPressed: isExportingLogs
+                                    ? null
+                                    : () => unawaited(
+                                          ref
+                                              .read(settingsControllerProvider.notifier)
+                                              .exportDiagnosticLogs(_logPathController.text),
+                                        ),
+                                child: const Text('Xuất log'),
+                              ),
+                            ],
+                          ),
+                          if (exportedLogPath != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: AppSpacing.sm),
+                              child: Text('Đã xuất nhật ký tại: $exportedLogPath'),
+                            ),
+                        ],
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      TransportDiagnosticsCard(
-                        status: telemetryTransport.transport,
-                        onSelectRegion: (regionId) => unawaited(
-                          telemetryNotifier.setPreferredMediaRegion(regionId),
-                        ),
-                        onRefresh: () => unawaited(telemetryNotifier.refresh()),
-                      ),
-                      const SizedBox(height: AppSpacing.xxl),
-                      OutlinedButton.icon(
-                        onPressed: _logout,
-                        icon: const Icon(Icons.logout),
-                        label: const Text('Đăng xuất'),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.error,
-                        ),
-                        onPressed: () => unawaited(_openDeleteAccountDialog()),
-                        icon: const Icon(Icons.delete_forever),
-                        label: Text(L10nKeys.resolve(L10nKeys.safetyDeleteTitle)),
+                      const SizedBox(height: AppSpacing.lg),
+                      SettingsSectionCard(
+                        title: 'Phiên & Tài khoản',
+                        icon: Icons.manage_accounts_outlined,
+                        children: <Widget>[
+                          OutlinedButton.icon(
+                            onPressed: _logout,
+                            icon: const Icon(Icons.logout),
+                            label: const Text('Đăng xuất'),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(foregroundColor: colors.error),
+                            onPressed: () => unawaited(_openDeleteAccountDialog()),
+                            icon: const Icon(Icons.delete_forever),
+                            label: Text(L10nKeys.resolve(L10nKeys.safetyDeleteTitle)),
+                          ),
+                        ],
                       ),
                     ],
                   ),

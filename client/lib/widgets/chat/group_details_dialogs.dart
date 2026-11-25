@@ -1,4 +1,8 @@
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
+import 'package:chat_client/shared/ui/app_avatar.dart';
+import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/user_picker_sheet.dart';
 import 'package:flutter/material.dart';
 
 /// Dialog for updating a group conversation title and optional avatar path.
@@ -42,7 +46,7 @@ class _UpdateGroupDialogState extends State<UpdateGroupDialog> {
             controller: _titleController,
             decoration: const InputDecoration(labelText: 'Tên nhóm'),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.sm),
           TextField(
             controller: _avatarController,
             decoration: const InputDecoration(
@@ -74,20 +78,26 @@ class _UpdateGroupDialogState extends State<UpdateGroupDialog> {
   }
 }
 
-/// Dialog for adding one or more comma-separated user IDs to a group.
+/// Dialog for adding members via `@username` / display name search with comma fallback.
 class AddMembersDialog extends StatefulWidget {
-  const AddMembersDialog({super.key});
+  const AddMembersDialog({
+    this.excludedUserIds = const <String>{},
+    super.key,
+  });
+
+  final Set<String> excludedUserIds;
 
   @override
   State<AddMembersDialog> createState() => _AddMembersDialogState();
 }
 
 class _AddMembersDialogState extends State<AddMembersDialog> {
-  final _controller = TextEditingController();
+  final _searchController = TextEditingController();
+  List<UserProfileDto> _selectedUsers = const <UserProfileDto>[];
 
   @override
   void dispose() {
-    _controller.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -95,10 +105,15 @@ class _AddMembersDialogState extends State<AddMembersDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Thêm thành viên'),
-      content: TextField(
-        controller: _controller,
-        decoration: const InputDecoration(
-          labelText: 'User ID (cách nhau bằng dấu phẩy)',
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: UserSearchPickerPanel(
+            searchController: _searchController,
+            selectedUsers: _selectedUsers,
+            excludedUserIds: widget.excludedUserIds,
+            onSelectionChanged: (users) => setState(() => _selectedUsers = users),
+          ),
         ),
       ),
       actions: <Widget>[
@@ -107,7 +122,13 @@ class _AddMembersDialogState extends State<AddMembersDialog> {
           child: const Text('Hủy'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
+          onPressed: () {
+            final ids = resolvePickedUserIds(
+              selectedUsers: _selectedUsers,
+              fallbackRawInput: _searchController.text,
+            );
+            Navigator.of(context).pop(ids);
+          },
           child: const Text('Thêm'),
         ),
       ],
@@ -127,7 +148,7 @@ Future<String?> showOwnerSuccessorDialog({
       return StatefulBuilder(
         builder: (context, setDialogState) {
           return AlertDialog(
-            title: const Text('Chọn người kế nhiệm OWNER'),
+            title: const Text('Chọn người kế nhiệm Trưởng nhóm'),
             content: DropdownButton<String>(
               value: selected,
               isExpanded: true,
@@ -135,7 +156,23 @@ Future<String?> showOwnerSuccessorDialog({
                   .map(
                     (member) => DropdownMenuItem<String>(
                       value: member.userId,
-                      child: Text(member.displayName),
+                      child: Row(
+                        children: <Widget>[
+                          AppAvatar(
+                            displayName: member.displayName,
+                            seedId: member.userId,
+                            radius: 12,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              '${member.displayName} (@${member.username})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                   .toList(),

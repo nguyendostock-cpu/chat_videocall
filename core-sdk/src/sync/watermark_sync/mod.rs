@@ -6,11 +6,12 @@
 mod apply;
 mod delta;
 mod domain;
+mod header;
 mod live_events;
 mod repo;
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use chat_proto::v1 as proto;
@@ -25,6 +26,7 @@ pub use domain::{
     DEFAULT_FETCH_DELTA_LIMIT, DEFAULT_INLINE_DELTA_THRESHOLD, MAX_ROOMS_PER_WATERMARK_FRAME,
     META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
 };
+pub(crate) use header::build_message_preview;
 
 /// Result of decrypting an incoming E2EE `MessageItem` (`BLK-G3-P4-01`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +49,7 @@ pub struct WatermarkSyncEngine {
     pub(super) storage: LocalStorage,
     event_tx: Option<mpsc::Sender<SdkEvent>>,
     pub(super) e2ee_decryptor: Option<Arc<dyn InboundE2eeDecryptor>>,
+    current_user_id: Option<Arc<RwLock<Option<String>>>>,
 }
 
 impl fmt::Debug for WatermarkSyncEngine {
@@ -54,6 +57,7 @@ impl fmt::Debug for WatermarkSyncEngine {
         f.debug_struct("WatermarkSyncEngine")
             .field("has_event_sink", &self.event_tx.is_some())
             .field("has_e2ee_decryptor", &self.e2ee_decryptor.is_some())
+            .field("has_current_user_id", &self.current_user_id.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -66,6 +70,7 @@ impl WatermarkSyncEngine {
             storage,
             event_tx,
             e2ee_decryptor: None,
+            current_user_id: None,
         }
     }
 
@@ -74,6 +79,20 @@ impl WatermarkSyncEngine {
     pub fn with_e2ee_decryptor(mut self, decryptor: Arc<dyn InboundE2eeDecryptor>) -> Self {
         self.e2ee_decryptor = Some(decryptor);
         self
+    }
+
+    /// Attaches a shared handle to the currently authenticated user ID so incoming self-echoes
+    /// never increment `unread_count`.
+    #[must_use]
+    pub fn with_current_user_id(mut self, current_user_id: Arc<RwLock<Option<String>>>) -> Self {
+        self.current_user_id = Some(current_user_id);
+        self
+    }
+
+    pub(super) fn current_user_id_snapshot(&self) -> Option<String> {
+        self.current_user_id
+            .as_ref()
+            .and_then(|lock| lock.read().ok().and_then(|g| g.clone()))
     }
 
     /// Reads all local room watermarks + `last_tombstone_id` + `last_edit_cursor_ms` from `SQLite`

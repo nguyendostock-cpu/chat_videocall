@@ -100,8 +100,9 @@ void main() {
       },
     );
 
-    testWidgets('(c2) opens right-click context menu on desktop and >=48dp sheet on mobile',
-        (tester) async {
+    testWidgets('(c2) opens right-click context menu on desktop and >=48dp sheet on mobile', (
+      tester,
+    ) async {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       MessageDto? reportedMsg;
 
@@ -159,15 +160,77 @@ void main() {
       await tester.longPress(find.text('Nội dung cần báo cáo'));
       await tester.pumpAndSettle();
       expect(find.text('Tùy chọn tin nhắn'), findsOneWidget);
-      final reportTile = find.ancestor(
-        of: find.text('Báo cáo'),
-        matching: find.byType(ListTile),
-      );
+      final reportTile = find.ancestor(of: find.text('Báo cáo'), matching: find.byType(ListTile));
       expect(tester.getSize(reportTile).height, greaterThanOrEqualTo(48.0));
+      expect(find.byType(PopupMenuButton<String>), findsNothing);
     });
 
-    testWidgets('(c3) MessageComposerBar sends on Enter and inserts newline on Shift+Enter',
-        (tester) async {
+    testWidgets(
+      '(c2b) hides raw UUIDs in system events & media attachments and renders date separator',
+      (tester) async {
+        const rawUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final messages = <MessageDto>[
+          MessageDto(
+            localRowId: 20,
+            conversationId: 'g-1',
+            senderId: rawUuid,
+            msgType: MessageTypeDto.systemGroup,
+            sendStatus: 'SENT',
+            createdAtMs: nowMs,
+            systemEvent: const ConversationEventDto(
+              conversationId: 'g-1',
+              eventKind: 'MEMBER_ADDED',
+              actorUserId: rawUuid,
+              targetUserId: rawUuid,
+              timelineEpoch: 1,
+              seqId: 1,
+            ),
+          ),
+          MessageDto(
+            localRowId: 21,
+            serverMsgId: 'srv-media-1',
+            conversationId: 'g-1',
+            senderId: 'u-other',
+            msgType: MessageTypeDto.media,
+            mediaId: rawUuid,
+            sendStatus: 'SENT',
+            createdAtMs: nowMs,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: MessageBubbleList(
+                messages: messages,
+                currentUserId: 'u-me',
+                isGroup: true,
+                highlightedRowId: null,
+                mediaExpiredIds: const <String>{},
+                hasMoreOlder: false,
+                isLoadingMore: false,
+                onLoadOlder: () {},
+                onRetryOutbox: (_) {},
+                onEditMessage: (_) {},
+                onRevokeMessage: (_) {},
+                onOpenMedia: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Hôm nay'), findsOneWidget);
+        expect(find.text('Một thành viên đã được thêm vào nhóm'), findsOneWidget);
+        expect(find.text('Tệp đính kèm'), findsOneWidget);
+        expect(find.textContaining(rawUuid), findsNothing);
+      },
+    );
+
+    testWidgets('(c3) MessageComposerBar sends on Enter and inserts newline on Shift+Enter', (
+      tester,
+    ) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
       var sendCount = 0;

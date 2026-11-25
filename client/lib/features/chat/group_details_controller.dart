@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_events.dart';
@@ -9,31 +11,33 @@ final groupDetailsProvider =
   GroupDetailsController.new,
 );
 
-/// Manages group conversation details, members, roles, and group invites.
+/// Manages conversation details, members, roles, and group invites without loading flicker.
 class GroupDetailsController extends AsyncNotifier<ConversationDetailDto> {
   GroupDetailsController(this.conversationId);
 
   final String conversationId;
+  bool _isReloading = false;
 
   @override
   Future<ConversationDetailDto> build() {
+    _isReloading = false;
     ref.listen<AsyncValue<CoreEvent>>(coreEventsProvider, (_, next) {
       if (next case AsyncData<CoreEvent>(value: final event)) {
-        if (event is ConversationMembersChangedEvent && event.conversationId == conversationId) {
-          ref.invalidateSelf();
-        } else if (event is ConversationUpsertedEvent && event.conversation.id == conversationId) {
-          ref.invalidateSelf();
-        }
+        _handleEvent(event);
       }
     });
     return ref.watch(chatCoreSdkProvider).getConversationDetails(conversationId);
   }
 
   Future<void> refresh() async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(
+    if (!state.hasValue) {
+      state = const AsyncValue.loading();
+    }
+    final next = await AsyncValue.guard(
       () => ref.read(chatCoreSdkProvider).getConversationDetails(conversationId),
     );
+    if (!ref.mounted) return;
+    state = next;
   }
 
   Future<void> updateGroup({String? title, String? avatarFilePath}) async {
@@ -87,5 +91,46 @@ class GroupDetailsController extends AsyncNotifier<ConversationDetailDto> {
           expiresInHours: expiresInHours,
           conversationId: conversationId,
         );
+  }
+
+  void _handleEvent(CoreEvent event) {
+    if (event is ConversationUpsertedEvent && event.conversation.id == conversationId) {
+      _applySummaryUpsertInPlace(event.conversation);
+      return;
+    }
+    if (event is ConversationMembersChangedEvent && event.conversationId == conversationId) {
+      unawaited(_reloadSilently());
+    }
+  }
+
+  void _applySummaryUpsertInPlace(ConversationSummaryDto incoming) {
+    if (state case AsyncData<ConversationDetailDto>(value: final current)) {
+      final prev = current.summary;
+      final metadataChanged = incoming.title != prev.title ||
+          incoming.avatarMediaId != prev.avatarMediaId ||
+          incoming.myRole != prev.myRole ||
+          incoming.isGroup != prev.isGroup;
+      if (!metadataChanged) return;
+      state = AsyncValue.data(
+        ConversationDetailDto(summary: incoming, members: current.members),
+      );
+    }
+  }
+
+  Future<void> _reloadSilently() async {
+    if (_isReloading) return;
+    _isReloading = true;
+    try {
+      final fresh = await ref.read(chatCoreSdkProvider).getConversationDetails(conversationId);
+      if (!ref.mounted) return;
+      state = AsyncValue.data(fresh);
+    } on Object catch (error, stackTrace) {
+      if (!ref.mounted) return;
+      if (!state.hasValue) {
+        state = AsyncValue.error(error, stackTrace);
+      }
+    } finally {
+      _isReloading = false;
+    }
   }
 }

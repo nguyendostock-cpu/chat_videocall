@@ -41,7 +41,15 @@ class GroupCallLocalMediaActions {
     await webRtc.setMicMuted(callId: readMediaId(), muted: muted);
     if (!isMounted()) return;
     final latest = readState();
-    writeState(latest.copyWith(localControls: latest.localControls.copyWith(micMuted: muted)));
+    writeState(
+      latest.copyWith(
+        localControls: latest.localControls.copyWith(micMuted: muted),
+        participants: <SfuParticipantView>[
+          for (final p in latest.participants)
+            if (p.isLocal) p.copyWith(isMuted: muted) else p,
+        ],
+      ),
+    );
   }
 
   Future<void> toggleCamera() async {

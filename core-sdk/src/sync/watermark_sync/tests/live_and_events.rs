@@ -1,6 +1,6 @@
 //! Live gap-fill delta pull, live `ConversationEvent`, and `UserBlockSyncEvent` tests.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use tokio::sync::mpsc;
 
@@ -140,4 +140,130 @@ async fn apply_live_conversation_and_user_block_events_persist_to_sqlite() {
         SdkEvent::UserBlockSynced { blocked_user_id, is_blocked: true, .. }
             if blocked_user_id == "u-spammer"
     )));
+}
+
+#[tokio::test]
+async fn apply_live_message_for_unknown_room_updates_header_unread_and_emits_conversation_upserted()
+{
+    // Arrange
+    let (_dir, storage) = setup_storage();
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+    let current_user = Arc::new(RwLock::new(Some("user-b".to_owned())));
+    let engine =
+        WatermarkSyncEngine::new(storage.clone(), Some(ev_tx)).with_current_user_id(current_user);
+
+    let mut inbound = make_proto_msg("dm-new-1", 1, 1, "Xin chào bạn mới");
+    inbound.sender_id = "user-a".to_owned();
+    let mut self_echo = make_proto_msg("dm-new-1", 1, 2, "Chào lại nhé");
+    self_echo.sender_id = "user-b".to_owned();
+
+    // Act
+    let gap1 = engine
+        .apply_live_message(&inbound, 40_000)
+        .await
+        .expect("inbound live");
+    let conv_after_inbound = storage
+        .reader()
+        .get_conversation("dm-new-1")
+        .await
+        .expect("read")
+        .expect("conv exists");
+    let gap2 = engine
+        .apply_live_message(&self_echo, 41_000)
+        .await
+        .expect("self echo live");
+    let conv_after_echo = storage
+        .reader()
+        .get_conversation("dm-new-1")
+        .await
+        .expect("read")
+        .expect("conv exists");
+    let mut events = Vec::new();
+    while let Ok(ev) = ev_rx.try_recv() {
+        events.push(ev);
+    }
+
+    // Assert
+    assert!(gap1.is_none());
+    assert!(gap2.is_none());
+    assert_eq!(conv_after_inbound.unread_count, 1);
+    assert_eq!(conv_after_inbound.server_head_seq, 1);
+    assert_eq!(
+        conv_after_inbound.last_message_preview.as_deref(),
+        Some("Xin chào bạn mới")
+    );
+    assert_eq!(conv_after_echo.unread_count, 1);
+    assert_eq!(conv_after_echo.server_head_seq, 2);
+    assert_eq!(conv_after_echo.last_read_seq_id, 2);
+    assert_eq!(
+        conv_after_echo.last_message_preview.as_deref(),
+        Some("Chào lại nhé")
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        SdkEvent::ConversationUpserted { conversation_id } if conversation_id == "dm-new-1"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        SdkEvent::MessageUpserted { conversation_id, .. } if conversation_id == "dm-new-1"
+    )));
+}
+
+#[tokio::test]
+async fn update_room_sync_and_header_populates_preview_and_emits_conversation_upserted() {
+    // Arrange
+    let (_dir, storage) = setup_storage();
+    seed_conv(&storage, "room-sync-hdr", 1, 0).await;
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+    let engine = WatermarkSyncEngine::new(storage.clone(), Some(ev_tx));
+    let transport = Arc::new(MockSyncTransport::default());
+    transport.set_sync_response(proto::SyncWatermarksResponse {
+        statuses: vec![proto::RoomSyncStatus {
+            conversation_id: "room-sync-hdr".to_owned(),
+            directive: proto::SyncDirective::DeltaAvailable as i32,
+            server_epoch: 1,
+            server_head_seq: 1,
+            min_retained_seq: 1,
+            last_read_seq_id: 0,
+            unread_count: 1,
+            inline_messages: vec![make_proto_msg(
+                "room-sync-hdr",
+                1,
+                1,
+                "Tin nhắn đầu tiên sau khi online",
+            )],
+            has_more_delta: false,
+        }],
+        ..proto::SyncWatermarksResponse::default()
+    });
+
+    // Act
+    let summary = engine
+        .sync_all(transport.as_ref(), 50_000)
+        .await
+        .expect("sync");
+    let conv = storage
+        .reader()
+        .get_conversation("room-sync-hdr")
+        .await
+        .expect("read")
+        .expect("conv exists");
+    let mut saw_conv_upsert = false;
+    while let Ok(ev) = ev_rx.try_recv() {
+        if matches!(
+            ev,
+            SdkEvent::ConversationUpserted { ref conversation_id } if conversation_id == "room-sync-hdr"
+        ) {
+            saw_conv_upsert = true;
+        }
+    }
+
+    // Assert
+    assert_eq!(summary.messages_persisted, 1);
+    assert_eq!(conv.unread_count, 1);
+    assert_eq!(
+        conv.last_message_preview.as_deref(),
+        Some("Tin nhắn đầu tiên sau khi online")
+    );
+    assert!(saw_conv_upsert);
 }

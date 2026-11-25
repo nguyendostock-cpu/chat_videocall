@@ -9,6 +9,7 @@ import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/chat/chat_room_controller.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
+import 'package:chat_client/features/chat/group_details_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/features/storage/storage_pressure_controller.dart';
@@ -18,7 +19,9 @@ import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_app_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
@@ -61,10 +64,8 @@ class ChatRoomPage extends ConsumerStatefulWidget {
 class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   final _messageController = TextEditingController();
 
-  ChatRoomArgs get _args => ChatRoomArgs(
-        conversationId: widget.conversationId,
-        anchorRowId: widget.anchorRowId,
-      );
+  ChatRoomArgs get _args =>
+      ChatRoomArgs(conversationId: widget.conversationId, anchorRowId: widget.anchorRowId);
 
   @override
   void initState() {
@@ -93,12 +94,28 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     super.dispose();
   }
 
+  void _pushCallPathIfNeeded(String targetPath) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null &&
+        router.routerDelegate.currentConfiguration.uri.path != Uri.parse(targetPath).path) {
+      unawaited(router.push(targetPath));
+    }
+  }
+
+  bool _guardExistingCall() => handleActiveCallGuard(
+        context,
+        callState: ref.read(callControllerProvider),
+        groupState: ref.read(groupCallControllerProvider),
+        conversationId: widget.conversationId,
+        onNavigateCall: _pushCallPathIfNeeded,
+      );
+
   Future<void> _startCall(CallMediaKind kind, String peerDisplayName) async {
+    if (_guardExistingCall()) return;
     var peerUserId = '';
     try {
-      final detail = await ref.read(chatCoreSdkProvider).getConversationDetails(
-            widget.conversationId,
-          );
+      final detail =
+          await ref.read(chatCoreSdkProvider).getConversationDetails(widget.conversationId);
       final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
       peerUserId = findDirectPeerUserId(detail: detail, localUserId: localUserId) ?? '';
     } on Object {
@@ -112,7 +129,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           mediaKind: kind,
         );
     if (!mounted || callId == null) return;
-    await context.push(AppRoutes.callPath(callId));
+    _pushCallPathIfNeeded(AppRoutes.callPath(callId));
   }
 
   Future<void> _handleGroupSfuCall(String roomTitle) async {
@@ -121,10 +138,10 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       overrideCallback();
       return;
     }
-    final joined = await ref.read(groupCallControllerProvider.notifier).joinOrStartGroupCall(
-          conversationId: widget.conversationId,
-          roomTitle: roomTitle,
-        );
+    if (_guardExistingCall()) return;
+    final joined = await ref
+        .read(groupCallControllerProvider.notifier)
+        .joinOrStartGroupCall(conversationId: widget.conversationId, roomTitle: roomTitle);
     if (!mounted) return;
     final groupState = ref.read(groupCallControllerProvider);
     if (!joined) {
@@ -148,9 +165,22 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
 
   String _resolveConversationTitle(AsyncValue<List<ConversationSummaryDto>> conversationsAsync) {
     final conv = _findConversation(conversationsAsync);
-    final trimmed = conv?.title.trim();
-    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
-    return 'Phòng ${widget.conversationId}';
+    return safeConversationTitle(title: conv?.title, isGroup: widget.isGroup);
+  }
+
+  Map<String, String> _resolveMemberNames() {
+    final detailsProvider = groupDetailsProvider(widget.conversationId);
+    if (!ref.exists(detailsProvider)) {
+      return const <String, String>{};
+    }
+    final detail = ref.watch(detailsProvider).asData?.value;
+    if (detail == null || detail.members.isEmpty) {
+      return const <String, String>{};
+    }
+    return <String, String>{
+      for (final member in detail.members)
+        if (member.displayName.trim().isNotEmpty) member.userId: member.displayName.trim(),
+    };
   }
 
   Future<void> _openReportDialog({String? messageId, String? targetUserId}) async {
@@ -217,20 +247,17 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   @override
   Widget build(BuildContext context) {
     final provider = chatRoomProvider(_args);
-    final isLoading = ref.watch(provider.select((s) => s.isLoading));
-    final messages = ref.watch(provider.select((s) => s.messages));
-    final errorMessage = ref.watch(provider.select((s) => s.errorMessage));
-    final highlightedRowId = ref.watch(provider.select((s) => s.highlightedRowId));
-    final conversationRemoved = ref.watch(provider.select((s) => s.conversationRemoved));
-    final mediaExpiredIds = ref.watch(provider.select((s) => s.mediaExpiredIds));
-    final hasMoreOlder = ref.watch(provider.select((s) => s.hasMoreOlder));
-    final isLoadingMore = ref.watch(provider.select((s) => s.isLoadingMore));
+    final room = ref.watch(provider);
+    final roomNotifier = ref.read(provider.notifier);
     final currentUserId = ref.watch(authSessionProvider)?.user.id;
     final connectionState = ref.watch(connectionStateProvider);
     final roomTitle = ref.watch(conversationListProvider.select(_resolveConversationTitle));
     final myRole = ref.watch(conversationListProvider.select((v) => _findConversation(v)?.myRole));
-    final e2eeState = ref.watch(e2eeControllerProvider(widget.conversationId));
+    final memberNamesById = _resolveMemberNames();
+    final e2eeProvider = e2eeControllerProvider(widget.conversationId);
+    final e2eeState = ref.watch(e2eeProvider);
     final storageHealth = ref.watch(storagePressureControllerProvider);
+    final storageNotifier = ref.read(storagePressureControllerProvider.notifier);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -240,12 +267,13 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
 
         return Scaffold(
           appBar: ChatRoomAppBar(
+            conversationId: widget.conversationId,
             roomTitle: roomTitle,
             isGroup: widget.isGroup,
             embeddedMode: widget.embeddedMode,
             isCompactApple: isCompactApple,
             showFullGroupCallLabel: showFullGroupCallLabel,
-            conversationRemoved: conversationRemoved,
+            conversationRemoved: room.conversationRemoved,
             connectionState: connectionState,
             e2eeEnabled: e2eeState.enabled,
             hasKeyChangeWarning: e2eeState.hasUnverifiedKeyChange,
@@ -269,12 +297,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
               if (widget.showLowStorageBanner && storageHealth.isLowStorage)
                 LowStorageBanner(
                   health: storageHealth,
-                  onQuickClearMediaCache: () => unawaited(
-                    ref.read(storagePressureControllerProvider.notifier).quickClearMediaCache(),
-                  ),
-                  onRefresh: () => unawaited(
-                    ref.read(storagePressureControllerProvider.notifier).refresh(),
-                  ),
+                  onQuickClearMediaCache: () => unawaited(storageNotifier.quickClearMediaCache()),
+                  onRefresh: () => unawaited(storageNotifier.refresh()),
                 ),
               if (e2eeState.activeKeyChanges.isNotEmpty)
                 E2eeKeyChangeBanner(
@@ -288,11 +312,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                   ),
                   onAcceptNewKey: () => unawaited(
                     ref
-                        .read(e2eeControllerProvider(widget.conversationId).notifier)
+                        .read(e2eeProvider.notifier)
                         .acceptKeyChange(e2eeState.activeKeyChanges.first.peerUserId),
                   ),
                 ),
-              if (conversationRemoved)
+              if (room.conversationRemoved)
                 MaterialBanner(
                   content: const Text('Bạn không còn là thành viên của cuộc trò chuyện này.'),
                   actions: <Widget>[
@@ -302,54 +326,48 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                     ),
                   ],
                 ),
-              if (errorMessage != null)
+              if (room.errorMessage != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.lg,
                     vertical: AppSpacing.sm,
                   ),
                   child: Text(
-                    errorMessage,
+                    room.errorMessage!,
                     style: TextStyle(color: Theme.of(context).colorScheme.error),
                   ),
                 ),
               Expanded(
-                child: isLoading
+                child: room.isLoading
                     ? const Center(child: AdaptiveLoadingIndicator())
                     : MessageBubbleList(
-                        messages: messages,
+                        messages: room.messages,
                         currentUserId: currentUserId,
                         currentUserRole: myRole,
-                        highlightedRowId: highlightedRowId,
-                        mediaExpiredIds: mediaExpiredIds,
-                        hasMoreOlder: hasMoreOlder,
-                        isLoadingMore: isLoadingMore,
+                        isGroup: widget.isGroup,
+                        anchorRowId: widget.anchorRowId,
+                        memberNamesById: memberNamesById,
+                        highlightedRowId: room.highlightedRowId,
+                        mediaExpiredIds: room.mediaExpiredIds,
+                        hasMoreOlder: room.hasMoreOlder,
+                        isLoadingMore: room.isLoadingMore,
                         desyncMessageIds: e2eeState.desyncMessageIds,
                         resyncingMessageIds: e2eeState.resyncingMessageIds,
-                        onRetryDesync: (msgId) => unawaited(
-                          ref
-                              .read(e2eeControllerProvider(widget.conversationId).notifier)
-                              .requestResync(msgId),
-                        ),
-                        onLoadOlder: () =>
-                            unawaited(ref.read(provider.notifier).loadOlderMessages()),
-                        onRetryOutbox: (clientMsgId) =>
-                            unawaited(ref.read(provider.notifier).retryOutboxMessage(clientMsgId)),
+                        onRetryDesync: (id) =>
+                            unawaited(ref.read(e2eeProvider.notifier).requestResync(id)),
+                        onLoadOlder: () => unawaited(roomNotifier.loadOlderMessages()),
+                        onRetryOutbox: (id) => unawaited(roomNotifier.retryOutboxMessage(id)),
                         onEditMessage: (msg) => unawaited(_openEditDialog(msg)),
-                        onRevokeMessage: (serverMsgId) =>
-                            unawaited(ref.read(provider.notifier).revokeMessage(serverMsgId)),
+                        onRevokeMessage: (id) => unawaited(roomNotifier.revokeMessage(id)),
                         onOpenMedia: (msg) => unawaited(_openMediaViewer(msg)),
                         onReportMessage: (msg) => unawaited(
-                          _openReportDialog(
-                            messageId: msg.serverMsgId,
-                            targetUserId: msg.senderId,
-                          ),
+                          _openReportDialog(messageId: msg.serverMsgId, targetUserId: msg.senderId),
                         ),
                       ),
               ),
               MessageComposerBar(
                 controller: _messageController,
-                enabled: !conversationRemoved,
+                enabled: !room.conversationRemoved,
                 onAttachMedia: () => unawaited(_pickAndSendMedia()),
                 onSendText: () => unawaited(_sendText()),
               ),

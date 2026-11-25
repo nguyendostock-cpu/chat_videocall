@@ -26,6 +26,8 @@ mod call_events;
 /// flutter_rust_bridge:ignore
 mod call_state;
 /// flutter_rust_bridge:ignore
+mod conversation_sync;
+/// flutter_rust_bridge:ignore
 mod event_bridge;
 /// flutter_rust_bridge:ignore
 mod event_queries;

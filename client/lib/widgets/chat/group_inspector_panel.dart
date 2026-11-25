@@ -12,14 +12,16 @@ import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/chat/group_details_dialogs.dart';
 import 'package:chat_client/widgets/chat/group_inspector_sections.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-/// `300dp` desktop right-side context inspector showing group info, E2EE, RBAC members, and media.
+/// `300dp` desktop right-side context inspector showing room info, E2EE, RBAC members, and media.
 class GroupInspectorPanel extends ConsumerWidget {
   const GroupInspectorPanel({
     required this.conversationId,
@@ -27,6 +29,9 @@ class GroupInspectorPanel extends ConsumerWidget {
     this.recentMediaMessages = const <MessageDto>[],
     this.onLeaveGroupCompleted,
     this.onOpenSafetyNumber,
+    this.onStartAudioCall,
+    this.onStartVideoCall,
+    this.onSearchInConversation,
     super.key,
   });
 
@@ -35,6 +40,9 @@ class GroupInspectorPanel extends ConsumerWidget {
   final List<MessageDto> recentMediaMessages;
   final VoidCallback? onLeaveGroupCompleted;
   final VoidCallback? onOpenSafetyNumber;
+  final VoidCallback? onStartAudioCall;
+  final VoidCallback? onStartVideoCall;
+  final VoidCallback? onSearchInConversation;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -43,6 +51,8 @@ class GroupInspectorPanel extends ConsumerWidget {
     final currentUserId = ref.watch(authSessionProvider)?.user.id;
     final connectionState = ref.watch(connectionStateProvider);
     final colors = Theme.of(context).colorScheme;
+    final headerTitle =
+        detailAsync.value?.summary.isGroup == false ? 'Thông tin liên hệ' : 'Thông tin phòng';
 
     return Material(
       color: colors.surfaceContainerLow,
@@ -62,7 +72,7 @@ class GroupInspectorPanel extends ConsumerWidget {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      'Thông tin phòng',
+                      headerTitle,
                       style: Theme.of(context).textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -77,25 +87,28 @@ class GroupInspectorPanel extends ConsumerWidget {
               ),
             ),
             const Divider(height: 1),
+            if (detailAsync.isRefreshing) const LinearProgressIndicator(minHeight: 2),
             Expanded(
-              child: switch (detailAsync) {
-                AsyncLoading() => const Center(child: AdaptiveLoadingIndicator()),
-                AsyncError(:final error) => GroupInspectorErrorView(
-                    message: resolveCoreErrorMessage(error),
-                    onRetry: () => unawaited(
-                      ref.read(groupDetailsProvider(conversationId).notifier).refresh(),
-                    ),
-                    onClose: onClose,
+              child: detailAsync.when(
+                skipLoadingOnRefresh: true,
+                skipLoadingOnReload: true,
+                loading: () => const Center(child: AdaptiveLoadingIndicator()),
+                error: (error, _) => GroupInspectorErrorView(
+                  message: resolveCoreErrorMessage(error),
+                  onRetry: () => unawaited(
+                    ref.read(groupDetailsProvider(conversationId).notifier).refresh(),
                   ),
-                AsyncData(:final value) => _buildContent(
-                    context,
-                    ref,
-                    value,
-                    e2eeState,
-                    currentUserId,
-                    connectionState == ConnectionStateDto.offline,
-                  ),
-              },
+                  onClose: onClose,
+                ),
+                data: (detail) => _buildContent(
+                  context,
+                  ref,
+                  detail,
+                  e2eeState,
+                  currentUserId,
+                  connectionState == ConnectionStateDto.offline,
+                ),
+              ),
             ),
           ],
         ),
@@ -123,32 +136,51 @@ class GroupInspectorPanel extends ConsumerWidget {
       builder: (context, scrollController) => ListView(
         controller: scrollController,
         physics: AppBreakpoints.scrollPhysicsFor(context),
-        padding: const EdgeInsets.all(AppSpacing.lg),
+        padding: const EdgeInsets.all(AppSpacing.md),
         children: <Widget>[
           GroupInspectorHeaderSection(
             detail: detail,
-            canManage: canManage,
-            isOffline: isOffline,
-            onEditGroup: () => unawaited(_showUpdateDialog(context, ref, detail.summary.title)),
-            onAddMembers: () => unawaited(_showAddMembersDialog(context, ref)),
-            onCreateInvite: () => unawaited(_createGroupInvite(context, ref)),
-          ),
-          const Divider(height: AppSpacing.xxl),
-          _buildE2eeSection(context, ref, e2eeState, canToggleE2ee),
-          const Divider(height: AppSpacing.xxl),
-          GroupInspectorMembersSection(
-            members: detail.members,
             currentUserId: currentUserId,
             canManage: canManage,
-            isOwner: isOwner,
             isOffline: isOffline,
-            onMemberAction: (userId, action) => unawaited(_handleMemberAction(ref, userId, action)),
+            onEditGroup: () => unawaited(
+              _showUpdateDialog(
+                context,
+                ref,
+                safeConversationTitle(
+                  title: detail.summary.title,
+                  isGroup: detail.summary.isGroup,
+                ),
+              ),
+            ),
+            onAddMembers: () => unawaited(_showAddMembersDialog(context, ref, detail)),
+            onCreateInvite: () => unawaited(_createGroupInvite(context, ref)),
+            onStartAudioCall: onStartAudioCall,
+            onStartVideoCall: onStartVideoCall,
+            onSearchInConversation: onSearchInConversation,
           ),
-          const Divider(height: AppSpacing.xxl),
+          const SizedBox(height: AppSpacing.md),
+          _buildE2eeSection(context, ref, e2eeState, canToggleE2ee),
+          if (detail.summary.isGroup) ...<Widget>[
+            const SizedBox(height: AppSpacing.lg),
+            GroupInspectorMembersSection(
+              members: detail.members,
+              currentUserId: currentUserId,
+              canManage: canManage,
+              isOwner: isOwner,
+              isOffline: isOffline,
+              onMemberAction: (userId, action) =>
+                  unawaited(_handleMemberAction(ref, userId, action)),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.lg),
           GroupInspectorMediaSection(mediaItems: mediaItems),
           if (detail.summary.isGroup && currentUserId != null) ...<Widget>[
             const SizedBox(height: AppSpacing.xl),
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               onPressed: isOffline
                   ? null
                   : () => unawaited(_leaveGroup(context, ref, detail, currentUserId)),
@@ -167,47 +199,60 @@ class GroupInspectorPanel extends ConsumerWidget {
     ConversationE2eeState e2ee,
     bool canToggleE2ee,
   ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: Text(L10nKeys.resolve(L10nKeys.e2eeToggleTitle)),
-          subtitle: Text(
-            L10nKeys.resolve(L10nKeys.e2eeToggleSubtitle),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          value: e2ee.enabled,
-          onChanged: canToggleE2ee && !e2ee.isToggling
-              ? (next) async {
-                  if (next) {
-                    final confirmed = await showAdaptiveConfirmDialog(
-                      context: context,
-                      title: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmTitle),
-                      message: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmBody),
-                      confirmLabel: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmAction),
-                    );
-                    if (confirmed != true || !context.mounted) return;
-                  }
-                  await ref.read(e2eeControllerProvider(conversationId).notifier).setE2eeEnabled(
-                        next,
-                      );
-                }
-              : null,
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
         ),
-        if (e2ee.enabled)
-          OutlinedButton.icon(
-            onPressed: () {
-              if (onOpenSafetyNumber != null) {
-                onOpenSafetyNumber!();
-              } else if (GoRouter.maybeOf(context) != null) {
-                unawaited(context.push(AppRoutes.conversationSecurityPath(conversationId)));
-              }
-            },
-            icon: const Icon(Icons.qr_code_2, size: 18),
-            label: Text(L10nKeys.resolve(L10nKeys.e2eeSafetyNumberTitle)),
-          ),
-      ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(L10nKeys.resolve(L10nKeys.e2eeToggleTitle)),
+              subtitle: Text(
+                L10nKeys.resolve(L10nKeys.e2eeToggleSubtitle),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              value: e2ee.enabled,
+              onChanged: canToggleE2ee && !e2ee.isToggling
+                  ? (next) async {
+                      if (next) {
+                        final confirmed = await showAdaptiveConfirmDialog(
+                          context: context,
+                          title: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmTitle),
+                          message: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmBody),
+                          confirmLabel: L10nKeys.resolve(L10nKeys.e2eeEnableConfirmAction),
+                        );
+                        if (confirmed != true || !context.mounted) return;
+                      }
+                      await ref
+                          .read(e2eeControllerProvider(conversationId).notifier)
+                          .setE2eeEnabled(next);
+                    }
+                  : null,
+            ),
+            if (e2ee.enabled) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    if (onOpenSafetyNumber != null) {
+                      onOpenSafetyNumber!();
+                    } else if (GoRouter.maybeOf(context) != null) {
+                      unawaited(context.push(AppRoutes.conversationSecurityPath(conversationId)));
+                    }
+                  },
+                  icon: const Icon(Icons.qr_code_2, size: 18),
+                  label: Text(L10nKeys.resolve(L10nKeys.e2eeSafetyNumberTitle)),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
@@ -235,14 +280,17 @@ class GroupInspectorPanel extends ConsumerWidget {
         );
   }
 
-  Future<void> _showAddMembersDialog(BuildContext context, WidgetRef ref) async {
-    final raw = await showDialog<String>(
+  Future<void> _showAddMembersDialog(
+    BuildContext context,
+    WidgetRef ref,
+    ConversationDetailDto detail,
+  ) async {
+    final existingIds = detail.members.map((m) => m.userId).toSet();
+    final ids = await showDialog<List<String>>(
       context: context,
-      builder: (_) => const AddMembersDialog(),
+      builder: (_) => AddMembersDialog(excludedUserIds: existingIds),
     );
-    if (raw == null || !context.mounted) return;
-    final ids = raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
-    if (ids.isEmpty) return;
+    if (ids == null || ids.isEmpty || !context.mounted) return;
     await ref.read(groupDetailsProvider(conversationId).notifier).addMembers(ids);
   }
 
@@ -251,7 +299,13 @@ class GroupInspectorPanel extends ConsumerWidget {
         await ref.read(groupDetailsProvider(conversationId).notifier).createGroupInvite();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Mã mời nhóm: ${invite.code}')),
+      SnackBar(
+        content: Text('Mã mời nhóm: ${invite.code}'),
+        action: SnackBarAction(
+          label: 'Sao chép',
+          onPressed: () => unawaited(Clipboard.setData(ClipboardData(text: invite.code))),
+        ),
+      ),
     );
   }
 
@@ -263,6 +317,7 @@ class GroupInspectorPanel extends ConsumerWidget {
   ) async {
     final me = _findMember(detail.members, currentUserId);
     final others = detail.members.where((m) => m.userId != currentUserId).toList();
+    final safeTitle = safeConversationTitle(title: detail.summary.title, isGroup: true);
     String? successorId;
 
     if (me?.role == MemberRoleDto.owner && others.isNotEmpty) {
@@ -272,7 +327,7 @@ class GroupInspectorPanel extends ConsumerWidget {
       final confirmed = await showAdaptiveConfirmDialog(
         context: context,
         title: 'Rời nhóm',
-        message: 'Bạn có chắc chắn muốn rời khỏi "${detail.summary.title}"?',
+        message: 'Bạn có chắc chắn muốn rời khỏi "$safeTitle"?',
         confirmLabel: 'Rời nhóm',
         isDestructive: true,
       );

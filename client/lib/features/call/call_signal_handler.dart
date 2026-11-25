@@ -168,6 +168,7 @@ class CallSignalCoordinator {
             isIncoming: true,
             startedAtMs: DateTime.now().millisecondsSinceEpoch,
             controls: CallMediaControlsState(cameraEnabled: mediaKind == CallMediaKind.video),
+            remoteMedia: RemoteCallMediaState(cameraEnabled: mediaKind == CallMediaKind.video),
           ),
           pendingOfferSdp: parsed.sdp,
           ended: false,
@@ -223,14 +224,23 @@ class CallSignalCoordinator {
         }
         return _noop();
       case 'MEDIA_STATE_UPDATE':
+        if (current.callId != event.callId) return _noop();
+        return _update(
+          current.copyWith(
+            remoteMedia: current.remoteMedia.copyWith(
+              micMuted: parsed.micMuted,
+              cameraEnabled: parsed.cameraEnabled,
+              screenShareActive: parsed.screenShareActive,
+              audioFirstFallbackActive: parsed.audioFirstFallbackActive,
+            ),
+          ),
+        );
       case 'AUDIO_FIRST_FALLBACK':
         if (current.callId != event.callId) return _noop();
         return _update(
           current.copyWith(
             controls: current.controls.copyWith(
               audioFirstFallbackActive: parsed.audioFirstFallbackActive ?? true,
-              micMuted: parsed.micMuted,
-              cameraEnabled: parsed.cameraEnabled,
             ),
           ),
         );

@@ -1,7 +1,8 @@
 //! Synchronization state and interruptible sleep guard for the WebSocket reconnect supervisor.
 
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
@@ -14,6 +15,8 @@ pub(super) struct WsSupervisorState {
     wake: Notify,
     reset_backoff: AtomicBool,
     pending_drain_delay_ms: AtomicU64,
+    last_remote_sync_ms: AtomicI64,
+    hydrating_convs: Mutex<HashSet<String>>,
     backoff_config: RwLock<BackoffConfig>,
     heartbeat_override: RwLock<Option<AdaptiveHeartbeatConfig>>,
 }
@@ -26,6 +29,8 @@ impl WsSupervisorState {
             wake: Notify::new(),
             reset_backoff: AtomicBool::new(false),
             pending_drain_delay_ms: AtomicU64::new(0),
+            last_remote_sync_ms: AtomicI64::new(0),
+            hydrating_convs: Mutex::new(HashSet::new()),
             backoff_config: RwLock::new(BackoffConfig::default()),
             heartbeat_override: RwLock::new(None),
         }
@@ -81,6 +86,33 @@ impl WsSupervisorState {
             () = tokio::time::sleep(delay) => {}
             () = self.wake.notified() => {}
             _ = shutdown_rx.changed() => {}
+        }
+    }
+
+    pub(super) fn try_claim_remote_sync(&self, now_ms: i64, cooldown_ms: i64) -> bool {
+        let prev = self.last_remote_sync_ms.load(Ordering::Acquire);
+        if now_ms.saturating_sub(prev) < cooldown_ms {
+            return false;
+        }
+        self.last_remote_sync_ms
+            .compare_exchange(prev, now_ms, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub(super) fn record_remote_sync_now(&self, now_ms: i64) {
+        self.last_remote_sync_ms.store(now_ms, Ordering::Release);
+    }
+
+    pub(super) fn try_begin_hydrating(&self, conv_id: &str) -> bool {
+        let Ok(mut set) = self.hydrating_convs.lock() else {
+            return false;
+        };
+        set.insert(conv_id.to_owned())
+    }
+
+    pub(super) fn finish_hydrating(&self, conv_id: &str) {
+        if let Ok(mut set) = self.hydrating_convs.lock() {
+            set.remove(conv_id);
         }
     }
 

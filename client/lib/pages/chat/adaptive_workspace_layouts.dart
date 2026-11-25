@@ -22,6 +22,8 @@ class AdaptiveCompactWorkspaceLayout extends StatelessWidget {
     required this.onSelectNavIndex,
     required this.onBackFromRoom,
     required this.onOpenQuickSearch,
+    this.totalUnreadCount = 0,
+    this.onOpenConversation,
     this.onStartGroupSfuCall,
     super.key,
   });
@@ -37,6 +39,8 @@ class AdaptiveCompactWorkspaceLayout extends StatelessWidget {
   final ValueChanged<int> onSelectNavIndex;
   final VoidCallback onBackFromRoom;
   final VoidCallback onOpenQuickSearch;
+  final int totalUnreadCount;
+  final ValueChanged<ConversationSummaryDto>? onOpenConversation;
   final VoidCallback? onStartGroupSfuCall;
 
   @override
@@ -57,22 +61,53 @@ class AdaptiveCompactWorkspaceLayout extends StatelessWidget {
     }
 
     final body = switch (navIndex) {
-      1 => const ContactsPage(embeddedMode: true),
+      1 => ContactsPage(embeddedMode: true, onOpenConversation: onOpenConversation),
       2 => searchPane,
       3 => const SettingsPage(embeddedMode: true),
       _ => masterPane,
     };
+    final badgeLabel = totalUnreadCount > 99 ? '99+' : '$totalUnreadCount';
 
     return Scaffold(
       body: SafeArea(child: body),
       bottomNavigationBar: NavigationBar(
         selectedIndex: navIndex,
         onDestinationSelected: onSelectNavIndex,
-        destinations: const <NavigationDestination>[
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.contacts_outlined), label: 'Danh bạ'),
-          NavigationDestination(icon: Icon(Icons.search), label: 'Tìm FTS5'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Cài đặt'),
+        destinations: <NavigationDestination>[
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: totalUnreadCount > 0,
+              label: Text(
+                badgeLabel,
+                style: const TextStyle(
+                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                ),
+              ),
+              child: const Icon(Icons.chat_bubble_outline),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: totalUnreadCount > 0,
+              label: Text(
+                badgeLabel,
+                style: const TextStyle(
+                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                ),
+              ),
+              child: const Icon(Icons.chat_bubble),
+            ),
+            label: 'Chat',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.contacts_outlined),
+            selectedIcon: Icon(Icons.contacts),
+            label: 'Danh bạ',
+          ),
+          const NavigationDestination(icon: Icon(Icons.search), label: 'Tìm kiếm'),
+          const NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Cài đặt',
+          ),
         ],
       ),
     );
@@ -98,6 +133,9 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
     required this.onCloseInspector,
     required this.onLeaveGroupCompleted,
     required this.onOpenQuickSearch,
+    this.totalUnreadCount = 0,
+    this.onOpenConversation,
+    this.onCreateConversation,
     this.onStartGroupSfuCall,
     super.key,
   });
@@ -118,6 +156,9 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
   final VoidCallback onCloseInspector;
   final VoidCallback onLeaveGroupCompleted;
   final VoidCallback onOpenQuickSearch;
+  final int totalUnreadCount;
+  final ValueChanged<ConversationSummaryDto>? onOpenConversation;
+  final VoidCallback? onCreateConversation;
   final VoidCallback? onStartGroupSfuCall;
 
   @override
@@ -125,7 +166,7 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
     final showChatView = navIndex == 0 && !quickSearchOpen;
 
     final detailPane = switch (navIndex) {
-      1 => const ContactsPage(embeddedMode: true),
+      1 => ContactsPage(embeddedMode: true, onOpenConversation: onOpenConversation),
       2 => searchPane,
       3 => const SettingsPage(embeddedMode: true),
       _ when quickSearchOpen => quickSearchPane,
@@ -140,7 +181,10 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
           onToggleInspector: onToggleInspector,
           onOpenSearch: onOpenQuickSearch,
         ),
-      _ => const EmptyWorkspaceDetail(),
+      _ => EmptyWorkspaceDetail(
+          onCreateConversation: onCreateConversation,
+          onOpenQuickSearch: onOpenQuickSearch,
+        ),
     };
 
     final hasRoom = showChatView && inspectorOpen && selectedConversationId != null;
@@ -154,6 +198,7 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
             children: <Widget>[
               AdaptiveWorkspaceNavRail(
                 selectedIndex: navIndex,
+                unreadCount: totalUnreadCount,
                 onDestinationSelected: onSelectNavIndex,
               ),
               const VerticalDivider(width: 1),

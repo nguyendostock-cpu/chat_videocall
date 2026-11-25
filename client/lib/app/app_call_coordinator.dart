@@ -7,21 +7,20 @@ import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/call/pending_chat_navigation_provider.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Keeps [callControllerProvider] and [groupCallControllerProvider] mounted throughout an
 /// authenticated session and coordinates root-level GoRouter navigation (`BLK-G3-P2-02`, `WP-28b`).
 class AppCallCoordinator extends ConsumerWidget {
-  const AppCallCoordinator({
-    required this.child,
-    super.key,
-  });
+  const AppCallCoordinator({required this.child, super.key});
 
   final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(connectionStateProvider);
     final session = ref.watch(authSessionProvider);
     if (session != null) {
       ref.listen<CallSessionView>(callControllerProvider, (prev, next) {
@@ -65,7 +64,7 @@ class AppCallCoordinator extends ConsumerWidget {
     if (!transitionedToLive || currentPath.startsWith('/calls/')) {
       return;
     }
-    unawaited(router.push(AppRoutes.callPath(activeId)));
+    unawaited(router.push(AppRoutes.callPath(activeId, isGroup: true)));
   }
 
   void _handleCallTransition({
@@ -107,6 +106,7 @@ class AppCallCoordinator extends ConsumerWidget {
 
   bool _isAutoNavigationPhase(CallUiPhase phase) {
     return phase == CallUiPhase.incomingRinging ||
+        phase == CallUiPhase.outgoingRinging ||
         phase == CallUiPhase.connecting ||
         phase == CallUiPhase.active;
   }

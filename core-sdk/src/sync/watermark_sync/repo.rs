@@ -6,17 +6,25 @@ use chat_proto::v1 as proto;
 use rusqlite::{OptionalExtension as _, params};
 
 use crate::storage::{ConversationRow, SyncStateRow};
-use crate::transport::{TimelineMarkerKind, TransportError};
+use crate::transport::{SdkEvent, TimelineMarkerKind, TransportError};
 
 use super::WatermarkSyncEngine;
 use super::domain::{MAX_ROOMS_PER_WATERMARK_FRAME, build_timeline_marker_record};
 
-const SQL_GET_CONVERSATION_ROW: &str = r"
-SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
-       server_head_seq, last_read_seq_id, unread_count, muted_until_ms,
-       last_message_preview, last_message_at_ms, updated_at_ms
-FROM conversations
-WHERE id = ?1
+pub(super) struct LatestRoomMessageRow {
+    pub(super) msg_type: String,
+    pub(super) body_text: Option<String>,
+    pub(super) revoked_at_ms: Option<i64>,
+    pub(super) created_at_ms: i64,
+}
+
+const SQL_GET_LATEST_ROOM_MESSAGE: &str = r"
+SELECT msg_type, body_text, revoked_at_ms, created_at_ms
+FROM messages
+WHERE conversation_id = ?1
+  AND msg_type NOT IN ('SYSTEM_SYNC_GAP', 'SYSTEM_EPOCH_RESET')
+ORDER BY timeline_epoch DESC, seq_id DESC, local_rowid DESC
+LIMIT 1
 ";
 
 const SQL_LOAD_CONVERSATION_EPOCHS: &str =
@@ -68,9 +76,30 @@ impl WatermarkSyncEngine {
             conv.server_head_seq = i64::try_from(status.server_head_seq).unwrap_or(i64::MAX);
             conv.last_read_seq_id = i64::try_from(status.last_read_seq_id).unwrap_or(i64::MAX);
             conv.unread_count = i64::from(status.unread_count);
+            self.refresh_preview_from_latest_stored(&mut conv).await?;
             conv.updated_at_ms = now_ms;
             self.storage.writer().upsert_conversation(conv).await?;
+            self.emit_event(SdkEvent::ConversationUpserted {
+                conversation_id: status.conversation_id.clone(),
+            });
         }
+        Ok(())
+    }
+
+    /// Ensures a server-discovered conversation exists locally and notifies UI if newly inserted.
+    pub async fn ensure_discovered_conversation(
+        &self,
+        conversation_id: &str,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        if self.get_conversation_row(conversation_id).await?.is_some() {
+            return Ok(());
+        }
+        self.ensure_conversation_exists(conversation_id, 1, now_ms)
+            .await?;
+        self.emit_event(SdkEvent::ConversationUpserted {
+            conversation_id: conversation_id.to_owned(),
+        });
         Ok(())
     }
 
@@ -108,17 +137,32 @@ impl WatermarkSyncEngine {
         &self,
         conversation_id: &str,
     ) -> Result<Option<ConversationRow>, TransportError> {
+        let row = self
+            .storage
+            .reader()
+            .get_conversation(conversation_id)
+            .await?;
+        Ok(row)
+    }
+
+    pub(super) async fn get_latest_room_message_row(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<LatestRoomMessageRow>, TransportError> {
         let conv_id = conversation_id.to_owned();
         let row = self
             .storage
             .reader()
             .execute(move |conn| {
                 let res = conn
-                    .query_row(
-                        SQL_GET_CONVERSATION_ROW,
-                        params![conv_id],
-                        map_conversation_row,
-                    )
+                    .query_row(SQL_GET_LATEST_ROOM_MESSAGE, params![conv_id], |r| {
+                        Ok(LatestRoomMessageRow {
+                            msg_type: r.get(0)?,
+                            body_text: r.get(1)?,
+                            revoked_at_ms: r.get(2)?,
+                            created_at_ms: r.get(3)?,
+                        })
+                    })
                     .optional()?;
                 Ok(res)
             })
@@ -235,22 +279,4 @@ fn overlay_sync_states(
         );
     }
     Ok(())
-}
-
-fn map_conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConversationRow> {
-    Ok(ConversationRow {
-        id: r.get(0)?,
-        conv_type: r.get(1)?,
-        title: r.get(2)?,
-        avatar_media_id: r.get(3)?,
-        my_role: r.get(4)?,
-        current_epoch: r.get(5)?,
-        server_head_seq: r.get(6)?,
-        last_read_seq_id: r.get(7)?,
-        unread_count: r.get(8)?,
-        muted_until_ms: r.get(9)?,
-        last_message_preview: r.get(10)?,
-        last_message_at_ms: r.get(11)?,
-        updated_at_ms: r.get(12)?,
-    })
 }

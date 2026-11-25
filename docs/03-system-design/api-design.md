@@ -187,6 +187,7 @@ message WirePayload {
     SfuControlResponse sfu_control_response = 65;
     SfuEvent sfu_event = 66;
     ReconnectMedia reconnect_media = 67;
+    CallPeerReconnecting call_peer_reconnecting = 68;
   }
 }
 
@@ -569,9 +570,16 @@ message ReconnectMedia {
   uint32 jitter_ms = 2;
   string reason = 3;              // SFU_WORKER_RESTART, SERVER_DRAINING, REGION_FAILOVER
 }
+
+// Server thông báo peer còn lại khi thiết bị giữ cuộc gọi 1-1 P2P ngắt WS trong cửa sổ chờ 20s (Wave 5 Track C)
+message CallPeerReconnecting {
+  string call_id = 1;
+  string disconnected_user_id = 2;
+  uint32 grace_timeout_secs = 3;
+}
 ```
 
-### 2.3. Hợp Đồng Mở Rộng Wire Giai Đoạn 4 (Tương Thích Ngược 100% GĐ1–GĐ3)
+### 2.3. Hợp Đồng Mở Rộng Wire Giai Đoạn 4 & Wave 5 Track C (Tương Thích Ngược 100% GĐ1–GĐ3)
 
 Giai đoạn 4 giữ nguyên `protocol_version = 1` và toàn bộ tag Protobuf hiện hữu (`0` breaking change đối với Client GĐ1–GĐ3), chỉ chuẩn hóa 3 hợp đồng mở rộng sau:
 
@@ -598,6 +606,14 @@ Giai đoạn 4 giữ nguyên `protocol_version = 1` và toàn bộ tag Protobuf 
    - Cấu trúc nhị phân `E2eeCipherEnvelopeV1` đóng gói bên trong `e2ee_ciphertext` (Server coi là opaque bytes, `0%` giải mã, lưu nguyên trạng vào cột `messages.e2ee_ciphertext`):
      `{ "v": 1, "scheme": "X3DH_PREKEY"|"DOUBLE_RATCHET"|"SENDER_KEY", "sender_device_id": "<uuid>", "key_gen": 1, "ratchet_pub_b64": "...", "counter": 0, "prev_chain_len": 0, "opk_id": null, "nonce_b64": "<12B>", "ct_b64": "<ChaCha20-Poly1305 ciphertext+16B tag>" }`.
    - Với phòng đã bật `conversation_e2ee_state.e2ee_enabled = true`, Server từ chối tin `TEXT` có `body_text` không rỗng (`400 INVALID_INPUT`) để ngăn hạ cấp plaintext ngoài ý muốn.
+4. **Mở rộng Wave 5 Track C — `CallPeerReconnecting` (`tag = 68`) & Chuẩn hóa Luồng `CallIceRestart` 2 Chiều (giữ nguyên `protocol_version = 1`)**:
+   - **Tương thích ngược**: `CallPeerReconnecting` đặt tại `tag = 68` trong `WirePayload.body` (dải `Call Signaling P2P & SFU 50..79`), không đổi `protocol_version = 1`; Client cũ bỏ qua an toàn tag chưa biết theo chuẩn Proto3.
+   - **Ý nghĩa `CallPeerReconnecting`**: Ngay khi `GatewayWsDispatcher::on_disconnected` phát hiện thiết bị sở hữu phiên 1-1 `CallPhase::Active` ngắt WS, Server giữ phiên gọi tối đa `20s` (`ACTIVE_CALL_DISCONNECT_GRACE_DELAY`) và phát ngay `CallPeerReconnecting { call_id, disconnected_user_id, grace_timeout_secs: 20 }` đích danh tới `RelayTarget` của peer còn lại (`FramePriority::Control`).
+   - **Luồng `CallIceRestart` 2 chiều (`proto/v1/signaling.proto`, `tag = 60`, phục hồi đủ Audio/Video/TURN)**:
+     1. **Bên A khởi xướng phục hồi**: Nếu cold-start (`ACTIVE_CALL_RECOVERY`, WebRTC session chưa tồn tại), A gọi `getIceServers()` rồi `createOffer(videoEnabled: isVideo, iceServers: ...)` để cấp phát lại `localTextureId`/`remoteTextureId` + TURN; nếu rớt mạng tạm (`WS_RECONNECTED_DURING_CALL`), A giữ nguyên texture và gọi `createIceRestartOffer`. Sau đó A gửi `CallIceRestart { call_id, sdp_offer: <offer>, is_answer: false }`.
+     2. **Server kiểm chứng theo thiết bị & xác nhận phục hồi (`BLK-W5-03`)**: Xác thực `ValidatedIceRestart::parse` (Zero-PII `Redacted<String>`), đối chiếu đúng `(session.user_id, session.device_id)` khớp `caller_device_id`/`callee_winning_device_id` trong `resolve_media_relay_target`, **chỉ tại bước này** mới đặt `resumed_since_disconnect = true` và xóa `reconnecting_device` (tuyệt đối không ghi trên `GET /api/v1/calls/active`), rồi chuyển tiếp tới peer B (`FramePriority::Control`).
+     3. **Bên B trả lời giữ nguyên texture**: Peer B áp dụng Offer (`setRemoteDescription(isOffer: true)`), sinh Answer giữ nguyên `localTextureId`/`remoteTextureId` qua `createIceRestartAnswer`, gửi `CallIceRestart { call_id, sdp_offer: <answer>, is_answer: true }`, và chuyển pha `Reconnecting → Active` (`peerReconnecting: false`).
+     4. **Server & Bên A hoàn tất chu trình**: Server chuyển tiếp `CallIceRestart(is_answer = true)` qua `resolve_media_relay_target` về bên A; A gọi `setRemoteDescription(isOffer: false)` — cả Rust `CallFsm` (`media_ops.rs` `&mut self`, reset `ice_recovery.on_media_connected()` tránh `on_tick` bắn `NETWORK_LOST`) lẫn Flutter cùng chuyển `Reconnecting → Active` và phát `MEDIA_CONNECTED`.
 
 ---
 
@@ -691,6 +707,7 @@ Giai đoạn 4 giữ nguyên `protocol_version = 1` và toàn bộ tag Protobuf 
 | :--- | :--- | :--- |
 | `GET /api/v1/calls/ice-servers?region=<code?>` | JWT + `revoked_sessions`; `≤ 10/phút/user` | **Query tùy chọn GĐ4**: `?region=` (`^[a-z0-9-]{2,32}$`, mặc định `"auto"`).<br>**Res `200 OK`** *(tương thích ngược 100% GĐ2–GĐ3 + metadata đa vùng GĐ4)*:<br>`{ ttl_secs: 43200, ice_servers: [{ urls: ["stun:turn.<region>.<domain>:3478"] }, { urls: ["turn:...:3478?transport=udp", "turn:...:3478?transport=tcp", "turns:...:443?transport=tcp"], username: "<unix_exp>:<user_id>:<ip_hash_8hex>", credential: "<base64_hmac_sha1>" }], selected_region: "ap-southeast", failover_applied: false, fallback_regions: ["eu-west", "us-east"], turn_client_ip_bound: true }`.<br>• **Failover `<= 30s` (`US-044`)**: Nếu `region` yêu cầu đang `UNHEALTHY`/`DRAINING` trong `RegionMediaDirectory`, Server tự chọn vùng khỏe ưu tiên kế tiếp và gắn `failover_applied: true`.<br>• **Đóng `SEC-G2-L01`**: `username` TURN gắn dấu vết băm ngắn IP/subnet nguồn từ `RealIpLayer` (`ip_hash_8hex` không chứa IP thô, Zero-PII) kết hợp giới hạn allocation theo nguồn để ngăn phát tán lại chứng chỉ TURN chéo mạng. |
 | `POST /api/v1/calls/{call_id}/sfu-token?region=<code?>` | *(GĐ3+)* JWT + `revoked_sessions` + RBAC phòng (`conversation_members`); `≤ 20/phút/user`; body `≤ 64 KiB` | **Query / Body tùy chọn GĐ4**: chấp nhận `?region=<code?>` hoặc `preferred_region?: string` trong `IssueSfuTokenRequest` (giữ nguyên các trường GĐ3 `conversation_id`, `room_id`, `can_publish`, `can_screen_share`, `ttl_secs`). Kiểm tra sức chứa `<= 16` người (`409 ROOM_CAPACITY_REACHED`), chống pre-squat `sfu-{conversation_id}` và thu hồi `330s` (`SEC-G3-H01`).<br>**Res `200 OK`**: `{ room_id, sfu_endpoint, call_join_token (Ed25519 JWT exp <= 300s, claims: { room_id, sub, did, can_publish, can_screen_share, region }), expires_in_secs: 300, region: "ap-southeast", failover_applied: false, fallback_sfu_endpoints: [{ region: "eu-west", sfu_endpoint: "wss://sfu-eu.<domain>/v1/ws" }], sframe_required: false }`.<br>• Khi cụm SFU vùng yêu cầu báo lỗi healthcheck hoặc `cpu_core_pct > 70%`, `RegionMediaDirectory` tự chuyển vùng dự phòng lành mạnh trong `<= 30s` (`failover_applied: true`). Khi hội thoại đã bật E2EE, `sframe_required: true` yêu cầu Client bật SFrame media encryption trước khi `PRODUCE`. |
+| `GET /api/v1/calls/active` | *(Wave 5 Track C)* `RealIpLayer` → `GovernorRateLimitLayer` (`GeneralUser`) → `Ed25519JwtAuthLayer` → `RevokedSessionGuardLayer` (`moka` TTL 15p) | **Thuần Chỉ-Đọc (Read-Only, Idempotent) & Chống IDOR/BOLA (`BLK-W5-03`, `HRK-W5-03`)**: Không nhận tham số `user_id`/`device_id` trên query; đọc trực tiếp `(claims.sub, claims.did)` từ JWT. **Tuyệt đối không ghi `resumed_since_disconnect`** vào `CallRegistry` (chỉ `CallIceRestart` trên WSS mới xác nhận phục hồi) và **tuyệt đối không trả SDP/ICE cũ** (Zero-PII).<br>**Thuật toán 2 bước chống N+1 SQL & lọc phòng rỗng**: (1) Lọc trên RAM trước (`participant_count > 0`, `(claims.sub, claims.did)` chưa tham gia phòng đó, `!is_kicked` & `!is_member_revoked`) — nếu không có ứng viên SFU và `active_p2p_call == None`, trả `200 OK` với **`0` câu truy vấn PostgreSQL**; (2) Nếu có ứng viên SFU, chạy duy nhất **1 truy vấn SQL batch** (`WHERE cm.user_id = $1 AND cm.conversation_id = ANY($2)`) để xác thực `conversation_members` (BOLA), lấy `room_title` sạch và `sframe_required`.<br>**Res `200 OK`** (JSON `snake_case`):<br>`{ "server_time_ms": i64, "active_p2p_call": ActiveP2pCallDto?, "active_sfu_rooms": [ActiveSfuRoomDto] }`.<br>• **`ActiveP2pCallDto`** *(chỉ trả khi cuộc gọi 1-1 thuộc đúng `(claims.sub, claims.did)` ở `ACTIVE` hoặc cửa sổ `RECONNECTING <= 20s`)*:<br>`{ "call_id", "conversation_id", "peer_user_id", "peer_display_name", "media_kind": "AUDIO"|"VIDEO", "role": "CALLER"|"CALLEE", "phase": "ACTIVE"|"RECONNECTING", "started_at_ms", "answered_at_ms", "grace_remaining_secs" }`.<br>• **`ActiveSfuRoomDto`**: `{ "room_id", "conversation_id", "room_title", "participant_count", "sframe_required" }`. |
 
 #### G. Mã Hóa Đầu Cuối E2EE: PreKey Bundle & Phân Phối Sender Keys (`US-033` — GĐ4)
 
@@ -1088,6 +1105,21 @@ pub enum CoreEvent {
     TransportModeChanged { diagnostics: TransportDiagnosticsDto },
 }
 ```
+
+#### 4.2.1. Hợp Đồng `core-sdk` → Flutter `watchCallEvents()` Cho Call Recovery & Rejoin (Wave 5 Track C — `0` Đổi Chữ Ký FRB v2)
+
+Để tránh hoàn toàn việc tái sinh `frb_generated.rs` và bảo toàn 100% tương thích FFI hiện hữu, toàn bộ sự kiện phục hồi cuộc gọi tái sử dụng luồng `CoreEvent::CallSignalReceived { event: CallSignalEventDto { call_id, event_type, payload_json } }` (và hàm `call_send_ice_restart` sẵn có):
+
+- **Điểm kích hoạt sau khi kết nối WS (`finish_ws_connected` trong `core-sdk/src/api/ws_connector.rs` → `call_recovery.rs`)**:
+  Ngay sau khi xác thực `ClientHello`/`ServerHello` thành công, `core-sdk` gọi bất đồng bộ `GET /api/v1/calls/active` và phát tối đa 3 nhóm sự kiện trên `watchCallEvents()`:
+
+| `CallSignalEventDto.event_type` | Điều kiện Phát từ `core-sdk` | `payload_json` (JSON `snake_case`, Zero-PII) & Tác động `CallFsm` |
+| :--- | :--- | :--- |
+| **`ACTIVE_CALL_RECOVERY`** | `CallFsm` đang ở `CallState::Idle` **và** `active_p2p_call` khác `null` thuộc đúng `device_id` hiện tại (cold-start / mở lại app trong `20s`). | Chuyển `CallFsm` sang `CallState::Reconnecting` qua `CallCommand::ResumeActiveCall`; `call_id = active_p2p_call.call_id`; payload: `{ "conversation_id", "peer_user_id", "peer_display_name", "media_kind", "role", "phase", "started_at_ms", "answered_at_ms", "grace_remaining_secs" }`. |
+| **`WS_RECONNECTED_DURING_CALL`** | `CallFsm` đang sẵn ở pha `Active` / `Reconnecting` cho đúng `active_p2p_call.call_id` (rớt mạng tạm thời chưa tắt tiến trình). | Giữ nguyên phiên `CallFsm`; phát sự kiện với `call_id` hiện tại và `{ "phase", "grace_remaining_secs" }` để tầng Flutter chủ động phát `ICE_RESTART` nếu ICE WebRTC đang suy giảm mà không hủy texture đang chạy. |
+| **`ACTIVE_SFU_ROOM_AVAILABLE`** | `active_sfu_rooms` khác rỗng (hoặc chuyển về rỗng để xóa banner cũ) và thiết bị chưa tham gia phòng SFU đó. | Không thay đổi `CallFsm` và **không tự động `JOIN`**; `call_id = rooms[0].room_id` (hoặc `""` khi rỗng); payload: `{ "rooms": [{ "room_id", "conversation_id", "room_title", "participant_count", "sframe_required" }] }`. |
+| **`PEER_RECONNECTING`** | Nhận khung WS `WirePayload::CallPeerReconnecting` (`tag = 68`) từ Server. | Chuyển `CallFsm` best-effort sang `CallState::Reconnecting`; `call_id = msg.call_id`; payload: `{ "disconnected_user_id", "grace_timeout_secs" }`. |
+| **`ICE_RESTART` + `MEDIA_CONNECTED`** | Khi nhận `WirePayload::CallIceRestart(is_answer = true)` hoặc gửi xong `call_send_ice_restart(is_answer = true)` (`BLK-W5-02`). | `CallFsm` (`core-sdk/src/call_fsm/media_ops.rs`, `&mut self`) chuyển `CallState::Reconnecting → CallState::Active`, gọi `ice_recovery.on_media_connected()` (ngăn `on_tick` bắn `NETWORK_LOST`) và phát `MEDIA_CONNECTED` sau `ICE_RESTART` để Flutter ẩn banner kết nối lại. |
 
 ---
 

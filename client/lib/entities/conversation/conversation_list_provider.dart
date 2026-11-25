@@ -10,22 +10,26 @@ final conversationListProvider =
 );
 
 class ConversationListController extends AsyncNotifier<List<ConversationSummaryDto>> {
+  final List<CoreEvent> _pendingEvents = <CoreEvent>[];
+
   @override
   Future<List<ConversationSummaryDto>> build() async {
+    _pendingEvents.clear();
     ref.listen<AsyncValue<CoreEvent>>(coreEventsProvider, (_, next) {
       if (next case AsyncData<CoreEvent>(value: final event)) {
         _handleEvent(event);
       }
     });
     final items = await ref.watch(chatCoreSdkProvider).listConversations(limit: 50);
-    return _sorted(items);
+    return _sorted(_drainPendingEvents(items));
   }
 
   Future<void> refresh() async {
+    _pendingEvents.clear();
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() async {
       final items = await ref.read(chatCoreSdkProvider).listConversations(limit: 50);
-      return _sorted(items);
+      return _sorted(_drainPendingEvents(items));
     });
   }
 
@@ -51,29 +55,52 @@ class ConversationListController extends AsyncNotifier<List<ConversationSummaryD
   }
 
   void _handleEvent(CoreEvent event) {
+    if (event is! ConversationUpsertedEvent && event is! ConversationRemovedEvent) {
+      return;
+    }
     final current = state.value;
-    if (current == null) return;
+    if (current == null) {
+      _pendingEvents.add(event);
+      return;
+    }
+    state = AsyncValue.data(_sorted(_applyEventToList(current, event)));
+  }
 
-    switch (event) {
-      case ConversationUpsertedEvent(:final conversation):
-        final updated = <ConversationSummaryDto>[
+  List<ConversationSummaryDto> _drainPendingEvents(List<ConversationSummaryDto> base) {
+    if (_pendingEvents.isEmpty) {
+      return base;
+    }
+    var merged = base;
+    for (final event in _pendingEvents) {
+      merged = _applyEventToList(merged, event);
+    }
+    _pendingEvents.clear();
+    return merged;
+  }
+
+  List<ConversationSummaryDto> _applyEventToList(
+    List<ConversationSummaryDto> current,
+    CoreEvent event,
+  ) {
+    return switch (event) {
+      ConversationUpsertedEvent(:final conversation) => <ConversationSummaryDto>[
           for (final item in current)
             if (item.id != conversation.id) item,
           conversation,
-        ];
-        state = AsyncValue.data(_sorted(updated));
-      case ConversationRemovedEvent(:final conversationId):
-        state = AsyncValue.data(
-          current.where((item) => item.id != conversationId).toList(),
-        );
-      default:
-        break;
-    }
+        ],
+      ConversationRemovedEvent(:final conversationId) =>
+        current.where((item) => item.id != conversationId).toList(),
+      _ => current,
+    };
   }
 
   List<ConversationSummaryDto> _sorted(List<ConversationSummaryDto> items) {
     final copy = List<ConversationSummaryDto>.of(items);
-    copy.sort((a, b) => (b.lastMessageAtMs ?? 0).compareTo(a.lastMessageAtMs ?? 0));
+    copy.sort((a, b) {
+      final byLastMsg = (b.lastMessageAtMs ?? 0).compareTo(a.lastMessageAtMs ?? 0);
+      if (byLastMsg != 0) return byLastMsg;
+      return a.id.compareTo(b.id);
+    });
     return copy;
   }
 }

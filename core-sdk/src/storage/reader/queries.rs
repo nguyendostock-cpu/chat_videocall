@@ -19,6 +19,17 @@ FROM users_cache
 WHERE id = ?1
 ";
 
+const SQL_GET_CONVERSATION: &str = r"
+SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
+       server_head_seq, last_read_seq_id, unread_count, muted_until_ms,
+       last_message_preview, last_message_at_ms, updated_at_ms
+FROM conversations
+WHERE id = ?1
+";
+
+const SQL_HAS_UNTITLED_CONVERSATIONS: &str =
+    "SELECT EXISTS(SELECT 1 FROM conversations WHERE title IS NULL OR TRIM(title) = '')";
+
 const SQL_LIST_CONVERSATIONS_BEFORE: &str = r"
 SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
        server_head_seq, last_read_seq_id, unread_count, muted_until_ms,
@@ -89,6 +100,31 @@ impl SqliteReadOnlyPool {
                 .query_row(SQL_GET_USER_CACHE, params![uid], map_user_cache)
                 .optional()?;
             Ok(row)
+        })
+        .await
+    }
+
+    /// Looks up a single conversation row by ID from `conversations`.
+    pub async fn get_conversation(
+        &self,
+        conversation_id: impl Into<String>,
+    ) -> Result<Option<ConversationRow>, StorageError> {
+        let conv_id = conversation_id.into();
+        self.execute(move |conn| {
+            let row = conn
+                .query_row(SQL_GET_CONVERSATION, params![conv_id], map_conversation)
+                .optional()?;
+            Ok(row)
+        })
+        .await
+    }
+
+    /// Returns `true` when at least one local conversation is missing a display title.
+    pub async fn has_untitled_conversations(&self) -> Result<bool, StorageError> {
+        self.execute(move |conn| {
+            let exists: i64 =
+                conn.query_row(SQL_HAS_UNTITLED_CONVERSATIONS, [], |row| row.get(0))?;
+            Ok(exists != 0)
         })
         .await
     }

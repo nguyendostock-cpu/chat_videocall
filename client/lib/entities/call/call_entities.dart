@@ -76,6 +76,35 @@ class CallMediaControlsState {
   }
 }
 
+/// Remote peer's media state relayed via `MEDIA_STATE_UPDATE`, isolated from local controls.
+class RemoteCallMediaState {
+  const RemoteCallMediaState({
+    this.micMuted = false,
+    this.cameraEnabled = false,
+    this.screenShareActive = false,
+    this.audioFirstFallbackActive = false,
+  });
+
+  final bool micMuted;
+  final bool cameraEnabled;
+  final bool screenShareActive;
+  final bool audioFirstFallbackActive;
+
+  RemoteCallMediaState copyWith({
+    bool? micMuted,
+    bool? cameraEnabled,
+    bool? screenShareActive,
+    bool? audioFirstFallbackActive,
+  }) {
+    return RemoteCallMediaState(
+      micMuted: micMuted ?? this.micMuted,
+      cameraEnabled: cameraEnabled ?? this.cameraEnabled,
+      screenShareActive: screenShareActive ?? this.screenShareActive,
+      audioFirstFallbackActive: audioFirstFallbackActive ?? this.audioFirstFallbackActive,
+    );
+  }
+}
+
 /// Sanitized ICE server descriptor mapped for UI / WebRTC setup (Zero-PII `toString`).
 class IceServerViewDto {
   const IceServerViewDto({
@@ -119,6 +148,7 @@ class CallSessionView {
     required this.phase,
     required this.isIncoming,
     required this.controls,
+    this.remoteMedia = const RemoteCallMediaState(),
     this.startedAtMs,
     this.connectedAtMs,
     this.endedAtMs,
@@ -150,6 +180,7 @@ class CallSessionView {
   final CallUiPhase phase;
   final bool isIncoming;
   final CallMediaControlsState controls;
+  final RemoteCallMediaState remoteMedia;
   final int? startedAtMs;
   final int? connectedAtMs;
   final int? endedAtMs;
@@ -170,6 +201,7 @@ class CallSessionView {
     CallUiPhase? phase,
     bool? isIncoming,
     CallMediaControlsState? controls,
+    RemoteCallMediaState? remoteMedia,
     int? startedAtMs,
     int? connectedAtMs,
     int? endedAtMs,
@@ -189,6 +221,7 @@ class CallSessionView {
       phase: phase ?? this.phase,
       isIncoming: isIncoming ?? this.isIncoming,
       controls: controls ?? this.controls,
+      remoteMedia: remoteMedia ?? this.remoteMedia,
       startedAtMs: startedAtMs ?? this.startedAtMs,
       connectedAtMs: connectedAtMs ?? this.connectedAtMs,
       endedAtMs: endedAtMs ?? this.endedAtMs,

@@ -285,7 +285,8 @@ fn build_sync_and_media_services(
     )
     .with_e2ee_encryptor(Arc::clone(&e2ee_bridge) as Arc<dyn crate::sync::OutboxE2eeEncryptor>);
     let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx.clone()))
-        .with_e2ee_decryptor(e2ee_bridge);
+        .with_e2ee_decryptor(e2ee_bridge)
+        .with_current_user_id(Arc::clone(current_user_id));
     let media = MediaTransferService::new(
         http.clone(),
         storage.clone(),

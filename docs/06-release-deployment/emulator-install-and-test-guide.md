@@ -12,17 +12,17 @@ Toàn bộ các gói dưới đây đã được biên dịch thực tế kèm n
 
 | Nền tảng / Thành phần | Tệp tạo sẵn (`dist/packages/...`) | Dung lượng thực tế | Giới hạn | SHA-256 |
 | :--- | :--- | :---: | :---: | :--- |
-| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `30.26 MiB` (`31,729,914 B`) | `≤ 35 MiB` | `f61717654ab08f22e68e60792d56204b669288935820b5897227637d17604f95` |
-| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `26.96 MiB` (`28,273,954 B`) | `≤ 35 MiB` | `464ece5002487f84a9ed50c613b67a672a34b97a1421a6135ecfcfc2adb47b87` |
-| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.20 MiB` (`23,273,198 B`) | `≤ 35 MiB` | `2d2209610300f6559a7d45be6749bd4195d388fa75aeb1cc2f4487c5cd7faecf` |
-| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.11 MiB` (`11,650,144 B`) | `≤ 45 MiB` | `c1361f5338eda6db1acbb2200b1bcc5feced76e758e01a88bec2df0044ed0f7b` |
-| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.01 MiB` (`15,743,599 B`) | — | `400085f4797903744938fad9c3bf642c699520537f230fe7e2e8356f85925ca9` |
-| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.06 MiB` (`12,640,768 B`) | — | `c613b677151279d62a699dd591462cd3a3ee83b0edc5b38cc111dca199220a87` |
+| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `30.53 MiB` (`32,010,846 B`) | `≤ 35 MiB` | `9cfa8aa7ee2bb7b2fb40813323665a78a4ec196034f6d5cc5ac14684fb650bb3` |
+| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `27.14 MiB` (`28,456,582 B`) | `≤ 35 MiB` | `b59b3b8fcd1e4c4391609d595c7bb680ffadc02a600335311fa49be78508b4b1` |
+| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.34 MiB` (`23,422,448 B`) | `≤ 35 MiB` | `9fbabf8b2ca582e45d08ea51784d647778a91ba3a9716cab2c8b9308f7ebfdc4` |
+| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.18 MiB` (`11,723,768 B`) | `≤ 45 MiB` | `326b272b5104295b70589a8cd04b1076a3ffe9ec3fc38a9ff2d93a2d7d5e0eb7` |
+| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.10 MiB` (`15,830,917 B`) | — | `341380eac804ba9ef4575695ee41605e9675d8da0887d35da26fd1fc07c9d3c8` |
+| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.06 MiB` (`12,645,376 B`) | — | `f739b8db7b3d1654751b0ee574c21558deb7da269885f12767e0737b291cb463` |
 | **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | — | `103df31ccb48e230535462006c26b4b395daf1fb2cc26df645ec5329b6070a61` |
-| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.44 MiB` (`9,903,616 B`) | — | `96383b27f99337e061316acc7ce339e476028f01a39d3090ac65e4fd07eeb66a` |
-| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `18.40 MiB` (`19,298,144 B`) | — | `64bfccfa09580620b7e9a6cdcc22ea8e28b834e3d9340f6aa8e0f6c48303cbd8` |
+| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.49 MiB` (`9,952,256 B`) | — | `d75082cba54c025b6d9648fa8fb7a5d8457d105d43ee0991d59163cb28960d19` |
+| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `18.41 MiB` (`19,306,888 B`) | — | `f5624991d96a3f006a24006ba3e4ef36faafb62fe64cd30efac9828d0dd9011d` |
 | **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`994,856 B`) | — | `2f9f5d702d9fafda879786c30b2b5b2207e4545e76910ac874d15872efdc7fdd` |
-| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.32 MiB` (`12,917,560 B`) | — | `1cf6193988aaf692d5e9e48b2739bf24462975ea77e4639295ff1d40a80ff34b` |
+| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.39 MiB` (`12,990,904 B`) | — | `85b7c1814df8fe587b32a2edaba32e3c0059c3575bb1b91dc409928bea496deb` |
 
 > **Lưu ý về Windows Desktop & macOS / iOS**: Trên máy Windows hiện tại không cài sẵn Flutter Windows/CMake/Inno Setup/WiX hoặc Xcode/macOS, vì vậy Mục 4 và Mục 5 bên dưới cung cấp quy trình tự build và chạy giả lập đầy đủ cho 2 nền tảng này.
 

@@ -162,7 +162,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('(a1) renders Compact 390x844 with 0 overflow and pushes into group room',
+    testWidgets('(a1) renders Compact 390x844 with unread badge, 0 overflow, and opens group room',
         (tester) async {
       await mountShell(tester, size: const Size(390, 844));
 
@@ -170,6 +170,10 @@ void main() {
       expect(find.byType(NavigationRail), findsNothing);
       expect(find.byType(ConversationMasterPane), findsOneWidget);
       expect(find.text('Nhóm Backend GĐ3'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(NavigationBar), matching: find.text('3')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.text('Nhóm Backend GĐ3'));
@@ -190,6 +194,10 @@ void main() {
       );
 
       expect(find.byType(NavigationRail), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(NavigationRail), matching: find.text('3')),
+        findsOneWidget,
+      );
       expect(find.byType(ConversationMasterPane), findsOneWidget);
       expect(find.byType(ChatRoomPage), findsOneWidget);
       expect(find.text('Họp nhóm SFU'), findsOneWidget);
@@ -226,7 +234,13 @@ void main() {
       expect(find.byType(ConversationMasterPane), findsOneWidget);
       expect(find.byType(ChatRoomPage), findsOneWidget);
       expect(find.byType(GroupInspectorPanel), findsOneWidget);
-      expect(find.text('Minh Admin'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(GroupInspectorPanel),
+          matching: find.text('Minh Admin'),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byType(GroupInspectorPanel),
@@ -234,6 +248,15 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('(a4) renders EmptyWorkspaceDetail CTAs cleanly at Expanded 1280x800',
+        (tester) async {
+      await mountShell(tester, size: const Size(1280, 800));
+
+      expect(find.text('Tạo hội thoại'), findsOneWidget);
+      expect(find.text('Tìm kiếm (Ctrl+K)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

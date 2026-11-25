@@ -20,7 +20,7 @@ use crate::middleware::auth_jwt::AuthJwtState;
 use crate::middleware::rate_limit::RateLimitState;
 
 use super::repo::{ConversationsRepository, PgConversationsRepository};
-use super::types::{ConversationDetailDto, EmittedSystemEvent};
+use super::types::{ConversationDetailDto, ConversationSummaryDto, EmittedSystemEvent};
 
 pub use crud_handlers::{
     create_conversation, get_conversation, list_conversations, update_conversation,
@@ -111,6 +111,32 @@ where
             "/api/v1/conversations/{conversation_id}/members/{user_id}",
             patch(update_member_role).delete(remove_member),
         )
+}
+
+pub(super) async fn notify_direct_conversation_created(
+    broker: &dyn MessageBroker,
+    creator_id: Uuid,
+    peer_id: Uuid,
+    conversation: &ConversationSummaryDto,
+) {
+    let evt = chat_proto::v1::ConversationEvent {
+        conversation_id: conversation.id.to_string(),
+        event_kind: "CREATED".to_owned(),
+        actor_user_id: creator_id.to_string(),
+        target_user_id: peer_id.to_string(),
+        new_role: 0,
+        new_title: String::new(),
+        timeline_epoch: u32::try_from(conversation.timeline_epoch.max(1)).unwrap_or(1),
+        seq_id: 0,
+    };
+    publish_or_warn(
+        broker,
+        conversation.id,
+        BrokerTopic::User(peer_id),
+        BrokerEvent::ConversationUpdated(evt),
+        "failed to publish user-scoped direct CREATED event",
+    )
+    .await;
 }
 
 pub(super) async fn publish_system_events(

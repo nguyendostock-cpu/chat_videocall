@@ -75,13 +75,23 @@ impl WatermarkSyncEngine {
                 last_synced_at_ms: now_ms,
             })
             .await?;
-        if let Some(mut conv) = self.get_conversation_row(conversation_id).await?
-            && conv.current_epoch == epoch_i64
-            && effective_seq > conv.server_head_seq
-        {
-            conv.server_head_seq = effective_seq;
-            conv.updated_at_ms = now_ms;
-            self.storage.writer().upsert_conversation(conv).await?;
+        if let Some(mut conv) = self.get_conversation_row(conversation_id).await? {
+            let mut changed = false;
+            if conv.current_epoch == epoch_i64 && effective_seq > conv.server_head_seq {
+                conv.server_head_seq = effective_seq;
+                changed = true;
+            }
+            if conv.last_message_preview.is_none() {
+                self.refresh_preview_from_latest_stored(&mut conv).await?;
+                changed = true;
+            }
+            if changed {
+                conv.updated_at_ms = now_ms;
+                self.storage.writer().upsert_conversation(conv).await?;
+                self.emit_event(SdkEvent::ConversationUpserted {
+                    conversation_id: conversation_id.to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -271,10 +281,11 @@ impl WatermarkSyncEngine {
     ) -> Result<u64, TransportError> {
         let mut cursor_seq = initial_cursor;
         if !status.inline_messages.is_empty() {
-            let count = self
+            let outcome = self
                 .persist_incoming_messages(&status.conversation_id, &status.inline_messages)
                 .await?;
-            summary.messages_persisted = summary.messages_persisted.saturating_add(count);
+            summary.messages_persisted =
+                summary.messages_persisted.saturating_add(outcome.persisted);
             if let Some(max_inline) = status.inline_messages.iter().map(|m| m.seq_id).max() {
                 cursor_seq = cursor_seq.max(max_inline);
             }
@@ -333,10 +344,10 @@ impl WatermarkSyncEngine {
             };
 
             if !batch.messages.is_empty() {
-                let persisted = self
+                let outcome = self
                     .persist_incoming_messages(conversation_id, &batch.messages)
                     .await?;
-                total_persisted = total_persisted.saturating_add(persisted);
+                total_persisted = total_persisted.saturating_add(outcome.persisted);
                 if let Some(max_seq) = batch.messages.iter().map(|m| m.seq_id).max() {
                     highest_seq = highest_seq.max(max_seq);
                 }
