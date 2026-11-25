@@ -1,5 +1,6 @@
 import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:flutter/material.dart';
 
 /// Callback returning `null` when report succeeds or a localized error string when it fails.
@@ -98,7 +99,6 @@ class _ReportAbuseDialogState extends State<ReportAbuseDialog> {
                 initialValue: _selectedReason,
                 decoration: InputDecoration(
                   labelText: L10nKeys.resolve(L10nKeys.safetyReportReasonLabel, locale: locale),
-                  border: const OutlineInputBorder(),
                 ),
                 items: <DropdownMenuItem<AbuseReasonCode>>[
                   for (final reason in AbuseReasonCode.values)
@@ -123,7 +123,6 @@ class _ReportAbuseDialogState extends State<ReportAbuseDialog> {
                 maxLength: 500,
                 decoration: InputDecoration(
                   labelText: L10nKeys.resolve(L10nKeys.safetyReportDetailsLabel, locale: locale),
-                  border: const OutlineInputBorder(),
                 ),
               ),
             ] else ...<Widget>[
@@ -145,9 +144,10 @@ class _ReportAbuseDialogState extends State<ReportAbuseDialog> {
             ],
             if (_errorMessage != null) ...<Widget>[
               const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              AppNoticeBanner(
+                message: _errorMessage!,
+                tone: AppNoticeTone.error,
+                liveRegion: true,
               ),
             ],
           ],

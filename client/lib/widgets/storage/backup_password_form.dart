@@ -2,11 +2,12 @@ import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
-/// Encrypted local AEAD backup export/import form with strength indicator & `%` progress (`US-032`).
+/// Encrypted local AEAD backup export/import form with strength meter & `%` progress (`US-032`).
 class BackupPasswordForm extends StatefulWidget {
   const BackupPasswordForm({
     required this.state,
@@ -125,7 +126,6 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
               enabled: !isRunning,
               decoration: const InputDecoration(
                 labelText: 'Tệp sao lưu (.cchatbak)',
-                border: OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -137,7 +137,6 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
               onChanged: (_) => setState(() => _localValidationError = null),
               decoration: InputDecoration(
                 labelText: L10nKeys.resolve(L10nKeys.backupPassphraseLabel, locale: widget.locale),
-                border: const OutlineInputBorder(),
                 isDense: true,
                 suffixIcon: IconButton(
                   constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
@@ -162,7 +161,6 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
                     L10nKeys.backupPassphraseConfirmLabel,
                     locale: widget.locale,
                   ),
-                  border: const OutlineInputBorder(),
                   isDense: true,
                   suffixIcon: IconButton(
                     constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
@@ -189,12 +187,10 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
             ),
             if (displayError != null) ...<Widget>[
               const SizedBox(height: AppSpacing.sm),
-              Text(
-                displayError,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: Theme.of(context).colorScheme.error),
+              AppNoticeBanner(
+                message: displayError,
+                tone: AppNoticeTone.error,
+                liveRegion: true,
               ),
             ],
             if (isRunning) _buildRunningProgress(context, semantic, state),
@@ -250,7 +246,6 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
   }
 
   Widget _buildCompletedSummary(BuildContext context, BackupProgressState state) {
-    final semantic = AppSemanticColors.of(context);
     final summary = L10nKeys.resolveParams(
       L10nKeys.backupDoneSummary,
       <String, String>{
@@ -262,21 +257,10 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
     );
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.md),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: semantic.e2eeVerifiedContainer,
-          borderRadius: BorderRadius.circular(AppRadii.sm),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.sm),
-          child: Text(
-            summary,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: semantic.onE2eeVerifiedContainer,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
+      child: AppNoticeBanner(
+        message: summary,
+        tone: AppNoticeTone.success,
+        liveRegion: true,
       ),
     );
   }

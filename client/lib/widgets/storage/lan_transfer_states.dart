@@ -1,6 +1,7 @@
 import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
@@ -45,33 +46,11 @@ class LanTransferInterruptedView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Semantics(
+        AppNoticeBanner(
+          message: notice,
+          tone: AppNoticeTone.e2ee,
+          icon: Icons.wifi_off,
           liveRegion: true,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: semantic.e2eeWarningContainer,
-              borderRadius: BorderRadius.circular(AppRadii.sm),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Icon(Icons.wifi_off, color: semantic.onE2eeWarningContainer),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      notice,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: semantic.onE2eeWarningContainer,
-                        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ),
         const SizedBox(height: AppSpacing.md),
         LinearProgressIndicator(value: pct / 100.0, color: semantic.transferAccent),
@@ -133,7 +112,6 @@ class LanTransferCompletedView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final semantic = AppSemanticColors.of(context);
     final summary = session.mergedMessages == 0 && session.existingDbIntact && session.percent < 100
         ? L10nKeys.resolve(L10nKeys.lanTransferRollbackDone, locale: locale)
         : L10nKeys.resolveParams(
@@ -148,21 +126,10 @@ class LanTransferCompletedView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: semantic.e2eeVerifiedContainer,
-            borderRadius: BorderRadius.circular(AppRadii.sm),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Text(
-              summary,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: semantic.onE2eeVerifiedContainer,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
+        AppNoticeBanner(
+          message: summary,
+          tone: AppNoticeTone.success,
+          liveRegion: true,
         ),
         const SizedBox(height: AppSpacing.md),
         ConstrainedBox(

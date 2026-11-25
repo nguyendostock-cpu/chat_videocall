@@ -8,14 +8,17 @@ import 'package:chat_client/features/contacts/contacts_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/features/settings/permission_health_controller.dart';
 import 'package:chat_client/pages/contacts/edit_profile_dialog.dart';
-import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_empty_state.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
+import 'package:chat_client/shared/ui/app_section_header.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/call/active_call_return_bar.dart';
+import 'package:chat_client/widgets/contacts/contact_search_card.dart';
 import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
 import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
 import 'package:flutter/material.dart';
@@ -34,12 +37,10 @@ class ContactsPage extends ConsumerStatefulWidget {
 }
 
 class _ContactsPageState extends ConsumerState<ContactsPage> {
-  final _userSearchController = TextEditingController();
   final _inviteCodeController = TextEditingController();
 
   @override
   void dispose() {
-    _userSearchController.dispose();
     _inviteCodeController.dispose();
     super.dispose();
   }
@@ -60,9 +61,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
       builder: (_) => EditProfileDialog(initialDisplayName: profile.displayName),
     );
     if (res == null || !mounted) return;
-    await ref
-        .read(myProfileProvider.notifier)
-        .updateProfile(displayName: res.displayName, avatarFilePath: res.avatarPath);
+    final notifier = ref.read(myProfileProvider.notifier);
+    await notifier.updateProfile(displayName: res.displayName, avatarFilePath: res.avatarPath);
   }
 
   void _pushCallIfNeeded(String targetPath) {
@@ -127,9 +127,8 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
         targetDisplayName: '${user.displayName} (@${user.username})',
         onSubmitReport: (r, d) async {
           final id = await safety.submitReport(reason: r, targetUserId: user.id, details: d);
-          return id != null
-              ? null
-              : (ref.read(safetyControllerProvider).errorMessage ?? 'Không thể gửi báo cáo.');
+          if (id != null) return null;
+          return ref.read(safetyControllerProvider).errorMessage ?? 'Không thể gửi báo cáo.';
         },
         onBlockUser: () async {
           final ok = await safety.blockReportedUser(user.id);
@@ -140,24 +139,18 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     );
   }
 
-  void _createDirectInvite() => unawaited(
-        ref.read(inviteControllerProvider.notifier).createInvite(
-              inviteType: InviteTypeDto.directContact,
-              expiresInHours: 24,
-              maxUses: 1,
-            ),
-      );
+  void _createDirectInvite() {
+    unawaited(
+      ref
+          .read(inviteControllerProvider.notifier)
+          .createInvite(inviteType: InviteTypeDto.directContact, expiresInHours: 24, maxUses: 1),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final health = ref.watch(permissionHealthProvider).value;
     final perm = ref.read(permissionHealthProvider.notifier);
-    final sections = <(String, Widget)>[
-      ('Hồ sơ cá nhân', _buildProfileCard(ref.watch(myProfileProvider))),
-      ('Tìm người dùng', _buildSearchCard(context, ref.watch(userSearchProvider))),
-      ('Mã mời kết nối', _buildInviteCard(context, ref.watch(inviteControllerProvider))),
-      ('Người dùng đã chặn', _buildBlockedCard(ref.watch(blockedUsersProvider))),
-    ];
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.embeddedMode,
@@ -176,14 +169,24 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
                   vertical: AppSpacing.lg,
                 ),
                 children: <Widget>[
-                  for (var i = 0; i < sections.length; i++) ...<Widget>[
-                    if (i > 0) const SizedBox(height: AppSpacing.xl),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                      child: Text(sections[i].$1, style: Theme.of(context).textTheme.titleMedium),
+                  ..._section(
+                    'Hồ sơ cá nhân',
+                    Icons.person_outline,
+                    _buildProfileCard(context),
+                    gap: false,
+                  ),
+                  ..._section(
+                    'Tìm người dùng',
+                    Icons.search,
+                    ContactSearchCard(
+                      onAudioCall: (u) => unawaited(_startDirectCall(u, CallMediaKind.audio)),
+                      onVideoCall: (u) => unawaited(_startDirectCall(u, CallMediaKind.video)),
+                      onChat: (u) => unawaited(_startDirectChat(u)),
+                      onReport: (u) => unawaited(_showReportUserDialog(u)),
                     ),
-                    sections[i].$2,
-                  ],
+                  ),
+                  ..._section('Mã mời kết nối', Icons.link, _buildInviteCard(context)),
+                  ..._section('Người dùng đã chặn', Icons.block, _buildBlockedCard()),
                   if (health != null && health.isAndroid && !health.allGranted) ...<Widget>[
                     const SizedBox(height: AppSpacing.xl),
                     PermissionHealthWizardCard(
@@ -204,123 +207,62 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
     );
   }
 
-  Widget _paddedCard(Widget child, {double pad = AppSpacing.md}) => Card(
-        margin: EdgeInsets.zero,
-        child: Padding(padding: EdgeInsets.all(pad), child: child),
-      );
+  List<Widget> _section(String title, IconData icon, Widget card, {bool gap = true}) => <Widget>[
+        if (gap) const SizedBox(height: AppSpacing.xl),
+        AppSectionHeader(title: title, icon: icon),
+        card,
+      ];
 
-  Widget _asyncAction(IconData icon, String tooltip, Future<void> Function() action) => IconButton(
-        tooltip: tooltip,
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-        padding: const EdgeInsets.all(6),
-        onPressed: () => unawaited(action()),
-        icon: Icon(icon, size: 20),
-      );
+  Widget _paddedCard(Widget child) =>
+      Card(child: Padding(padding: const EdgeInsets.all(AppSpacing.md), child: child));
 
-  Widget _errorText(BuildContext context, String text) => Padding(
-        padding: const EdgeInsets.only(top: AppSpacing.sm),
-        child: Text(text, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      );
+  Widget _errorBanner(String msg) =>
+      AppNoticeBanner(message: msg, tone: AppNoticeTone.error, liveRegion: true);
 
   Widget _personTile(
     String name,
     String username,
     String seedId,
     Widget trailing, {
-    double radius = 18,
-    bool dense = true,
+    bool isProfile = false,
   }) =>
       ListTile(
-        dense: dense,
-        contentPadding: dense ? EdgeInsets.zero : null,
-        leading: AppAvatar(displayName: name, seedId: seedId, radius: radius),
+        dense: !isProfile,
+        contentPadding: isProfile ? null : EdgeInsets.zero,
+        leading: AppAvatar(displayName: name, seedId: seedId, radius: isProfile ? 22 : 18),
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text('@$username'),
         trailing: trailing,
       );
 
-  Widget _buildProfileCard(AsyncValue<UserProfileDto> profileAsync) {
-    final edit = _showEditProfileDialog;
-    const pad = AppSpacing.lg;
-    return switch (profileAsync) {
-      AsyncLoading() => _paddedCard(const Center(child: AdaptiveLoadingIndicator()), pad: pad),
-      AsyncError(:final error) => _paddedCard(Text(resolveCoreErrorMessage(error)), pad: pad),
+  Widget _buildProfileCard(BuildContext context) {
+    final isCompact = AppBreakpoints.sizeClassOf(context) == WindowSizeClass.compact;
+    final minTarget = isCompact ? AppSpacing.minTouchTarget : 34.0;
+    return switch (ref.watch(myProfileProvider)) {
+      AsyncLoading() => _paddedCard(const Center(child: AdaptiveLoadingIndicator())),
+      AsyncError(:final error) => _paddedCard(_errorBanner(resolveCoreErrorMessage(error))),
       AsyncData(value: final p) => Card(
-          margin: EdgeInsets.zero,
           child: _personTile(
             p.displayName,
             p.username,
             p.id,
-            _asyncAction(Icons.edit_outlined, 'Chỉnh sửa hồ sơ', () => edit(p)),
-            radius: 22,
-            dense: false,
+            IconButton(
+              tooltip: 'Chỉnh sửa hồ sơ',
+              constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
+              padding: isCompact ? EdgeInsets.zero : const EdgeInsets.all(6),
+              onPressed: () => unawaited(_showEditProfileDialog(p)),
+              icon: const Icon(Icons.edit_outlined, size: 20),
+            ),
+            isProfile: true,
           ),
         ),
     };
   }
 
-  Widget _buildSearchCard(BuildContext context, UserSearchState state) {
-    final search = ref.read(userSearchProvider.notifier);
-    final blocked = ref.read(blockedUsersProvider.notifier);
-    final audioTip = L10nKeys.resolve(L10nKeys.callTitleAudio);
-    final videoTip = L10nKeys.resolve(L10nKeys.callTitleVideo);
-    final call = _startDirectCall;
-    final chat = _startDirectChat;
-    final report = _showReportUserDialog;
-    return _paddedCard(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          TextField(
-            controller: _userSearchController,
-            decoration: InputDecoration(
-              hintText: 'Nhập @username hoặc tên...',
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: IconButton(
-                tooltip: 'Tìm người dùng',
-                onPressed: () => unawaited(search.search(_userSearchController.text)),
-                icon: const Icon(Icons.arrow_forward),
-              ),
-              isDense: true,
-            ),
-            onSubmitted: search.search,
-          ),
-          if (state.isLoading)
-            const Padding(
-              padding: EdgeInsets.only(top: AppSpacing.sm),
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
-          if (state.errorMessage != null) _errorText(context, state.errorMessage!),
-          for (final u in state.results) ...<Widget>[
-            const Divider(height: AppSpacing.md),
-            _personTile(
-              u.displayName,
-              u.username,
-              u.id,
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  _asyncAction(Icons.call_outlined, audioTip, () => call(u, CallMediaKind.audio)),
-                  _asyncAction(
-                    Icons.videocam_outlined,
-                    videoTip,
-                    () => call(u, CallMediaKind.video),
-                  ),
-                  _asyncAction(Icons.chat_bubble_outline, 'Nhắn tin 1-1', () => chat(u)),
-                  _asyncAction(Icons.block, 'Chặn người dùng', () => blocked.blockUser(u.id)),
-                  _asyncAction(Icons.flag_outlined, 'Báo cáo vi phạm', () => report(u)),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInviteCard(BuildContext context, InviteState state) {
+  Widget _buildInviteCard(BuildContext context) {
+    final state = ref.watch(inviteControllerProvider);
     final code = state.createdInvite?.code;
+    const inputDeco = InputDecoration(labelText: 'Nhập mã mời để tham gia', isDense: true);
     return _paddedCard(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -348,15 +290,7 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
           const SizedBox(height: AppSpacing.md),
           Row(
             children: <Widget>[
-              Expanded(
-                child: TextField(
-                  controller: _inviteCodeController,
-                  decoration: const InputDecoration(
-                    labelText: 'Nhập mã mời để tham gia',
-                    isDense: true,
-                  ),
-                ),
-              ),
+              Expanded(child: TextField(controller: _inviteCodeController, decoration: inputDeco)),
               const SizedBox(width: AppSpacing.sm),
               FilledButton(
                 onPressed: state.isLoading ? null : _redeemInvite,
@@ -364,29 +298,36 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
               ),
             ],
           ),
-          if (state.errorMessage != null) _errorText(context, state.errorMessage!),
+          if (state.errorMessage != null) ...<Widget>[
+            const SizedBox(height: AppSpacing.sm),
+            _errorBanner(state.errorMessage!),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildBlockedCard(AsyncValue<List<BlockedUserDto>> blockedAsync) {
+  Widget _buildBlockedCard() {
     final unblock = ref.read(blockedUsersProvider.notifier).unblockUser;
     return _paddedCard(
-      switch (blockedAsync) {
+      switch (ref.watch(blockedUsersProvider)) {
         AsyncLoading() => const Center(child: AdaptiveLoadingIndicator()),
-        AsyncError(:final error) => Text(resolveCoreErrorMessage(error)),
-        AsyncData(:final value) when value.isEmpty => const Text('Danh sách chặn đang trống.'),
+        AsyncError(:final error) => _errorBanner(resolveCoreErrorMessage(error)),
+        AsyncData(:final value) when value.isEmpty => const AppEmptyState(
+            icon: Icons.shield_outlined,
+            title: 'Danh sách chặn đang trống.',
+            compact: true,
+          ),
         AsyncData(:final value) => Column(
             children: <Widget>[
-              for (var i = 0; i < value.length; i++) ...<Widget>[
-                if (i > 0) const Divider(height: 1),
+              for (final u in value) ...<Widget>[
+                if (u != value.first) const Divider(height: 1),
                 _personTile(
-                  value[i].displayName,
-                  value[i].username,
-                  value[i].userId,
+                  u.displayName,
+                  u.username,
+                  u.userId,
                   TextButton(
-                    onPressed: () => unawaited(unblock(value[i].userId)),
+                    onPressed: () => unawaited(unblock(u.userId)),
                     child: const Text('Bỏ chặn'),
                   ),
                 ),

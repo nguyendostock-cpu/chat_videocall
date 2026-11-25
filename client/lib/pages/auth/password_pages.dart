@@ -2,6 +2,7 @@ import 'package:chat_client/features/auth/auth_controller.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -264,33 +265,6 @@ class _PasswordFormScaffold extends StatelessWidget {
   final String? infoMessage;
   final String? errorMessage;
 
-  Widget _buildNotice(
-    BuildContext context, {
-    required String message,
-    required Color bg,
-    required Color fg,
-    required IconData icon,
-  }) {
-    return DecoratedBox(
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(AppRadii.sm)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-        child: Row(
-          children: <Widget>[
-            Icon(icon, size: 18, color: fg),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                message,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: fg),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -327,22 +301,18 @@ class _PasswordFormScaffold extends StatelessWidget {
                         Text(title, style: textTheme.headlineSmall, textAlign: TextAlign.center),
                         const SizedBox(height: AppSpacing.lg),
                         if (infoMessage != null) ...<Widget>[
-                          _buildNotice(
-                            context,
+                          AppNoticeBanner(
                             message: infoMessage!,
-                            bg: colors.primaryContainer,
-                            fg: colors.onPrimaryContainer,
-                            icon: Icons.check_circle_outline,
+                            tone: AppNoticeTone.success,
+                            liveRegion: true,
                           ),
                           const SizedBox(height: AppSpacing.md),
                         ],
                         if (errorMessage != null) ...<Widget>[
-                          _buildNotice(
-                            context,
+                          AppNoticeBanner(
                             message: errorMessage!,
-                            bg: colors.errorContainer,
-                            fg: colors.onErrorContainer,
-                            icon: Icons.error_outline,
+                            tone: AppNoticeTone.error,
+                            liveRegion: true,
                           ),
                           const SizedBox(height: AppSpacing.md),
                         ],

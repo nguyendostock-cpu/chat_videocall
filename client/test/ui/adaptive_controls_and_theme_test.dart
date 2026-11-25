@@ -211,5 +211,78 @@ void main() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
+
+    testWidgets(
+      '(b4) ContactsPage at 390x844 keeps 0 overflow, >=48dp hit targets, and compact menu',
+      (tester) async {
+        when(() => sdk.searchUsers('minh')).thenAnswer(
+          (_) async => const <UserProfileDto>[
+            UserProfileDto(
+              id: 'u-minh',
+              username: 'minh',
+              displayName: 'Minh Kỹ Sư Hệ Thống Rất Dài',
+            ),
+          ],
+        );
+
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+            child: MaterialApp(theme: AppTheme.light(), home: const ContactsPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).first, 'minh');
+        await tester.tap(find.byTooltip('Tìm người dùng'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byIcon(Icons.block), findsNothing);
+        expect(find.byIcon(Icons.flag_outlined), findsNothing);
+
+        for (final icon in const <IconData>[
+          Icons.call_outlined,
+          Icons.videocam_outlined,
+          Icons.chat_bubble_outline,
+          Icons.more_vert,
+        ]) {
+          final button = find.ancestor(
+            of: find.byIcon(icon),
+            matching: find.byType(IconButton),
+          );
+          expect(button, findsOneWidget);
+          final size = tester.getSize(button);
+          expect(size.width, greaterThanOrEqualTo(48.0));
+          expect(size.height, greaterThanOrEqualTo(48.0));
+        }
+
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pumpAndSettle();
+        expect(find.text('Chặn người dùng'), findsOneWidget);
+        expect(find.text('Báo cáo vi phạm'), findsOneWidget);
+
+        await tester.tapAt(Offset.zero);
+        await tester.pumpAndSettle();
+
+        tester.view.physicalSize = const Size(800, 600);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byIcon(Icons.more_vert), findsNothing);
+        for (final icon in const <IconData>[
+          Icons.call_outlined,
+          Icons.videocam_outlined,
+          Icons.chat_bubble_outline,
+          Icons.block,
+          Icons.flag_outlined,
+        ]) {
+          expect(find.byIcon(icon), findsOneWidget);
+        }
+      },
+    );
   });
 }
