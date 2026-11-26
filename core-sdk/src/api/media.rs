@@ -6,6 +6,7 @@ use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 
 use crate::media::{UploadMediaParams, is_raster_image_extension};
+use crate::sync::OutboundMediaMeta;
 use crate::transport::MediaUsageScope;
 
 use super::dto_chat::{MediaMetadataDto, MessageDto, MessageTypeDto};
@@ -44,14 +45,28 @@ pub async fn send_media_file(
         .await?;
 
     let sender_id = rt.current_user_id().unwrap_or_else(|| "self".to_owned());
+    let file_name = path_buf
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("attachment.bin")
+        .to_owned();
+    let outbound_meta = OutboundMediaMeta {
+        media_id: uploaded.media_id.clone(),
+        file_name,
+        mime_type: uploaded.detected_mime.clone(),
+        size_bytes: uploaded.actual_size_bytes,
+        width: uploaded.width.unwrap_or(0),
+        height: uploaded.height.unwrap_or(0),
+        has_thumbnail: uploaded.thumbnail_path.is_some(),
+        local_file_path: Some(local_file_path),
+    };
     let enqueued = rt
         .outbox()
         .enqueue_media_message(
             &conv_id,
             &sender_id,
-            &uploaded.media_id,
+            outbound_meta,
             caption.clone(),
-            Some(local_file_path),
             None,
             now_ms,
         )

@@ -4,26 +4,18 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use crate::storage::CURRENT_SCHEMA_VERSION;
+use crate::storage::{
+    CURRENT_SCHEMA_VERSION, read_current_user_id_in_tx, recompute_all_conversation_previews_in_tx,
+};
 
 use super::BackupTransferError;
 
-const SQL_SELECT_CONVERSATIONS: &str = r"
-SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch,
-       server_head_seq, last_read_seq_id, unread_count, muted_until_ms,
-       last_message_preview, last_message_at_ms, updated_at_ms
-FROM conversations
-ORDER BY id ASC
-";
+/// Portable backup payload format version decoupled from `SQLite` `CURRENT_SCHEMA_VERSION`.
+pub const BACKUP_PAYLOAD_FORMAT_VERSION: u32 = 2;
 
-const SQL_SELECT_MESSAGES: &str = r"
-SELECT server_msg_id, client_msg_id, conversation_id, timeline_epoch,
-       seq_id, seq_sub_order, sender_id, msg_type, body_text, media_id,
-       reply_to_msg_id, metadata_json, send_status, edited_at_ms,
-       revoked_at_ms, created_at_ms
-FROM messages
-ORDER BY conversation_id ASC, timeline_epoch ASC, COALESCE(seq_id, 0) ASC, local_rowid ASC
-";
+const SQL_SELECT_CONVERSATIONS: &str = "SELECT id, conv_type, title, avatar_media_id, my_role, current_epoch, server_head_seq, last_read_seq_id, unread_count, muted_until_ms, last_message_preview, last_message_at_ms, updated_at_ms FROM conversations ORDER BY id ASC";
+
+const SQL_SELECT_MESSAGES: &str = "SELECT server_msg_id, client_msg_id, conversation_id, timeline_epoch, seq_id, seq_sub_order, sender_id, msg_type, body_text, media_id, reply_to_msg_id, metadata_json, send_status, edited_at_ms, revoked_at_ms, created_at_ms FROM messages ORDER BY conversation_id ASC, timeline_epoch ASC, COALESCE(seq_id, 0) ASC, local_rowid ASC";
 
 const SQL_UPSERT_CONVERSATION_MERGE: &str = r"
 INSERT INTO conversations (
@@ -158,7 +150,7 @@ pub fn extract_snapshot(
     let tombstones = derive_tombstones(&messages);
 
     Ok(BackupPayload {
-        schema_version: CURRENT_SCHEMA_VERSION,
+        schema_version: BACKUP_PAYLOAD_FORMAT_VERSION,
         exported_at_ms,
         conversations,
         messages,
@@ -173,6 +165,12 @@ pub fn merge_snapshot_into_db(
     payload: &BackupPayload,
     extra_tombstones: &[ExportedTombstone],
 ) -> Result<ImportReport, BackupTransferError> {
+    if !(1..=CURRENT_SCHEMA_VERSION).contains(&payload.schema_version) {
+        return Err(BackupTransferError::InvalidInput(format!(
+            "unsupported backup schema_version {}",
+            payload.schema_version
+        )));
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let conversations_imported = merge_conversations(&tx, &payload.conversations)?;
     let (messages_inserted, messages_deduplicated) = merge_messages(&tx, &payload.messages)?;
@@ -181,8 +179,10 @@ pub fn merge_snapshot_into_db(
     tombstones_applied =
         tombstones_applied.saturating_add(apply_tombstones(&tx, extra_tombstones)?);
 
-    // Rebuild the External Content FTS5 index so `vi_norm` reflects all imported & revoked rows.
+    // Rebuild the External Content FTS5 index and recompute typed previews after tombstones.
     tx.execute(SQL_REBUILD_FTS5, [])?;
+    let current_uid = read_current_user_id_in_tx(&tx)?;
+    let _ = recompute_all_conversation_previews_in_tx(&tx, current_uid.as_deref())?;
     tx.commit()?;
 
     Ok(ImportReport {

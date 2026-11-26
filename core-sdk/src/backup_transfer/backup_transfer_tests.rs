@@ -15,8 +15,9 @@ use crate::storage::{
 
 use super::local_backup_codec::encode_header;
 use super::{
-    BackupKdfParams, BackupTransferError, EphemeralKeyPair, ExportedTombstone, LanSessionKeys,
-    QrPairingPayload, export_encrypted_backup, import_encrypted_backup, validate_lan_session_id,
+    BACKUP_PAYLOAD_FORMAT_VERSION, BackupKdfParams, BackupPayload, BackupTransferError,
+    EphemeralKeyPair, ExportedTombstone, LanSessionKeys, QrPairingPayload, export_encrypted_backup,
+    extract_snapshot, import_encrypted_backup, merge_snapshot_into_db, validate_lan_session_id,
 };
 
 fn sample_conv(id: &str) -> ConversationRow {
@@ -354,4 +355,69 @@ fn sample_valid_qr(kp: &EphemeralKeyPair) -> QrPairingPayload {
         total_bytes: 100_000,
         archive_sha256_hex: "bb".repeat(32),
     }
+}
+
+#[tokio::test]
+async fn backup_validates_schema_version_and_recomputes_revoked_previews_after_tombstones() {
+    let dir = tempdir().expect("tempdir");
+    let src_factory = DbConnectionFactory::new(DbConfig::new(
+        dir.path().join("prev_src.db"),
+        DeviceMemoryProfile::Desktop,
+    ));
+    let dst_factory = DbConnectionFactory::new(DbConfig::new(
+        dir.path().join("prev_dst.db"),
+        DeviceMemoryProfile::Desktop,
+    ));
+
+    let src = src_factory.open_storage().expect("src");
+    src.writer()
+        .upsert_conversation(sample_conv("c-prev"))
+        .await
+        .expect("conv");
+    src.writer()
+        .insert_message(sample_msg("c-prev", 1, "secret before revoke"))
+        .await
+        .expect("msg");
+    src.writer().shutdown().await.expect("shutdown src");
+
+    let reader = src_factory.open_reader().expect("ro");
+    let snapshot = extract_snapshot(&reader, 50_000).expect("extract");
+    assert_eq!(snapshot.schema_version, BACKUP_PAYLOAD_FORMAT_VERSION);
+
+    let mut dst_conn = dst_factory.open_writer().expect("dst");
+    let bad_future = BackupPayload {
+        schema_version: 99,
+        ..snapshot.clone()
+    };
+    assert!(matches!(
+        merge_snapshot_into_db(&mut dst_conn, &bad_future, &[]),
+        Err(BackupTransferError::InvalidInput(_))
+    ));
+    let bad_zero = BackupPayload {
+        schema_version: 0,
+        ..snapshot.clone()
+    };
+    assert!(matches!(
+        merge_snapshot_into_db(&mut dst_conn, &bad_zero, &[]),
+        Err(BackupTransferError::InvalidInput(_))
+    ));
+
+    let tomb = vec![ExportedTombstone {
+        conversation_id: "c-prev".to_owned(),
+        server_msg_id: Some("srv-bk-1".to_owned()),
+        timeline_epoch: 1,
+        seq_id: 1,
+        revoked_at_ms: 60_000,
+    }];
+    let report = merge_snapshot_into_db(&mut dst_conn, &snapshot, &tomb).expect("merge");
+    assert_eq!(report.tombstones_applied, 1);
+
+    let preview: Option<String> = dst_conn
+        .query_row(
+            "SELECT last_message_preview FROM conversations WHERE id = 'c-prev'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("preview");
+    assert_eq!(preview.as_deref(), Some("\u{001F}p1|revoked"));
 }

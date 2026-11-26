@@ -167,6 +167,31 @@ impl OutboxDispatcher {
         });
         Ok(())
     }
+
+    pub(super) async fn refresh_conversation_preview_and_emit(
+        &self,
+        conversation_id: &str,
+    ) -> Result<(), TransportError> {
+        if self
+            .storage
+            .reader()
+            .get_conversation(conversation_id)
+            .await?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let current_uid = self.current_user_id_snapshot();
+        let _ = self
+            .storage
+            .writer()
+            .refresh_conversation_preview(conversation_id, current_uid)
+            .await?;
+        self.emit_event(SdkEvent::ConversationUpserted {
+            conversation_id: conversation_id.to_owned(),
+        });
+        Ok(())
+    }
 }
 
 fn map_message_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {

@@ -10,6 +10,8 @@ pub mod factory;
 pub mod fts_vi;
 pub mod low_disk;
 pub mod migrations;
+pub mod preview;
+pub mod preview_backfill;
 pub mod reader;
 pub mod vfs_crypto;
 pub mod vfs_keymeta;
@@ -26,6 +28,17 @@ pub use low_disk::{
     LruMediaCandidate, evict_lru_media_if_low_disk, plan_lru_eviction,
 };
 pub use migrations::{CURRENT_SCHEMA_VERSION, run_migrations};
+pub use preview::{
+    MAX_PREVIEW_CHARS, MAX_STRUCTURED_TAIL_CHARS, PREVIEW_SENTINEL, PreviewInput,
+    classify_media_kind, encode_message_preview, heal_orphan_legacy_preview, looks_like_raw_uuid,
+    sanitize_single_line,
+};
+pub use preview_backfill::{
+    CURRENT_PREVIEW_FORMAT_VERSION, KEY_PREVIEW_FORMAT_VERSION, PreviewCandidateRow,
+    encode_candidate_preview, heal_legacy_previews_if_needed, read_current_user_id_in_tx,
+    recompute_all_conversation_previews_in_tx, recompute_conversation_preview_in_tx,
+    select_latest_preview_candidate,
+};
 pub use reader::SqliteReadOnlyPool;
 pub use vfs_crypto::{KEYMETA_SALT_LEN, MasterDbKey, keymeta_path_for, read_keymeta_salt};
 pub use writer::{SqliteWriterHandle, WriteBatchConfig};

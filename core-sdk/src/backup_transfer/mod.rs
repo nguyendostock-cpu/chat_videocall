@@ -14,8 +14,8 @@ use thiserror::Error;
 use crate::storage::StorageError;
 
 pub use archive::{
-    BackupPayload, ExportedConversation, ExportedMessage, ExportedTombstone, ImportReport,
-    extract_snapshot, merge_snapshot_into_db,
+    BACKUP_PAYLOAD_FORMAT_VERSION, BackupPayload, ExportedConversation, ExportedMessage,
+    ExportedTombstone, ImportReport, extract_snapshot, merge_snapshot_into_db,
 };
 pub use checkpoint_store::{
     TransferCheckpoint, load_checkpoint, mark_checkpoint_status, rollback_transfer,

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use chat_proto::v1 as proto;
@@ -42,6 +42,7 @@ pub struct OutboxDispatcher {
     backoff_config: BackoffConfig,
     event_tx: Option<mpsc::Sender<SdkEvent>>,
     pub(super) e2ee_encryptor: Option<Arc<dyn OutboxE2eeEncryptor>>,
+    current_user_id: Option<Arc<RwLock<Option<String>>>>,
 }
 
 impl fmt::Debug for OutboxDispatcher {
@@ -50,6 +51,7 @@ impl fmt::Debug for OutboxDispatcher {
             .field("backoff_config", &self.backoff_config)
             .field("has_event_sink", &self.event_tx.is_some())
             .field("has_e2ee_encryptor", &self.e2ee_encryptor.is_some())
+            .field("has_current_user_id", &self.current_user_id.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -67,6 +69,7 @@ impl OutboxDispatcher {
             backoff_config,
             event_tx,
             e2ee_encryptor: None,
+            current_user_id: None,
         }
     }
 
@@ -75,6 +78,19 @@ impl OutboxDispatcher {
     pub fn with_e2ee_encryptor(mut self, encryptor: Arc<dyn OutboxE2eeEncryptor>) -> Self {
         self.e2ee_encryptor = Some(encryptor);
         self
+    }
+
+    /// Attaches a shared handle to the authenticated user ID for direction-aware preview refreshes.
+    #[must_use]
+    pub fn with_current_user_id(mut self, current_user_id: Arc<RwLock<Option<String>>>) -> Self {
+        self.current_user_id = Some(current_user_id);
+        self
+    }
+
+    pub(super) fn current_user_id_snapshot(&self) -> Option<String> {
+        self.current_user_id
+            .as_ref()
+            .and_then(|lock| lock.read().ok().and_then(|g| g.clone()))
     }
 
     /// Drains ready `PENDING` outbox entries in **per-room FIFO** order while enforcing
@@ -176,7 +192,12 @@ impl OutboxDispatcher {
                 Some(err.code().as_str().to_owned()),
             )
             .await?;
-        self.sync_failed_message_status(item, msg_status).await
+        self.sync_failed_message_status(item, msg_status).await?;
+        if is_send_payload_type(&item.payload_type) {
+            self.refresh_conversation_preview_and_emit(&item.conversation_id)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn handle_retryable_failure(
@@ -302,8 +323,9 @@ impl OutboxDispatcher {
         item: &OutboxItemRow,
         ack: proto::EditMessageAck,
     ) -> Result<(), TransportError> {
+        let mut edited = false;
         if let Ok(req) = proto::EditMessageRequest::decode(item.payload_blob.as_slice()) {
-            let _ = self
+            edited = self
                 .storage
                 .writer()
                 .edit_message(
@@ -319,6 +341,10 @@ impl OutboxDispatcher {
             .writer()
             .delete_outbox_item(&item.client_msg_id)
             .await?;
+        if edited {
+            self.refresh_conversation_preview_and_emit(&ack.conversation_id)
+                .await?;
+        }
         Ok(())
     }
 
@@ -327,7 +353,7 @@ impl OutboxDispatcher {
         item: &OutboxItemRow,
         ack: proto::RevokeMessageAck,
     ) -> Result<(), TransportError> {
-        let _ = self
+        let revoked = self
             .storage
             .writer()
             .revoke_message(&ack.conversation_id, &ack.server_msg_id, ack.revoked_at_ms)
@@ -338,9 +364,13 @@ impl OutboxDispatcher {
             .delete_outbox_item(&item.client_msg_id)
             .await?;
         self.emit_event(SdkEvent::MessageRevoked {
-            conversation_id: ack.conversation_id,
+            conversation_id: ack.conversation_id.clone(),
             server_msg_id: ack.server_msg_id,
         });
+        if revoked {
+            self.refresh_conversation_preview_and_emit(&ack.conversation_id)
+                .await?;
+        }
         Ok(())
     }
 }
