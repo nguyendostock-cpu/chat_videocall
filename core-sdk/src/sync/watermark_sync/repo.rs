@@ -5,27 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use chat_proto::v1 as proto;
 use rusqlite::{OptionalExtension as _, params};
 
-use crate::storage::{ConversationRow, SyncStateRow};
+use crate::storage::{
+    ConversationRow, PreviewCandidateRow, SyncStateRow, select_latest_preview_candidate,
+};
 use crate::transport::{SdkEvent, TimelineMarkerKind, TransportError};
 
 use super::WatermarkSyncEngine;
 use super::domain::{MAX_ROOMS_PER_WATERMARK_FRAME, build_timeline_marker_record};
-
-pub(super) struct LatestRoomMessageRow {
-    pub(super) msg_type: String,
-    pub(super) body_text: Option<String>,
-    pub(super) revoked_at_ms: Option<i64>,
-    pub(super) created_at_ms: i64,
-}
-
-const SQL_GET_LATEST_ROOM_MESSAGE: &str = r"
-SELECT msg_type, body_text, revoked_at_ms, created_at_ms
-FROM messages
-WHERE conversation_id = ?1
-  AND msg_type NOT IN ('SYSTEM_SYNC_GAP', 'SYSTEM_EPOCH_RESET')
-ORDER BY timeline_epoch DESC, seq_id DESC, local_rowid DESC
-LIMIT 1
-";
 
 const SQL_LOAD_CONVERSATION_EPOCHS: &str =
     "SELECT id, current_epoch FROM conversations ORDER BY id ASC LIMIT ?1";
@@ -148,24 +134,12 @@ impl WatermarkSyncEngine {
     pub(super) async fn get_latest_room_message_row(
         &self,
         conversation_id: &str,
-    ) -> Result<Option<LatestRoomMessageRow>, TransportError> {
+    ) -> Result<Option<PreviewCandidateRow>, TransportError> {
         let conv_id = conversation_id.to_owned();
         let row = self
             .storage
             .reader()
-            .execute(move |conn| {
-                let res = conn
-                    .query_row(SQL_GET_LATEST_ROOM_MESSAGE, params![conv_id], |r| {
-                        Ok(LatestRoomMessageRow {
-                            msg_type: r.get(0)?,
-                            body_text: r.get(1)?,
-                            revoked_at_ms: r.get(2)?,
-                            created_at_ms: r.get(3)?,
-                        })
-                    })
-                    .optional()?;
-                Ok(res)
-            })
+            .execute(move |conn| select_latest_preview_candidate(conn, &conv_id))
             .await?;
         Ok(row)
     }

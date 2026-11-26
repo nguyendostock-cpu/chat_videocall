@@ -160,6 +160,15 @@ pub(super) enum WriteCommand {
         vacuum_pages: u32,
         reply: oneshot::Sender<Result<MaintenanceStats, StorageError>>,
     },
+    HealLegacyConversationPreviews {
+        current_user_id: Option<String>,
+        reply: oneshot::Sender<Result<usize, StorageError>>,
+    },
+    RefreshConversationPreview {
+        conversation_id: String,
+        current_user_id: Option<String>,
+        reply: oneshot::Sender<Result<Option<String>, StorageError>>,
+    },
     Shutdown {
         reply: oneshot::Sender<Result<(), StorageError>>,
     },

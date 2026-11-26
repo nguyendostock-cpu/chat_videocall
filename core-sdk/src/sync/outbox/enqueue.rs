@@ -4,7 +4,7 @@ use chat_proto::v1 as proto;
 use prost::Message as _;
 use uuid::Uuid;
 
-use crate::storage::{NewMessageRecord, NewOutboxItem};
+use crate::storage::{NewMessageRecord, NewOutboxItem, PreviewInput, encode_message_preview};
 use crate::transport::{CoreErrorCode, SdkEvent, TransportError};
 
 use super::dispatcher::OutboxDispatcher;
@@ -13,6 +13,33 @@ use super::domain::{
     PAYLOAD_TYPE_REVOKE_MSG, PAYLOAD_TYPE_SEND_MEDIA, PAYLOAD_TYPE_SEND_TEXT, SEND_STATUS_SENDING,
     build_edit_request, build_revoke_request, validate_media_enqueue, validate_non_empty_text,
 };
+
+/// Metadata for an uploaded outbound media attachment persisted into `messages.metadata_json`
+/// at `0 ms` so optimistic previews and bubbles render exact media kind & filename immediately.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundMediaMeta {
+    pub media_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub width: u32,
+    pub height: u32,
+    pub has_thumbnail: bool,
+    pub local_file_path: Option<String>,
+}
+
+struct OptimisticMessageParams<'a> {
+    conv_id: &'a str,
+    client_msg_id: &'a str,
+    current_epoch: i64,
+    sender_id: String,
+    msg_type: &'a str,
+    body_text: Option<String>,
+    media_id: Option<String>,
+    reply_to_msg_id: Option<String>,
+    metadata_json: String,
+    now_ms: i64,
+}
 
 impl OutboxDispatcher {
     /// Generates a `UUIDv7` `client_msg_id`, persists an optimistic `SENDING` message row plus a
@@ -33,6 +60,11 @@ impl OutboxDispatcher {
         let client_msg_id = Uuid::now_v7().to_string();
         let current_epoch = self.current_room_epoch(&conv_id).await?;
         let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &body).await?;
+        let metadata_json = if wire_ciphertext.is_empty() {
+            "{}".to_owned()
+        } else {
+            serde_json::json!({ "e2ee": true }).to_string()
+        };
         let req = proto::SendMessageRequest {
             conversation_id: conv_id.clone(),
             client_msg_id: client_msg_id.clone(),
@@ -42,17 +74,18 @@ impl OutboxDispatcher {
             reply_to_msg_id: reply_to_msg_id.clone().unwrap_or_default(),
             e2ee_ciphertext: wire_ciphertext,
         };
-        let msg = optimistic_message(
-            &conv_id,
-            &client_msg_id,
+        let msg = build_optimistic_message(OptimisticMessageParams {
+            conv_id: &conv_id,
+            client_msg_id: &client_msg_id,
             current_epoch,
-            sender,
-            "TEXT",
-            Some(body),
-            None,
+            sender_id: sender,
+            msg_type: "TEXT",
+            body_text: Some(body),
+            media_id: None,
             reply_to_msg_id,
+            metadata_json,
             now_ms,
-        );
+        });
         self.persist_optimistic_and_outbox(
             msg,
             PAYLOAD_TYPE_SEND_TEXT,
@@ -64,45 +97,48 @@ impl OutboxDispatcher {
     }
 
     /// Enqueues an already-uploaded media message (`media_id` confirmed via `/complete`) with
-    /// optional caption and local cached file path (never storing 25 MiB blobs in `SQLite`).
-    #[allow(clippy::too_many_arguments)]
+    /// structured [`OutboundMediaMeta`] and optional caption (never storing 25 MiB blobs in `SQLite`).
     pub async fn enqueue_media_message(
         &self,
         conversation_id: impl Into<String>,
         sender_id: impl Into<String>,
-        media_id: impl Into<String>,
+        media: OutboundMediaMeta,
         caption: Option<String>,
-        local_file_path: Option<String>,
         reply_to_msg_id: Option<String>,
         now_ms: i64,
     ) -> Result<EnqueuedMessage, TransportError> {
-        let (conv_id, sender, media) = (conversation_id.into(), sender_id.into(), media_id.into());
-        validate_media_enqueue(&media, caption.as_deref())?;
+        let (conv_id, sender) = (conversation_id.into(), sender_id.into());
+        validate_media_enqueue(&media.media_id, caption.as_deref())?;
 
         let client_msg_id = Uuid::now_v7().to_string();
         let current_epoch = self.current_room_epoch(&conv_id).await?;
         let raw_caption = caption.clone().unwrap_or_default();
         let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &raw_caption).await?;
+        let metadata_json = build_outbound_media_metadata(&media, !wire_ciphertext.is_empty());
+        let local_file_path = media.local_file_path;
+        let media_id = media.media_id;
+
         let req = proto::SendMessageRequest {
             conversation_id: conv_id.clone(),
             client_msg_id: client_msg_id.clone(),
             msg_type: proto::MessageType::Media as i32,
             body_text: wire_body,
-            media_id: media.clone(),
+            media_id: media_id.clone(),
             reply_to_msg_id: reply_to_msg_id.clone().unwrap_or_default(),
             e2ee_ciphertext: wire_ciphertext,
         };
-        let msg = optimistic_message(
-            &conv_id,
-            &client_msg_id,
+        let msg = build_optimistic_message(OptimisticMessageParams {
+            conv_id: &conv_id,
+            client_msg_id: &client_msg_id,
             current_epoch,
-            sender,
-            "MEDIA",
-            caption,
-            Some(media),
+            sender_id: sender,
+            msg_type: "MEDIA",
+            body_text: caption,
+            media_id: Some(media_id),
             reply_to_msg_id,
+            metadata_json,
             now_ms,
-        );
+        });
         self.persist_optimistic_and_outbox(
             msg,
             PAYLOAD_TYPE_SEND_MEDIA,
@@ -205,8 +241,16 @@ impl OutboxDispatcher {
     ) -> Result<EnqueuedMessage, TransportError> {
         let conv_id = msg.conversation_id.clone();
         let client_msg_id = msg.client_msg_id.clone();
-        let preview =
-            crate::sync::build_message_preview(&msg.msg_type, msg.body_text.as_deref(), false);
+        let current_uid = self.current_user_id_snapshot();
+        let preview = encode_message_preview(&PreviewInput {
+            msg_type: &msg.msg_type,
+            body_text: msg.body_text.as_deref(),
+            metadata_json: Some(&msg.metadata_json),
+            sender_id: Some(&msg.sender_id),
+            current_user_id: current_uid.as_deref(),
+            revoked: false,
+            ..PreviewInput::default()
+        });
 
         let local_rowid = self.storage.writer().insert_message(msg).await?;
         let outbox_id = self
@@ -283,34 +327,43 @@ impl OutboxDispatcher {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn optimistic_message(
-    conv_id: &str,
-    client_msg_id: &str,
-    current_epoch: i64,
-    sender_id: String,
-    msg_type: &str,
-    body_text: Option<String>,
-    media_id: Option<String>,
-    reply_to_msg_id: Option<String>,
-    now_ms: i64,
-) -> NewMessageRecord {
+fn build_outbound_media_metadata(media: &OutboundMediaMeta, is_e2ee: bool) -> String {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "media".to_owned(),
+        serde_json::json!({
+            "media_id": media.media_id,
+            "file_name": media.file_name,
+            "mime_type": media.mime_type,
+            "size_bytes": media.size_bytes,
+            "width": media.width,
+            "height": media.height,
+            "has_thumbnail": media.has_thumbnail,
+        }),
+    );
+    if is_e2ee {
+        map.insert("e2ee".to_owned(), serde_json::Value::Bool(true));
+    }
+    serde_json::Value::Object(map).to_string()
+}
+
+fn build_optimistic_message(p: OptimisticMessageParams<'_>) -> NewMessageRecord {
     NewMessageRecord {
         server_msg_id: None,
-        client_msg_id: client_msg_id.to_owned(),
-        conversation_id: conv_id.to_owned(),
-        timeline_epoch: current_epoch,
+        client_msg_id: p.client_msg_id.to_owned(),
+        conversation_id: p.conv_id.to_owned(),
+        timeline_epoch: p.current_epoch,
         seq_id: None,
         seq_sub_order: 0,
-        sender_id,
-        msg_type: msg_type.to_owned(),
-        body_text,
-        media_id,
-        reply_to_msg_id,
-        metadata_json: "{}".to_owned(),
+        sender_id: p.sender_id,
+        msg_type: p.msg_type.to_owned(),
+        body_text: p.body_text,
+        media_id: p.media_id,
+        reply_to_msg_id: p.reply_to_msg_id,
+        metadata_json: p.metadata_json,
         send_status: SEND_STATUS_SENDING.to_owned(),
         edited_at_ms: None,
         revoked_at_ms: None,
-        created_at_ms: now_ms,
+        created_at_ms: p.now_ms,
     }
 }

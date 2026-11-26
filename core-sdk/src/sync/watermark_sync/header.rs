@@ -5,50 +5,15 @@ use std::cmp::Ordering;
 
 use chat_proto::v1 as proto;
 
+use crate::storage::preview::{
+    PreviewInput, encode_message_preview, extract_system_event_target_user_id, looks_like_raw_uuid,
+};
+use crate::storage::preview_backfill::encode_candidate_preview;
 use crate::storage::{ConversationRow, NewMessageRecord};
 use crate::transport::{SdkEvent, TransportError};
 
 use super::WatermarkSyncEngine;
-
-const MAX_PREVIEW_CHARS: usize = 120;
-
-/// Builds a concise single-line preview string suitable for the conversation list tile.
-#[must_use]
-pub(crate) fn build_message_preview(
-    msg_type: &str,
-    body_text: Option<&str>,
-    revoked: bool,
-) -> Option<String> {
-    if revoked {
-        return Some("Tin nhắn đã bị thu hồi".to_owned());
-    }
-    if let Some(raw) = body_text {
-        let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !collapsed.is_empty() {
-            return Some(truncate_chars(&collapsed, MAX_PREVIEW_CHARS));
-        }
-    }
-    match msg_type {
-        "MEDIA" => Some("[Tệp đính kèm]".to_owned()),
-        "CALL_EVENT" => Some("[Cuộc gọi]".to_owned()),
-        "SYSTEM_GROUP" => Some("[Thông báo nhóm]".to_owned()),
-        _ => None,
-    }
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    let mut count = 0_usize;
-    for ch in text.chars() {
-        if count >= max_chars {
-            out.push('…');
-            return out;
-        }
-        out.push(ch);
-        count = count.saturating_add(1);
-    }
-    out
-}
+use super::domain::{build_message_metadata_json, map_proto_msg_type};
 
 struct LiveHeaderUpdate {
     preview: Option<String>,
@@ -121,23 +86,16 @@ impl WatermarkSyncEngine {
         let Some(mut conv) = self.get_conversation_row(&item.conversation_id).await? else {
             return Ok(());
         };
-        let preview = record.map_or_else(
-            || build_message_preview("TEXT", Some(&item.body_text), item.revoked_at_ms > 0),
-            |r| {
-                build_message_preview(
-                    &r.msg_type,
-                    r.body_text.as_deref(),
-                    r.revoked_at_ms.is_some(),
-                )
-            },
-        );
-        let is_from_self = self
-            .current_user_id_snapshot()
+        let current_uid = self.current_user_id_snapshot();
+        let preview = self
+            .encode_live_preview(item, record, current_uid.as_deref())
+            .await?;
+        let is_from_self = current_uid
+            .as_deref()
             .is_some_and(|me| !item.sender_id.is_empty() && me == item.sender_id);
-        let is_marker_only = matches!(
-            record.map(|r| r.msg_type.as_str()),
-            Some("SYSTEM_SYNC_GAP" | "SYSTEM_EPOCH_RESET")
-        );
+        let msg_type = record.map_or_else(|| map_proto_msg_type(item.msg_type), |r| &r.msg_type);
+        let is_marker_only = matches!(msg_type, "SYSTEM_SYNC_GAP" | "SYSTEM_EPOCH_RESET");
+
         apply_message_to_header(
             &mut conv,
             item,
@@ -162,19 +120,73 @@ impl WatermarkSyncEngine {
         conv: &mut ConversationRow,
     ) -> Result<(), TransportError> {
         let Some(latest) = self.get_latest_room_message_row(&conv.id).await? else {
+            conv.last_message_preview = None;
             return Ok(());
         };
         if latest.created_at_ms > conv.last_message_at_ms.unwrap_or(0) {
             conv.last_message_at_ms = Some(latest.created_at_ms);
         }
-        let preview = build_message_preview(
-            &latest.msg_type,
-            latest.body_text.as_deref(),
-            latest.revoked_at_ms.is_some(),
-        );
-        if preview.is_some() {
-            conv.last_message_preview = preview;
-        }
+        let current_uid = self.current_user_id_snapshot();
+        conv.last_message_preview = encode_candidate_preview(&latest, current_uid.as_deref());
         Ok(())
+    }
+
+    async fn encode_live_preview(
+        &self,
+        item: &proto::MessageItem,
+        record: Option<&NewMessageRecord>,
+        current_user_id: Option<&str>,
+    ) -> Result<Option<String>, TransportError> {
+        let fallback_meta;
+        let (msg_type, body_text, metadata_json, sender_id, revoked) = if let Some(r) = record {
+            (
+                r.msg_type.as_str(),
+                r.body_text.as_deref(),
+                r.metadata_json.as_str(),
+                r.sender_id.as_str(),
+                r.revoked_at_ms.is_some(),
+            )
+        } else {
+            fallback_meta = build_message_metadata_json(item);
+            let body = (!item.body_text.is_empty()).then_some(item.body_text.as_str());
+            (
+                map_proto_msg_type(item.msg_type),
+                body,
+                fallback_meta.as_str(),
+                item.sender_id.as_str(),
+                item.revoked_at_ms > 0,
+            )
+        };
+
+        let target_display_name = if msg_type == "SYSTEM_GROUP" {
+            self.lookup_target_display_name(metadata_json).await?
+        } else {
+            None
+        };
+
+        Ok(encode_message_preview(&PreviewInput {
+            msg_type,
+            body_text,
+            metadata_json: Some(metadata_json),
+            sender_id: Some(sender_id),
+            current_user_id,
+            revoked,
+            media_mime_fallback: None,
+            media_file_name_fallback: None,
+            target_display_name: target_display_name.as_deref(),
+        }))
+    }
+
+    async fn lookup_target_display_name(
+        &self,
+        metadata_json: &str,
+    ) -> Result<Option<String>, TransportError> {
+        let Some(target_uid) = extract_system_event_target_user_id(metadata_json) else {
+            return Ok(None);
+        };
+        let cached = self.storage.reader().get_user_cache(&target_uid).await?;
+        Ok(cached
+            .map(|u| u.display_name.trim().to_owned())
+            .filter(|name| !name.is_empty() && !looks_like_raw_uuid(name)))
     }
 }

@@ -4,10 +4,10 @@ use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
 
-use crate::storage::{MaintenanceStats, StorageError, WalCheckpointStats};
+use crate::storage::StorageError;
 
-use super::commands::{DEFAULT_INCREMENTAL_VACUUM_PAGES, WriteBatchConfig, WriteCommand};
-use super::{conversations_sql, messages_sql};
+use super::commands::{WriteBatchConfig, WriteCommand};
+use super::{conversations_sql, maintenance_ops, messages_sql};
 
 pub(super) fn writer_thread_loop(
     mut conn: Connection,
@@ -41,7 +41,7 @@ pub(super) fn writer_thread_loop(
 }
 
 fn run_auto_passive_checkpoint(conn: &Connection) {
-    match exec_wal_checkpoint(conn, "PASSIVE") {
+    match maintenance_ops::exec_wal_checkpoint(conn, "PASSIVE") {
         Ok(stats) => log_passive_checkpoint_ok(&stats),
         Err(err) => log_passive_checkpoint_err(&err),
     }
@@ -85,7 +85,7 @@ fn handle_write_command(
 ) -> bool {
     match cmd {
         WriteCommand::CheckpointPassive { reply } => {
-            let res = exec_wal_checkpoint(conn, "PASSIVE");
+            let res = maintenance_ops::exec_wal_checkpoint(conn, "PASSIVE");
             if res.is_ok() {
                 *writes_since_checkpoint = 0;
             }
@@ -96,7 +96,7 @@ fn handle_write_command(
             vacuum_pages,
             reply,
         } => {
-            let res = exec_idle_maintenance(conn, vacuum_pages);
+            let res = maintenance_ops::exec_idle_maintenance(conn, vacuum_pages);
             if res.is_ok() {
                 *writes_since_checkpoint = 0;
             }
@@ -104,7 +104,7 @@ fn handle_write_command(
             false
         }
         WriteCommand::Shutdown { reply } => {
-            let res = exec_wal_checkpoint(conn, "PASSIVE").map(|_| ());
+            let res = maintenance_ops::exec_wal_checkpoint(conn, "PASSIVE").map(|_| ());
             let _ = reply.send(res);
             true
         }
@@ -312,44 +312,28 @@ fn dispatch_media_cache_command(
             }
             let _ = reply.send(res);
         }
+        WriteCommand::HealLegacyConversationPreviews {
+            current_user_id,
+            reply,
+        } => {
+            let res = maintenance_ops::exec_heal_legacy_previews(conn, current_user_id.as_deref());
+            if let Ok(count) = res {
+                *written_rows = count;
+            }
+            let _ = reply.send(res);
+        }
+        WriteCommand::RefreshConversationPreview {
+            conversation_id,
+            current_user_id,
+            reply,
+        } => {
+            let res = maintenance_ops::exec_refresh_conversation_preview(
+                conn,
+                &conversation_id,
+                current_user_id.as_deref(),
+            );
+            reply_one(res, reply, written_rows);
+        }
         _ => {}
     }
-}
-
-fn exec_wal_checkpoint(conn: &Connection, mode: &str) -> Result<WalCheckpointStats, StorageError> {
-    let sql = match mode {
-        "PASSIVE" => "PRAGMA wal_checkpoint(PASSIVE);",
-        "TRUNCATE" => "PRAGMA wal_checkpoint(TRUNCATE);",
-        other => {
-            return Err(StorageError::InvalidInput(format!(
-                "unsupported wal_checkpoint mode: {other}"
-            )));
-        }
-    };
-
-    let stats = conn.query_row(sql, [], |row| {
-        Ok(WalCheckpointStats {
-            busy: row.get(0)?,
-            log_pages: row.get(1)?,
-            checkpointed_pages: row.get(2)?,
-        })
-    })?;
-    Ok(stats)
-}
-
-fn exec_idle_maintenance(
-    conn: &Connection,
-    vacuum_pages: u32,
-) -> Result<MaintenanceStats, StorageError> {
-    let pages = if vacuum_pages == 0 {
-        DEFAULT_INCREMENTAL_VACUUM_PAGES
-    } else {
-        vacuum_pages
-    };
-    let checkpoint = exec_wal_checkpoint(conn, "TRUNCATE")?;
-    conn.execute_batch(&format!("PRAGMA incremental_vacuum({pages});"))?;
-    Ok(MaintenanceStats {
-        checkpoint,
-        vacuum_pages_requested: pages,
-    })
 }

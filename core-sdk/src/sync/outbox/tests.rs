@@ -13,14 +13,14 @@ use crate::storage::{
     ConversationRow, DbConfig, DbConnectionFactory, DeviceMemoryProfile, LocalStorage,
     NewMessageRecord, PageDirection,
 };
-use crate::transport::{BackoffConfig, CoreErrorCode, TransportError, WsTransport};
+use crate::transport::{BackoffConfig, CoreErrorCode, SdkEvent, TransportError, WsTransport};
 
 use super::domain::{
     compute_next_retry_at_ms, is_permanent_outbox_error, map_permanent_message_status,
 };
 use super::{
-    OUTBOX_STATUS_FAILED_PERMANENT, OutboxDispatcher, SEND_STATUS_FAILED_NO_PERMISSION,
-    SEND_STATUS_FAILED_PAYLOAD_TOO_LARGE, SEND_STATUS_SENT,
+    OUTBOX_STATUS_FAILED_PERMANENT, OutboundMediaMeta, OutboxDispatcher,
+    SEND_STATUS_FAILED_NO_PERMISSION, SEND_STATUS_FAILED_PAYLOAD_TOO_LARGE, SEND_STATUS_SENT,
 };
 
 #[derive(Debug, Default)]
@@ -321,52 +321,36 @@ async fn outbox_isolates_403_and_413_permanent_errors_without_blocking_same_or_o
     assert_isolation_persisted_state(&storage, &id1, &id2, &id3, &id4).await;
 }
 
-#[tokio::test]
-async fn outbox_edit_and_revoke_read_partition_key_fields_from_sqlite() {
-    // Arrange
-    let (_dir, storage) = setup_storage().await;
-    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None);
-    let transport = Arc::new(MockOutboxTransport::default());
+fn seed_sent_text_record(
+    conv_id: &str,
+    srv_id: &str,
+    cli_id: &str,
+    epoch: i64,
+    seq: i64,
+    body: &str,
+    created_at_ms: i64,
+) -> NewMessageRecord {
+    NewMessageRecord {
+        server_msg_id: Some(srv_id.to_owned()),
+        client_msg_id: cli_id.to_owned(),
+        conversation_id: conv_id.to_owned(),
+        timeline_epoch: epoch,
+        seq_id: Some(seq),
+        seq_sub_order: 0,
+        sender_id: "u1".to_owned(),
+        msg_type: "TEXT".to_owned(),
+        body_text: Some(body.to_owned()),
+        media_id: None,
+        reply_to_msg_id: None,
+        metadata_json: "{}".to_owned(),
+        send_status: SEND_STATUS_SENT.to_owned(),
+        edited_at_ms: None,
+        revoked_at_ms: None,
+        created_at_ms,
+    }
+}
 
-    let _ = storage
-        .writer()
-        .insert_message(NewMessageRecord {
-            server_msg_id: Some("srv-42".to_owned()),
-            client_msg_id: "cli-42".to_owned(),
-            conversation_id: "room-a".to_owned(),
-            timeline_epoch: 3,
-            seq_id: Some(77),
-            seq_sub_order: 0,
-            sender_id: "u1".to_owned(),
-            msg_type: "TEXT".to_owned(),
-            body_text: Some("bản gốc".to_owned()),
-            media_id: None,
-            reply_to_msg_id: None,
-            metadata_json: "{}".to_owned(),
-            send_status: SEND_STATUS_SENT.to_owned(),
-            edited_at_ms: None,
-            revoked_at_ms: None,
-            created_at_ms: 1_700_000_123_456,
-        })
-        .await
-        .expect("seed msg");
-
-    // Act
-    let _edit_op = dispatcher
-        .enqueue_edit_message("room-a", "srv-42", "đã chỉnh sửa", 2_000)
-        .await
-        .expect("enqueue edit");
-    let _revoke_op = dispatcher
-        .enqueue_revoke_message("room-a", "srv-42", 2_001)
-        .await
-        .expect("enqueue revoke");
-    let report = dispatcher
-        .drain_ready(transport.as_ref(), 3_000, 10)
-        .await
-        .expect("drain");
-
-    // Assert
-    assert_eq!(report.sent_count, 2);
+fn assert_partition_key_requests(transport: &MockOutboxTransport) {
     let edits = transport.edit_requests.lock().expect("lock");
     assert_eq!(edits.len(), 1);
     assert_eq!(
@@ -387,4 +371,147 @@ async fn outbox_edit_and_revoke_read_partition_key_fields_from_sqlite() {
         ),
         (3, 77, 1_700_000_123_456)
     );
+}
+
+#[tokio::test]
+async fn outbox_edit_and_revoke_read_partition_key_fields_from_sqlite() {
+    let (_dir, storage) = setup_storage().await;
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None);
+    let transport = Arc::new(MockOutboxTransport::default());
+
+    let msg = seed_sent_text_record(
+        "room-a",
+        "srv-42",
+        "cli-42",
+        3,
+        77,
+        "bản gốc",
+        1_700_000_123_456,
+    );
+    let _ = storage
+        .writer()
+        .insert_message(msg)
+        .await
+        .expect("seed msg");
+    let _ = dispatcher
+        .enqueue_edit_message("room-a", "srv-42", "đã chỉnh sửa", 2_000)
+        .await
+        .expect("edit");
+    let _ = dispatcher
+        .enqueue_revoke_message("room-a", "srv-42", 2_001)
+        .await
+        .expect("revoke");
+    let report = dispatcher
+        .drain_ready(transport.as_ref(), 3_000, 10)
+        .await
+        .expect("drain");
+
+    assert_eq!(report.sent_count, 2);
+    assert_partition_key_requests(&transport);
+    let conv = storage
+        .reader()
+        .get_conversation("room-a")
+        .await
+        .expect("conv")
+        .expect("present");
+    assert_eq!(
+        conv.last_message_preview.as_deref(),
+        Some("\u{001F}p1|revoked")
+    );
+}
+
+#[tokio::test]
+async fn outbox_media_meta_updates_preview_at_0ms() {
+    let (_dir, storage) = setup_storage().await;
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None);
+
+    let enq = dispatcher
+        .enqueue_media_message(
+            "room-a",
+            "u1",
+            OutboundMediaMeta {
+                media_id: "media-99".to_owned(),
+                file_name: "sunset.jpg".to_owned(),
+                mime_type: "image/jpeg".to_owned(),
+                size_bytes: 2048,
+                width: 800,
+                height: 600,
+                has_thumbnail: true,
+                local_file_path: Some("/tmp/sunset.jpg".to_owned()),
+            },
+            Some("Hoàng hôn".to_owned()),
+            None,
+            4_000,
+        )
+        .await
+        .expect("enqueue media");
+
+    let conv = storage
+        .reader()
+        .get_conversation("room-a")
+        .await
+        .expect("conv")
+        .expect("present");
+    let msg = storage
+        .reader()
+        .get_message_by_client_id("room-a", &enq.client_msg_id)
+        .await
+        .expect("msg")
+        .expect("present");
+    assert_eq!(
+        conv.last_message_preview.as_deref(),
+        Some("\u{001F}p1|media|image|Hoàng hôn")
+    );
+    assert!(msg.metadata_json.contains("\"mime_type\":\"image/jpeg\""));
+}
+
+#[tokio::test]
+async fn outbox_edit_ack_refreshes_preview_and_emits_conversation_upserted() {
+    let (_dir, storage) = setup_storage().await;
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), Some(ev_tx));
+    let transport = Arc::new(MockOutboxTransport::default());
+
+    let _ = storage
+        .writer()
+        .insert_message(seed_sent_text_record(
+            "room-b",
+            "srv-edit-ack",
+            "cli-edit-ack",
+            1,
+            5,
+            "before edit",
+            5_000,
+        ))
+        .await
+        .expect("seed");
+    let _ = dispatcher
+        .enqueue_edit_message("room-b", "srv-edit-ack", "after edit ack", 6_000)
+        .await
+        .expect("enqueue edit");
+    let _ = dispatcher
+        .drain_ready(transport.as_ref(), 6_500, 10)
+        .await
+        .expect("drain");
+
+    let conv_b = storage
+        .reader()
+        .get_conversation("room-b")
+        .await
+        .expect("conv b")
+        .expect("present");
+    assert_eq!(
+        conv_b.last_message_preview.as_deref(),
+        Some("after edit ack")
+    );
+    let mut saw_room_b_upsert = false;
+    while let Ok(ev) = ev_rx.try_recv() {
+        if matches!(
+            ev,
+            SdkEvent::ConversationUpserted { ref conversation_id } if conversation_id == "room-b"
+        ) {
+            saw_room_b_upsert = true;
+        }
+    }
+    assert!(saw_room_b_upsert);
 }

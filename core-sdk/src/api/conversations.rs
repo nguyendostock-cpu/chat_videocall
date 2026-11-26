@@ -9,7 +9,9 @@ use crate::media::UploadMediaParams;
 use crate::storage::ConversationMemberRow;
 use crate::transport::{CreateConversationRequest, MediaUsageScope, UpdateConversationRequest};
 
-use super::conversation_sync::{persist_conversation_detail, spawn_throttled_remote_sync};
+use super::conversation_sync::{
+    cache_conversation_member, persist_conversation_detail, spawn_throttled_remote_sync,
+};
 use super::dto::CoreEvent;
 use super::dto_chat::{
     ConversationDetailDto, ConversationSummaryDto, CreateConversationInput, MemberRoleDto,
@@ -17,7 +19,7 @@ use super::dto_chat::{
 use super::error::CoreError;
 use super::mappers::{
     map_conversation_detail, map_conversation_row, map_conversation_summary_resp,
-    summary_resp_to_row,
+    merge_remote_summary_row, summary_resp_to_row,
 };
 use super::runtime::{get_runtime, publish_event};
 
@@ -123,11 +125,13 @@ pub async fn update_conversation(
         avatar_media_id,
     };
     let resp = rt.http().update_conversation(&conv_id, &req).await?;
+    let existing = rt.storage().reader().get_conversation(&conv_id).await?;
+    let merged = merge_remote_summary_row(existing, &resp, None, None, now_ms);
     rt.storage()
         .writer()
-        .upsert_conversation(summary_resp_to_row(&resp, now_ms))
+        .upsert_conversation(merged.clone())
         .await?;
-    let dto = map_conversation_summary_resp(resp);
+    let dto = map_conversation_row(merged);
     publish_event(CoreEvent::ConversationUpserted {
         conversation: dto.clone(),
     });
@@ -149,17 +153,7 @@ pub async fn add_conversation_members(
         .await?;
     let now_ms = Utc::now().timestamp_millis();
     for member in &resp.members {
-        rt.storage()
-            .writer()
-            .upsert_conversation_member(ConversationMemberRow {
-                conversation_id: conv_id.clone(),
-                user_id: member.user_id.clone(),
-                role: MemberRoleDto::from_wire_str(&member.role)
-                    .as_wire_str()
-                    .to_owned(),
-                joined_at_ms: now_ms,
-            })
-            .await?;
+        cache_conversation_member(&rt, &conv_id, member, now_ms).await?;
     }
     publish_event(CoreEvent::ConversationMembersChanged {
         conversation_id: conv_id,

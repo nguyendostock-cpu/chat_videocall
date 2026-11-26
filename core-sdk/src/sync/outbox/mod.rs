@@ -13,6 +13,7 @@ pub use domain::{
     SEND_STATUS_FAILED_NO_PERMISSION, SEND_STATUS_FAILED_PAYLOAD_TOO_LARGE,
     SEND_STATUS_FAILED_RETRYABLE, SEND_STATUS_SENDING, SEND_STATUS_SENT,
 };
+pub use enqueue::OutboundMediaMeta;
 
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,8 @@
 //! Response & live event application for [`WatermarkSyncEngine`] (removals, tombstones,
 //! edits, live pushes, message batch upsert, and conversation system events).
 
+use std::collections::HashSet;
+
 use chat_proto::v1 as proto;
 
 use crate::storage::{NewMessageRecord, SyncStateRow};
@@ -9,6 +11,10 @@ use crate::transport::{SdkEvent, TransportError, WsTransport};
 use super::domain::{
     LiveMessageAdvance, META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
     convert_proto_message, plan_live_message_advance, should_apply_edit,
+};
+use super::edit_decrypt::{
+    refresh_affected_rooms_outside_statuses, refresh_conversation_preview_and_emit,
+    resolve_offline_edit_body,
 };
 use super::{InboundDecryptResult, WatermarkSyncEngine};
 
@@ -31,17 +37,26 @@ impl WatermarkSyncEngine {
             ..SyncSummary::default()
         };
 
+        let status_conv_ids: HashSet<String> = response
+            .statuses
+            .iter()
+            .map(|s| s.conversation_id.clone())
+            .collect();
+        let mut affected_conv_ids: HashSet<String> = HashSet::new();
+
         self.apply_removed_conversations(response.removed_conversation_ids, &mut summary)
             .await?;
         self.apply_tombstones(
             &response.tombstones,
             response.server_tombstone_id,
+            &mut affected_conv_ids,
             &mut summary,
         )
         .await?;
         self.apply_offline_edits(
             &response.edited_messages,
             response.server_edit_cursor_ms,
+            &mut affected_conv_ids,
             &mut summary,
         )
         .await?;
@@ -52,6 +67,7 @@ impl WatermarkSyncEngine {
             summary.rooms_synced = summary.rooms_synced.saturating_add(1);
         }
 
+        refresh_affected_rooms_outside_statuses(self, &affected_conv_ids, &status_conv_ids).await?;
         Ok(summary)
     }
 
@@ -116,13 +132,18 @@ impl WatermarkSyncEngine {
         &self,
         evt: &proto::MessageEditedEvent,
     ) -> Result<bool, TransportError> {
-        self.apply_edit_to_local(
-            &evt.conversation_id,
-            &evt.server_msg_id,
-            &evt.new_body_text,
-            evt.edited_at_ms,
-        )
-        .await
+        let changed = self
+            .apply_edit_to_local(
+                &evt.conversation_id,
+                &evt.server_msg_id,
+                &evt.new_body_text,
+                evt.edited_at_ms,
+            )
+            .await?;
+        if changed {
+            refresh_conversation_preview_and_emit(self, &evt.conversation_id).await?;
+        }
+        Ok(changed)
     }
 
     /// Applies a live `MessageRevokedEvent` push frame.
@@ -153,6 +174,9 @@ impl WatermarkSyncEngine {
             conversation_id: tombstone.conversation_id.clone(),
             server_msg_id: tombstone.server_msg_id.clone(),
         });
+        if changed {
+            refresh_conversation_preview_and_emit(self, &tombstone.conversation_id).await?;
+        }
         Ok(changed)
     }
 
@@ -230,6 +254,7 @@ impl WatermarkSyncEngine {
         &self,
         tombstones: &[proto::RevocationTombstone],
         server_tombstone_id: u64,
+        affected_conv_ids: &mut HashSet<String>,
         summary: &mut SyncSummary,
     ) -> Result<(), TransportError> {
         let mut max_tombstone_id = self
@@ -249,6 +274,7 @@ impl WatermarkSyncEngine {
                 .await?;
             if changed {
                 summary.tombstones_applied = summary.tombstones_applied.saturating_add(1);
+                affected_conv_ids.insert(tombstone.conversation_id.clone());
             }
             self.emit_event(SdkEvent::MessageRevoked {
                 conversation_id: tombstone.conversation_id.clone(),
@@ -268,19 +294,24 @@ impl WatermarkSyncEngine {
         &self,
         edited_messages: &[proto::MessageItem],
         server_edit_cursor_ms: i64,
+        affected_conv_ids: &mut HashSet<String>,
         summary: &mut SyncSummary,
     ) -> Result<(), TransportError> {
         for edited in edited_messages {
+            let Some(new_body_text) = resolve_offline_edit_body(self, edited).await else {
+                continue;
+            };
             let changed = self
                 .apply_edit_to_local(
                     &edited.conversation_id,
                     &edited.server_msg_id,
-                    &edited.body_text,
+                    &new_body_text,
                     edited.edited_at_ms,
                 )
                 .await?;
             if changed {
                 summary.edited_applied = summary.edited_applied.saturating_add(1);
+                affected_conv_ids.insert(edited.conversation_id.clone());
             }
         }
         let prev_edit_cursor = self.read_i64_meta(META_LAST_EDIT_CURSOR_MS).await?;

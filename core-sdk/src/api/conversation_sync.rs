@@ -184,7 +184,7 @@ pub(super) fn conversation_row_changed(
         || *last_message_at_ms != after.last_message_at_ms
 }
 
-async fn cache_conversation_member(
+pub(super) async fn cache_conversation_member(
     runtime: &CoreRuntime,
     conversation_id: &str,
     member: &ConversationMemberResponse,

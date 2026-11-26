@@ -6,6 +6,7 @@
 mod apply;
 mod delta;
 mod domain;
+mod edit_decrypt;
 mod header;
 mod live_events;
 mod repo;
@@ -26,7 +27,6 @@ pub use domain::{
     DEFAULT_FETCH_DELTA_LIMIT, DEFAULT_INLINE_DELTA_THRESHOLD, MAX_ROOMS_PER_WATERMARK_FRAME,
     META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
 };
-pub(crate) use header::build_message_preview;
 
 /// Result of decrypting an incoming E2EE `MessageItem` (`BLK-G3-P4-01`).
 #[derive(Debug, Clone, PartialEq, Eq)]

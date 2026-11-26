@@ -291,6 +291,9 @@ pub(super) fn build_message_metadata_json(item: &proto::MessageItem) -> String {
             }),
         );
     }
+    if !item.e2ee_ciphertext.is_empty() {
+        map.insert("e2ee".to_owned(), serde_json::Value::Bool(true));
+    }
     if map.is_empty() {
         "{}".to_owned()
     } else {

@@ -81,8 +81,10 @@ impl WatermarkSyncEngine {
                 conv.server_head_seq = effective_seq;
                 changed = true;
             }
-            if conv.last_message_preview.is_none() {
-                self.refresh_preview_from_latest_stored(&mut conv).await?;
+            let prev_preview = conv.last_message_preview.clone();
+            let prev_ts = conv.last_message_at_ms;
+            self.refresh_preview_from_latest_stored(&mut conv).await?;
+            if conv.last_message_preview != prev_preview || conv.last_message_at_ms != prev_ts {
                 changed = true;
             }
             if changed {

@@ -208,11 +208,7 @@ async fn build_and_start_runtime_with_phase4(
         &HttpClientConfig::new(&config.server_base_url),
         Arc::clone(&secret_store),
     )?;
-    let restored_user = read_non_empty_meta(&storage, META_CURRENT_USER_ID).await?;
-    if let Some(device_id) = read_non_empty_meta(&storage, META_DEVICE_ID).await? {
-        http.set_session_credentials(None, Some(device_id));
-    }
-
+    let restored_user = restore_session_and_heal_previews(&storage, &http).await?;
     let current_user_id = Arc::new(RwLock::new(restored_user));
     let (sdk_tx, sdk_rx) = mpsc::channel::<SdkEvent>(SDK_EVENT_CHANNEL_CAPACITY);
     let (ack_tx, ack_rx) = mpsc::channel::<proto::BatchReadAck>(READ_ACK_CHANNEL_CAPACITY);
@@ -262,6 +258,21 @@ async fn build_and_start_runtime_with_phase4(
     Ok(runtime)
 }
 
+async fn restore_session_and_heal_previews(
+    storage: &LocalStorage,
+    http: &HttpClient,
+) -> Result<Option<String>, CoreError> {
+    let restored_user = read_non_empty_meta(storage, META_CURRENT_USER_ID).await?;
+    let _ = storage
+        .writer()
+        .heal_legacy_conversation_previews(restored_user.clone())
+        .await?;
+    if let Some(device_id) = read_non_empty_meta(storage, META_DEVICE_ID).await? {
+        http.set_session_credentials(None, Some(device_id));
+    }
+    Ok(restored_user)
+}
+
 fn build_sync_and_media_services(
     config: &CoreInitConfig,
     storage: &LocalStorage,
@@ -283,7 +294,8 @@ fn build_sync_and_media_services(
         BackoffConfig::default(),
         Some(sdk_tx.clone()),
     )
-    .with_e2ee_encryptor(Arc::clone(&e2ee_bridge) as Arc<dyn crate::sync::OutboxE2eeEncryptor>);
+    .with_e2ee_encryptor(Arc::clone(&e2ee_bridge) as Arc<dyn crate::sync::OutboxE2eeEncryptor>)
+    .with_current_user_id(Arc::clone(current_user_id));
     let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx.clone()))
         .with_e2ee_decryptor(e2ee_bridge)
         .with_current_user_id(Arc::clone(current_user_id));

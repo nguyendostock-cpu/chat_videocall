@@ -3,6 +3,7 @@
 
 mod commands;
 mod conversations_sql;
+mod maintenance_ops;
 mod messages_sql;
 mod worker;
 
@@ -60,41 +61,28 @@ impl SqliteWriterHandle {
         key: impl Into<String>,
         value: impl Into<String>,
     ) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::SetLocalMeta {
-            key: key.into(),
-            value: value.into(),
-            reply,
-        })
-        .await?;
-        recv_reply(rx).await
+        let (key, value) = (key.into(), value.into());
+        self.call(|reply| WriteCommand::SetLocalMeta { key, value, reply })
+            .await
     }
 
     /// Deletes a key-value entry from `local_meta` (idempotent if key is absent).
     pub async fn delete_local_meta(&self, key: impl Into<String>) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::DeleteLocalMeta {
-            key: key.into(),
-            reply,
-        })
-        .await?;
-        recv_reply(rx).await
+        let key = key.into();
+        self.call(|reply| WriteCommand::DeleteLocalMeta { key, reply })
+            .await
     }
 
     /// Upserts a user profile into `users_cache`.
     pub async fn upsert_user_cache(&self, user: UserCacheRecord) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpsertUserCache { user, reply })
-            .await?;
-        recv_reply(rx).await
+        self.call(|reply| WriteCommand::UpsertUserCache { user, reply })
+            .await
     }
 
     /// Upserts a conversation summary row into `conversations`.
     pub async fn upsert_conversation(&self, conv: ConversationRow) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpsertConversation { conv, reply })
-            .await?;
-        recv_reply(rx).await
+        self.call(|reply| WriteCommand::UpsertConversation { conv, reply })
+            .await
     }
 
     /// Deletes a conversation (cascading members, sync state, messages, outbox, media cache).
@@ -102,13 +90,12 @@ impl SqliteWriterHandle {
         &self,
         conversation_id: impl Into<String>,
     ) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::DeleteConversation {
-            conversation_id: conversation_id.into(),
+        let conversation_id = conversation_id.into();
+        self.call(|reply| WriteCommand::DeleteConversation {
+            conversation_id,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
     /// Upserts a member into `conversation_members_cache`.
@@ -116,10 +103,8 @@ impl SqliteWriterHandle {
         &self,
         member: ConversationMemberRow,
     ) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpsertConversationMember { member, reply })
-            .await?;
-        recv_reply(rx).await
+        self.call(|reply| WriteCommand::UpsertConversationMember { member, reply })
+            .await
     }
 
     /// Removes a member from `conversation_members_cache`.
@@ -128,22 +113,19 @@ impl SqliteWriterHandle {
         conversation_id: impl Into<String>,
         user_id: impl Into<String>,
     ) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::RemoveConversationMember {
-            conversation_id: conversation_id.into(),
-            user_id: user_id.into(),
+        let (conversation_id, user_id) = (conversation_id.into(), user_id.into());
+        self.call(|reply| WriteCommand::RemoveConversationMember {
+            conversation_id,
+            user_id,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
     /// Upserts per-conversation synchronization cursors into `sync_state`.
     pub async fn upsert_sync_state(&self, state: SyncStateRow) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpsertSyncState { state, reply })
-            .await?;
-        recv_reply(rx).await
+        self.call(|reply| WriteCommand::UpsertSyncState { state, reply })
+            .await
     }
 
     /// Inserts a single message inside a `BEGIN IMMEDIATE` transaction, returning `local_rowid`.
@@ -320,10 +302,8 @@ impl SqliteWriterHandle {
 
     /// Runs `PRAGMA wal_checkpoint(PASSIVE)` on the writer connection.
     pub async fn checkpoint_passive(&self) -> Result<WalCheckpointStats, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::CheckpointPassive { reply })
-            .await?;
-        recv_reply(rx).await
+        self.call(|reply| WriteCommand::CheckpointPassive { reply })
+            .await
     }
 
     /// Runs idle maintenance: `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA incremental_vacuum(N)`.
@@ -331,19 +311,51 @@ impl SqliteWriterHandle {
         &self,
         vacuum_pages: u32,
     ) -> Result<MaintenanceStats, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::RunIdleMaintenance {
+        self.call(|reply| WriteCommand::RunIdleMaintenance {
             vacuum_pages,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
+    }
+
+    /// Runs the idempotent cold-start legacy preview self-heal once per database (`Sub-Wave 5.1A`).
+    pub async fn heal_legacy_conversation_previews(
+        &self,
+        current_user_id: Option<String>,
+    ) -> Result<usize, StorageError> {
+        self.call(|reply| WriteCommand::HealLegacyConversationPreviews {
+            current_user_id,
+            reply,
+        })
+        .await
+    }
+
+    /// Recomputes `conversations.last_message_preview` from the latest stored message in `conversation_id`.
+    pub async fn refresh_conversation_preview(
+        &self,
+        conversation_id: impl Into<String>,
+        current_user_id: Option<String>,
+    ) -> Result<Option<String>, StorageError> {
+        let conversation_id = conversation_id.into();
+        self.call(|reply| WriteCommand::RefreshConversationPreview {
+            conversation_id,
+            current_user_id,
+            reply,
+        })
+        .await
     }
 
     /// Requests a graceful flush and clean termination of the Single-Writer OS thread.
     pub async fn shutdown(&self) -> Result<(), StorageError> {
+        self.call(|reply| WriteCommand::Shutdown { reply }).await
+    }
+
+    async fn call<T>(
+        &self,
+        build: impl FnOnce(oneshot::Sender<Result<T, StorageError>>) -> WriteCommand,
+    ) -> Result<T, StorageError> {
         let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::Shutdown { reply }).await?;
+        self.send_cmd(build(reply)).await?;
         recv_reply(rx).await
     }
 

@@ -3,13 +3,15 @@
 use chrono::Utc;
 use tempfile::TempDir;
 
-use crate::storage::ConversationRow;
+use crate::storage::{ConversationRow, DbConfig, DbConnectionFactory, DeviceMemoryProfile};
 use crate::transport::{
     ConversationDetailResponse, ConversationMemberResponse, ConversationSummaryResponse,
 };
 
 use super::super::calls::handle_incoming_call_push;
-use super::super::conversation_sync::{conversation_row_changed, persist_conversation_detail};
+use super::super::conversation_sync::{
+    cache_conversation_member, conversation_row_changed, persist_conversation_detail,
+};
 use super::super::conversations::list_conversations;
 use super::super::dto::{
     AppLifecyclePhase, ClientPlatform, ConnectionStateDto, CoreEvent, NetworkStatus,
@@ -17,6 +19,7 @@ use super::super::dto::{
 use super::super::dto_calls::CallMediaKindDto;
 use super::super::dto_chat::{MemberRoleDto, PageDirectionDto};
 use super::super::error::CoreErrorCode;
+use super::super::mappers::merge_remote_summary_row;
 use super::super::media::evict_media_cache_lru;
 use super::super::messages::{
     edit_message, get_messages_page, mark_conversation_read, retry_outbox_message, revoke_message,
@@ -362,5 +365,109 @@ async fn persist_conversation_detail_suppresses_redundant_upserted_events() {
     assert_eq!(first_events, vec!["Sprint Review".to_owned()]);
     assert!(repeat_events.is_empty());
     assert_eq!(changed_events, vec!["Sprint Review v2".to_owned()]);
+    shutdown_core_sdk().await.expect("shutdown");
+}
+
+async fn seed_dirty_mumuplayer_db(temp: &TempDir) {
+    let db_path = temp.path().join("db").join("chat_core.db");
+    let pre = DbConnectionFactory::new(DbConfig::new(&db_path, DeviceMemoryProfile::Desktop))
+        .open_storage()
+        .expect("pre open");
+    let dirty_json = r#"{"call_id":"01a21557-d7ec-7481-9b69-afb907b25a94","duration_secs":45,"ended_at_ms":1774500000000,"media_kind":"audio","o…"#;
+    pre.writer()
+        .upsert_conversation(ConversationRow {
+            id: "conv-dirty".to_owned(),
+            conv_type: "DIRECT".to_owned(),
+            title: Some("dove02".to_owned()),
+            avatar_media_id: None,
+            my_role: "MEMBER".to_owned(),
+            current_epoch: 1,
+            server_head_seq: 1,
+            last_read_seq_id: 1,
+            unread_count: 0,
+            muted_until_ms: None,
+            last_message_preview: Some(dirty_json.to_owned()),
+            last_message_at_ms: Some(1_700_000_000_000),
+            updated_at_ms: 1_700_000_000_000,
+        })
+        .await
+        .expect("seed dirty");
+    pre.writer().shutdown().await.expect("pre shutdown");
+}
+
+fn sample_renamed_summary(conv_id: &str, title: &str) -> ConversationSummaryResponse {
+    ConversationSummaryResponse {
+        id: conv_id.to_owned(),
+        conv_type: "GROUP".to_owned(),
+        title: Some(title.to_owned()),
+        avatar_media_id: None,
+        my_role: Some("OWNER".to_owned()),
+        timeline_epoch: Some(1),
+        head_seq_id: Some(1),
+        last_read_seq_id: Some(1),
+        unread_count: Some(0),
+        last_message_at: None,
+        created_at: None,
+    }
+}
+
+#[tokio::test]
+async fn init_core_sdk_heals_legacy_dirty_preview_synchronously_and_caches_added_members() {
+    let _guard = runtime_test_lock().lock().await;
+    let temp = TempDir::new().expect("tempdir");
+    seed_dirty_mumuplayer_db(&temp).await;
+
+    init_core_sdk(sample_config(&temp, ClientPlatform::Windows))
+        .await
+        .expect("init");
+    let convs = list_conversations(20, None).await.expect("list");
+    assert_eq!(convs.len(), 1);
+    assert_eq!(
+        convs[0].last_message_preview.as_deref(),
+        Some("\u{001F}p1|call|audio|completed|unk|45")
+    );
+
+    let rt = get_runtime().expect("rt");
+    let existing = rt
+        .storage()
+        .reader()
+        .get_conversation("conv-dirty")
+        .await
+        .expect("read");
+    let renamed = merge_remote_summary_row(
+        existing,
+        &sample_renamed_summary("conv-dirty", "Renamed Group"),
+        None,
+        None,
+        1_700_000_001_000,
+    );
+    assert_eq!(renamed.title.as_deref(), Some("Renamed Group"));
+    assert_eq!(
+        renamed.last_message_preview.as_deref(),
+        Some("\u{001F}p1|call|audio|completed|unk|45")
+    );
+
+    cache_conversation_member(
+        &rt,
+        "conv-dirty",
+        &ConversationMemberResponse {
+            user_id: "u-added-1".to_owned(),
+            username: Some("minh".to_owned()),
+            display_name: Some("Minh Nguyen".to_owned()),
+            avatar_media_id: None,
+            role: "MEMBER".to_owned(),
+        },
+        1_700_000_002_000,
+    )
+    .await
+    .expect("cache member");
+    let cached_user = rt
+        .storage()
+        .reader()
+        .get_user_cache("u-added-1")
+        .await
+        .expect("q")
+        .expect("row");
+    assert_eq!(cached_user.display_name, "Minh Nguyen");
     shutdown_core_sdk().await.expect("shutdown");
 }
