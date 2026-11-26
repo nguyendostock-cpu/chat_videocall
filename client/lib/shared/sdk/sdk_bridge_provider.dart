@@ -6,7 +6,9 @@ import 'package:chat_client/shared/sdk/sdk_bridge_chat_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_events.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_mappers.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_phase4_mixin.dart';
+import 'package:chat_client/shared/sdk/sdk_bridge_storage_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_storage_management_interface.dart';
 import 'package:chat_client/src/rust/api/dto_events.dart' as frb_events;
 import 'package:chat_client/src/rust/frb_generated.dart' as frb_gen;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,8 +26,9 @@ class FrbChatCoreSdk
         FrbAuthAndContactsMixin,
         FrbChatOperationsMixin,
         FrbCallOperationsMixin,
-        FrbPhase4OperationsMixin
-    implements ChatCoreSdk, ChatCallSdk, ChatPhase4Sdk {
+        FrbPhase4OperationsMixin,
+        FrbStorageManagementMixin
+    implements ChatCoreSdk, ChatCallSdk, ChatPhase4Sdk, ChatStorageManagementSdk {
   FrbChatCoreSdk({
     frb_gen.RustLibApi? api,
     void Function(String? refreshToken)? onSecretStoreSaveRequested,

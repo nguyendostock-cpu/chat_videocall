@@ -2,8 +2,10 @@ import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/shared/ui/app_notice_banner.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/e2ee/e2ee_key_change_banner.dart';
 import 'package:chat_client/widgets/storage/low_storage_banner.dart';
+import 'package:chat_client/widgets/storage/storage_banner_host_scope.dart';
 import 'package:flutter/material.dart';
 
 /// Unified top-strip notice stack for [ChatRoomPage] (storage, E2EE key change, removal, errors).
@@ -33,12 +35,16 @@ class ChatRoomNoticeBanners extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final showFallbackStorage = showLowStorageBanner &&
+        storageHealth.isLowStorage &&
+        !StorageBannerHostScope.isHosted(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (showLowStorageBanner && storageHealth.isLowStorage)
+        if (showFallbackStorage)
           LowStorageBanner(
             health: storageHealth,
+            locale: resolveAppLocale(context),
             onQuickClearMediaCache: onQuickClearMediaCache,
             onRefresh: onRefreshStorage,
           ),

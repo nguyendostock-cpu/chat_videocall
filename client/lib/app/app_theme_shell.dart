@@ -5,17 +5,26 @@ import 'package:chat_client/entities/call/call_entities.dart';
 import 'package:chat_client/entities/call/sfu_call_entities.dart';
 import 'package:chat_client/entities/conversation/conversation_list_provider.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/entities/storage/storage_backup_entities.dart';
+import 'package:chat_client/entities/storage/storage_management_entities.dart';
 import 'package:chat_client/features/call/active_sfu_rooms_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/group_call_controller.dart';
 import 'package:chat_client/features/settings/settings_controller.dart';
+import 'package:chat_client/features/storage/storage_pressure_controller.dart';
+import 'package:chat_client/pages/storage/encrypted_backup_wizard_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_theme.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/call/active_sfu_room_banner.dart';
+import 'package:chat_client/widgets/storage/low_storage_banner.dart';
+import 'package:chat_client/widgets/storage/storage_banner_host_scope.dart';
+import 'package:chat_client/widgets/storage/storage_cleanup_consent_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// Root `ShellRoute` theme wrapper hosting the persistent [ActiveCallReturnBar] and the
 /// voluntary [ActiveSfuRoomBanner] (`HRK-W5-01`).
@@ -163,17 +172,122 @@ class AppThemeShell extends ConsumerWidget {
     );
   }
 
+  Future<void> _openCleanupConsent(
+    BuildContext context,
+    WidgetRef ref,
+    StorageHealthState health,
+    String locale,
+  ) async {
+    final plan = await showStorageCleanupConsentDialog(
+      context: context,
+      health: health,
+      locale: locale,
+      onOpenBackupBeforeCleanup: () => _openBackupWizard(context, locale),
+    );
+    if (plan == null) return;
+    await ref.read(storagePressureControllerProvider.notifier).executeCleanup(plan);
+  }
+
+  void _openBackupWizard(BuildContext context, String locale) {
+    final nav = Navigator.maybeOf(context);
+    if (nav == null) return;
+    unawaited(
+      nav.push(
+        MaterialPageRoute<void>(builder: (_) => EncryptedBackupWizardPage(locale: locale)),
+      ),
+    );
+  }
+
+  Widget? _buildStorageBanner(
+    BuildContext context,
+    WidgetRef ref, {
+    required String locale,
+    required bool hasActiveCallBanner,
+  }) {
+    if (ref.watch(authSessionProvider) == null ||
+        currentPath.startsWith('/calls/') ||
+        currentPath.endsWith('/security')) {
+      return null;
+    }
+    final health = ref.watch(storagePressureControllerProvider);
+    final level = health.effectiveAlertLevel;
+    final isCritical = health.isLowStorage || level == StorageAlertLevel.critical;
+    final isWarning = !isCritical && level == StorageAlertLevel.warning;
+
+    if (hasActiveCallBanner) {
+      if (!isCritical) return null;
+      return Material(
+        type: MaterialType.transparency,
+        child: LowStorageBanner(
+          health: health,
+          compactMode: true,
+          showWarningTier: true,
+          locale: locale,
+          onQuickClearMediaCache: () => unawaited(
+            ref.read(storagePressureControllerProvider.notifier).quickClearMediaCache(),
+          ),
+          onOpenCleanupConsent: () => unawaited(_openCleanupConsent(context, ref, health, locale)),
+        ),
+      );
+    }
+
+    if (!isCritical && !isWarning) {
+      return null;
+    }
+
+    final isCompactHeight = MediaQuery.sizeOf(context).height < 660;
+    final router = GoRouter.maybeOf(context);
+    final onOpenDetails = currentPath == AppRoutes.storageSecurity || router == null
+        ? null
+        : () => unawaited(router.push(AppRoutes.storageSecurity));
+
+    return Material(
+      type: MaterialType.transparency,
+      child: SafeArea(
+        bottom: false,
+        child: LowStorageBanner(
+          health: health,
+          compactMode: isCompactHeight,
+          showWarningTier: true,
+          locale: locale,
+          onQuickClearMediaCache: () => unawaited(
+            ref.read(storagePressureControllerProvider.notifier).quickClearMediaCache(),
+          ),
+          onOpenCleanupConsent: () => unawaited(_openCleanupConsent(context, ref, health, locale)),
+          onRefresh: () => unawaited(
+            ref.read(storagePressureControllerProvider.notifier).refresh(),
+          ),
+          onOpenStorageDetails: onOpenDetails,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
-    final topBanner = _buildActiveCallBar(ref) ?? _buildSfuRejoinBanner(context, ref);
-    final content = topBanner == null
-        ? child
+    final locale = resolveAppLocale(context);
+    final topCallBanner = _buildActiveCallBar(ref) ?? _buildSfuRejoinBanner(context, ref);
+    final storageBanner = _buildStorageBanner(
+      context,
+      ref,
+      locale: locale,
+      hasActiveCallBanner: topCallBanner != null,
+    );
+    final hostedChild = StorageBannerHostScope(hosted: true, child: child);
+    final hasTopBanner = topCallBanner != null || storageBanner != null;
+    final content = !hasTopBanner
+        ? hostedChild
         : Column(
             children: <Widget>[
-              topBanner,
+              if (topCallBanner != null) topCallBanner,
+              if (storageBanner != null) storageBanner,
               Expanded(
-                child: MediaQuery.removePadding(context: context, removeTop: true, child: child),
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true,
+                  child: hostedChild,
+                ),
               ),
             ],
           );

@@ -7,12 +7,16 @@ import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/pages/storage/encrypted_backup_wizard_page.dart';
 import 'package:chat_client/pages/storage/lan_qr_transfer_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/widgets/storage/backup_password_form.dart';
 import 'package:chat_client/widgets/storage/encrypted_db_status_card.dart';
 import 'package:chat_client/widgets/storage/low_storage_banner.dart';
+import 'package:chat_client/widgets/storage/storage_banner_host_scope.dart';
+import 'package:chat_client/widgets/storage/storage_cleanup_consent_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,6 +37,7 @@ class StorageSecurityPage extends ConsumerWidget {
     final db = ref.read(encryptedDbControllerProvider.notifier);
     final backup = ref.read(backupTransferControllerProvider.notifier);
     final storage = ref.read(storagePressureControllerProvider.notifier);
+    final isHosted = StorageBannerHostScope.isHosted(context);
     final lanTitle = L10nKeys.resolve(L10nKeys.lanTransferTitle, locale: locale);
     final isMigrating = dbState.status == EncryptedDbStatus.migrating;
 
@@ -56,13 +61,37 @@ class StorageSecurityPage extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        LowStorageBanner(
-                          health: storageHealth,
-                          locale: locale,
-                          onQuickClearMediaCache: () => unawaited(storage.quickClearMediaCache()),
-                          onRefresh: () => unawaited(storage.refresh()),
+                        if (!isHosted) ...<Widget>[
+                          LowStorageBanner(
+                            health: storageHealth,
+                            locale: locale,
+                            onQuickClearMediaCache: () => unawaited(storage.quickClearMediaCache()),
+                            onRefresh: () => unawaited(storage.refresh()),
+                          ),
+                          if (storageHealth.isLowStorage) const SizedBox(height: AppSpacing.md),
+                        ],
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.cleaning_services_outlined),
+                            title: Text(
+                              L10nKeys.resolve(
+                                L10nStorageMessages.cleanupSecurityCardTitle,
+                                locale: locale,
+                              ),
+                            ),
+                            subtitle: Text(
+                              L10nKeys.resolve(
+                                L10nStorageMessages.cleanupSecurityCardSubtitle,
+                                locale: locale,
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => unawaited(
+                              _openCleanupConsent(context, storageHealth, storage),
+                            ),
+                          ),
                         ),
-                        if (storageHealth.isLowStorage) const SizedBox(height: AppSpacing.md),
+                        const SizedBox(height: AppSpacing.md),
                         EncryptedDbStatusCard(
                           dbState: dbState,
                           locale: locale,
@@ -133,6 +162,36 @@ class StorageSecurityPage extends ConsumerWidget {
     if (confirmed == true) {
       await dbNotifier.startEncryptInPlace();
     }
+  }
+
+  Future<void> _openCleanupConsent(
+    BuildContext context,
+    StorageHealthState health,
+    StoragePressureController storage,
+  ) async {
+    final plan = await showStorageCleanupConsentDialog(
+      context: context,
+      health: health,
+      locale: locale,
+      onOpenBackupBeforeCleanup: () => _openPage(
+        context,
+        EncryptedBackupWizardPage(locale: locale),
+      ),
+    );
+    if (plan == null) return;
+    final result = await storage.executeCleanup(plan);
+    if (!context.mounted || result == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          L10nKeys.resolveParams(
+            L10nStorageMessages.cleanupDoneNotice,
+            <String, String>{'size': formatFileSize(result.totalFreedBytes)},
+            locale: locale,
+          ),
+        ),
+      ),
+    );
   }
 
   void _openPage(BuildContext context, Widget page) {

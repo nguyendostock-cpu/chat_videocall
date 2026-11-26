@@ -225,3 +225,62 @@ String _joinSegments(List<String> segments, String separator) {
   }
   return result;
 }
+
+Future<T?> _invokeStorageMethod<T>(String method, [Map<String, Object?>? args]) async {
+  try {
+    return await _platformStorageChannel.invokeMethod<T>(method, args);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException catch (error, stackTrace) {
+    developer.log(
+      'Platform storage channel call "$method" failed.',
+      name: 'chat_client.storage_paths',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    return null;
+  } on FlutterError {
+    return null;
+  }
+}
+
+/// Queries OS-native available free disk bytes via `chat.videocall/platform_storage` (`ADR-S3`).
+Future<int?> queryNativeAvailableDiskBytes({
+  String? path,
+  Future<int?> Function(String? path)? overrideResolver,
+}) async {
+  if (overrideResolver != null) return overrideResolver(path);
+  final result = await _invokeStorageMethod<Object?>(
+    'getAvailableDiskBytes',
+    <String, Object?>{'path': path},
+  );
+  if (result is int) return result >= 0 ? result : null;
+  if (result is num) {
+    final bytes = result.toInt();
+    return bytes >= 0 ? bytes : null;
+  }
+  return null;
+}
+
+/// Resolves the OS cache staging directory (`media_staging/`) via `platform_storage` (`ADR-S2`).
+Future<String?> resolveMediaStagingDirPath({
+  Future<String?> Function()? overrideResolver,
+}) async {
+  if (overrideResolver != null) return _nonEmpty(await overrideResolver());
+  return _nonEmpty(await _invokeStorageMethod<String>('getMediaStagingDir'));
+}
+
+/// Marks cache/spool directories as excluded from iCloud/Time Machine backup (`STO-07`).
+Future<bool> excludeFromBackupBestEffort(
+  List<String> paths, {
+  Future<bool> Function(List<String> paths)? overrideResolver,
+}) async {
+  final filtered = paths.map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+  if (filtered.isEmpty) return false;
+  if (overrideResolver != null) return overrideResolver(filtered);
+  final ok = await _invokeStorageMethod<bool>(
+    'excludeFromBackup',
+    <String, Object?>{'paths': filtered},
+  );
+  return ok ?? false;
+}
