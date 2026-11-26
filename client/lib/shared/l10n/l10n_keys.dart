@@ -1,3 +1,4 @@
+import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase2_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase3_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase4_messages.dart';
@@ -325,6 +326,9 @@ abstract final class L10nKeys {
   };
 
   static String resolve(String key, {String locale = localeVi}) {
+    if (L10nMediaMessages.supports(key)) {
+      return L10nMediaMessages.resolve(key, locale: locale);
+    }
     if (locale == localeEn) {
       return L10nPhase2Messages.en[key] ??
           L10nPhase3Messages.en[key] ??

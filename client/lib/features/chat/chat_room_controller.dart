@@ -127,7 +127,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
     }
   }
 
-  Future<void> sendMediaFile(
+  Future<bool> sendMediaFile(
     String localFilePath, {
     String? caption,
     bool preserveOriginalQuality = false,
@@ -149,14 +149,18 @@ class ChatRoomController extends Notifier<ChatRoomState> {
               caption: caption,
             );
       }
-      if (!ref.mounted) return;
-      state = state.copyWith(
-        messages: mergeAndSortMessages(<MessageDto>[...state.messages, sent]),
-        clearError: true,
-      );
+      if (ref.mounted) {
+        state = state.copyWith(
+          messages: mergeAndSortMessages(<MessageDto>[...state.messages, sent]),
+          clearError: true,
+        );
+      }
+      return true;
     } on Object catch (error) {
-      if (!ref.mounted) return;
-      state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      if (ref.mounted) {
+        state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      }
+      return false;
     }
   }
 

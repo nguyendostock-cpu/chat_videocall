@@ -205,21 +205,29 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
       return;
     }
     if (_isSendingMedia || !draft.canSend) return;
-    _messageController.clear();
-    _isSendingMedia = true;
-    _clearDraft(cleanupStaging: false);
+    setState(() => _isSendingMedia = true);
+    var sent = false;
     try {
-      await draft.dispatchSend(
+      sent = await draft.dispatchSend(
         send: ref.read(chatRoomProvider(_args).notifier).sendMediaFile,
         bridge: ref.read(mediaPickerBridgeProvider),
         rawCaption: text,
       );
     } finally {
-      if (mounted) setState(() => _isSendingMedia = false);
+      if (mounted) {
+        setState(() {
+          _isSendingMedia = false;
+          if (sent && identical(_draft, draft)) {
+            _draft = null;
+            _messageController.clear();
+          }
+        });
+      }
     }
   }
 
   Future<void> _pickAttachment() async {
+    if (_isSendingMedia) return;
     final picked = await pickAttachmentCandidate(
       context: context,
       ref: ref,
@@ -241,25 +249,12 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     }
   }
 
-  Future<void> _openMediaViewer(MessageDto msg) async {
-    final mediaId = msg.mediaId ?? msg.media?.mediaId;
-    if (mediaId == null) return;
-    final room = ref.read(chatRoomProvider(_args));
-    final cached = room.downloadedMediaPaths[mediaId];
-    final localPath =
-        cached ?? await ref.read(chatRoomProvider(_args).notifier).downloadMedia(mediaId);
-    if (!mounted) return;
-    if (cached == null && localPath != null) {
-      unawaited(ref.read(storagePressureControllerProvider.notifier).refresh());
-    }
-    await openMediaViewerForMessage(
-      context: context,
-      message: msg,
-      isExpired: ref.read(chatRoomProvider(_args)).mediaExpiredIds.contains(mediaId),
-      localPath: localPath,
-      bridge: ref.read(mediaPickerBridgeProvider),
-    );
-  }
+  Future<void> _openMediaViewer(MessageDto msg) => openConversationMediaItem(
+        context: context,
+        ref: ref,
+        roomArgs: _args,
+        message: msg,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -373,6 +368,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
         MessageComposerBar(
           controller: _messageController,
           enabled: !room.conversationRemoved,
+          attachEnabled: !_isSendingMedia,
           hasPendingAttachment: draft != null,
           canSendPendingAttachment: (draft?.canSend ?? false) && !_isSendingMedia,
           attachmentTray: draft == null
@@ -380,6 +376,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
               : ComposerAttachmentTray.fromDraft(
                   draft: draft,
                   e2eeEnabled: e2eeState.enabled,
+                  isSending: _isSendingMedia,
                   onPreserveOriginalChanged: (v) =>
                       setState(() => _draft = draft.withPreserveOriginal(v)),
                   onRemove: _clearDraft,

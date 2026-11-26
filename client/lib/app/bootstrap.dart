@@ -48,6 +48,7 @@ class BootstrapOptions {
     this.storageBackupGatewayOverride,
     this.storageManagementGatewayOverride,
     this.telemetryTransportGatewayOverride,
+    this.mediaStagingDirResolver,
   });
 
   final ChatCoreSdk? sdkOverride;
@@ -64,6 +65,7 @@ class BootstrapOptions {
   final StorageBackupGateway? storageBackupGatewayOverride;
   final StorageManagementGateway? storageManagementGatewayOverride;
   final TelemetryTransportGateway? telemetryTransportGatewayOverride;
+  final Future<String?> Function()? mediaStagingDirResolver;
 }
 
 /// Initializes FRB, `core-sdk`, mobile refresh token vault, and offline session, then returns
@@ -131,6 +133,13 @@ Future<Widget> bootstrapWidget({BootstrapOptions options = const BootstrapOption
       (phase4Sdk != null
           ? FrbTelemetryTransportGateway(phase4Sdk)
           : const FallbackTelemetryTransportGateway());
+
+  if (storageManagementGateway is! FallbackStorageManagementGateway) {
+    await _registerMediaStagingDirSafely(
+      storageManagementGateway,
+      stagingDirResolver: options.mediaStagingDirResolver,
+    );
+  }
 
   if (initialSession != null) {
     await _ingestIosNseSpoolSafely(e2eeGateway);
@@ -209,6 +218,24 @@ Future<void> _ingestIosNseSpoolSafely(E2eeGateway e2eeGateway) async {
   } on Object catch (error, stackTrace) {
     developer.log(
       'Skipped iOS NSE encrypted spool ingestion during bootstrap.',
+      name: 'chat_client.bootstrap',
+      error: error,
+      stackTrace: stackTrace,
+    );
+  }
+}
+
+Future<void> _registerMediaStagingDirSafely(
+  StorageManagementGateway gateway, {
+  Future<String?> Function()? stagingDirResolver,
+}) async {
+  final stagingDir = await resolveMediaStagingDirBestEffort(overrideResolver: stagingDirResolver);
+  if (stagingDir == null) return;
+  try {
+    await gateway.inspectStorageBreakdown(stagingDirPath: stagingDir);
+  } on Object catch (error, stackTrace) {
+    developer.log(
+      'Skipped initial media_staging registration during bootstrap.',
       name: 'chat_client.bootstrap',
       error: error,
       stackTrace: stackTrace,

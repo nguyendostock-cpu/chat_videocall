@@ -1,10 +1,11 @@
 import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Bottom tonal message composer bar with attachment staging tray and desktop `Enter`/`Shift+Enter`.
+/// Bottom tonal composer bar with attachment staging tray and desktop `Enter`/`Shift+Enter`.
 class MessageComposerBar extends StatefulWidget {
   const MessageComposerBar({
     required this.controller,
@@ -12,6 +13,7 @@ class MessageComposerBar extends StatefulWidget {
     required this.onAttachMedia,
     required this.onSendText,
     this.focusNode,
+    this.attachEnabled = true,
     this.hasPendingAttachment = false,
     this.canSendPendingAttachment = false,
     this.attachmentTray,
@@ -23,6 +25,7 @@ class MessageComposerBar extends StatefulWidget {
   final VoidCallback onAttachMedia;
   final VoidCallback onSendText;
   final FocusNode? focusNode;
+  final bool attachEnabled;
   final bool hasPendingAttachment;
   final bool canSendPendingAttachment;
   final Widget? attachmentTray;
@@ -74,6 +77,7 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
   Widget build(BuildContext context) {
     final isDesktop = AppBreakpoints.isDesktopContext(context);
     final colors = Theme.of(context).colorScheme;
+    final locale = resolveAppLocale(context);
     final targetSize = isDesktop ? 36.0 : AppSpacing.minTouchTarget;
 
     return Material(
@@ -98,14 +102,19 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: <Widget>[
                     IconButton(
-                      tooltip: 'Đính kèm tệp',
+                      tooltip: L10nMediaMessages.resolve(
+                        L10nMediaMessages.pickerTitle,
+                        locale: locale,
+                      ),
                       style: IconButton.styleFrom(minimumSize: Size.square(targetSize)),
-                      onPressed: widget.enabled ? widget.onAttachMedia : null,
+                      onPressed: (widget.enabled && widget.attachEnabled)
+                          ? widget.onAttachMedia
+                          : null,
                       icon: const Icon(Icons.attach_file),
                     ),
-                    Expanded(child: _buildPillField(colors, isDesktop)),
+                    Expanded(child: _buildPillField(colors, isDesktop, locale)),
                     const SizedBox(width: AppSpacing.sm),
-                    _buildSendButton(colors, isDesktop, targetSize),
+                    _buildSendButton(colors, isDesktop, targetSize, locale),
                   ],
                 ),
               ),
@@ -116,10 +125,10 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
     );
   }
 
-  Widget _buildPillField(ColorScheme colors, bool isDesktop) {
+  Widget _buildPillField(ColorScheme colors, bool isDesktop, String locale) {
     final hintText = widget.hasPendingAttachment
-        ? L10nMediaMessages.resolve(L10nMediaMessages.stagingCaptionHint)
-        : 'Nhập tin nhắn...';
+        ? L10nMediaMessages.resolve(L10nMediaMessages.stagingCaptionHint, locale: locale)
+        : L10nMediaMessages.resolve(L10nMediaMessages.composerInputHint, locale: locale);
     final textField = TextField(
       controller: widget.controller,
       focusNode: _effectiveFocusNode,
@@ -164,7 +173,7 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
     );
   }
 
-  Widget _buildSendButton(ColorScheme colors, bool isDesktop, double targetSize) {
+  Widget _buildSendButton(ColorScheme colors, bool isDesktop, double targetSize, String locale) {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
       builder: (context, value, _) {
@@ -176,7 +185,12 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
           curve: AppDurations.curve,
           decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
           child: IconButton(
-            tooltip: isDesktop ? 'Gửi (Enter · Shift+Enter xuống dòng)' : 'Gửi',
+            tooltip: L10nMediaMessages.resolve(
+              isDesktop
+                  ? L10nMediaMessages.composerSendDesktopTooltip
+                  : L10nMediaMessages.composerSendTooltip,
+              locale: locale,
+            ),
             style: IconButton.styleFrom(
               shape: const CircleBorder(),
               minimumSize: Size.square(targetSize),

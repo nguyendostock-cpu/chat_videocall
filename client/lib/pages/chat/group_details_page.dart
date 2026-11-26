@@ -5,6 +5,8 @@ import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/features/call/call_controller.dart';
 import 'package:chat_client/features/call/call_invite_candidates_provider.dart';
+import 'package:chat_client/features/chat/chat_room_controller.dart';
+import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/features/chat/group_details_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
@@ -19,6 +21,7 @@ import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/chat_room_attachment_coordinator.dart';
 import 'package:chat_client/widgets/chat/group_details_dialogs.dart';
 import 'package:chat_client/widgets/chat/group_inspector_sections.dart';
 import 'package:flutter/material.dart';
@@ -229,6 +232,9 @@ class GroupDetailsPage extends ConsumerWidget {
       MediaQuery.sizeOf(context).width,
     );
     final hasRouter = GoRouter.maybeOf(context) != null;
+    final roomArgs = ChatRoomArgs(conversationId: conversationId);
+    final roomMessages = ref.watch(chatRoomProvider(roomArgs).select((s) => s.messages));
+    final mediaItems = filterActiveMediaMessages(roomMessages);
 
     return AdaptiveScrollbar(
       builder: (context, scrollController) => Center(
@@ -337,19 +343,31 @@ class GroupDetailsPage extends ConsumerWidget {
                   onMemberAction: (userId, action) =>
                       unawaited(_handleMemberAction(ref, userId, action)),
                 ),
-                if (currentUserId != null) ...<Widget>[
-                  const SizedBox(height: AppSpacing.xxl),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Theme.of(context).colorScheme.error,
-                    ),
-                    onPressed: isOffline
-                        ? null
-                        : () => unawaited(_leaveGroup(context, ref, detail, currentUserId)),
-                    icon: const Icon(Icons.exit_to_app),
-                    label: const Text('Rời nhóm'),
+              ],
+              const SizedBox(height: AppSpacing.xl),
+              GroupInspectorMediaSection(
+                mediaItems: mediaItems,
+                onTapMedia: (item) => unawaited(
+                  openConversationMediaItem(
+                    context: context,
+                    ref: ref,
+                    roomArgs: roomArgs,
+                    message: item,
                   ),
-                ],
+                ),
+              ),
+              if (detail.summary.isGroup && currentUserId != null) ...<Widget>[
+                const SizedBox(height: AppSpacing.xxl),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  onPressed: isOffline
+                      ? null
+                      : () => unawaited(_leaveGroup(context, ref, detail, currentUserId)),
+                  icon: const Icon(Icons.exit_to_app),
+                  label: const Text('Rời nhóm'),
+                ),
               ],
             ],
           ),

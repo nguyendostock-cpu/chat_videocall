@@ -5,6 +5,7 @@ import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/platform/media_picker_bridge.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,26 +34,28 @@ class MediaLightboxPage extends ConsumerStatefulWidget {
 class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
   bool _busy = false;
 
-  String get _cleanFileName {
+  String _resolveCleanFileName(String locale) {
     final cleaned = extractCleanFileName(widget.fileName);
     return cleaned.isNotEmpty
         ? cleaned
-        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName);
+        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName, locale: locale);
   }
 
   MediaPickerBridge get _effectiveBridge => widget.bridge ?? ref.read(mediaPickerBridgeProvider);
 
   Future<void> _saveFile() async {
     if (_busy) return;
+    final locale = resolveAppLocale(context);
+    final fileName = _resolveCleanFileName(locale);
     setState(() => _busy = true);
     try {
       final saved = await _effectiveBridge.saveAsFile(
         sourcePath: widget.localFilePath,
-        suggestedFileName: _cleanFileName,
+        suggestedFileName: fileName,
         mimeType: widget.mimeType,
       );
       if (!mounted || saved == null) return;
-      _showFeedback(L10nMediaMessages.resolve(L10nMediaMessages.lightboxSaved));
+      _showFeedback(L10nMediaMessages.resolve(L10nMediaMessages.lightboxSaved, locale: locale));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -60,15 +63,19 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
 
   Future<void> _shareFile() async {
     if (_busy) return;
+    final locale = resolveAppLocale(context);
+    final fileName = _resolveCleanFileName(locale);
     setState(() => _busy = true);
     try {
       final ok = await _effectiveBridge.shareFile(
         path: widget.localFilePath,
         mimeType: widget.mimeType,
-        title: _cleanFileName,
+        title: fileName,
       );
       if (!mounted || ok) return;
-      _showFeedback(L10nMediaMessages.resolve(L10nMediaMessages.lightboxActionFailed));
+      _showFeedback(
+        L10nMediaMessages.resolve(L10nMediaMessages.lightboxActionFailed, locale: locale),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -76,6 +83,7 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
 
   Future<void> _openExternal() async {
     if (_busy) return;
+    final locale = resolveAppLocale(context);
     setState(() => _busy = true);
     try {
       final ok = await _effectiveBridge.openWithSystemApp(
@@ -83,7 +91,9 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
         mimeType: widget.mimeType,
       );
       if (!mounted || ok) return;
-      _showFeedback(L10nMediaMessages.resolve(L10nMediaMessages.lightboxActionFailed));
+      _showFeedback(
+        L10nMediaMessages.resolve(L10nMediaMessages.lightboxActionFailed, locale: locale),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,6 +106,8 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
   @override
   Widget build(BuildContext context) {
     final semantic = AppSemanticColors.of(context);
+    final locale = resolveAppLocale(context);
+    final cleanFileName = _resolveCleanFileName(locale);
     final caption = widget.caption?.trim();
 
     return Scaffold(
@@ -103,7 +115,7 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
       appBar: AppBar(
         backgroundColor: semantic.callTileScrim,
         foregroundColor: semantic.onCallScrim,
-        title: Text(_cleanFileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(cleanFileName, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: Column(
         children: <Widget>[
@@ -121,7 +133,10 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
                       Icon(Icons.broken_image_outlined, size: 48, color: semantic.onCallScrim),
                       const SizedBox(height: AppSpacing.sm),
                       Text(
-                        L10nMediaMessages.resolve(L10nMediaMessages.bubbleDownloadFailed),
+                        L10nMediaMessages.resolve(
+                          L10nMediaMessages.bubbleDownloadFailed,
+                          locale: locale,
+                        ),
                         style: Theme.of(
                           context,
                         ).textTheme.bodyMedium?.copyWith(color: semantic.onCallScrim),
@@ -168,19 +183,22 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
               children: <Widget>[
                 _LightboxActionButton(
                   icon: Icons.download_outlined,
-                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave),
+                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave, locale: locale),
                   foregroundColor: semantic.onCallScrim,
                   onPressed: _busy ? null : () => unawaited(_saveFile()),
                 ),
                 _LightboxActionButton(
                   icon: Icons.share_outlined,
-                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare),
+                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare, locale: locale),
                   foregroundColor: semantic.onCallScrim,
                   onPressed: _busy ? null : () => unawaited(_shareFile()),
                 ),
                 _LightboxActionButton(
                   icon: Icons.open_in_new,
-                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionOpenExternal),
+                  label: L10nMediaMessages.resolve(
+                    L10nMediaMessages.actionOpenExternal,
+                    locale: locale,
+                  ),
                   foregroundColor: semantic.onCallScrim,
                   onPressed: _busy ? null : () => unawaited(_openExternal()),
                 ),

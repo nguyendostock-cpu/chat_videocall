@@ -8,6 +8,7 @@ import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:flutter/material.dart';
 
 const double _kMaxImageBubbleWidth = 260.0;
@@ -104,18 +105,19 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
     AppSemanticColors semantic,
     int cacheWidth,
   ) {
+    final locale = resolveAppLocale(context);
     if (widget.isExpired) {
       return _buildStatus(
         context,
         bg: colors.errorContainer,
         fg: colors.onErrorContainer,
         icon: Icons.broken_image_outlined,
-        label: L10nKeys.resolve(L10nKeys.errorMediaExpired),
+        label: L10nKeys.resolve(L10nKeys.errorMediaExpired, locale: locale),
         onTap: widget.onTap,
       );
     }
     if (widget.transferProgress?.state == MediaTransferStateDto.inProgress) {
-      return _buildTransferOverlay(context, colors, semantic, cacheWidth);
+      return _buildTransferOverlay(context, colors, semantic, cacheWidth, locale);
     }
     final localPath = widget.localImagePath;
     if (localPath != null && localPath.isNotEmpty) {
@@ -128,7 +130,7 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
             fit: BoxFit.cover,
             cacheWidth: cacheWidth,
             gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => _buildPlaceholder(context, colors),
+            errorBuilder: (_, __, ___) => _buildPlaceholder(context, colors, locale),
           ),
         ),
       );
@@ -139,12 +141,12 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
         bg: colors.surfaceContainerHighest,
         fg: colors.error,
         icon: Icons.refresh,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.bubbleDownloadFailed),
-        actionLabel: L10nMediaMessages.resolve(L10nMediaMessages.bubbleRetry),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.bubbleDownloadFailed, locale: locale),
+        actionLabel: L10nMediaMessages.resolve(L10nMediaMessages.bubbleRetry, locale: locale),
         onTap: widget.onRequestThumbnail ?? widget.onTap,
       );
     }
-    return _buildPlaceholder(context, colors);
+    return _buildPlaceholder(context, colors, locale);
   }
 
   Widget _buildTransferOverlay(
@@ -152,6 +154,7 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
     ColorScheme colors,
     AppSemanticColors semantic,
     int cacheWidth,
+    String locale,
   ) {
     final p = widget.transferProgress!;
     final fraction = p.totalBytes > 0 ? (p.transferredBytes / p.totalBytes).clamp(0.0, 1.0) : null;
@@ -187,7 +190,10 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
                     ),
                   ),
                   IconButton(
-                    tooltip: L10nMediaMessages.resolve(L10nMediaMessages.bubbleCancelTransfer),
+                    tooltip: L10nMediaMessages.resolve(
+                      L10nMediaMessages.bubbleCancelTransfer,
+                      locale: locale,
+                    ),
                     onPressed: widget.onCancelTransfer,
                     color: semantic.onCallScrim,
                     icon: const Icon(Icons.close, size: 20),
@@ -210,14 +216,15 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
     );
   }
 
-  Widget _buildPlaceholder(BuildContext context, ColorScheme colors) {
+  Widget _buildPlaceholder(BuildContext context, ColorScheme colors, String locale) {
     final size = widget.media.sizeBytes > 0 ? ' · ${formatFileSize(widget.media.sizeBytes)}' : '';
+    final tapLabel = L10nMediaMessages.resolve(L10nMediaMessages.bubbleTapToLoad, locale: locale);
     return _buildStatus(
       context,
       bg: colors.surfaceContainerHighest,
       fg: colors.onSurfaceVariant,
       icon: Icons.image_outlined,
-      label: '${L10nMediaMessages.resolve(L10nMediaMessages.bubbleTapToLoad)}$size',
+      label: '$tapLabel$size',
       onTap: widget.onTap,
     );
   }

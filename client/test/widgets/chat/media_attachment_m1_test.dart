@@ -25,6 +25,32 @@ import '../../support/call_e2e_harness.dart';
 
 class _MockExtendedMediaSdk extends MockChatCoreSdk implements ChatMediaExtendedSdk {}
 
+class _AnyLocaleMaterialLocalizationsDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const _AnyLocaleMaterialLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      DefaultMaterialLocalizations.load(const Locale('en', 'US'));
+
+  @override
+  bool shouldReload(_AnyLocaleMaterialLocalizationsDelegate old) => false;
+}
+
+Widget _withViLocale(Widget child) => Builder(
+      builder: (context) => Localizations.override(
+        context: context,
+        locale: const Locale('vi'),
+        delegates: const <LocalizationsDelegate<dynamic>>[
+          _AnyLocaleMaterialLocalizationsDelegate(),
+        ],
+        child: child,
+      ),
+    );
+
 class _RecordingMediaPickerBridge extends MediaPickerBridge {
   _RecordingMediaPickerBridge({this.visualResult});
 
@@ -329,21 +355,23 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light(),
-            home: Scaffold(
-              body: MessageComposerBar(
-                controller: textController,
-                enabled: true,
-                hasPendingAttachment: true,
-                canSendPendingAttachment: invalidValidation.isValid,
-                onAttachMedia: () {},
-                onSendText: () => sentCount++,
-                attachmentTray: ComposerAttachmentTray(
-                  attachment: invalidFile,
-                  validation: invalidValidation,
-                  preserveOriginalQuality: false,
-                  e2eeEnabled: true,
-                  onPreserveOriginalChanged: (_) {},
-                  onRemove: () => removed = true,
+            home: _withViLocale(
+              Scaffold(
+                body: MessageComposerBar(
+                  controller: textController,
+                  enabled: true,
+                  hasPendingAttachment: true,
+                  canSendPendingAttachment: invalidValidation.isValid,
+                  onAttachMedia: () {},
+                  onSendText: () => sentCount++,
+                  attachmentTray: ComposerAttachmentTray(
+                    attachment: invalidFile,
+                    validation: invalidValidation,
+                    preserveOriginalQuality: false,
+                    e2eeEnabled: true,
+                    onPreserveOriginalChanged: (_) {},
+                    onRemove: () => removed = true,
+                  ),
                 ),
               ),
             ),
@@ -380,21 +408,23 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light(),
-            home: Scaffold(
-              body: MessageComposerBar(
-                controller: textController,
-                enabled: true,
-                hasPendingAttachment: true,
-                canSendPendingAttachment: true,
-                onAttachMedia: () {},
-                onSendText: () => sentCount++,
-                attachmentTray: ComposerAttachmentTray(
-                  attachment: validImg,
-                  validation: AttachmentValidationResult.valid,
-                  preserveOriginalQuality: false,
-                  e2eeEnabled: false,
-                  onPreserveOriginalChanged: (_) {},
-                  onRemove: () {},
+            home: _withViLocale(
+              Scaffold(
+                body: MessageComposerBar(
+                  controller: textController,
+                  enabled: true,
+                  hasPendingAttachment: true,
+                  canSendPendingAttachment: true,
+                  onAttachMedia: () {},
+                  onSendText: () => sentCount++,
+                  attachmentTray: ComposerAttachmentTray(
+                    attachment: validImg,
+                    validation: AttachmentValidationResult.valid,
+                    preserveOriginalQuality: false,
+                    e2eeEnabled: false,
+                    onPreserveOriginalChanged: (_) {},
+                    onRemove: () {},
+                  ),
                 ),
               ),
             ),
@@ -475,8 +505,15 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light(),
-            home: Scaffold(
-              body: MediaImageBubble(media: meta, isExpired: true, isFailed: false, onTap: () {}),
+            home: _withViLocale(
+              Scaffold(
+                body: MediaImageBubble(
+                  media: meta,
+                  isExpired: true,
+                  isFailed: false,
+                  onTap: () {},
+                ),
+              ),
             ),
           ),
         );
@@ -495,11 +532,13 @@ void main() {
         ProviderScope(
           child: MaterialApp(
             theme: AppTheme.light(),
-            home: MediaLightboxPage(
-              localFilePath: secretPath,
-              fileName: secretPath,
-              mimeType: 'image/jpeg',
-              bridge: bridge,
+            home: _withViLocale(
+              MediaLightboxPage(
+                localFilePath: secretPath,
+                fileName: secretPath,
+                mimeType: 'image/jpeg',
+                bridge: bridge,
+              ),
             ),
           ),
         ),
@@ -604,7 +643,7 @@ void main() {
               chatCoreSdkProvider.overrideWithValue(sdk),
               mediaPickerBridgeProvider.overrideWithValue(bridge),
             ],
-            child: const MaterialApp(home: ChatRoomPage(conversationId: 'c1')),
+            child: MaterialApp(home: _withViLocale(const ChatRoomPage(conversationId: 'c1'))),
           ),
         );
         await tester.pumpAndSettle();

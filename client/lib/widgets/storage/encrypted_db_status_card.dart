@@ -1,5 +1,6 @@
 import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_notice_banner.dart';
@@ -228,7 +229,7 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
           constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
           child: OutlinedButton(
             onPressed: widget.onRetry,
-            child: const Text('Thử lại'),
+            child: Text(L10nKeys.resolve(L10nStorageMessages.actionRetry, locale: widget.locale)),
           ),
         ),
       ],
@@ -242,13 +243,18 @@ class _EncryptedDbStatusCardState extends State<EncryptedDbStatusCard> {
     EncryptedDbState state,
   ) {
     final isEncrypted = state.status == EncryptedDbStatus.encrypted;
+    final summaryText = isEncrypted
+        ? L10nKeys.resolveParams(
+            L10nStorageMessages.dbEncryptedSummary,
+            <String, String>{'count': '${state.messageCount}'},
+            locale: widget.locale,
+          )
+        : L10nKeys.resolve(L10nStorageMessages.dbUnencryptedSummary, locale: widget.locale);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Text(
-          isEncrypted
-              ? '100% tin nhắn (${state.messageCount}) & chỉ mục FTS5 được mã hóa page-level.'
-              : 'Toàn bộ tin nhắn & chỉ mục FTS5 sẽ được mã hóa tại chỗ, giữ nguyên 100% lịch sử.',
+          summaryText,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
           ),

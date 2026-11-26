@@ -214,6 +214,7 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
                 const VerticalDivider(width: 1),
                 GroupInspectorPanel(
                   conversationId: selectedConversationId!,
+                  anchorRowId: selectedAnchorRowId,
                   recentMediaMessages: recentMediaMessages,
                   onClose: onCloseInspector,
                   onLeaveGroupCompleted: onLeaveGroupCompleted,
@@ -224,6 +225,7 @@ class AdaptiveMultiPaneWorkspaceLayout extends StatelessWidget {
           if (showOverlayInspector)
             MediumOverlayInspector(
               conversationId: selectedConversationId!,
+              anchorRowId: selectedAnchorRowId,
               recentMediaMessages: recentMediaMessages,
               onClose: onCloseInspector,
               onLeaveGroupCompleted: onLeaveGroupCompleted,

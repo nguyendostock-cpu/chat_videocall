@@ -12,9 +12,16 @@ abstract final class L10nMediaMessages {
   static const String stagingE2eeM1Note = 'media.staging.e2ee_m1_note';
   static const String stagingRemoveTooltip = 'media.staging.remove_tooltip';
   static const String stagingCaptionHint = 'media.staging.caption_hint';
+  static const String stagingUploading = 'media.staging.uploading';
+
+  static const String composerInputHint = 'media.composer.input_hint';
+  static const String composerSendTooltip = 'media.composer.send_tooltip';
+  static const String composerSendDesktopTooltip = 'media.composer.send_desktop_tooltip';
 
   static const String errorTooLarge = 'media.error.too_large';
   static const String errorForbiddenExtension = 'media.error.forbidden_extension';
+  static const String errorBlockedExecutable = 'media.error.blocked_executable';
+  static const String errorPickerAlreadyActive = 'media.error.already_active';
   static const String errorPermissionDenied = 'media.error.permission_denied';
   static const String errorUnavailable = 'media.error.unavailable';
   static const String errorInvalidFile = 'media.error.invalid_file';
@@ -27,6 +34,14 @@ abstract final class L10nMediaMessages {
   static const String bubbleDownloadFailed = 'media.bubble.download_failed';
   static const String bubbleDownloaded = 'media.bubble.downloaded';
   static const String bubbleDefaultFileName = 'media.bubble.default_file_name';
+
+  static const String inspectorSectionTitle = 'media.inspector.section_title';
+  static const String inspectorEmptyTitle = 'media.inspector.empty_title';
+  static const String inspectorTypeImage = 'media.inspector.type.image';
+  static const String inspectorTypeVideo = 'media.inspector.type.video';
+  static const String inspectorTypeAudio = 'media.inspector.type.audio';
+  static const String inspectorTypeDocument = 'media.inspector.type.document';
+  static const String inspectorTypeFile = 'media.inspector.type.file';
 
   static const String actionSave = 'media.action.save';
   static const String actionShare = 'media.action.share';
@@ -48,8 +63,14 @@ abstract final class L10nMediaMessages {
     stagingE2eeM1Note: 'Phòng E2EE: tệp nhị phân sẽ mã hóa hoàn toàn từ M3',
     stagingRemoveTooltip: 'Gỡ tệp đính kèm',
     stagingCaptionHint: 'Thêm chú thích...',
+    stagingUploading: 'Đang tải tệp lên...',
+    composerInputHint: 'Nhập tin nhắn...',
+    composerSendTooltip: 'Gửi',
+    composerSendDesktopTooltip: 'Gửi (Enter · Shift+Enter xuống dòng)',
     errorTooLarge: 'Tệp vượt quá giới hạn tối đa 25 MB.',
     errorForbiddenExtension: 'Định dạng tệp bị chặn vì lý do bảo mật.',
+    errorBlockedExecutable: 'Định dạng tệp thực thi bị chặn vì lý do bảo mật.',
+    errorPickerAlreadyActive: 'Trình chọn tệp đang mở, vui lòng hoàn tất thao tác hiện tại.',
     errorPermissionDenied: 'Cần cấp quyền truy cập thư viện ảnh, tệp hoặc máy ảnh.',
     errorUnavailable: 'Tính năng này không khả dụng trên thiết bị hiện tại.',
     errorInvalidFile: 'Tệp đính kèm không hợp lệ.',
@@ -61,6 +82,13 @@ abstract final class L10nMediaMessages {
     bubbleDownloadFailed: 'Không thể tải ảnh',
     bubbleDownloaded: 'Đã tải về máy',
     bubbleDefaultFileName: 'Tệp đính kèm',
+    inspectorSectionTitle: 'Media & tệp gần đây',
+    inspectorEmptyTitle: 'Chưa có ảnh hoặc tệp nào.',
+    inspectorTypeImage: 'Ảnh',
+    inspectorTypeVideo: 'Video',
+    inspectorTypeAudio: 'Âm thanh',
+    inspectorTypeDocument: 'Tài liệu',
+    inspectorTypeFile: 'Tệp',
     actionSave: 'Lưu',
     actionShare: 'Chia sẻ',
     actionOpenExternal: 'Mở ngoài',
@@ -81,8 +109,14 @@ abstract final class L10nMediaMessages {
     stagingE2eeM1Note: 'E2EE room: binary files will be end-to-end encrypted in M3',
     stagingRemoveTooltip: 'Remove attachment',
     stagingCaptionHint: 'Add a caption...',
+    stagingUploading: 'Uploading attachment...',
+    composerInputHint: 'Type a message...',
+    composerSendTooltip: 'Send',
+    composerSendDesktopTooltip: 'Send (Enter · Shift+Enter for new line)',
     errorTooLarge: 'File exceeds the 25 MB maximum size limit.',
     errorForbiddenExtension: 'This file format is blocked for security reasons.',
+    errorBlockedExecutable: 'Executable file format is blocked for security reasons.',
+    errorPickerAlreadyActive: 'File picker is already active, please finish the current selection.',
     errorPermissionDenied: 'Permission is required to access media, files, or camera.',
     errorUnavailable: 'This action is unavailable on the current device.',
     errorInvalidFile: 'Attachment file is invalid.',
@@ -94,6 +128,13 @@ abstract final class L10nMediaMessages {
     bubbleDownloadFailed: 'Could not load image',
     bubbleDownloaded: 'Downloaded',
     bubbleDefaultFileName: 'Attachment',
+    inspectorSectionTitle: 'Recent media & files',
+    inspectorEmptyTitle: 'No photos or files yet.',
+    inspectorTypeImage: 'Photo',
+    inspectorTypeVideo: 'Video',
+    inspectorTypeAudio: 'Audio',
+    inspectorTypeDocument: 'Document',
+    inspectorTypeFile: 'File',
     actionSave: 'Save',
     actionShare: 'Share',
     actionOpenExternal: 'Open externally',
@@ -103,6 +144,8 @@ abstract final class L10nMediaMessages {
     fileReadyHint: 'File is ready to save, share, or open with an external app.',
     multiDropSingleNotice: 'Only the first file is attached in M1.',
   };
+
+  static bool supports(String key) => vi.containsKey(key) || en.containsKey(key);
 
   static String resolve(String key, {String locale = L10nKeys.localeVi}) {
     if (locale == L10nKeys.localeEn) {
