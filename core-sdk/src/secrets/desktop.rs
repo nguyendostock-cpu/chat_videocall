@@ -12,6 +12,7 @@ use zeroize::Zeroize;
 use super::{SecretBackendKind, SecretError, SecretStore, SecretString, validate_secret_key};
 
 #[derive(Debug)]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(super) enum AdapterError {
     NoEntry,
     Unavailable,
