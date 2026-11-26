@@ -1,6 +1,6 @@
-# Hướng Dẫn Cài Đặt & Kiểm Thử Trên Thiết Bị Giả Lập (5 OS) — `v0.4.0 (Wave 5 — Unified 5-OS UX & 20s Active Call Recovery)`
+# Hướng Dẫn Cài Đặt & Kiểm Thử Trên Thiết Bị Giả Lập (5 OS) — `v0.4.0 (Wave 5.1 — Typed Preview, 5-OS Native Media M1 & Storage Consent Gate S-Phase 1)`
 
-- **Phiên bản đóng gói**: `0.4.0` — **Wave 5 Stage 4** (chế độ **Local Emulator Test**, không yêu cầu chứng chỉ TLS công khai)
+- **Phiên bản đóng gói**: `0.4.0` — **Wave 5.1 Stage 4** (chế độ **Local Emulator Test**, không yêu cầu chứng chỉ TLS công khai)
 - **Thư mục chứa gói cài đặt**: `dist/packages/` (không track trong Git)
 - **Script khởi động Backend cục bộ**: [start-emulator-backend.ps1](../../scripts/packaging/start-emulator-backend.ps1)
 
@@ -8,21 +8,21 @@
 
 ## 0. Danh Mục Gói Đã Đóng Gói & Kiểm Chứng Trên Host Windows
 
-Toàn bộ các gói dưới đây đã được biên dịch thực tế từ mã nguồn Wave 5 kèm native Rust `core-sdk` (`libcore_sdk.so` / `core_sdk.dll`), vượt qua kiểm định ngưỡng kích thước (`scripts/packaging/verify-package-budgets.sh` & `verify-package-budgets.ps1` `6/6 PASS`) và ghi nhận SHA-256 từ các tệp `SHA256SUMS.txt`:
+Toàn bộ các gói dưới đây đã được biên dịch thực tế từ mã nguồn Wave 5.1 (`main @ af4bd19`) kèm native Rust `core-sdk` (`libcore_sdk.so` / `core_sdk.dll`), vượt qua kiểm định ngưỡng kích thước (`scripts/packaging/verify-package-budgets.sh` & `verify-package-budgets.ps1` `6/6 PASS`) và ghi nhận SHA-256 từ các tệp `SHA256SUMS.txt`:
 
 | Nền tảng / Thành phần | Tệp tạo sẵn (`dist/packages/...`) | Dung lượng thực tế | Giới hạn | SHA-256 |
 | :--- | :--- | :---: | :---: | :--- |
-| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `30.62 MiB` (`32,109,490 B`) | `≤ 35 MiB` | `d50cdbf0c14c80e7e6bb9dcdd863b0d01245ccbf9714e08740df1ec7d17e25e1` |
-| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `27.23 MiB` (`28,555,222 B`) | `≤ 35 MiB` | `b392206dd584de6f3332f8dd155af1d65d0e367e6df31ec73e68cfa882573144` |
-| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.39 MiB` (`23,475,541 B`) | `≤ 35 MiB` | `8850e583a7e37c44e9843efb876cc657edb64a256d1a5463d7e2623ca1152c0d` |
-| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.19 MiB` (`11,737,772 B`) | `≤ 45 MiB` | `824560f54cab3d434ccc9ede1453860f1d15496efc0d893378a34984171e8bc9` |
-| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.13 MiB` (`15,862,334 B`) | — | `cfafe238e9246595146a7b53fa5ce596653f35fbbe2fac08ae6dc4005f79d670` |
-| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.11 MiB` (`12,701,184 B`) | `≤ 45 MiB` | `f9e25d9527713e6a14bffa4bc7a845cf3548d3523a7a9f3868cbe4d236fbdc4e` |
-| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `7562b304f3a36ca71b5e93e660fca14ad54a72d54d12ca49892c68f89c96421c` |
-| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.53 MiB` (`9,988,608 B`) | — | `e78af3484bb3cad7ec5152b8a9c77308688881f2f9ce3792f32caf5cbf99b2c4` |
-| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `18.48 MiB` (`19,381,328 B`) | — | `645c48c6e59fbf0012b5880fc98fcf9c1197a3ef741617210037673b50fb6f5e` |
-| **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`994,856 B`) | — | `2f9f5d702d9fafda879786c30b2b5b2207e4545e76910ac874d15872efdc7fdd` |
-| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.43 MiB` (`13,035,064 B`) | — | `0b843018c2f95528739286546ea1f98a4c2b16e5b419b6a0eab3903cdda7f760` |
+| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `31.05 MiB` (`32,553,434 B`) | `≤ 35 MiB` | `4db1effa58daeb8f28de9f19030a6893aefe2d58286320749057b200a110d5ee` |
+| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `27.58 MiB` (`28,917,246 B`) | `≤ 35 MiB` | `efde700c1c6512fb989c083864d404fdbc9d176ac57fefa253804d156ce9075e` |
+| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.66 MiB` (`23,761,642 B`) | `≤ 35 MiB` | `d88934d56c1ed344b64b75a9ca01440cabce1487eb3607bc6aa22a420cacac86` |
+| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.33 MiB` (`11,878,224 B`) | `≤ 45 MiB` | `5aa6f2d59968a5df2c52d8760e08fd5ac616b6745419ef6dbd712b8d35247624` |
+| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.31 MiB` (`16,053,010 B`) | — | `612298a4103e2edc17fac289b84bf8b03283d136a5309a3a0ccb7605f1a3931e` |
+| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.12 MiB` (`12,704,768 B`) | `≤ 45 MiB` | `005f6ee0119117153610162ba9e434d73ca8a7306776fb6a64fe3026389912a1` |
+| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `9f4578e3d2162eb49d254999fb246ea8f6ae92f8e7a5de2026f384100fe94b51` |
+| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.70 MiB` (`10,169,856 B`) | — | `67ae12c9caf731a3567b968c2d1f59788182fdc0780a4b0fc764ddb30c034191` |
+| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `14.46 MiB` (`15,157,800 B`) | — | `54a72273c59e012e5d67f7ab32fa37c9c8eb56ad0f638caee7d818508026a8a7` |
+| **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`994,848 B`) | — | `5998194d63227a4d79c1ff89032cea4c6bb2ccb20d38c186e82e6a0b7d1bc9f3` |
+| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.67 MiB` (`13,280,440 B`) | — | `e92e5e356845fd5eb4c7111b5775b24b0b1034f92500a027dd4251e3b2eebb80` |
 
 > **Lưu ý về Windows Desktop & macOS / iOS**: Trên máy Windows hiện tại không cài sẵn Flutter Windows/CMake/Inno Setup/WiX hoặc Xcode/macOS, vì vậy Mục 4 và Mục 5 bên dưới cung cấp quy trình tự build và chạy giả lập đầy đủ cho 2 nền tảng này.
 
@@ -32,13 +32,15 @@ Toàn bộ các gói dưới đây đã được biên dịch thực tế từ m
 
 Các bản cài Android và Linux trong `dist/packages/` được cấu hình sẵn ở chế độ **Local Emulator Test** (`http`/`ws` tới cổng `8080`, `CHAT_APP_VERSION=0.4.0`). Hãy bật backend trước khi mở app trên bất kỳ thiết bị giả lập nào:
 
-1. **Đảm bảo Docker Desktop đang chạy**. Script sẽ tự kiểm tra hai container `chat-videocall-postgres-1` (PostgreSQL 18, tự động đọc port đang map như `127.0.0.1:15432`) và `chat-videocall-minio-1` (`127.0.0.1:9000`); nếu chưa bật, script sẽ chạy `docker compose -f deploy/docker-compose.yml up -d --wait postgres minio` và `minio-init`.
+1. **Đảm bảo Docker Desktop đang chạy**. Script sẽ tự kiểm tra hai container `chat-videocall-postgres-1` (PostgreSQL 18, tự động đọc port đang map như `127.0.0.1:15432`) và `chat-videocall-minio-1` (cổng `9000`); nếu chưa bật, script sẽ chạy `docker compose -f deploy/docker-compose.yml up -d --wait postgres minio` và `minio-init`. Đồng thời, script kiểm tra `docker port chat-videocall-minio-1 9000/tcp` theo `MINIO_HOST_BIND` (mặc định `0.0.0.0:9000` khi `-BindHost 0.0.0.0` để emulator/LAN tải và upload qua Presigned URL `S3_PUBLIC_ENDPOINT`, giữ MinIO Console khóa cứng ở `127.0.0.1:9001`) và tự động recreate `minio` + `minio-init` nếu phát hiện lệch bind `127.0.0.1`.
 2. **Mở PowerShell tại thư mục gốc repo** (`D:\Project\Idea\chat_videocall`) và chạy:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\packaging\start-emulator-backend.ps1
    ```
+   *(Nếu chỉ test cô lập bên trong Android AVD không đi qua IP LAN host, có thể truyền thêm `-PublicHost 10.0.2.2`; mặc định script tự chọn IP LAN đầu tiên `$LanIps[0]` cho `PUBLIC_BASE_URL` và `S3_PUBLIC_ENDPOINT`.)*
    Các biến được script tự thiết lập an toàn cho môi trường test:
    - `GATEWAY_LISTEN_ADDR=0.0.0.0:8080`, `METRICS_LISTEN_ADDR=127.0.0.1:9091`, `ADMIN_BIND_ADDR=127.0.0.1:9092`
+   - `S3_ENDPOINT=http://127.0.0.1:9000`, `S3_PUBLIC_ENDPOINT=http://<LanIp>:9000`, `PUBLIC_BASE_URL=http://<LanIp>:8080`
    - `ALLOW_PUBLIC_SIGNUP=true`, `SFU_ENABLED=true`, `TELEMETRY_ENABLED=true`, `RUN_MIGRATIONS=true`
    - `QUIC_ENABLED=false`, `TURN_IP_BINDING_ENABLED=false` (tránh chặn NAT giả lập)
    - Sinh ngẫu nhiên `JWT_ED25519_SEED_HEX` và `AUDIT_LOG_SALT_HEX` 32 byte mỗi phiên bằng `System.Security.Cryptography.RandomNumberGenerator`.
@@ -48,11 +50,11 @@ Các bản cài Android và Linux trong `dist/packages/` được cấu hình s�
    Invoke-RestMethod http://127.0.0.1:8080/readyz
    ```
    Cả hai phải trả về HTTP `200` (`{"status":"ok"}` và `{"status":"ready"}`).
-4. **Nếu test từ máy ảo LAN / VM / điện thoại cùng Wi-Fi / macOS khác máy**: Mở cổng inbound TCP `8080` trên Windows Firewall (chạy PowerShell quyền Administrator):
+4. **Nếu test từ máy ảo cầu nối LAN (như MuMuPlayer) / VM / điện thoại cùng Wi-Fi / macOS khác máy**: Mở cổng inbound TCP `8080,9000` trên Windows Firewall để thiết bị ngoài localhost gọi được cả `chat-gateway` (`8080`) lẫn Presigned URL MinIO (`9000`) (chạy PowerShell quyền Administrator):
    ```powershell
-   New-NetFirewallRule -DisplayName "ChatVideoCall Gateway Local 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private
+   New-NetFirewallRule -DisplayName "ChatVideoCall Gateway Local 8080-9000" -Direction Inbound -Protocol TCP -LocalPort 8080,9000 -Action Allow -Profile Private
    ```
-   (Xóa quy tắc sau khi test xong: `Remove-NetFirewallRule -DisplayName "ChatVideoCall Gateway Local 8080"`.)
+   (Xóa quy tắc sau khi test xong: `Remove-NetFirewallRule -DisplayName "ChatVideoCall Gateway Local 8080-9000"`.)
 
 ---
 
@@ -233,3 +235,17 @@ Sau khi bật `start-emulator-backend.ps1` và cài ứng dụng lên **ít nh�
    - Mở `/settings/storage-security`: kiểm tra thông tin SQLite mã hóa & thao tác sao lưu cục bộ.
    - Mở `/settings/lan-transfer`: kiểm tra màn hình chuyển dữ liệu QR LAN.
    - Kiểm tra luồng báo cáo / chặn / xóa tài khoản trong phần Cài đặt (`/settings`).
+
+### 6.6. Bộ Kịch Bản Nghiệm Thu Thực Địa Wave 5.1 (Sub-Wave 5.1A + Sub-Wave 5.1B)
+- **6.6a — Typed Conversation Preview & Tự Chữa Lành `call_id` (5.1A)**:
+  1. Thực hiện cuộc gọi thoại/video nhỡ, bị từ chối hoặc hoàn tất có thời lượng giữa `alice` và `bob`: xác nhận danh sách hội thoại hiển thị nhãn sạch chuẩn ngôn ngữ (ví dụ `"Cuộc gọi video nhỡ"`, `"Cuộc gọi thoại · 00:15"` hoặc bản tiếng Anh tương ứng khi chuyển `Locale('en')`), **tuyệt đối không** rò rỉ chuỗi JSON `{"call_id":...`.
+  2. Gửi ảnh/tệp (có caption & không caption), thu hồi tin nhắn cuối, và gửi tin nhắn E2EE: preview cập nhật tức thì ở `0 ms`, tin thu hồi không lộ nội dung cũ.
+  3. Gõ từ khóa `"call_id"`, `"{"` hoặc một đoạn UUID vào ô tìm kiếm danh sách hội thoại: **không** khớp nhầm các hội thoại có bản ghi cuộc gọi/tin thu hồi.
+- **6.6b — Đính Kèm Media 5 OS (`5.1B M1`) & MinIO `S3_PUBLIC_ENDPOINT`**:
+  1. Bật `start-emulator-backend.ps1` (với cổng `8080,9000` đã mở nếu test trên MuMuPlayer/LAN): trên Android & Linux Desktop, bấm nút đính kèm `+` mở Native Picker (chụp ảnh / chọn ảnh-video / chọn tài liệu), chọn tệp > `25 MB` hoặc tệp đuôi thực thi (`.apk`, `.exe`, `.sh`, `.bat`) để xác nhận `ComposerAttachmentTray` chặn sớm ngay trước khi upload.
+  2. Chọn ảnh hợp lệ, nhập caption, thử tắt mạng giả lập rồi bấm Gửi: **caption & tệp staging được giữ nguyên** để bấm thử lại, không bị xóa mất; bật mạng lại và gửi thành công sang thiết bị nhận.
+  3. Bên nhận kiểm tra bong bóng ảnh hiển thị khung đúng tỷ lệ (`0-CLS`), chạm mở `MediaLightboxPage` thực hiện zoom, **Lưu**, **Chia sẻ** và **Mở bằng app ngoài** (không hiển thị đường dẫn hệ thống cục bộ), đồng thời kiểm tra mục **Ảnh & Tệp** (`GroupInspectorMediaSection`) hoạt động trên cả Desktop lẫn màn hình Chi tiết Nhóm Mobile (`< 720px`).
+- **6.6c — Quản Lý Dung Lượng, Cổng Đồng Thuận (`5.1B S-Phase 1`) & Đổi Tài Khoản**:
+  1. Xác nhận cấu hình mặc định là `ASK_BEFORE_FREE` (`500 MB`): khi bộ nhớ xuống thấp (hoặc kích kiểm tra áp lực dung lượng ở `/settings/storage-security`), banner 3 cấp hiển thị trên `AppThemeShell` cho cả Mobile `< 720px` & Desktop và **tuyệt đối không** tự động xóa ngầm tệp nào.
+  2. Mở `StorageCleanupConsentDialog`: xác nhận mục ảnh/tệp hết hạn trên máy chủ (`>= 14 ngày`) mặc định **bỏ chọn**; chỉ khi tự tích vào mục này mới kích hoạt hộp thoại xác nhận lớp 2 cảnh báo mất vĩnh viễn, và sau khi giải phóng **100% tin nhắn chữ & FTS5** vẫn giữ nguyên.
+  3. Đăng xuất `User A` và đăng nhập sang `User B` trên cùng thiết bị (kể cả trên Mobile): thư mục `media_staging/` của `User A` bị xóa sạch 100%, không trộn dữ liệu sang `User B`, và khi tắt/mở lại app thì phiên đăng nhập `User B` vẫn được giữ bền vững qua Keychain/Keystore.
