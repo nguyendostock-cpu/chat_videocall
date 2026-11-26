@@ -10,6 +10,7 @@ import 'package:chat_client/shared/ui/app_empty_state.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_search_field.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/conversation_master_tiles.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -73,16 +74,11 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
     super.dispose();
   }
 
-  List<ConversationSummaryDto> _filter(List<ConversationSummaryDto> all) {
+  List<ConversationSummaryDto> _filter(List<ConversationSummaryDto> all, String locale) {
     if (_filterQuery.isEmpty) return all;
-    return all.where((item) {
-      final safeTitle = safeConversationTitle(
-        title: item.title,
-        isGroup: item.isGroup,
-      ).toLowerCase();
-      final previewMatch = item.lastMessagePreview?.toLowerCase().contains(_filterQuery) ?? false;
-      return safeTitle.contains(_filterQuery) || previewMatch;
-    }).toList();
+    return all
+        .where((item) => matchesConversationFilter(item, _filterQuery, locale: locale))
+        .toList();
   }
 
   KeyEventResult _handleArrowNavigation(
@@ -245,7 +241,7 @@ class _ConversationMasterPaneState extends State<ConversationMasterPane> {
       );
     }
 
-    final filtered = _filter(allConversations);
+    final filtered = _filter(allConversations, resolveAppLocale(context));
     if (filtered.isEmpty) {
       return AppEmptyState(
         compact: true,

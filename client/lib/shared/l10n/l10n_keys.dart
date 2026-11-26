@@ -1,6 +1,7 @@
 import 'package:chat_client/shared/l10n/l10n_phase2_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase3_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase4_messages.dart';
+import 'package:chat_client/shared/l10n/l10n_preview_messages.dart';
 
 /// Localization keys aligned 1:1 with `api-design.md` §5 (`user_hint_key`) and Phase 2 UI.
 abstract final class L10nKeys {
@@ -238,6 +239,40 @@ abstract final class L10nKeys {
   static const String mediaRegionAutoLabel = 'media.region.auto_label';
   static const String mediaRegionFailoverNotice = 'media.region.failover_notice';
 
+  // Wave 5.1A Typed Conversation Preview keys (`message-preview-architecture.md` §5.1)
+  static const String previewCallAudioCompleted = 'preview.call.audio.completed';
+  static const String previewCallAudioMissed = 'preview.call.audio.missed';
+  static const String previewCallAudioUnanswered = 'preview.call.audio.unanswered';
+  static const String previewCallAudioCanceled = 'preview.call.audio.canceled';
+  static const String previewCallAudioRejected = 'preview.call.audio.rejected';
+  static const String previewCallVideoCompleted = 'preview.call.video.completed';
+  static const String previewCallVideoMissed = 'preview.call.video.missed';
+  static const String previewCallVideoUnanswered = 'preview.call.video.unanswered';
+  static const String previewCallVideoCanceled = 'preview.call.video.canceled';
+  static const String previewCallVideoRejected = 'preview.call.video.rejected';
+  static const String previewCallGenericUnanswered = 'preview.call.generic.unanswered';
+  static const String previewMediaImage = 'preview.media.image';
+  static const String previewMediaVideo = 'preview.media.video';
+  static const String previewMediaAudio = 'preview.media.audio';
+  static const String previewMediaFilePrefix = 'preview.media.file_prefix';
+  static const String previewMediaFileFallback = 'preview.media.file_fallback';
+  static const String previewSysCreated = 'preview.sys.created';
+  static const String previewSysUpdatedTitle = 'preview.sys.updated_title';
+  static const String previewSysUpdatedFallback = 'preview.sys.updated_fallback';
+  static const String previewSysMemberAdded = 'preview.sys.member_added';
+  static const String previewSysMemberAddedFallback = 'preview.sys.member_added_fallback';
+  static const String previewSysMemberRemoved = 'preview.sys.member_removed';
+  static const String previewSysMemberRemovedFallback = 'preview.sys.member_removed_fallback';
+  static const String previewSysRoleChanged = 'preview.sys.role_changed';
+  static const String previewSysOther = 'preview.sys.other';
+  static const String previewRevoked = 'preview.revoked';
+  static const String previewE2eeEncrypted = 'preview.e2ee.encrypted';
+  static const String previewMarkerSyncGap = 'preview.marker.sync_gap';
+  static const String previewMarkerEpochReset = 'preview.marker.epoch_reset';
+  static const String previewEmptyGroup = 'preview.empty.group';
+  static const String previewEmptyDirect = 'preview.empty.direct';
+  static const String previewUnknown = 'preview.unknown';
+
   static const Map<String, String> _defaultMessages = <String, String>{
     appTitle: 'Chat & Video Call',
     bootstrapReady: 'Client workspace ready',
@@ -291,16 +326,19 @@ abstract final class L10nKeys {
       return L10nPhase2Messages.en[key] ??
           L10nPhase3Messages.en[key] ??
           L10nPhase4Messages.en[key] ??
+          L10nPreviewMessages.en[key] ??
           _englishMessages[key] ??
           L10nPhase2Messages.vi[key] ??
           L10nPhase3Messages.vi[key] ??
           L10nPhase4Messages.vi[key] ??
+          L10nPreviewMessages.vi[key] ??
           _defaultMessages[key] ??
           _englishMessages[errorInternal]!;
     }
     return L10nPhase2Messages.vi[key] ??
         L10nPhase3Messages.vi[key] ??
         L10nPhase4Messages.vi[key] ??
+        L10nPreviewMessages.vi[key] ??
         _defaultMessages[key] ??
         _defaultMessages[errorInternal]!;
   }

@@ -85,6 +85,20 @@ String formatCallDuration(Duration duration) {
   return '${_twoDigits(minutes)}:${_twoDigits(seconds)}';
 }
 
+/// Formats non-negative preview durations as `MM:SS` or `H:MM:SS`.
+String formatPreviewDurationSecs(int totalSecs) {
+  final safeSecs = totalSecs < 0 ? 0 : totalSecs;
+  final hours = safeSecs ~/ 3600;
+  final minutes = (safeSecs % 3600) ~/ 60;
+  final seconds = safeSecs % 60;
+  final mm = _twoDigits(minutes);
+  final ss = _twoDigits(seconds);
+  if (hours > 0) {
+    return '$hours:$mm:$ss';
+  }
+  return '$mm:$ss';
+}
+
 /// Formats byte sizes as `B`, `KB`, or `MB`.
 String formatFileSize(int bytes) {
   if (bytes <= 0) return '0 B';
