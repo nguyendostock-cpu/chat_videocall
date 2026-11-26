@@ -37,7 +37,7 @@ final class MediaPickerPlugin: NSObject {
     let maxBytes = (args["maxBytes"] as? NSNumber)?.int64Value.nonZeroPositive ?? MediaStagingStore.defaultMaxBytes
     switch call.method {
     case "pickVisualMedia":
-      presentPhotoPicker(allowVideo: (args["allowVideo"] as? Bool) ?? false, maxBytes: maxBytes, result: result)
+      presentPhotoPicker(allowVideo: (args["allowVideo"] as? Bool) ?? true, maxBytes: maxBytes, result: result)
     case "pickDocument":
       presentDocumentPicker(maxBytes: maxBytes, result: result)
     case "capturePhoto":
@@ -114,7 +114,13 @@ final class MediaPickerPlugin: NSObject {
   }
 
   private func handleOpenWithSystemApp(path: String?, result: @escaping FlutterResult) {
-    guard let url = MediaStagingStore.resolveExistingFileURL(path: path), let presenter = topViewController() else {
+    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "File path is required", details: nil)); return
+    }
+    guard let url = MediaStagingStore.resolveAllowedActionFileURL(path: raw) else {
+      result(FlutterError(code: "PERMISSION_DENIED", message: "File path is outside allowed media directories", details: nil)); return
+    }
+    guard let presenter = topViewController() else {
       result(NSNumber(value: false)); return
     }
     let controller = UIDocumentInteractionController(url: url)
@@ -125,9 +131,15 @@ final class MediaPickerPlugin: NSObject {
   }
 
   private func handleSaveAsFile(args: [String: Any], result: @escaping FlutterResult) {
-    guard let srcURL = MediaStagingStore.resolveExistingFileURL(path: args["sourcePath"] as? String),
-          let presenter = topViewController() else {
-      result(FlutterError(code: "NOT_FOUND", message: "Source file unavailable", details: nil)); return
+    guard let rawPath = (args["sourcePath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !rawPath.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "Source file path is required", details: nil)); return
+    }
+    guard let srcURL = MediaStagingStore.resolveAllowedActionFileURL(path: rawPath) else {
+      result(FlutterError(code: "PERMISSION_DENIED", message: "Source file is outside allowed media directories", details: nil)); return
+    }
+    guard let presenter = topViewController() else {
+      result(FlutterError(code: "UNAVAILABLE", message: "No active view controller", details: nil)); return
     }
     let suggested = MediaStagingStore.sanitizeFileName(args["suggestedFileName"] as? String ?? srcURL.lastPathComponent)
     let exportURL = MediaStagingStore.ensureStagingDir().appendingPathComponent("export_\(UUID().uuidString)_\(suggested)")
@@ -141,7 +153,13 @@ final class MediaPickerPlugin: NSObject {
   }
 
   private func handleShareFile(path: String?, result: @escaping FlutterResult) {
-    guard let url = MediaStagingStore.resolveExistingFileURL(path: path), let presenter = topViewController() else {
+    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "File path is required", details: nil)); return
+    }
+    guard let url = MediaStagingStore.resolveAllowedActionFileURL(path: raw) else {
+      result(FlutterError(code: "PERMISSION_DENIED", message: "File path is outside allowed media directories", details: nil)); return
+    }
+    guard let presenter = topViewController() else {
       result(NSNumber(value: false)); return
     }
     let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)

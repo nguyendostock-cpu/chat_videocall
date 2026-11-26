@@ -13,6 +13,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.Locale
 import java.util.UUID
 
@@ -24,6 +25,8 @@ object MediaStagingHelper {
   const val DEFAULT_MAX_BYTES = 25L * 1024L * 1024L
   private const val COPY_BUFFER_BYTES = 64 * 1024
   private const val JPEG_QUALITY = 88
+  private const val MAX_IMAGE_DIMENSION_PX = 8192
+  private const val MAX_PATH_SEGMENTS = 128
 
   sealed class StageOutcome {
     data class Success(val payload: Map<String, Any?>) : StageOutcome()
@@ -45,29 +48,59 @@ object MediaStagingHelper {
 
   fun cleanupStagingFile(context: Context, rawPath: String?): Boolean {
     val trimmed = rawPath?.trim().orEmpty()
-    if (trimmed.isEmpty()) return false
-    val candidate = File(trimmed)
-    return isContainedRegularFile(ensureStagingDir(context), candidate) && candidate.delete()
+    if (trimmed.isEmpty() || trimmed.startsWith("\\\\") || trimmed.contains('\u0000')) return false
+    val resolved = resolveContainedRegularFile(ensureStagingDir(context), File(trimmed)) ?: return false
+    return resolved.delete()
   }
 
   fun resolveAllowedActionFile(context: Context, rawPath: String?): File? {
     val trimmed = rawPath?.trim().orEmpty()
-    if (trimmed.isEmpty()) return null
+    if (trimmed.isEmpty() || trimmed.startsWith("\\\\") || trimmed.contains('\u0000')) return null
     val candidate = File(trimmed)
-    val allowed = isContainedRegularFile(ensureStagingDir(context), candidate) ||
-      isContainedRegularFile(ensureMediaCacheDir(context), candidate)
-    return if (allowed) candidate else null
+    return resolveContainedRegularFile(ensureStagingDir(context), candidate)
+      ?: resolveContainedRegularFile(ensureMediaCacheDir(context), candidate)
   }
 
-  fun isContainedRegularFile(rootDir: File, candidate: File): Boolean = try {
-    if (!candidate.exists() || !candidate.isFile || Files.isSymbolicLink(candidate.toPath())) false
-    else {
+  fun isContainedRegularFile(rootDir: File, candidate: File): Boolean =
+    resolveContainedRegularFile(rootDir, candidate) != null
+
+  private fun resolveContainedRegularFile(rootDir: File, candidate: File): File? = try {
+    if (!rootDir.exists() || !rootDir.isDirectory) {
+      null
+    } else if (!candidate.exists() || !candidate.isFile || Files.isSymbolicLink(candidate.toPath())) {
+      null
+    } else {
       val rootCanon = rootDir.canonicalPath
       val candCanon = candidate.canonicalPath
       val prefix = if (rootCanon.endsWith(File.separator)) rootCanon else rootCanon + File.separator
-      candCanon.startsWith(prefix) && candCanon != rootCanon
+      if (!candCanon.startsWith(prefix) || candCanon == rootCanon) {
+        null
+      } else if (hasSymlinkSegmentBelowRoot(candidate, rootCanon) ||
+        hasSymlinkSegmentBelowRoot(File(candCanon), rootCanon)
+      ) {
+        null
+      } else {
+        val canonFile = File(candCanon)
+        if (Files.isRegularFile(canonFile.toPath(), LinkOption.NOFOLLOW_LINKS)) canonFile else null
+      }
     }
-  } catch (_: Exception) { false }
+  } catch (_: Exception) {
+    null
+  }
+
+  private fun hasSymlinkSegmentBelowRoot(candidate: File, rootCanon: String): Boolean {
+    var cursor: File? = candidate.toPath().toAbsolutePath().normalize().toFile()
+    var checkedAny = false
+    var steps = 0
+    while (cursor != null && steps < MAX_PATH_SEGMENTS) {
+      if (cursor.canonicalPath == rootCanon) return !checkedAny
+      if (Files.isSymbolicLink(cursor.toPath())) return true
+      checkedAny = true
+      cursor = cursor.parentFile
+      steps++
+    }
+    return true
+  }
 
   fun copyUriToStaging(context: Context, uri: Uri, maxBytes: Long): StageOutcome {
     val limit = if (maxBytes > 0L) maxBytes else DEFAULT_MAX_BYTES
@@ -189,7 +222,14 @@ object MediaStagingHelper {
     val jpgFile = File(stagingDir, "stage_${UUID.randomUUID()}.jpg")
     var bitmap: Bitmap? = null
     return try {
-      bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(heicFile)) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+      bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(heicFile)) { decoder, info, _ ->
+        val width = info.size.width
+        val height = info.size.height
+        if (width !in 1..MAX_IMAGE_DIMENSION_PX || height !in 1..MAX_IMAGE_DIMENSION_PX) {
+          throw IOException("HEIC dimensions exceed ${MAX_IMAGE_DIMENSION_PX}x${MAX_IMAGE_DIMENSION_PX}")
+        }
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+      }
       FileOutputStream(jpgFile).use { out ->
         if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) throw IOException("JPEG compress failed")
         out.flush()
@@ -206,6 +246,12 @@ object MediaStagingHelper {
     } catch (_: IOException) {
       jpgFile.delete(); heicFile.delete()
       StageOutcome.Failed("TRANSCODE_FAILED", "Unable to transcode HEIC image to JPEG")
+    } catch (_: OutOfMemoryError) {
+      jpgFile.delete(); heicFile.delete()
+      StageOutcome.Failed("TRANSCODE_FAILED", "Insufficient memory to transcode HEIC image")
+    } catch (_: RuntimeException) {
+      jpgFile.delete(); heicFile.delete()
+      StageOutcome.Failed("TRANSCODE_FAILED", "Unexpected error transcoding HEIC image")
     } finally {
       bitmap?.recycle()
     }

@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <flutter/plugin_registrar_windows.h>
+
 #include "../flutter/generated_plugin_registrant.h"
 
 namespace {
@@ -39,9 +41,12 @@ bool FlutterWindow::Create(const wchar_t* title, int width, int height) {
 
   RegisterPlugins(flutter_controller_->engine());
   auto* messenger = flutter_controller_->engine()->messenger();
+  auto* registrar = flutter::PluginRegistrarManager::GetInstance()
+      ->GetRegistrar<flutter::PluginRegistrarWindows>(
+          flutter_controller_->engine()->GetRegistrarForPlugin("DesktopCallBridge"));
   desktop_call_bridge_ = std::make_unique<DesktopCallBridge>(
       messenger,
-      flutter_controller_->engine()->texture_registrar(),
+      registrar ? registrar->texture_registrar() : nullptr,
       hwnd_);
   platform_storage_channel_ = std::make_unique<PlatformStorageChannel>(messenger);
   media_picker_channel_ = std::make_unique<MediaPickerChannel>(messenger, hwnd_);

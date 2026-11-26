@@ -62,7 +62,7 @@ class MediaPickerChannel(
     val maxBytes = call.argument<Number>("maxBytes")?.toLong()?.takeIf { it > 0L }
       ?: MediaStagingHelper.DEFAULT_MAX_BYTES
     when (call.method) {
-      "pickVisualMedia" -> launchVisualPicker(maxBytes, call.argument<Boolean>("allowVideo") ?: false, result)
+      "pickVisualMedia" -> launchVisualPicker(maxBytes, call.argument<Boolean>("allowVideo") ?: true, result)
       "pickDocument" -> launchDocumentPicker(maxBytes, result)
       "capturePhoto" -> launchCapturePhoto(maxBytes, result)
       "readClipboardImage" -> handleReadClipboardImage(maxBytes, result)
@@ -132,8 +132,16 @@ class MediaPickerChannel(
   }
 
   private fun handleOpenOrShare(call: MethodCall, result: MethodChannel.Result, isShare: Boolean) {
-    val file = MediaStagingHelper.resolveAllowedActionFile(context, call.argument<String>("path"))
-    if (file == null) { result.success(false); return }
+    val rawPath = call.argument<String>("path")?.trim().orEmpty()
+    if (rawPath.isEmpty()) {
+      result.error("INVALID_ARGUMENT", "File path is required", null)
+      return
+    }
+    val file = MediaStagingHelper.resolveAllowedActionFile(context, rawPath)
+    if (file == null) {
+      result.error("PERMISSION_DENIED", "File path is outside allowed media directories", null)
+      return
+    }
     val mime = call.argument<String>("mimeType")?.takeIf { it.isNotBlank() }
       ?: MediaStagingHelper.guessMimeType(file.name)
     try {
@@ -161,8 +169,16 @@ class MediaPickerChannel(
   }
 
   private fun handleSaveAsFile(call: MethodCall, result: MethodChannel.Result) {
-    val sourceFile = File(call.argument<String>("sourcePath")?.trim().orEmpty())
-    if (!sourceFile.exists() || !sourceFile.isFile) { result.error("NOT_FOUND", "Source file does not exist", null); return }
+    val rawPath = call.argument<String>("sourcePath")?.trim().orEmpty()
+    if (rawPath.isEmpty()) {
+      result.error("INVALID_ARGUMENT", "Source file path is required", null)
+      return
+    }
+    val sourceFile = MediaStagingHelper.resolveAllowedActionFile(context, rawPath)
+    if (sourceFile == null) {
+      result.error("PERMISSION_DENIED", "Source file is outside allowed media directories", null)
+      return
+    }
     val suggested = MediaStagingHelper.sanitizeFileName(call.argument<String>("suggestedFileName"))
     val mime = call.argument<String>("mimeType")?.takeIf { it.isNotBlank() } ?: MediaStagingHelper.guessMimeType(suggested)
     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {

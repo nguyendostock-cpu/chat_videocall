@@ -4,10 +4,17 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Zero-plugin macOS bridge for `chat.videocall/media_picker` and `chat.videocall/media_actions`.
-/// Uses NSOpenPanel, NSSavePanel, NSPasteboard, NSWorkspace, and canonical media_staging guards.
+/// Uses NSOpenPanel, NSSavePanel, NSPasteboard, NSWorkspace, and canonical containment guards.
 final class MediaPickerPlugin: NSObject {
   private static let defaultMaxBytes: Int64 = 25 * 1024 * 1024
   private static let chunkBytes = 64 * 1024
+  private static let maxPathSegments = 128
+  private static let blockedExecutableExtensions: Set<String> = [
+    ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+    ".wsf", ".wsh", ".hta", ".msi", ".msp", ".scr", ".pif", ".lnk", ".url", ".scf",
+    ".reg", ".cpl", ".msc", ".jar", ".py", ".sh", ".desktop", ".command", ".terminal",
+    ".pkg", ".dmg", ".app", ".appimage", ".run", ".bin",
+  ]
 
   private weak var window: NSWindow?
   private let pickerChannel: FlutterMethodChannel
@@ -36,7 +43,7 @@ final class MediaPickerPlugin: NSObject {
     let maxBytes = extractMaxBytes(args)
     switch call.method {
     case "pickVisualMedia":
-      let allowVideo = (args["allowVideo"] as? Bool) ?? false
+      let allowVideo = (args["allowVideo"] as? Bool) ?? true
       let types: [UTType] = allowVideo ? [.image, .movie, .audiovisualContent] : [.image]
       presentOpenPanel(allowedTypes: types, maxBytes: maxBytes, result: result)
     case "pickDocument":
@@ -56,23 +63,47 @@ final class MediaPickerPlugin: NSObject {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
     case "openWithSystemApp":
-      guard let url = resolveExistingFileURL(path: args["path"] as? String) else {
-        result(NSNumber(value: false))
-        return
-      }
-      result(NSNumber(value: NSWorkspace.shared.open(url)))
+      handleOpenWithSystemApp(path: args["path"] as? String, result: result)
     case "saveAsFile":
       handleSaveAsFile(args: args, result: result)
     case "shareFile":
-      guard let url = resolveExistingFileURL(path: args["path"] as? String) else {
-        result(NSNumber(value: false))
-        return
-      }
-      NSWorkspace.shared.activateFileViewerSelecting([url])
-      result(NSNumber(value: true))
+      handleShareFile(path: args["path"] as? String, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func handleOpenWithSystemApp(path: String?, result: @escaping FlutterResult) {
+    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "File path is required", details: nil))
+      return
+    }
+    guard let url = resolveAllowedActionFileURL(path: raw) else {
+      result(FlutterError(code: "PERMISSION_DENIED", message: "File path is outside allowed media directories", details: nil))
+      return
+    }
+    if isBlockedExecutablePath(raw) || isBlockedExecutablePath(url.path) {
+      result(FlutterError(
+        code: "BLOCKED_EXECUTABLE_TYPE",
+        message: "Opening executable or script files directly is blocked; use Save As instead",
+        details: nil
+      ))
+      return
+    }
+    result(NSNumber(value: NSWorkspace.shared.open(url)))
+  }
+
+  private func handleShareFile(path: String?, result: @escaping FlutterResult) {
+    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "File path is required", details: nil))
+      return
+    }
+    guard let url = resolveAllowedActionFileURL(path: raw) else {
+      result(FlutterError(code: "PERMISSION_DENIED", message: "File path is outside allowed media directories", details: nil))
+      return
+    }
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+    result(NSNumber(value: true))
   }
 
   private func presentOpenPanel(
@@ -163,8 +194,13 @@ final class MediaPickerPlugin: NSObject {
   }
 
   private func handleSaveAsFile(args: [String: Any], result: @escaping FlutterResult) {
-    guard let sourceURL = resolveExistingFileURL(path: args["sourcePath"] as? String) else {
-      result(FlutterError(code: "NOT_FOUND", message: "Source file unavailable", details: nil))
+    guard let rawSource = (args["sourcePath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !rawSource.isEmpty else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "Source file path is required", details: nil))
+      return
+    }
+    guard let sourceURL = resolveAllowedActionFileURL(path: rawSource) else {
+      result(FlutterError(code: "PERMISSION_DENIED", message: "Source file is outside allowed media directories", details: nil))
       return
     }
     let panel = NSSavePanel()
@@ -190,19 +226,78 @@ final class MediaPickerPlugin: NSObject {
   }
 
   private func cleanupStagingFile(path: String?) -> Bool {
-    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
-    let fm = FileManager.default
-    let candidate = URL(fileURLWithPath: raw)
-    guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
-          let fileType = attrs[.type] as? FileAttributeType,
-          fileType == .typeRegular else {
+    guard let candURL = resolveContainedRegularFileURL(root: ensureStagingDir(), rawPath: path) else {
       return false
     }
-    let stagingCanon = ensureStagingDir().resolvingSymlinksInPath().standardizedFileURL.path
+    return (try? FileManager.default.removeItem(atPath: candURL.path)) != nil
+  }
+
+  private func resolveAllowedActionFileURL(path: String?) -> URL? {
+    if let staged = resolveContainedRegularFileURL(root: ensureStagingDir(), rawPath: path) {
+      return staged
+    }
+    guard let cacheDir = ensureMediaCacheDir() else { return nil }
+    return resolveContainedRegularFileURL(root: cacheDir, rawPath: path)
+  }
+
+  private func resolveContainedRegularFileURL(root: URL, rawPath: String?) -> URL? {
+    guard let raw = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty,
+          !raw.hasPrefix("\\\\"),
+          !raw.hasPrefix("//"),
+          !raw.contains("\0") else {
+      return nil
+    }
+    let fm = FileManager.default
+    var rootIsDir: ObjCBool = false
+    guard fm.fileExists(atPath: root.path, isDirectory: &rootIsDir), rootIsDir.boolValue else {
+      return nil
+    }
+    let candidate = URL(fileURLWithPath: raw)
+    guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+          (attrs[.type] as? FileAttributeType) == .typeRegular else {
+      return nil
+    }
+    let rootCanon = root.resolvingSymlinksInPath().standardizedFileURL.path
     let candCanon = candidate.resolvingSymlinksInPath().standardizedFileURL.path
-    let prefix = stagingCanon.hasSuffix("/") ? stagingCanon : stagingCanon + "/"
-    guard candCanon.hasPrefix(prefix), candCanon != stagingCanon else { return false }
-    return (try? fm.removeItem(atPath: candCanon)) != nil
+    let prefix = rootCanon.hasSuffix("/") ? rootCanon : rootCanon + "/"
+    guard candCanon.hasPrefix(prefix), candCanon != rootCanon else { return nil }
+    guard !hasSymlinkSegmentBelowRoot(candidate: candidate.standardizedFileURL, rootCanon: rootCanon),
+          !hasSymlinkSegmentBelowRoot(candidate: URL(fileURLWithPath: candCanon), rootCanon: rootCanon) else {
+      return nil
+    }
+    guard let canonAttrs = try? fm.attributesOfItem(atPath: candCanon),
+          (canonAttrs[.type] as? FileAttributeType) == .typeRegular else {
+      return nil
+    }
+    return URL(fileURLWithPath: candCanon)
+  }
+
+  private func hasSymlinkSegmentBelowRoot(candidate: URL, rootCanon: String) -> Bool {
+    let fm = FileManager.default
+    var cursor = candidate
+    var checkedAny = false
+    for _ in 0..<Self.maxPathSegments {
+      let curCanon = cursor.resolvingSymlinksInPath().standardizedFileURL.path
+      if curCanon == rootCanon { return !checkedAny }
+      guard let attrs = try? fm.attributesOfItem(atPath: cursor.path),
+            let fileType = attrs[.type] as? FileAttributeType,
+            fileType != .typeSymbolicLink else {
+        return true
+      }
+      checkedAny = true
+      let parent = cursor.deletingLastPathComponent()
+      if parent.path == cursor.path { break }
+      cursor = parent
+    }
+    return true
+  }
+
+  private func isBlockedExecutablePath(_ path: String) -> Bool {
+    let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+    guard let dot = name.lastIndex(of: ".") else { return false }
+    let ext = String(name[dot...])
+    return Self.blockedExecutableExtensions.contains(ext)
   }
 
   private func streamCopyFile(from src: URL, to dst: URL) -> Bool {
@@ -226,12 +321,9 @@ final class MediaPickerPlugin: NSObject {
     return dir
   }
 
-  private func resolveExistingFileURL(path: String?) -> URL? {
-    guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-    let url = URL(fileURLWithPath: raw)
-    var isDir: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
-    return url
+  private func ensureMediaCacheDir() -> URL? {
+    PlatformStorageChannel.resolveAppFilesURL()?
+      .appendingPathComponent("media_cache", isDirectory: true)
   }
 
   private func fileSizeBytes(url: URL) -> Int64? {

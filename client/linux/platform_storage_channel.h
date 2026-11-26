@@ -15,7 +15,9 @@ LinuxPlatformStorageChannel* linux_platform_storage_channel_new(
 void linux_platform_storage_channel_dispose(
     LinuxPlatformStorageChannel* channel);
 
-// Returns newly allocated path string (caller frees with g_free).
+// Returns newly allocated path strings (caller frees with g_free).
+gchar* linux_platform_storage_ensure_app_files_dir(void);
+gchar* linux_platform_storage_get_media_cache_dir(void);
 gchar* linux_platform_storage_ensure_staging_dir(void);
 
 #ifdef __cplusplus

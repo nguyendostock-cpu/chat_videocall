@@ -19,6 +19,7 @@ class PlatformStorageChannel {
   PlatformStorageChannel& operator=(const PlatformStorageChannel&) = delete;
 
   static std::wstring ResolveAppFilesDirWide();
+  static std::wstring ResolveMediaCacheDirWide();
   static std::wstring ResolveMediaStagingDirWide();
 
  private:
