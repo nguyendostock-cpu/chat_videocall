@@ -102,7 +102,6 @@ struct _LinuxPlatformMediaChannels {
   LinuxGpuTexturePool* pool = nullptr;
   bool owns_pool = false;
   std::vector<int64_t> owned_textures;
-  FlMethodChannel* storage_channel = nullptr;
   FlMethodChannel* media_channel = nullptr;
   std::unordered_map<std::string, Session> sessions;
 };
@@ -191,19 +190,6 @@ FlMethodResponse* handle_create_session(LinuxPlatformMediaChannels* c, FlValue* 
   if (s.remote_texture_id) fl_value_set_string_take(payload, "remoteTextureId", fl_value_new_int(*s.remote_texture_id));
   c->sessions.emplace(call_id, std::move(s));
   return FL_METHOD_RESPONSE(fl_method_success_response_new(payload));
-}
-
-void handle_storage_method(FlMethodChannel*, FlMethodCall* call, gpointer) {
-  g_autoptr(FlMethodResponse) res = nullptr;
-  if (std::string(fl_method_call_get_name(call)) == "getAppFilesDir") {
-    g_autofree gchar* dir = g_build_filename(g_get_user_data_dir(), "chat_videocall", nullptr);
-    g_mkdir_with_parents(dir, 0700);
-    g_autoptr(FlValue) val = fl_value_new_string(dir);
-    res = FL_METHOD_RESPONSE(fl_method_success_response_new(val));
-  } else {
-    res = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
-  }
-  fl_method_call_respond(call, res, nullptr);
 }
 
 void handle_media_method(FlMethodChannel*, FlMethodCall* call, gpointer user_data) {
@@ -312,8 +298,6 @@ LinuxPlatformMediaChannels* linux_platform_media_channels_new(
     c->owns_pool = true;
   }
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  c->storage_channel = fl_method_channel_new(messenger, "chat.videocall/platform_storage", FL_METHOD_CODEC(codec));
-  fl_method_channel_set_method_call_handler(c->storage_channel, handle_storage_method, c, nullptr);
   c->media_channel = fl_method_channel_new(messenger, "chat.videocall/webrtc_media", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(c->media_channel, handle_media_method, c, nullptr);
   return c;
@@ -328,7 +312,6 @@ void linux_platform_media_channels_dispose(LinuxPlatformMediaChannels* c) {
   c->owned_textures.clear();
   if (c->owns_pool && c->pool) linux_gpu_texture_pool_dispose(c->pool);
   c->pool = nullptr;
-  g_clear_object(&c->storage_channel);
   g_clear_object(&c->media_channel);
   delete c;
 }

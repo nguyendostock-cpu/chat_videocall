@@ -10,6 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
  */
 class MainActivity : FlutterActivity() {
   private var storageChannel: PlatformStorageChannel? = null
+  private var mediaPickerChannel: MediaPickerChannel? = null
   private var androidCallChannel: AndroidCallChannel? = null
   private var texturePool: GpuTexturePool? = null
   private var webRtcMediaChannel: WebRtcMediaChannel? = null
@@ -22,6 +23,7 @@ class MainActivity : FlutterActivity() {
     texturePool = pool
 
     storageChannel = PlatformStorageChannel(applicationContext, messenger)
+    mediaPickerChannel = MediaPickerChannel(this, applicationContext, messenger)
     androidCallChannel = AndroidCallChannel(applicationContext, messenger)
     webRtcMediaChannel = WebRtcMediaChannel(applicationContext, flutterEngine.renderer, messenger, pool)
     screenShareChannel = AndroidScreenShareChannel(this, applicationContext, pool, messenger)
@@ -41,12 +43,28 @@ class MainActivity : FlutterActivity() {
     if (screenShareChannel?.onActivityResult(requestCode, resultCode, data) == true) {
       return
     }
+    if (mediaPickerChannel?.onActivityResult(requestCode, resultCode, data) == true) {
+      return
+    }
     super.onActivityResult(requestCode, resultCode, data)
+  }
+
+  override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray,
+  ) {
+    if (mediaPickerChannel?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+      return
+    }
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
   }
 
   override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
     storageChannel?.dispose()
     storageChannel = null
+    mediaPickerChannel?.dispose()
+    mediaPickerChannel = null
     androidCallChannel?.dispose()
     androidCallChannel = null
     screenShareChannel?.dispose()

@@ -54,10 +54,6 @@ class PlatformMediaChannels {
     std::optional<int64_t> remote_texture_id;
   };
 
-  void HandleStorageMethod(
-      const flutter::MethodCall<flutter::EncodableValue>& call,
-      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
-
   void HandleMediaMethod(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
@@ -72,11 +68,9 @@ class PlatformMediaChannels {
   NativeWebRtcSession* ResolveSession(const std::string& call_id);
   bool RebindSession(const std::string& from_call_id, const std::string& to_call_id);
   void DisposeSession(const std::string& call_id);
-  std::string ResolveAppFilesDir();
 
   std::shared_ptr<GpuTexturePool> texture_pool_;
   std::vector<int64_t> owned_textures_;
-  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> storage_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> media_channel_;
   std::unordered_map<std::string, NativeWebRtcSession> sessions_;
 };
