@@ -10,6 +10,7 @@ pub mod dto_calls;
 pub mod dto_chat;
 pub mod dto_events;
 pub mod dto_phase4;
+pub mod dto_storage;
 pub mod error;
 pub mod media;
 pub mod messages;
@@ -17,6 +18,7 @@ pub mod phase4_backup;
 pub mod phase4_e2ee;
 pub mod phase4_storage;
 pub mod phase4_telemetry;
+pub mod storage_management;
 pub mod system;
 
 /// flutter_rust_bridge:ignore
@@ -50,6 +52,8 @@ mod phase4_e2ee_sender_keys;
 /// flutter_rust_bridge:ignore
 mod phase4_e2ee_state;
 /// flutter_rust_bridge:ignore
+mod phase4_headroom;
+/// flutter_rust_bridge:ignore
 mod phase4_state;
 /// flutter_rust_bridge:ignore
 mod phase4_transport_bridge;
@@ -57,6 +61,8 @@ mod phase4_transport_bridge;
 mod runtime;
 /// flutter_rust_bridge:ignore
 mod runtime_bootstrap;
+/// flutter_rust_bridge:ignore
+mod runtime_wipe;
 /// flutter_rust_bridge:ignore
 mod sfu_bridge;
 /// flutter_rust_bridge:ignore
@@ -101,6 +107,10 @@ pub use dto_phase4::{
     MediaRegionStatusDto, NseSpoolIngestReportDto, SafetyNumberDto, SframeKeyMaterialDto,
     StoragePressureReportDto, TelemetryStatusDto, TransportDiagnosticsDto,
 };
+pub use dto_storage::{
+    ConversationStorageUsageDto, StorageAlertLevelDto, StorageBreakdownDto, StorageCleanupPlanDto,
+    StorageCleanupResultDto, StoragePolicyDto,
+};
 pub use error::{CoreError, CoreErrorCode};
 
 #[cfg(test)]
@@ -121,6 +131,9 @@ mod phase4_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod resilience_tests;
+#[cfg(test)]
+/// flutter_rust_bridge:ignore
+mod storage_management_tests;
 #[cfg(test)]
 /// flutter_rust_bridge:ignore
 mod tests;

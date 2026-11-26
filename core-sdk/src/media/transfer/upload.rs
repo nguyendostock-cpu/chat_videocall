@@ -1,12 +1,10 @@
-//! 3-step HTTP/2 disk-streaming media upload pipeline (`presign-upload` -> PUT -> `/complete`).
+//! 3-step HTTP/2 disk-streaming media upload pipeline (`presign-upload` -> PUT -> `/complete`)
+//! with sandbox file copying (`ATT-06`), same-origin Bearer guard (`ATT-04`), and `v3` metadata.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio::fs::{self, File};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use crate::media::image_guard::{
@@ -20,9 +18,10 @@ use crate::transport::{
     PresignMediaUploadRequest, PresignMediaUploadResponse, TransportError,
 };
 
+use super::stream_io::{sanitize_cache_filename, stream_put_file};
 use super::{
-    MediaTransferService, STREAM_CHUNK_BYTES, UploadMediaParams, UploadedMediaResult,
-    compute_file_sha256_streaming,
+    MESSAGE_MEDIA_TTL_MS, MediaTransferService, STREAM_CHUNK_BYTES, UploadMediaParams,
+    UploadedMediaResult, compute_file_sha256_streaming,
 };
 
 struct PreparedUploadArtifact {
@@ -36,7 +35,8 @@ struct PreparedUploadArtifact {
 
 impl MediaTransferService {
     /// Executes the 3-step media upload pipeline (`presign-upload` -> `<= 64 KiB` disk stream PUT
-    /// -> `/complete`), running the Upload-side Image Bomb Guard (`<= 8192x8192`) before decode.
+    /// -> `/complete`), running Upload-side Image Bomb Guard (`<= 8192x8192`) before decode and
+    /// copying the source file into `self.cache_dir` before persisting `media_cache.local_path`.
     pub async fn upload_media_file(
         &self,
         params: UploadMediaParams,
@@ -48,24 +48,24 @@ impl MediaTransferService {
             .await?;
 
         let completed = self.http.complete_media_upload(&presign.media_id).await?;
-        let local_path_str = params.local_file_path.to_string_lossy().into_owned();
-        if let Some(ref conv_id) = params.conversation_id {
-            self.record_uploaded_cache(
-                conv_id,
-                &prepared,
-                &completed,
-                &local_path_str,
-                params.now_ms,
-            )
+        let sandbox_path = copy_file_into_sandbox(
+            &params.local_file_path,
+            &self.cache_dir,
+            &completed.media_id,
+            &prepared.file_name,
+        )
+        .await?;
+        let sandbox_path_str = sandbox_path.to_string_lossy().into_owned();
+
+        self.record_uploaded_cache(&params, &prepared, &completed, &sandbox_path_str)
             .await?;
-        }
 
         self.emit_progress(
             &completed.media_id,
             completed.actual_size_bytes,
             completed.actual_size_bytes,
             MediaTransferState::Completed,
-            Some(local_path_str),
+            Some(sandbox_path_str),
         );
 
         Ok(UploadedMediaResult {
@@ -75,7 +75,7 @@ impl MediaTransferService {
             width: prepared.width,
             height: prepared.height,
             sha256_hex: prepared.sha256_hex,
-            local_path: params.local_file_path,
+            local_path: sandbox_path,
             thumbnail_path: prepared.thumbnail.map(|t| t.path),
         })
     }
@@ -107,15 +107,17 @@ impl MediaTransferService {
         prepared: &PreparedUploadArtifact,
         presign: &PresignMediaUploadResponse,
     ) -> Result<(), TransportError> {
-        if let Err(err) = self
-            .stream_put_file(
-                &presign.media_id,
-                &presign.upload_url,
-                &presign.required_headers,
-                &params.local_file_path,
-                prepared.size_bytes,
-            )
-            .await
+        let (cancel_rx, _cancel_guard) = self.cancel_registry.register(&presign.media_id);
+        if let Err(err) = stream_put_file(
+            self,
+            &presign.media_id,
+            &presign.upload_url,
+            &presign.required_headers,
+            &params.local_file_path,
+            prepared.size_bytes,
+            cancel_rx.clone(),
+        )
+        .await
         {
             self.emit_progress(
                 &presign.media_id,
@@ -131,12 +133,14 @@ impl MediaTransferService {
             prepared.thumbnail.as_ref(),
             presign.thumbnail_upload_url.as_deref(),
         ) {
-            self.stream_put_file(
+            stream_put_file(
+                self,
                 &presign.media_id,
                 thumb_url,
                 &presign.thumbnail_required_headers,
                 &thumb.path,
                 thumb.size_bytes,
+                cancel_rx,
             )
             .await?;
         }
@@ -145,29 +149,42 @@ impl MediaTransferService {
 
     async fn record_uploaded_cache(
         &self,
-        conv_id: &str,
+        params: &UploadMediaParams,
         prepared: &PreparedUploadArtifact,
         completed: &CompleteMediaResponse,
-        local_path_str: &str,
-        now_ms: i64,
+        sandbox_path_str: &str,
     ) -> Result<(), TransportError> {
+        let (usage_scope, expires_at_ms) = match params.usage_scope {
+            MediaUsageScope::Message => (
+                "MESSAGE".to_owned(),
+                Some(params.now_ms.saturating_add(MESSAGE_MEDIA_TTL_MS)),
+            ),
+            MediaUsageScope::Avatar => ("AVATAR".to_owned(), None),
+        };
         self.storage
             .writer()
             .upsert_media_cache(MediaCacheRow {
                 media_id: completed.media_id.clone(),
-                conversation_id: conv_id.to_owned(),
+                conversation_id: params.conversation_id.clone(),
                 file_name: prepared.file_name.clone(),
                 mime_type: completed.detected_mime.clone(),
                 size_bytes: i64::try_from(completed.actual_size_bytes).unwrap_or(i64::MAX),
                 width: prepared.width.map(i64::from),
                 height: prepared.height.map(i64::from),
-                local_path: Some(local_path_str.to_owned()),
+                local_path: Some(sandbox_path_str.to_owned()),
                 thumbnail_path: prepared
                     .thumbnail
                     .as_ref()
                     .map(|t| t.path.to_string_lossy().into_owned()),
                 download_status: "READY".to_owned(),
-                last_accessed_at_ms: now_ms,
+                last_accessed_at_ms: params.now_ms,
+                media_kind: params.media_kind.to_ascii_uppercase(),
+                usage_scope,
+                origin_kind: "UPLOADED".to_owned(),
+                expires_at_ms,
+                sha256_hex: Some(prepared.sha256_hex.clone()),
+                is_encrypted: false,
+                pinned: false,
             })
             .await?;
         Ok(())
@@ -235,69 +252,6 @@ impl MediaTransferService {
 
         Ok((Some(dims.width), Some(dims.height), thumbnail))
     }
-
-    async fn stream_put_file(
-        &self,
-        media_id: &str,
-        upload_url: &str,
-        required_headers: &HashMap<String, String>,
-        file_path: &Path,
-        total_bytes: u64,
-    ) -> Result<(), TransportError> {
-        let headers = build_presigned_headers(required_headers)?;
-        let file = File::open(file_path).await.map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::InvalidInput,
-                format!("cannot open file for streaming PUT: {err}"),
-            )
-        })?;
-        let stream = futures_util::stream::try_unfold(file, |mut f| async move {
-            let mut buf = vec![0_u8; STREAM_CHUNK_BYTES];
-            let n = f.read(&mut buf).await?;
-            if n == 0 {
-                Ok::<Option<(Bytes, File)>, std::io::Error>(None)
-            } else {
-                buf.truncate(n);
-                Ok(Some((Bytes::from(buf), f)))
-            }
-        });
-
-        self.emit_progress(
-            media_id,
-            0,
-            total_bytes,
-            MediaTransferState::InProgress,
-            None,
-        );
-        let resp = self
-            .stream_client
-            .put(upload_url)
-            .headers(headers)
-            .header(reqwest::header::CONTENT_LENGTH, total_bytes)
-            .body(reqwest::Body::wrap_stream(stream))
-            .send()
-            .await
-            .map_err(|err| map_stream_transport_error(&err))?;
-
-        if !resp.status().is_success() {
-            return Err(TransportError::new(
-                CoreErrorCode::from_http_status(resp.status().as_u16()),
-                format!(
-                    "presigned upload rejected with HTTP {}",
-                    resp.status().as_u16()
-                ),
-            ));
-        }
-
-        self.emit_progress(
-            media_id,
-            total_bytes,
-            total_bytes,
-            MediaTransferState::InProgress,
-            None,
-        );
-        Ok(())
-    }
 }
 
 async fn validate_upload_file_size(params: &UploadMediaParams) -> Result<(), TransportError> {
@@ -330,33 +284,81 @@ async fn validate_upload_file_size(params: &UploadMediaParams) -> Result<(), Tra
     Ok(())
 }
 
-fn build_presigned_headers(
-    required_headers: &HashMap<String, String>,
-) -> Result<HeaderMap, TransportError> {
-    let mut headers = HeaderMap::new();
-    for (k, v) in required_headers {
-        let name = HeaderName::from_bytes(k.as_bytes()).map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::InvalidInput,
-                format!("invalid presigned header name {k}: {err}"),
-            )
-        })?;
-        let val = HeaderValue::from_str(v).map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::InvalidInput,
-                format!("invalid presigned header value: {err}"),
-            )
-        })?;
-        headers.insert(name, val);
+async fn copy_file_into_sandbox(
+    src_path: &Path,
+    cache_dir: &Path,
+    media_id: &str,
+    file_name: &str,
+) -> Result<PathBuf, TransportError> {
+    fs::create_dir_all(cache_dir).await.map_err(|err| {
+        TransportError::new(
+            CoreErrorCode::Internal,
+            format!("failed to create media cache dir: {err}"),
+        )
+    })?;
+    let final_path = cache_dir.join(format!(
+        "{media_id}_file_{}",
+        sanitize_cache_filename(file_name)
+    ));
+    if let (Ok(c_src), Ok(c_dst)) = (
+        std::fs::canonicalize(src_path),
+        std::fs::canonicalize(&final_path),
+    ) && c_src == c_dst
+    {
+        return Ok(final_path);
     }
-    Ok(headers)
+    let part_path = cache_dir.join(format!("{media_id}_copy_{}.part", Uuid::now_v7()));
+    if let Err(err) = stream_copy_to_part(src_path, &part_path).await {
+        let _ = fs::remove_file(&part_path).await;
+        return Err(err);
+    }
+    fs::rename(&part_path, &final_path).await.map_err(|err| {
+        TransportError::new(
+            CoreErrorCode::Internal,
+            format!("failed to finalize sandboxed upload copy: {err}"),
+        )
+    })?;
+    Ok(final_path)
 }
 
-fn map_stream_transport_error(err: &reqwest::Error) -> TransportError {
-    let code = if err.is_timeout() || err.is_connect() {
-        CoreErrorCode::ServiceUnavailable
-    } else {
-        CoreErrorCode::Internal
-    };
-    TransportError::new(code, format!("streaming media PUT failed: {err}"))
+async fn stream_copy_to_part(src_path: &Path, part_path: &Path) -> Result<(), TransportError> {
+    let mut src = File::open(src_path).await.map_err(|err| {
+        TransportError::new(
+            CoreErrorCode::InvalidInput,
+            format!("failed to open source file for sandbox copy: {err}"),
+        )
+    })?;
+    let mut dst = File::create(part_path).await.map_err(|err| {
+        TransportError::new(
+            CoreErrorCode::Internal,
+            format!("failed to create sandbox staging copy: {err}"),
+        )
+    })?;
+    let mut buf = vec![0_u8; STREAM_CHUNK_BYTES];
+    loop {
+        let n = src.read(&mut buf).await.map_err(|err| {
+            TransportError::new(
+                CoreErrorCode::Internal,
+                format!("failed to read source file during sandbox copy: {err}"),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        if let Some(chunk) = buf.get(..n) {
+            dst.write_all(chunk).await.map_err(|err| {
+                TransportError::new(
+                    CoreErrorCode::Internal,
+                    format!("failed to write sandbox copy chunk: {err}"),
+                )
+            })?;
+        }
+    }
+    dst.flush().await.map_err(|err| {
+        TransportError::new(
+            CoreErrorCode::Internal,
+            format!("failed to flush sandbox copy: {err}"),
+        )
+    })?;
+    Ok(())
 }

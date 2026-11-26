@@ -21,6 +21,9 @@ use super::dto_phase4::{
     BackupExportReportDto, BackupImportReportDto, LanTransferProgressDto, LanTransferSessionDto,
 };
 use super::error::{CoreError, CoreErrorCode};
+use super::phase4_headroom::{
+    ensure_backup_file_headroom, ensure_db_operation_headroom, ensure_payload_headroom,
+};
 use super::phase4_state::Phase4RuntimeState;
 use super::runtime::get_runtime;
 
@@ -33,6 +36,7 @@ pub async fn export_encrypted_backup(
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
     let rt = get_runtime()?;
+    ensure_db_operation_headroom(&rt).await?;
     let factory = rt.phase4().build_db_factory(rt.config());
     let output_path = PathBuf::from(&dest_path);
     let secret = SecretString::new(passphrase);
@@ -67,8 +71,9 @@ pub async fn import_encrypted_backup(
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
     let rt = get_runtime()?;
-    let factory = rt.phase4().build_db_factory(rt.config());
     let input_path = PathBuf::from(&src_path);
+    ensure_backup_file_headroom(&rt, &input_path).await?;
+    let factory = rt.phase4().build_db_factory(rt.config());
     let secret = SecretString::new(passphrase);
 
     let report = tokio::task::spawn_blocking(move || {
@@ -208,6 +213,8 @@ pub async fn lan_transfer_start_receiver(
     qr_payload: String,
 ) -> Result<LanTransferProgressDto, CoreError> {
     let qr = resolve_qr_payload(&qr_payload).await?;
+    let rt = get_runtime()?;
+    ensure_payload_headroom(&rt, qr.total_bytes).await?;
     run_receiver_attempt(&qr).await
 }
 

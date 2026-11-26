@@ -1,13 +1,14 @@
-//! Low-Disk `< 50 MiB` LRU `media_cache` eviction engine (`US-031` AC#3, `ADR-010`).
+//! Low-Disk `< 50 MiB` LRU `media_cache` eviction engine (`US-031` AC#3, `ADR-010`, `STO-02/03`).
 //!
-//! Evicts temporary media/thumbnail files in LRU order while preserving 100% of text messages
-//! in `SQLite` and emitting a clear warning payload for UI banners.
+//! Only evicts recoverable (`< 14d` with 24h clock-skew buffer or `AVATAR`), unpinned cached files
+//! through the 5-layer sandbox containment guard while preserving 100% of text messages in `SQLite`.
 
 use std::fs;
 use std::path::Path;
 
 use tracing::warn;
 
+use crate::storage::sandbox_fs::safe_remove_sandboxed_file;
 use crate::storage::{LocalStorage, MediaCacheRow, StorageError};
 
 /// Mandatory low-disk threshold (`50 MiB` per `US-031` AC#3).
@@ -19,13 +20,16 @@ pub const DEFAULT_EVICTION_TARGET_FREE_BYTES: u64 = 64 * 1024 * 1024;
 /// Bounded maximum number of `media_cache` rows inspected per eviction pass.
 pub const DEFAULT_MAX_EVICT_PER_PASS: usize = 500;
 
+/// 24-hour clock-skew safety buffer before server 14-day TTL expiry (`STO-03`).
+pub const RECOVERABLE_CLOCK_SKEW_BUFFER_MS: i64 = 86_400_000;
+
 /// User-facing localization hint key when low-disk eviction freed temporary media files.
 pub const HINT_LOW_DISK_MEDIA_EVICTED: &str = "storage.low_disk_media_evicted";
 
 /// User-facing localization hint key when disk remains below threshold even after eviction.
 pub const HINT_LOW_DISK_CRITICAL: &str = "storage.low_disk_critical";
 
-/// Policy governing automatic LRU `media_cache` eviction under low device storage.
+/// Policy governing LRU `media_cache` eviction under low device storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LowDiskPolicy {
     /// Free space threshold below which eviction triggers (default `50 MiB`).
@@ -69,6 +73,17 @@ pub struct LowDiskWarning {
     pub message: String,
 }
 
+/// Returns `true` iff `row` can be safely re-downloaded from the server (`AVATAR` or `MESSAGE`
+/// with `expires_at_ms > now_ms + 24h` clock-skew buffer) (`STO-03`).
+#[must_use]
+pub fn is_recoverable_under_14d(row: &MediaCacheRow, now_ms: i64) -> bool {
+    if row.usage_scope.eq_ignore_ascii_case("AVATAR") {
+        return true;
+    }
+    let safe_cutoff = now_ms.saturating_add(RECOVERABLE_CLOCK_SKEW_BUFFER_MS);
+    row.expires_at_ms.is_some_and(|exp| exp > safe_cutoff)
+}
+
 /// Functional Core: selects the oldest-accessed cached media entries needed to raise free space
 /// from `available_bytes` up to `policy.target_free_bytes` (returns empty if disk is healthy).
 #[must_use]
@@ -103,12 +118,15 @@ pub fn plan_lru_eviction(
 }
 
 /// Imperative Shell: inspects `available_bytes` against `policy.threshold_bytes`; if low,
-/// removes the oldest LRU temporary media & thumbnail files on disk and resets their
-/// `media_cache` entries while preserving 100% of text messages in `SQLite`.
+/// removes only recoverable (`< 14d` / `AVATAR`) unpinned LRU media & thumbnail files inside
+/// `cache_dir` via [`safe_remove_sandboxed_file`] and resets their `media_cache` entries while
+/// preserving 100% of text messages in `SQLite`.
 pub async fn evict_lru_media_if_low_disk(
     storage: &LocalStorage,
+    cache_dir: &Path,
     available_bytes: u64,
     policy: LowDiskPolicy,
+    now_ms: i64,
 ) -> Result<Option<LowDiskWarning>, StorageError> {
     if available_bytes >= policy.threshold_bytes {
         return Ok(None);
@@ -116,20 +134,14 @@ pub async fn evict_lru_media_if_low_disk(
 
     let limit = u32::try_from(policy.max_evict_per_pass.max(1)).unwrap_or(500);
     let ready_rows = storage.reader().list_lru_ready_media(limit).await?;
-    let candidates: Vec<LruMediaCandidate> = ready_rows.iter().map(row_to_candidate).collect();
+    let candidates: Vec<LruMediaCandidate> = ready_rows
+        .iter()
+        .filter(|row| !row.pinned && is_recoverable_under_14d(row, now_ms))
+        .map(row_to_candidate)
+        .collect();
     let planned = plan_lru_eviction(&candidates, available_bytes, policy);
 
-    let mut freed_bytes: u64 = 0;
-    let mut evicted_ids = Vec::with_capacity(planned.len());
-
-    for item in &planned {
-        let mut item_freed = remove_cached_file(item.local_path.as_deref());
-        item_freed = item_freed.saturating_add(remove_cached_file(item.thumbnail_path.as_deref()));
-        // If files were already pruned externally, fall back to tracked size only when > 0 freed.
-        freed_bytes = freed_bytes.saturating_add(item_freed);
-        evicted_ids.push(item.media_id.clone());
-    }
-
+    let (freed_bytes, evicted_ids) = remove_planned_candidates(cache_dir, &planned);
     let evicted_entries = if evicted_ids.is_empty() {
         0
     } else {
@@ -155,7 +167,7 @@ pub async fn evict_lru_media_if_low_disk(
         evicted_entries,
         freed_bytes,
         still_low,
-        "low disk threshold (< 50 MiB) triggered LRU media cache eviction"
+        "low disk threshold (< 50 MiB) triggered recoverable LRU media cache eviction"
     );
 
     Ok(Some(LowDiskWarning {
@@ -168,6 +180,41 @@ pub async fn evict_lru_media_if_low_disk(
         user_hint_key,
         message,
     }))
+}
+
+fn remove_planned_candidates(
+    cache_dir: &Path,
+    planned: &[LruMediaCandidate],
+) -> (u64, Vec<String>) {
+    let mut freed_bytes = 0_u64;
+    let mut evicted_ids = Vec::with_capacity(planned.len());
+    for item in planned {
+        let local_freed =
+            remove_sandboxed_opt(cache_dir, &item.media_id, item.local_path.as_deref());
+        let thumb_freed =
+            remove_sandboxed_opt(cache_dir, &item.media_id, item.thumbnail_path.as_deref());
+        freed_bytes = freed_bytes
+            .saturating_add(local_freed)
+            .saturating_add(thumb_freed);
+        evicted_ids.push(item.media_id.clone());
+    }
+    (freed_bytes, evicted_ids)
+}
+
+fn remove_sandboxed_opt(cache_dir: &Path, media_id: &str, path_opt: Option<&str>) -> u64 {
+    let Some(raw) = path_opt else {
+        return 0;
+    };
+    if let Ok(bytes) = safe_remove_sandboxed_file(cache_dir, Path::new(raw)) {
+        bytes
+    } else {
+        warn!(
+            target: "core_sdk::storage::low_disk",
+            media_id,
+            "skipped deleting legacy media path outside cache sandbox; clearing DB pointer only"
+        );
+        0
+    }
 }
 
 fn row_to_candidate(row: &MediaCacheRow) -> LruMediaCandidate {
@@ -188,19 +235,6 @@ fn file_size_or_zero(path_opt: Option<&str>) -> u64 {
         return 0;
     };
     fs::metadata(Path::new(raw)).map_or(0, |meta| meta.len())
-}
-
-fn remove_cached_file(path_opt: Option<&str>) -> u64 {
-    let Some(raw) = path_opt else {
-        return 0;
-    };
-    let path = Path::new(raw);
-    let size = fs::metadata(path).map_or(0, |meta| meta.len());
-    if path.exists() && fs::remove_file(path).is_ok() {
-        size
-    } else {
-        0
-    }
 }
 
 fn format_low_disk_message(evicted_entries: usize, freed_bytes: u64, still_low: bool) -> String {

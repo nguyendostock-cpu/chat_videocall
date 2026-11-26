@@ -14,8 +14,9 @@ use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::storage::{
-    ConversationMemberRow, ConversationRow, MaintenanceStats, MediaCacheRow, NewMessageRecord,
-    NewOutboxItem, StorageError, SyncStateRow, UserCacheRecord, WalCheckpointStats,
+    ConversationMemberRow, ConversationRow, IncrementalVacuumStepStats, MaintenanceStats,
+    MediaCacheRow, NewMessageRecord, NewOutboxItem, StorageError, SyncStateRow, UserCacheRecord,
+    WalCheckpointStats,
 };
 
 pub use commands::{
@@ -316,6 +317,21 @@ impl SqliteWriterHandle {
     ) -> Result<MaintenanceStats, StorageError> {
         self.call(|reply| WriteCommand::RunIdleMaintenance {
             vacuum_pages,
+            reply,
+        })
+        .await
+    }
+
+    /// Runs a single short `PRAGMA incremental_vacuum(pages)` step (with optional `TRUNCATE`
+    /// checkpoint) so callers can yield between steps and abort on active calls (`MED-W51-04`).
+    pub async fn run_incremental_vacuum_step(
+        &self,
+        pages: u32,
+        run_checkpoint: bool,
+    ) -> Result<IncrementalVacuumStepStats, StorageError> {
+        self.call(|reply| WriteCommand::RunIncrementalVacuumStep {
+            pages,
+            run_checkpoint,
             reply,
         })
         .await

@@ -8,7 +8,6 @@ use tokio::sync::broadcast;
 
 use crate::frb_generated::StreamSink;
 use crate::storage::CURRENT_SCHEMA_VERSION;
-use crate::storage::writer::DEFAULT_INCREMENTAL_VACUUM_PAGES;
 
 use super::dto::{
     AppLifecyclePhase, ConnectionStateDto, CoreEvent, CoreInitConfig, MaintenanceReportDto,
@@ -16,13 +15,11 @@ use super::dto::{
 };
 use super::dto_events::CoreEventEnvelope;
 use super::error::{CoreError, CoreErrorCode};
-use super::phase4_transport_bridge::record_sqlite_health_telemetry;
 use super::runtime::{
     get_runtime, init_runtime, publish_event, shutdown_runtime, subscribe_event_bus,
 };
+use super::storage_management::run_async_sqlite_maintenance;
 use super::ws_connector::sync_ws_lifecycle;
-
-const SQLITE_PAGE_SIZE_BYTES: u64 = 4_096;
 
 /// Initializes the singleton `core-sdk` runtime (`SQLite` WAL + `FTS5` `vi_norm` + `SecretStore` + HTTP/WS).
 pub async fn init_core_sdk(config: CoreInitConfig) -> Result<(), CoreError> {
@@ -110,22 +107,11 @@ pub async fn on_network_changed(status: NetworkStatus) -> Result<(), CoreError> 
     Ok(())
 }
 
-/// Runs idle `SQLite` maintenance (`wal_checkpoint(TRUNCATE)` + `incremental_vacuum`) (`US-008`).
+/// Runs idle `SQLite` maintenance (`wal_checkpoint(TRUNCATE)` + yielding async `incremental_vacuum`
+/// loop stopping immediately on active calls) and returns real on-disk reclaimed bytes (`US-008`, `MED-W51-04`).
 pub async fn run_idle_maintenance() -> Result<MaintenanceReportDto, CoreError> {
     let rt = get_runtime()?;
-    let stats = rt
-        .storage()
-        .writer()
-        .run_idle_maintenance(DEFAULT_INCREMENTAL_VACUUM_PAGES)
-        .await?;
-    let checkpointed_pages = u64::try_from(stats.checkpoint.checkpointed_pages.max(0)).unwrap_or(0);
-    let reclaimed_bytes = checkpointed_pages.saturating_mul(SQLITE_PAGE_SIZE_BYTES);
-    let busy_count = u32::try_from(stats.checkpoint.busy.max(0)).unwrap_or(0);
-    record_sqlite_health_telemetry(&rt, busy_count, reclaimed_bytes, None);
-    Ok(MaintenanceReportDto {
-        reclaimed_bytes,
-        wal_checkpointed: stats.checkpoint.busy == 0,
-    })
+    run_async_sqlite_maintenance(&rt).await
 }
 
 /// Exports a Zero-PII diagnostic snapshot JSON file to `dest_path` (`US-036`).

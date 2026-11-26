@@ -9,7 +9,7 @@ use crate::storage::{
 };
 
 use super::SqliteReadOnlyPool;
-use super::mappers::{map_conversation, map_sync_state, map_user_cache};
+use super::mappers::{map_conversation, map_media_cache, map_sync_state, map_user_cache};
 
 const SQL_GET_LOCAL_META: &str = "SELECT value FROM local_meta WHERE key = ?1";
 
@@ -66,11 +66,30 @@ WHERE conversation_id = ?1
 const SQL_LIST_LRU_READY_MEDIA: &str = r"
 SELECT media_id, conversation_id, file_name, mime_type, size_bytes,
        width, height, local_path, thumbnail_path, download_status,
-       last_accessed_at_ms
+       last_accessed_at_ms, media_kind, usage_scope, origin_kind,
+       expires_at_ms, sha256_hex, is_encrypted, pinned
 FROM media_cache
 WHERE download_status = 'READY'
 ORDER BY last_accessed_at_ms ASC, media_id ASC
 LIMIT ?1
+";
+
+const SQL_GET_MEDIA_CACHE_BY_ID: &str = r"
+SELECT media_id, conversation_id, file_name, mime_type, size_bytes,
+       width, height, local_path, thumbnail_path, download_status,
+       last_accessed_at_ms, media_kind, usage_scope, origin_kind,
+       expires_at_ms, sha256_hex, is_encrypted, pinned
+FROM media_cache
+WHERE media_id = ?1
+";
+
+const SQL_LIST_ALL_MEDIA_CACHE: &str = r"
+SELECT media_id, conversation_id, file_name, mime_type, size_bytes,
+       width, height, local_path, thumbnail_path, download_status,
+       last_accessed_at_ms, media_kind, usage_scope, origin_kind,
+       expires_at_ms, sha256_hex, is_encrypted, pinned
+FROM media_cache
+ORDER BY last_accessed_at_ms ASC, media_id ASC
 ";
 
 impl SqliteReadOnlyPool {
@@ -202,22 +221,35 @@ impl SqliteReadOnlyPool {
         self.execute(move |conn| {
             let mut stmt = conn.prepare_cached(SQL_LIST_LRU_READY_MEDIA)?;
             let mut out = Vec::new();
-            let iter = stmt.query_map(params![i64::from(limit)], |row| {
-                Ok(MediaCacheRow {
-                    media_id: row.get(0)?,
-                    conversation_id: row.get(1)?,
-                    file_name: row.get(2)?,
-                    mime_type: row.get(3)?,
-                    size_bytes: row.get(4)?,
-                    width: row.get(5)?,
-                    height: row.get(6)?,
-                    local_path: row.get(7)?,
-                    thumbnail_path: row.get(8)?,
-                    download_status: row.get(9)?,
-                    last_accessed_at_ms: row.get(10)?,
-                })
-            })?;
-            for item in iter {
+            for item in stmt.query_map(params![i64::from(limit)], map_media_cache)? {
+                out.push(item?);
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Looks up a single `media_cache` entry by `media_id`.
+    pub async fn get_media_cache_by_id(
+        &self,
+        media_id: impl Into<String>,
+    ) -> Result<Option<MediaCacheRow>, StorageError> {
+        let mid = media_id.into();
+        self.execute(move |conn| {
+            let row = conn
+                .query_row(SQL_GET_MEDIA_CACHE_BY_ID, params![mid], map_media_cache)
+                .optional()?;
+            Ok(row)
+        })
+        .await
+    }
+
+    /// Lists all `media_cache` rows ordered by `last_accessed_at_ms ASC` for storage inspection & cleanup.
+    pub async fn list_all_media_cache(&self) -> Result<Vec<MediaCacheRow>, StorageError> {
+        self.execute(move |conn| {
+            let mut stmt = conn.prepare_cached(SQL_LIST_ALL_MEDIA_CACHE)?;
+            let mut out = Vec::new();
+            for item in stmt.query_map([], map_media_cache)? {
                 out.push(item?);
             }
             Ok(out)

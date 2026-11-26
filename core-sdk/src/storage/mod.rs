@@ -13,6 +13,9 @@ pub mod migrations;
 pub mod preview;
 pub mod preview_backfill;
 pub mod reader;
+pub mod sandbox_fs;
+pub mod storage_breakdown;
+pub mod storage_cleanup;
 pub mod vfs_crypto;
 pub mod vfs_keymeta;
 pub mod writer;
@@ -25,7 +28,8 @@ pub use factory::{DbConfig, DbConnectionFactory, DeviceMemoryProfile};
 pub use fts_vi::{normalize_vi_text, register_vi_norm_tokenizer, sanitize_fts5_query};
 pub use low_disk::{
     DEFAULT_EVICTION_TARGET_FREE_BYTES, LOW_DISK_THRESHOLD_BYTES, LowDiskPolicy, LowDiskWarning,
-    LruMediaCandidate, evict_lru_media_if_low_disk, plan_lru_eviction,
+    LruMediaCandidate, RECOVERABLE_CLOCK_SKEW_BUFFER_MS, evict_lru_media_if_low_disk,
+    is_recoverable_under_14d, plan_lru_eviction,
 };
 pub use migrations::{CURRENT_SCHEMA_VERSION, run_migrations};
 pub use preview::{
@@ -40,6 +44,7 @@ pub use preview_backfill::{
     select_latest_preview_candidate,
 };
 pub use reader::SqliteReadOnlyPool;
+pub use sandbox_fs::{is_path_inside_sandbox, normalize_verbatim_path, safe_remove_sandboxed_file};
 pub use vfs_crypto::{KEYMETA_SALT_LEN, MasterDbKey, keymeta_path_for, read_keymeta_salt};
 pub use writer::{SqliteWriterHandle, WriteBatchConfig};
 
@@ -234,11 +239,11 @@ pub struct NewOutboxItem {
     pub created_at_ms: i64,
 }
 
-/// Row from `media_cache`.
+/// Row from `media_cache` (`SQLite` `v3`, Sub-Wave 5.1B).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaCacheRow {
     pub media_id: String,
-    pub conversation_id: String,
+    pub conversation_id: Option<String>,
     pub file_name: String,
     pub mime_type: String,
     pub size_bytes: i64,
@@ -248,6 +253,38 @@ pub struct MediaCacheRow {
     pub thumbnail_path: Option<String>,
     pub download_status: String,
     pub last_accessed_at_ms: i64,
+    pub media_kind: String,
+    pub usage_scope: String,
+    pub origin_kind: String,
+    pub expires_at_ms: Option<i64>,
+    pub sha256_hex: Option<String>,
+    pub is_encrypted: bool,
+    pub pinned: bool,
+}
+
+impl Default for MediaCacheRow {
+    fn default() -> Self {
+        Self {
+            media_id: String::new(),
+            conversation_id: None,
+            file_name: String::new(),
+            mime_type: "application/octet-stream".to_owned(),
+            size_bytes: 0,
+            width: None,
+            height: None,
+            local_path: None,
+            thumbnail_path: None,
+            download_status: "NOT_DOWNLOADED".to_owned(),
+            last_accessed_at_ms: 0,
+            media_kind: "FILE".to_owned(),
+            usage_scope: "MESSAGE".to_owned(),
+            origin_kind: "DOWNLOADED".to_owned(),
+            expires_at_ms: None,
+            sha256_hex: None,
+            is_encrypted: false,
+            pinned: false,
+        }
+    }
 }
 
 /// Search match returned by `FTS5` `vi_norm` full-text search.
@@ -277,6 +314,15 @@ pub struct WalCheckpointStats {
 pub struct MaintenanceStats {
     pub checkpoint: WalCheckpointStats,
     pub vacuum_pages_requested: u32,
+}
+
+/// Statistics returned by a single non-blocking `PRAGMA incremental_vacuum(N)` step (`MED-W51-04`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IncrementalVacuumStepStats {
+    pub checkpoint: WalCheckpointStats,
+    pub freelist_count_before: u64,
+    pub freelist_count_after: u64,
+    pub pages_requested: u32,
 }
 
 /// Combined local storage engine handle pairing the Single-Writer OS thread with `SqliteReadOnlyPool`.

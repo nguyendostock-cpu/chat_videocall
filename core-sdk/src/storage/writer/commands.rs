@@ -3,8 +3,9 @@
 use tokio::sync::oneshot;
 
 use crate::storage::{
-    ConversationMemberRow, ConversationRow, MaintenanceStats, MediaCacheRow, NewMessageRecord,
-    NewOutboxItem, StorageError, SyncStateRow, UserCacheRecord, WalCheckpointStats,
+    ConversationMemberRow, ConversationRow, IncrementalVacuumStepStats, MaintenanceStats,
+    MediaCacheRow, NewMessageRecord, NewOutboxItem, StorageError, SyncStateRow, UserCacheRecord,
+    WalCheckpointStats,
 };
 
 /// Default bounded channel depth for commands queued to the Single-Writer OS thread.
@@ -160,6 +161,11 @@ pub(super) enum WriteCommand {
     RunIdleMaintenance {
         vacuum_pages: u32,
         reply: oneshot::Sender<Result<MaintenanceStats, StorageError>>,
+    },
+    RunIncrementalVacuumStep {
+        pages: u32,
+        run_checkpoint: bool,
+        reply: oneshot::Sender<Result<IncrementalVacuumStepStats, StorageError>>,
     },
     HealLegacyConversationPreviews {
         current_user_id: Option<String>,

@@ -1,5 +1,5 @@
 //! Phase 4 Encrypted `SQLite` VFS (`ChaCha20` + `HKDF` + `.keymeta`), Encrypt-in-Place migration,
-//! recovery unlock, and Low-Storage `< 50 MiB` LRU media eviction FRB v2 APIs (`US-031`, `US-032`).
+//! recovery unlock, and consent-first Low-Storage reporting FRB v2 APIs (`US-031`, `US-032`, `STO-01`).
 // FRB v2 requires owned parameters at the FFI boundary.
 #![allow(clippy::needless_pass_by_value)]
 
@@ -7,12 +7,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use argon2::{Algorithm, Argon2, Params, Version};
+use chrono::Utc;
 use zeroize::Zeroize as _;
 
 use crate::secrets::SecretString;
+use crate::storage::storage_cleanup::{StorageCleanupPlan, execute_local_storage_cleanup};
 use crate::storage::{
     CURRENT_SCHEMA_VERSION, DbConnectionFactory, KEYMETA_SALT_LEN, LOW_DISK_THRESHOLD_BYTES,
-    LowDiskPolicy, MasterDbKey, evict_lru_media_if_low_disk, keymeta_path_for, read_keymeta_salt,
+    MasterDbKey, keymeta_path_for, read_keymeta_salt,
 };
 
 use super::dto_phase4::{
@@ -20,12 +22,14 @@ use super::dto_phase4::{
 };
 use super::error::{CoreError, CoreErrorCode};
 use super::phase4_disk_probe::{
-    probe_and_evict_if_low_disk, record_low_storage_eviction_telemetry,
+    probe_disk_space_readonly, record_low_storage_eviction_telemetry, seed_host_disk_probe,
 };
+use super::phase4_headroom::ensure_db_operation_headroom;
 use super::phase4_state::KEY_LOCAL_DB_MASTER_HEX;
 use super::phase4_transport_bridge::record_sqlite_health_telemetry;
 use super::runtime::{CoreRuntime, get_runtime};
 use super::runtime_bootstrap::reopen_runtime_with_encryption_key;
+use super::storage_management::evaluate_storage_pressure_with_policy;
 
 const VFS_SCHEME_PLAINTEXT: &str = "PLAINTEXT";
 const VFS_SCHEME_CHACHA20: &str = "CHACHA20_HKDF_VFS_V1";
@@ -57,13 +61,15 @@ pub async fn get_local_db_encryption_status() -> Result<DbEncryptionStatusDto, C
     })
 }
 
-/// Performs atomic Encrypt-in-Place migration from plaintext `SQLite` to `chat_chacha20_vfs` (`US-032`).
+/// Performs atomic Encrypt-in-Place migration from plaintext `SQLite` to `chat_chacha20_vfs`
+/// after verifying `>= 2 * (DB + WAL) + 16 MiB` free headroom (`US-032`, `STO-06`).
 pub async fn enable_encrypted_db(
     key_hex: Option<String>,
 ) -> Result<DbEncryptionMigrationReportDto, CoreError> {
     let started = Instant::now();
     let resolved_key = {
         let rt = get_runtime()?;
+        ensure_db_operation_headroom(&rt).await?;
         resolve_or_generate_db_key(&rt, key_hex)?
     };
     let migrated_from_plaintext = reopen_runtime_with_encryption_key(resolved_key).await?;
@@ -164,73 +170,64 @@ pub async fn verify_local_db_integrity() -> Result<bool, CoreError> {
     Ok(ok)
 }
 
-/// Checks available disk space against `< 50 MiB` (`52_428_800` B); if low, automatically evicts
-/// oldest LRU temporary media/thumbnails while preserving 100% of text messages (`US-031` AC#3).
+/// Checks available disk space against `< 50 MiB` (`52_428_800` B), honoring `storage_cleanup_mode`:
+/// under default `ASK_BEFORE_FREE`, performs zero silent deletions (`freed_bytes = 0`).
 pub async fn check_storage_pressure(
     available_bytes: u64,
 ) -> Result<StoragePressureReportDto, CoreError> {
     let rt = get_runtime()?;
-    let policy = LowDiskPolicy::default();
-    let warning = evict_lru_media_if_low_disk(rt.storage(), available_bytes, policy).await?;
-    let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
-
-    let (after_bytes, freed_bytes, low_active) = match warning {
-        Some(w) => (w.available_bytes_after, w.freed_bytes, w.still_low),
-        None => (
-            available_bytes,
-            0,
-            available_bytes < LOW_DISK_THRESHOLD_BYTES,
-        ),
-    };
-    rt.phase4()
-        .set_storage_pressure_stats(after_bytes, freed_bytes);
-    seed_disk_probe_cache(&rt, after_bytes);
-    if freed_bytes > 0 {
-        record_low_storage_eviction_telemetry(&rt);
-    }
-
-    Ok(StoragePressureReportDto {
-        available_bytes: after_bytes,
-        threshold_bytes: LOW_DISK_THRESHOLD_BYTES,
-        low_storage_active: low_active,
-        freed_bytes,
-        remaining_cache_bytes,
-        text_messages_preserved: true,
-    })
+    evaluate_storage_pressure_with_policy(&rt, available_bytes).await
 }
 
-/// Returns current storage health by probing real OS free space (`15s` cache), automatically
-/// triggering `< 50 MiB` LRU media cache eviction when low (`HRK-G3-P4-02`, `US-031` AC#3).
+/// Returns current storage health by probing real OS free space (`15s` cache) — 100% read-only
+/// with zero silent auto-eviction (`STO-01`).
 pub async fn get_storage_health() -> Result<StoragePressureReportDto, CoreError> {
     let rt = get_runtime()?;
-    let (available_bytes, freed_bytes, low_storage_active) =
-        probe_and_evict_if_low_disk(&rt).await?;
+    let (available_bytes, _) = probe_disk_space_readonly(&rt).await;
     let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
 
     Ok(StoragePressureReportDto {
         available_bytes,
         threshold_bytes: LOW_DISK_THRESHOLD_BYTES,
-        low_storage_active,
-        freed_bytes,
+        low_storage_active: available_bytes < LOW_DISK_THRESHOLD_BYTES,
+        freed_bytes: 0,
         remaining_cache_bytes,
         text_messages_preserved: true,
     })
 }
 
-/// Manually evicts LRU cached media/thumbnails and returns updated storage health (`US-031` AC#3).
+/// Manually evicts recoverable (`< 14d` / `AVATAR`) cached media/thumbnails and orphan temp files
+/// without the legacy `50 MiB - 1` clamp, preserving 100% of text messages and `>= 14d` media.
 pub async fn evict_media_cache_for_low_storage() -> Result<StoragePressureReportDto, CoreError> {
     let rt = get_runtime()?;
     let before = rt.phase4().available_bytes();
-    let probe_bytes = before.min(LOW_DISK_THRESHOLD_BYTES.saturating_sub(1));
-    let policy = LowDiskPolicy::default();
-    let warning = evict_lru_media_if_low_disk(rt.storage(), probe_bytes, policy).await?;
-    let freed_bytes = warning.map_or(0, |w| w.freed_bytes);
+    let cache_dir = PathBuf::from(&rt.config().media_cache_dir_path);
+    let now_ms = Utc::now().timestamp_millis();
+
+    let outcome = execute_local_storage_cleanup(
+        rt.storage(),
+        &cache_dir,
+        None,
+        &StorageCleanupPlan {
+            clean_orphans_and_temp: true,
+            clean_recoverable_media_under_14d: true,
+            clean_local_only_media_over_14d: false,
+            explicit_permanent_loss_ack: false,
+            conversation_id_filter: None,
+        },
+        now_ms,
+    )
+    .await?;
+
+    let freed_bytes = outcome
+        .freed_orphans_bytes
+        .saturating_add(outcome.freed_recoverable_media_bytes);
     let after_bytes = before.saturating_add(freed_bytes);
     let remaining_cache_bytes = sum_ready_media_cache_bytes(&rt).await.unwrap_or(0);
 
     rt.phase4()
         .set_storage_pressure_stats(after_bytes, freed_bytes);
-    seed_disk_probe_cache(&rt, after_bytes);
+    seed_host_disk_probe(&rt, after_bytes);
     if freed_bytes > 0 {
         record_low_storage_eviction_telemetry(&rt);
     }
@@ -243,23 +240,6 @@ pub async fn evict_media_cache_for_low_storage() -> Result<StoragePressureReport
         remaining_cache_bytes,
         text_messages_preserved: true,
     })
-}
-
-fn seed_disk_probe_cache(rt: &CoreRuntime, available_bytes: u64) {
-    let mut cur = PathBuf::from(&rt.config().media_cache_dir_path);
-    while !cur.exists() {
-        if !cur.pop() {
-            break;
-        }
-    }
-    let resolved = std::fs::canonicalize(&cur).unwrap_or(cur);
-    let normalized = resolved
-        .to_string_lossy()
-        .strip_prefix(r"\\?\")
-        .map_or(resolved.clone(), PathBuf::from);
-    rt.phase4()
-        .disk_probe()
-        .seed_cached(normalized, available_bytes);
 }
 
 fn resolve_or_generate_db_key(

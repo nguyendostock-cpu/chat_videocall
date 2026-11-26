@@ -1,10 +1,10 @@
-//! Disk-streaming HTTP/2 media download pipeline with Download-side Image Bomb Guard enforcement.
+//! Disk-streaming HTTP/2 media download pipeline with cache-hit short-circuit, nullable
+//! `conversation_id`, Download-side Image Bomb Guard, same-origin Bearer auth & cancellation
+//! (`ATT-03`, `ATT-04`, `ATT-07`, `HRK-G2-01`).
 
 use std::path::{Path, PathBuf};
 
-use futures_util::StreamExt as _;
-use tokio::fs::{self, File};
-use tokio::io::AsyncWriteExt as _;
+use tokio::fs;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -12,24 +12,29 @@ use crate::media::image_guard::{
     ImageGuardScope, ImageTransferDirection, MAX_MEDIA_FILE_BYTES, MAX_THUMBNAIL_BYTES,
     is_raster_image_mime, validate_image_dimensions_async,
 };
-use crate::storage::MediaCacheRow;
+use crate::storage::{MediaCacheRow, is_path_inside_sandbox};
 use crate::transport::{
     CoreErrorCode, MediaDownloadUrlResponse, MediaTransferState, TransportError,
 };
 
-use super::{MediaTransferService, STREAM_CHUNK_BYTES};
+use super::stream_io::{sanitize_cache_filename, stream_get_to_disk};
+use super::{MESSAGE_MEDIA_TTL_MS, MediaTransferService};
 
 impl MediaTransferService {
     /// Downloads a media object or thumbnail directly to disk (`<= 64 KiB` streaming chunks),
-    /// verifies image dimensions on the Download path via `image_guard` (`HRK-G2-01`) **before**
-    /// exposing the file (deleting any image bomb immediately), and updates `media_cache`.
+    /// short-circuiting on a verified sandbox cache hit (`0` HTTP calls), enforcing Download-side
+    /// Image Bomb Guard (`HRK-G2-01`) **before** exposing the file, and upserting `media_cache`.
     pub async fn download_media_file(
         &self,
-        conversation_id: &str,
+        conversation_id: Option<&str>,
         media_id: &str,
         is_thumbnail: bool,
         now_ms: i64,
     ) -> Result<PathBuf, TransportError> {
+        if let Some(hit_path) = self.try_cache_hit(media_id, is_thumbnail, now_ms).await? {
+            return Ok(hit_path);
+        }
+
         let info = self
             .fetch_download_info(conversation_id, media_id, now_ms)
             .await?;
@@ -66,22 +71,17 @@ impl MediaTransferService {
         })?;
 
         let final_path_str = final_path.to_string_lossy().into_owned();
-        self.storage
-            .writer()
-            .upsert_media_cache(MediaCacheRow {
-                media_id: media_id.to_owned(),
-                conversation_id: conversation_id.to_owned(),
-                file_name: info.file_name,
-                mime_type: info.detected_mime,
-                size_bytes: i64::try_from(downloaded_bytes).unwrap_or(i64::MAX),
-                width: verified_width,
-                height: verified_height,
-                local_path: (!is_thumbnail).then(|| final_path_str.clone()),
-                thumbnail_path: is_thumbnail.then(|| final_path_str.clone()),
-                download_status: "READY".to_owned(),
-                last_accessed_at_ms: now_ms,
-            })
-            .await?;
+        self.record_downloaded_cache(
+            conversation_id,
+            media_id,
+            &info,
+            is_thumbnail,
+            downloaded_bytes,
+            (verified_width, verified_height),
+            &final_path_str,
+            now_ms,
+        )
+        .await?;
 
         self.emit_progress(
             media_id,
@@ -93,9 +93,50 @@ impl MediaTransferService {
         Ok(final_path)
     }
 
+    async fn try_cache_hit(
+        &self,
+        media_id: &str,
+        is_thumbnail: bool,
+        now_ms: i64,
+    ) -> Result<Option<PathBuf>, TransportError> {
+        let Some(mut row) = self
+            .storage
+            .reader()
+            .get_media_cache_by_id(media_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let path_opt = if is_thumbnail {
+            row.thumbnail_path.as_deref()
+        } else {
+            row.local_path.as_deref()
+        };
+        let Some(path_str) = path_opt else {
+            return Ok(None);
+        };
+        let path = PathBuf::from(path_str);
+        if !is_path_inside_sandbox(&self.cache_dir, &path) {
+            return Ok(None);
+        }
+
+        let path_owned = path_str.to_owned();
+        let size = u64::try_from(row.size_bytes.max(0)).unwrap_or(0);
+        row.last_accessed_at_ms = row.last_accessed_at_ms.max(now_ms);
+        self.storage.writer().upsert_media_cache(row).await?;
+        self.emit_progress(
+            media_id,
+            size,
+            size,
+            MediaTransferState::Completed,
+            Some(path_owned),
+        );
+        Ok(Some(path))
+    }
+
     async fn fetch_download_info(
         &self,
-        conversation_id: &str,
+        conversation_id: Option<&str>,
         media_id: &str,
         now_ms: i64,
     ) -> Result<MediaDownloadUrlResponse, TransportError> {
@@ -118,9 +159,17 @@ impl MediaTransferService {
         expected_total: u64,
         max_bytes: u64,
     ) -> Result<u64, TransportError> {
-        match self
-            .stream_get_to_disk(media_id, target_url, part_path, expected_total, max_bytes)
-            .await
+        let (cancel_rx, _cancel_guard) = self.cancel_registry.register(media_id);
+        match stream_get_to_disk(
+            self,
+            media_id,
+            target_url,
+            part_path,
+            expected_total,
+            max_bytes,
+            cancel_rx,
+        )
+        .await
         {
             Ok(bytes) => Ok(bytes),
             Err(err) => {
@@ -210,86 +259,60 @@ impl MediaTransferService {
         }
     }
 
-    async fn stream_get_to_disk(
+    #[allow(clippy::too_many_arguments)]
+    async fn record_downloaded_cache(
         &self,
+        conversation_id: Option<&str>,
         media_id: &str,
-        download_url: &str,
-        dest_part_path: &Path,
-        expected_total: u64,
-        max_bytes: u64,
-    ) -> Result<u64, TransportError> {
-        let resp = self.send_download_request(download_url).await?;
-        let mut out_file = File::create(dest_part_path).await.map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::Internal,
-                format!("failed to create download temp file: {err}"),
+        info: &MediaDownloadUrlResponse,
+        is_thumbnail: bool,
+        downloaded_bytes: u64,
+        verified_dims: (Option<i64>, Option<i64>),
+        final_path_str: &str,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        let (usage_scope, expires_at_ms) = if conversation_id.is_some() {
+            (
+                "MESSAGE".to_owned(),
+                Some(now_ms.saturating_add(MESSAGE_MEDIA_TTL_MS)),
             )
-        })?;
-
-        let mut stream = resp.bytes_stream();
-        let mut written = 0_u64;
-        while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res.map_err(|err| {
-                TransportError::new(
-                    CoreErrorCode::ServiceUnavailable,
-                    format!("media stream read error: {err}"),
-                )
-            })?;
-            written = write_bounded_chunk(&mut out_file, &chunk, written, max_bytes).await?;
-            self.emit_progress(
-                media_id,
-                written,
-                expected_total.max(written),
-                MediaTransferState::InProgress,
-                None,
-            );
-        }
-
-        out_file.flush().await.map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::Internal,
-                format!("failed to flush downloaded media file: {err}"),
-            )
-        })?;
-        Ok(written)
-    }
-
-    async fn send_download_request(
-        &self,
-        download_url: &str,
-    ) -> Result<reqwest::Response, TransportError> {
-        let resp = self
-            .stream_client
-            .get(download_url)
-            .send()
-            .await
-            .map_err(|err| {
-                let code = if err.is_timeout() || err.is_connect() {
-                    CoreErrorCode::ServiceUnavailable
-                } else {
-                    CoreErrorCode::Internal
-                };
-                TransportError::new(code, format!("streaming media GET failed: {err}"))
-            })?;
-
-        if resp.status() == reqwest::StatusCode::GONE {
-            return Err(TransportError::new(
-                CoreErrorCode::MediaExpired,
-                "media expired during download",
-            ));
-        }
-        if !resp.status().is_success() {
-            return Err(TransportError::new(
-                CoreErrorCode::from_http_status(resp.status().as_u16()),
-                format!("media download failed with HTTP {}", resp.status().as_u16()),
-            ));
-        }
-        Ok(resp)
+        } else {
+            ("AVATAR".to_owned(), None)
+        };
+        let tracked_size = if is_thumbnail {
+            info.actual_size_bytes.max(downloaded_bytes)
+        } else {
+            downloaded_bytes
+        };
+        self.storage
+            .writer()
+            .upsert_media_cache(MediaCacheRow {
+                media_id: media_id.to_owned(),
+                conversation_id: conversation_id.map(str::to_owned),
+                file_name: info.file_name.clone(),
+                mime_type: info.detected_mime.clone(),
+                size_bytes: i64::try_from(tracked_size).unwrap_or(i64::MAX),
+                width: verified_dims.0,
+                height: verified_dims.1,
+                local_path: (!is_thumbnail).then(|| final_path_str.to_owned()),
+                thumbnail_path: is_thumbnail.then(|| final_path_str.to_owned()),
+                download_status: "READY".to_owned(),
+                last_accessed_at_ms: now_ms,
+                media_kind: infer_media_kind_from_mime(&info.detected_mime).to_owned(),
+                usage_scope,
+                origin_kind: "DOWNLOADED".to_owned(),
+                expires_at_ms,
+                sha256_hex: None,
+                is_encrypted: false,
+                pinned: false,
+            })
+            .await?;
+        Ok(())
     }
 
     async fn mark_media_expired(
         &self,
-        conversation_id: &str,
+        conversation_id: Option<&str>,
         media_id: &str,
         now_ms: i64,
     ) -> Result<(), TransportError> {
@@ -297,16 +320,13 @@ impl MediaTransferService {
             .writer()
             .upsert_media_cache(MediaCacheRow {
                 media_id: media_id.to_owned(),
-                conversation_id: conversation_id.to_owned(),
+                conversation_id: conversation_id.map(str::to_owned),
                 file_name: "expired".to_owned(),
                 mime_type: "application/octet-stream".to_owned(),
                 size_bytes: 0,
-                width: None,
-                height: None,
-                local_path: None,
-                thumbnail_path: None,
                 download_status: "EXPIRED".to_owned(),
                 last_accessed_at_ms: now_ms,
+                ..MediaCacheRow::default()
             })
             .await?;
         Ok(())
@@ -329,40 +349,15 @@ fn select_download_url(
     }
 }
 
-async fn write_bounded_chunk(
-    out_file: &mut File,
-    chunk: &[u8],
-    mut written: u64,
-    max_bytes: u64,
-) -> Result<u64, TransportError> {
-    for slice in chunk.chunks(STREAM_CHUNK_BYTES) {
-        let next_written = written.saturating_add(u64::try_from(slice.len()).unwrap_or(0));
-        if next_written > max_bytes {
-            return Err(TransportError::new(
-                CoreErrorCode::PayloadTooLarge,
-                format!("downloaded media exceeded {max_bytes} byte ceiling"),
-            ));
-        }
-        out_file.write_all(slice).await.map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::Internal,
-                format!("failed to write media chunk to disk: {err}"),
-            )
-        })?;
-        written = next_written;
-    }
-    Ok(written)
-}
-
-fn sanitize_cache_filename(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
-        .take(64)
-        .collect();
-    if cleaned.is_empty() {
-        "blob.bin".to_owned()
+fn infer_media_kind_from_mime(mime: &str) -> &'static str {
+    let lower = mime.to_ascii_lowercase();
+    if lower.starts_with("image/") {
+        "IMAGE"
+    } else if lower.starts_with("video/") {
+        "VIDEO"
+    } else if lower.starts_with("audio/") {
+        "AUDIO"
     } else {
-        cleaned
+        "FILE"
     }
 }

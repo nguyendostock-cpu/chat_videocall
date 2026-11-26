@@ -20,6 +20,7 @@ use crate::storage::{DbConnectionFactory, StorageError};
 struct PooledConnGuard {
     conn: Option<Connection>,
     pool: Arc<Mutex<Vec<Connection>>>,
+    semaphore: Arc<Semaphore>,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -34,6 +35,10 @@ impl PooledConnGuard {
 impl Drop for PooledConnGuard {
     fn drop(&mut self) {
         if let Some(conn) = self.conn.take() {
+            if self.semaphore.is_closed() {
+                drop(conn);
+                return;
+            }
             match self.pool.lock() {
                 Ok(mut guard) => guard.push(conn),
                 Err(poisoned) => poisoned.into_inner().push(conn),
@@ -84,12 +89,23 @@ impl SqliteReadOnlyPool {
         self.pool_size
     }
 
+    /// Closes the pool and immediately drops all idle `SQLite` read-only file handles (prevents
+    /// Windows `ERROR_SHARING_VIOLATION` during local DB wipe / encryption reopen).
+    pub fn close(&self) {
+        self.semaphore.close();
+        match self.connections.lock() {
+            Ok(mut guard) => guard.clear(),
+            Err(poisoned) => poisoned.into_inner().clear(),
+        }
+    }
+
     /// Runs a synchronous read closure on a pooled read-only connection via `spawn_blocking`.
     pub async fn execute<T, F>(&self, op: F) -> Result<T, StorageError>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, StorageError> + Send + 'static,
     {
+        let sem = Arc::clone(&self.semaphore);
         let permit = Arc::clone(&self.semaphore)
             .acquire_owned()
             .await
@@ -108,6 +124,7 @@ impl SqliteReadOnlyPool {
             let pooled = PooledConnGuard {
                 conn: Some(conn),
                 pool,
+                semaphore: sem,
                 _permit: permit,
             };
             op(pooled.conn()?)
