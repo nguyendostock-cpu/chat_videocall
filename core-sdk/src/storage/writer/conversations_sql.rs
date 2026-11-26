@@ -79,18 +79,27 @@ const SQL_UPSERT_MEDIA_CACHE: &str = r"
 INSERT INTO media_cache (
     media_id, conversation_id, file_name, mime_type, size_bytes,
     width, height, local_path, thumbnail_path, download_status,
-    last_accessed_at_ms
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+    last_accessed_at_ms, media_kind, usage_scope, origin_kind,
+    expires_at_ms, sha256_hex, is_encrypted, pinned
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
 ON CONFLICT(media_id) DO UPDATE SET
+    conversation_id = COALESCE(excluded.conversation_id, media_cache.conversation_id),
     file_name = excluded.file_name,
     mime_type = excluded.mime_type,
-    size_bytes = excluded.size_bytes,
-    width = excluded.width,
-    height = excluded.height,
-    local_path = excluded.local_path,
-    thumbnail_path = excluded.thumbnail_path,
+    size_bytes = CASE WHEN excluded.size_bytes > 0 THEN excluded.size_bytes ELSE media_cache.size_bytes END,
+    width = COALESCE(excluded.width, media_cache.width),
+    height = COALESCE(excluded.height, media_cache.height),
+    local_path = COALESCE(excluded.local_path, media_cache.local_path),
+    thumbnail_path = COALESCE(excluded.thumbnail_path, media_cache.thumbnail_path),
     download_status = excluded.download_status,
-    last_accessed_at_ms = excluded.last_accessed_at_ms
+    last_accessed_at_ms = MAX(excluded.last_accessed_at_ms, media_cache.last_accessed_at_ms),
+    media_kind = CASE WHEN excluded.media_kind != 'FILE' THEN excluded.media_kind ELSE media_cache.media_kind END,
+    usage_scope = excluded.usage_scope,
+    origin_kind = excluded.origin_kind,
+    expires_at_ms = COALESCE(excluded.expires_at_ms, media_cache.expires_at_ms),
+    sha256_hex = COALESCE(excluded.sha256_hex, media_cache.sha256_hex),
+    is_encrypted = MAX(excluded.is_encrypted, media_cache.is_encrypted),
+    pinned = MAX(excluded.pinned, media_cache.pinned)
 ";
 
 const SQL_EVICT_MEDIA_CACHE_ENTRY: &str = r"
@@ -271,7 +280,14 @@ pub(super) fn upsert_media_cache(
                 media.local_path,
                 media.thumbnail_path,
                 media.download_status,
-                media.last_accessed_at_ms
+                media.last_accessed_at_ms,
+                media.media_kind,
+                media.usage_scope,
+                media.origin_kind,
+                media.expires_at_ms,
+                media.sha256_hex,
+                i64::from(media.is_encrypted),
+                i64::from(media.pinned),
             ],
         )?;
         Ok(())

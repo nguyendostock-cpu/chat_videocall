@@ -33,6 +33,7 @@ use super::ws_connector::{
 
 pub(super) const META_CURRENT_USER_ID: &str = "current_user_id";
 pub(super) const META_DEVICE_ID: &str = "device_id";
+pub(super) const META_DB_OWNER_USER_ID: &str = "db_owner_user_id";
 
 pub(super) struct CoreRuntimeParts {
     pub(super) config: CoreInitConfig,
@@ -179,6 +180,16 @@ impl CoreRuntime {
         Ok(self.secret_store.set_secret(key, value)?)
     }
 
+    pub(super) fn delete_secret_best_effort(&self, key: &str) {
+        if let Err(err) = self.secret_store.delete_secret(key) {
+            warn!(
+                target: "core_sdk::api::runtime",
+                error = %err,
+                "failed to delete secret during account cleanup"
+            );
+        }
+    }
+
     #[must_use]
     pub(super) fn heartbeat_tracker(&self) -> Arc<AdaptiveHeartbeatTracker> {
         Arc::clone(&self.heartbeat_tracker)
@@ -267,6 +278,10 @@ impl CoreRuntime {
         self.storage
             .writer()
             .set_local_meta(META_DEVICE_ID, device_id)
+            .await?;
+        self.storage
+            .writer()
+            .set_local_meta(META_DB_OWNER_USER_ID, user_id)
             .await?;
         Ok(())
     }

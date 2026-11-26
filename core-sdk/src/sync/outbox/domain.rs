@@ -36,6 +36,7 @@ pub struct EnqueuedMessage {
     pub outbox_id: i64,
     pub conversation_id: String,
     pub client_msg_id: String,
+    pub timeline_epoch: i64,
     pub send_status: String,
     pub created_at_ms: i64,
 }

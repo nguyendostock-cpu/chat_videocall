@@ -1,5 +1,5 @@
-//! Zero-`unsafe` host OS disk free space probe with `15s` TTL cache and automatic `< 50 MiB`
-//! LRU media cache eviction (`HRK-G3-P4-02`, `US-031` AC#3).
+//! Zero-`unsafe` host OS disk free space probe with `15s` TTL cache and honest probe-source
+//! tracking (`"HOST_NATIVE"` / `"OS_COMMAND"` / `"FALLBACK"`) — 100% read-only (`STO-01`, `STO-04`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,23 +9,30 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use tracing::debug;
 
-use crate::storage::{LOW_DISK_THRESHOLD_BYTES, LowDiskPolicy, evict_lru_media_if_low_disk};
+use crate::storage::normalize_verbatim_path;
 use crate::telemetry::TelemetryEvent;
 
-use super::error::CoreError;
 use super::phase4_transport_bridge::record_and_auto_flush_telemetry;
 use super::runtime::CoreRuntime;
 
 const DISK_PROBE_CACHE_TTL: Duration = Duration::from_secs(15);
+
+/// Probe source when free bytes were supplied by native 5-OS host channel (`StatFs` / `URL` / `GetDiskFreeSpaceExW` / `statvfs`).
+pub(super) const PROBE_SOURCE_HOST_NATIVE: &str = "HOST_NATIVE";
+/// Probe source when free bytes were measured via OS CLI (`fsutil` / `df -Pk`).
+pub(super) const PROBE_SOURCE_OS_COMMAND: &str = "OS_COMMAND";
+/// Probe source when neither host channel nor OS probe was available.
+pub(super) const PROBE_SOURCE_FALLBACK: &str = "FALLBACK";
 
 #[derive(Debug, Clone)]
 struct CachedProbeEntry {
     target_path: PathBuf,
     probed_at: Instant,
     available_bytes: u64,
+    source: &'static str,
 }
 
-/// Thread-safe, zero-`unsafe` OS disk space probe caching results for `15s`.
+/// Thread-safe, zero-`unsafe` OS disk space probe caching results for `15s` with probe-source attribution.
 #[derive(Debug, Default)]
 pub(super) struct DiskSpaceProbe {
     cached: Mutex<Option<CachedProbeEntry>>,
@@ -39,72 +46,79 @@ impl DiskSpaceProbe {
         }
     }
 
-    /// Seeds the probe cache after an explicit host-reported `check_storage_pressure` call.
-    pub(super) fn seed_cached(&self, target_path: PathBuf, available_bytes: u64) {
+    /// Seeds the probe cache with an explicit probe source (`HOST_NATIVE` / `OS_COMMAND` / `FALLBACK`).
+    pub(super) fn seed_cached_with_source(
+        &self,
+        target_path: PathBuf,
+        available_bytes: u64,
+        source: &'static str,
+    ) {
         if let Ok(mut guard) = self.cached.lock() {
             *guard = Some(CachedProbeEntry {
                 target_path,
                 probed_at: Instant::now(),
                 available_bytes,
+                source,
             });
         }
     }
 
     /// Returns cached available bytes if fresh (`<= 15s`), otherwise probes the OS filesystem.
+    #[cfg(test)]
     pub(super) fn probe_available_bytes(&self, path: &Path, fallback_bytes: u64) -> u64 {
+        self.probe_available_bytes_with_source(path, fallback_bytes)
+            .0
+    }
+
+    /// Returns `(available_bytes, probe_source)` from the fresh `15s` cache or an OS probe.
+    pub(super) fn probe_available_bytes_with_source(
+        &self,
+        path: &Path,
+        fallback_bytes: u64,
+    ) -> (u64, &'static str) {
         let normalized = resolve_existing_probe_target(path);
         if let Ok(guard) = self.cached.lock()
             && let Some(entry) = guard.as_ref()
             && entry.target_path == normalized
             && entry.probed_at.elapsed() < DISK_PROBE_CACHE_TTL
         {
-            return entry.available_bytes;
+            return (entry.available_bytes, entry.source);
         }
-        let measured = probe_os_available_bytes(&normalized).unwrap_or(fallback_bytes);
-        self.seed_cached(normalized, measured);
-        measured
+        let (measured, source) = match probe_os_available_bytes(&normalized) {
+            Some(bytes) => (bytes, PROBE_SOURCE_OS_COMMAND),
+            None => (fallback_bytes, PROBE_SOURCE_FALLBACK),
+        };
+        self.seed_cached_with_source(normalized, measured, source);
+        (measured, source)
     }
 }
 
-/// Probes real disk free space for `rt`'s media cache directory; if `< 50 MiB`, automatically
-/// runs LRU media cache eviction while preserving 100% of text messages (`HRK-G3-P4-02`).
-pub(super) async fn probe_and_evict_if_low_disk(
-    rt: &CoreRuntime,
-) -> Result<(u64, u64, bool), CoreError> {
+/// 100% read-only disk free space probe for `rt`'s media cache directory (zero silent auto-eviction).
+pub(super) async fn probe_disk_space_readonly(rt: &CoreRuntime) -> (u64, &'static str) {
     let probe_path = PathBuf::from(&rt.config().media_cache_dir_path);
     let fallback = rt.phase4().available_bytes();
     let phase4 = rt.phase4_arc();
-    let available_bytes = tokio::task::spawn_blocking(move || {
+    let (available_bytes, source) = tokio::task::spawn_blocking(move || {
         phase4
             .disk_probe()
-            .probe_available_bytes(&probe_path, fallback)
+            .probe_available_bytes_with_source(&probe_path, fallback)
     })
     .await
-    .unwrap_or(fallback);
+    .unwrap_or((fallback, PROBE_SOURCE_FALLBACK));
 
-    if available_bytes >= LOW_DISK_THRESHOLD_BYTES {
-        rt.phase4()
-            .set_storage_pressure_stats(available_bytes, rt.phase4().last_freed_bytes());
-        return Ok((available_bytes, rt.phase4().last_freed_bytes(), false));
-    }
-
-    let warning =
-        evict_lru_media_if_low_disk(rt.storage(), available_bytes, LowDiskPolicy::default())
-            .await?;
-    let (after_bytes, freed_bytes, still_low) = match warning {
-        Some(w) => (w.available_bytes_after, w.freed_bytes, w.still_low),
-        None => (available_bytes, 0, true),
-    };
     rt.phase4()
-        .set_storage_pressure_stats(after_bytes, freed_bytes);
-    rt.phase4().disk_probe().seed_cached(
-        resolve_existing_probe_target(Path::new(&rt.config().media_cache_dir_path)),
-        after_bytes,
+        .set_storage_pressure_stats(available_bytes, rt.phase4().last_freed_bytes());
+    (available_bytes, source)
+}
+
+/// Seeds the disk probe cache for `rt`'s media cache directory using `"HOST_NATIVE"`.
+pub(super) fn seed_host_disk_probe(rt: &CoreRuntime, available_bytes: u64) {
+    let target = resolve_existing_probe_target(Path::new(&rt.config().media_cache_dir_path));
+    rt.phase4().disk_probe().seed_cached_with_source(
+        target,
+        available_bytes,
+        PROBE_SOURCE_HOST_NATIVE,
     );
-    if freed_bytes > 0 {
-        record_low_storage_eviction_telemetry(rt);
-    }
-    Ok((after_bytes, freed_bytes, still_low))
 }
 
 /// Records a Zero-PII `StorageEviction` telemetry event and triggers non-blocking flush.
@@ -114,7 +128,7 @@ pub(super) fn record_low_storage_eviction_telemetry(rt: &CoreRuntime) {
     record_and_auto_flush_telemetry(rt, event);
 }
 
-fn resolve_existing_probe_target(path: &Path) -> PathBuf {
+pub(super) fn resolve_existing_probe_target(path: &Path) -> PathBuf {
     let mut cur = path.to_path_buf();
     while !cur.exists() {
         if !cur.pop() {
@@ -122,15 +136,7 @@ fn resolve_existing_probe_target(path: &Path) -> PathBuf {
         }
     }
     let resolved = std::fs::canonicalize(&cur).unwrap_or(cur);
-    strip_windows_verbatim_prefix(resolved)
-}
-
-fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
-    let raw = path.to_string_lossy();
-    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-        return PathBuf::from(stripped);
-    }
-    path
+    normalize_verbatim_path(&resolved)
 }
 
 #[cfg(windows)]

@@ -121,6 +121,12 @@ impl HttpClient {
         is_loopback_url(&self.base_url)
     }
 
+    /// Returns the parsed gateway base URL for strict same-origin auth checks (`ATT-04`).
+    #[must_use]
+    pub(crate) const fn base_url(&self) -> &Url {
+        &self.base_url
+    }
+
     /// Builds a new HTTP/2 `rustls-tls` REST client.
     pub fn new(
         config: &HttpClientConfig,
@@ -236,6 +242,14 @@ impl HttpClient {
     #[must_use]
     pub fn current_device_id(&self) -> Option<String> {
         self.device_id.read().ok().and_then(|g| g.clone())
+    }
+
+    /// Clears the cached in-memory `device_id` (used on logout / account wipe so a subsequent
+    /// login by another account never sends the previous user's `device_id`, `HRK-W51-06`).
+    pub fn clear_device_id(&self) {
+        if let Ok(mut guard) = self.device_id.write() {
+            *guard = None;
+        }
     }
 
     /// Clears local access & refresh tokens (used on logout or `SESSION_REVOKED`/`SESSION_COMPROMISED`).

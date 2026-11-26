@@ -19,6 +19,12 @@ pub(super) fn writer_thread_loop(
     let mut writes_since_checkpoint: usize = 0;
 
     while let Some(cmd) = rx.blocking_recv() {
+        if let WriteCommand::Shutdown { reply } = cmd {
+            let res = maintenance_ops::exec_wal_checkpoint(&conn, "PASSIVE").map(|_| ());
+            drop(conn);
+            let _ = reply.send(res);
+            return;
+        }
         let mut written_rows: usize = 0;
         let should_stop = handle_write_command(
             &mut conn,
@@ -98,6 +104,18 @@ fn handle_write_command(
         } => {
             let res = maintenance_ops::exec_idle_maintenance(conn, vacuum_pages);
             if res.is_ok() {
+                *writes_since_checkpoint = 0;
+            }
+            let _ = reply.send(res);
+            false
+        }
+        WriteCommand::RunIncrementalVacuumStep {
+            pages,
+            run_checkpoint,
+            reply,
+        } => {
+            let res = maintenance_ops::exec_incremental_vacuum_step(conn, pages, run_checkpoint);
+            if res.is_ok() && run_checkpoint {
                 *writes_since_checkpoint = 0;
             }
             let _ = reply.send(res);

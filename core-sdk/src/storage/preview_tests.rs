@@ -655,16 +655,13 @@ async fn seed_self_heal_rooms(storage: &LocalStorage) {
         .writer()
         .upsert_media_cache(MediaCacheRow {
             media_id: "mid-1".to_owned(),
-            conversation_id: "r-media".to_owned(),
+            conversation_id: Some("r-media".to_owned()),
             file_name: "invoice.pdf".to_owned(),
             mime_type: "application/pdf".to_owned(),
             size_bytes: 1024,
-            width: None,
-            height: None,
-            local_path: None,
-            thumbnail_path: None,
             download_status: "NOT_DOWNLOADED".to_owned(),
             last_accessed_at_ms: 1_000,
+            ..MediaCacheRow::default()
         })
         .await
         .expect("media cache");

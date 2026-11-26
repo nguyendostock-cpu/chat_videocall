@@ -172,7 +172,9 @@ fn validate_init_config(config: &CoreInitConfig) -> Result<(), CoreError> {
     Ok(())
 }
 
-async fn open_storage_blocking(config: &CoreInitConfig) -> Result<LocalStorage, CoreError> {
+pub(super) async fn open_storage_blocking(
+    config: &CoreInitConfig,
+) -> Result<LocalStorage, CoreError> {
     let db_path = PathBuf::from(&config.db_dir_path).join("chat_core.db");
     let profile = to_memory_profile(config.platform);
     let mut db_cfg = DbConfig::new(db_path, profile);
@@ -186,7 +188,7 @@ async fn open_storage_blocking(config: &CoreInitConfig) -> Result<LocalStorage, 
     Ok(storage)
 }
 
-async fn build_and_start_runtime(
+pub(super) async fn build_and_start_runtime(
     config: CoreInitConfig,
     storage: LocalStorage,
     force_volatile_desktop_secrets: bool,
@@ -337,7 +339,9 @@ fn runtime_slot() -> &'static RwLock<Option<Arc<CoreRuntime>>> {
     RUNTIME_SLOT.get_or_init(|| RwLock::new(None))
 }
 
-fn swap_runtime(next: Option<Arc<CoreRuntime>>) -> Result<Option<Arc<CoreRuntime>>, CoreError> {
+pub(super) fn swap_runtime(
+    next: Option<Arc<CoreRuntime>>,
+) -> Result<Option<Arc<CoreRuntime>>, CoreError> {
     let mut guard = runtime_slot()
         .write()
         .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;

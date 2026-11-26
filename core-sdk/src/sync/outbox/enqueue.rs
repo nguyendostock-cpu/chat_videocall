@@ -241,6 +241,7 @@ impl OutboxDispatcher {
     ) -> Result<EnqueuedMessage, TransportError> {
         let conv_id = msg.conversation_id.clone();
         let client_msg_id = msg.client_msg_id.clone();
+        let timeline_epoch = msg.timeline_epoch;
         let current_uid = self.current_user_id_snapshot();
         let preview = encode_message_preview(&PreviewInput {
             msg_type: &msg.msg_type,
@@ -282,6 +283,7 @@ impl OutboxDispatcher {
             outbox_id,
             conversation_id: conv_id,
             client_msg_id,
+            timeline_epoch,
             send_status: SEND_STATUS_SENDING.to_owned(),
             created_at_ms: now_ms,
         })

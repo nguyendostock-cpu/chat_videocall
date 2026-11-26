@@ -2,13 +2,15 @@
 
 #[path = "migrations_v2.rs"]
 mod v2;
+#[path = "migrations_v3.rs"]
+mod v3;
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::storage::StorageError;
 
-/// Latest Client `SQLite` schema version managed by `PRAGMA user_version` (Phase 4 = `v2`).
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+/// Latest Client `SQLite` schema version managed by `PRAGMA user_version` (Sub-Wave 5.1B = `v3`).
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 /// Initial Client `SQLite` DDL (`user_version = 1`), matching `database-design.md` §2.3.
 const MIGRATION_V1_SQL: &str = r"
@@ -230,6 +232,10 @@ pub fn run_migrations(conn: &mut Connection) -> Result<u32, StorageError> {
     if found < 2 {
         tx.execute_batch(v2::MIGRATION_V2_SQL)?;
         tx.pragma_update(None, "user_version", 2_u32)?;
+    }
+    if found < 3 {
+        tx.execute_batch(v3::MIGRATION_V3_SQL)?;
+        tx.pragma_update(None, "user_version", 3_u32)?;
     }
     tx.commit()?;
 

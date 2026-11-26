@@ -179,28 +179,35 @@ async fn run_lan_round(
 
 async fn verify_low_disk_eviction_on_encrypted_db(factory: &DbConnectionFactory, root: &Path) {
     let dst = factory.open_storage().expect("open dst");
-    let cached = root.join("temp_thumb.jpg");
+    let cache_dir = root.join("media_cache");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+    let cached = cache_dir.join("temp_thumb.jpg");
     fs::write(&cached, vec![1_u8; 512 * 1024]).expect("write cache");
+    let now_ms = 1_760_000_000_000_i64;
     dst.writer()
         .upsert_media_cache(MediaCacheRow {
             media_id: "m-evict".to_owned(),
-            conversation_id: "c-rb".to_owned(),
+            conversation_id: Some("c-rb".to_owned()),
             file_name: "temp_thumb.jpg".to_owned(),
             mime_type: "image/jpeg".to_owned(),
             size_bytes: 512 * 1024,
             width: Some(320),
             height: Some(240),
             local_path: Some(cached.to_string_lossy().into_owned()),
-            thumbnail_path: None,
             download_status: "READY".to_owned(),
             last_accessed_at_ms: 1_000,
+            media_kind: "IMAGE".to_owned(),
+            expires_at_ms: Some(now_ms + 10 * 86_400_000),
+            ..MediaCacheRow::default()
         })
         .await
         .expect("cache row");
     let warning = evict_lru_media_if_low_disk(
         &dst,
+        &cache_dir,
         LOW_DISK_THRESHOLD_BYTES - 1024,
         LowDiskPolicy::default(),
+        now_ms,
     )
     .await
     .expect("evict")

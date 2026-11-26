@@ -155,12 +155,16 @@ async fn phase4_encrypted_vfs_and_low_disk_preserve_messages() {
         .await
         .expect("low disk");
     assert!(low.low_storage_active);
+    assert_eq!(
+        low.freed_bytes, 0,
+        "default ASK_BEFORE_FREE must never silently evict"
+    );
     assert!(low.text_messages_preserved);
-    assert!(
-        get_storage_health()
-            .await
-            .expect("health")
-            .low_storage_active
+    let health = get_storage_health().await.expect("health");
+    assert!(health.low_storage_active);
+    assert_eq!(
+        health.freed_bytes, 0,
+        "get_storage_health must be 100% read-only"
     );
     assert!(
         evict_media_cache_for_low_storage()

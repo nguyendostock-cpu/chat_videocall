@@ -2,7 +2,9 @@
 
 use rusqlite::Row;
 
-use crate::storage::{ConversationRow, MessageRow, OutboxItemRow, SyncStateRow, UserCacheRecord};
+use crate::storage::{
+    ConversationRow, MediaCacheRow, MessageRow, OutboxItemRow, SyncStateRow, UserCacheRecord,
+};
 
 pub(super) fn map_user_cache(row: &Row<'_>) -> rusqlite::Result<UserCacheRecord> {
     let is_blocked: i64 = row.get(4)?;
@@ -81,5 +83,30 @@ pub(super) fn map_outbox_item(row: &Row<'_>) -> rusqlite::Result<OutboxItemRow> 
         next_retry_at_ms: row.get(8)?,
         last_error_code: row.get(9)?,
         created_at_ms: row.get(10)?,
+    })
+}
+
+pub(crate) fn map_media_cache(row: &Row<'_>) -> rusqlite::Result<MediaCacheRow> {
+    let is_encrypted: i64 = row.get(16)?;
+    let pinned: i64 = row.get(17)?;
+    Ok(MediaCacheRow {
+        media_id: row.get(0)?,
+        conversation_id: row.get(1)?,
+        file_name: row.get(2)?,
+        mime_type: row.get(3)?,
+        size_bytes: row.get(4)?,
+        width: row.get(5)?,
+        height: row.get(6)?,
+        local_path: row.get(7)?,
+        thumbnail_path: row.get(8)?,
+        download_status: row.get(9)?,
+        last_accessed_at_ms: row.get(10)?,
+        media_kind: row.get(11)?,
+        usage_scope: row.get(12)?,
+        origin_kind: row.get(13)?,
+        expires_at_ms: row.get(14)?,
+        sha256_hex: row.get(15)?,
+        is_encrypted: is_encrypted != 0,
+        pinned: pinned != 0,
     })
 }

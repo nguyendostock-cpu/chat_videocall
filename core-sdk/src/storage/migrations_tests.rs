@@ -169,8 +169,77 @@ fn migration_v2_creates_phase4_tables_and_upgrades_from_v1_preserving_history() 
         )
         .expect("read preserved message v2 column");
 
-    // Assert
-    assert_eq!(ver_after, 2);
-    assert_eq!(ver_rerun, 2);
+    // Assert: forward-only migration advances v1 -> CURRENT_SCHEMA_VERSION (v3)
+    assert_eq!(ver_after, CURRENT_SCHEMA_VERSION);
+    assert_eq!(ver_rerun, CURRENT_SCHEMA_VERSION);
     assert_eq!(e2ee_state, "PLAINTEXT");
+}
+
+fn seed_v2_db_with_media() -> Connection {
+    let conn = Connection::open_in_memory().expect("open in-memory db");
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .expect("enable fk");
+    register_vi_norm_tokenizer(&conn).expect("register vi_norm");
+    conn.execute_batch(super::MIGRATION_V1_SQL).expect("v1 sql");
+    conn.execute_batch(super::v2::MIGRATION_V2_SQL)
+        .expect("v2 sql");
+    conn.pragma_update(None, "user_version", 2_u32)
+        .expect("set v2");
+    conn.execute(
+        "INSERT INTO conversations (id, conv_type, updated_at_ms) VALUES ('c-v2', 'DIRECT', 100)",
+        [],
+    )
+    .expect("seed conv");
+    conn.execute(
+        "INSERT INTO media_cache (media_id, conversation_id, file_name, mime_type, size_bytes, local_path, download_status, last_accessed_at_ms)
+         VALUES ('m-v2', 'c-v2', 'doc.pdf', 'application/pdf', 2048, '/tmp/doc.pdf', 'READY', 500)",
+        [],
+    )
+    .expect("seed media_cache v2");
+    conn
+}
+
+#[test]
+fn migration_v3_rebuilds_media_cache_with_nullable_conv_id_and_seven_columns() {
+    let mut conn = seed_v2_db_with_media();
+    assert_eq!(run_migrations(&mut conn).expect("migrate v2->v3"), 3);
+
+    conn.execute(
+        "INSERT INTO media_cache (media_id, conversation_id, file_name, mime_type, size_bytes, download_status, last_accessed_at_ms, media_kind, usage_scope, origin_kind)
+         VALUES ('m-avatar', NULL, 'avatar.jpg', 'image/jpeg', 4096, 'READY', 600, 'IMAGE', 'AVATAR', 'DOWNLOADED')",
+        [],
+    )
+    .expect("avatar row with NULL conversation_id must pass FK check");
+
+    let row: (Option<String>, String, String, String, i64, i64) = conn
+        .query_row(
+            "SELECT conversation_id, media_kind, usage_scope, origin_kind, is_encrypted, pinned
+             FROM media_cache WHERE media_id = 'm-v2'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .expect("query migrated row");
+    let lru_idx: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_media_cache_lru'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("check idx_media_cache_lru");
+
+    assert_eq!(row.0.as_deref(), Some("c-v2"));
+    assert_eq!(
+        (row.1.as_str(), row.2.as_str(), row.3.as_str()),
+        ("FILE", "MESSAGE", "DOWNLOADED")
+    );
+    assert_eq!((row.4, row.5, lru_idx), (0, 0, 1));
 }

@@ -85,6 +85,7 @@ async fn get_ice_servers_caches_and_refreshes_plus_store_safety_and_push_tokens_
         .await
         .expect_err("wrong pw must fail");
     assert_eq!(rt.current_user_id().as_deref(), Some("u-safe-1"));
+    drop(rt);
     delete_account("right-pw".to_owned())
         .await
         .expect("right pw deletes account");
@@ -95,24 +96,21 @@ async fn get_ice_servers_caches_and_refreshes_plus_store_safety_and_push_tokens_
     assert_eq!(ice_hits.load(Ordering::SeqCst), 1);
     assert_eq!(report_id, "rep-001");
     assert_eq!(bad_del.code, CoreErrorCode::Forbidden);
-    assert!(rt.current_user_id().is_none());
-    let reader = rt.storage().reader();
-    assert!(
-        reader
-            .get_local_meta(META_CURRENT_USER_ID)
-            .await
-            .expect("u")
-            .is_none()
-    );
-    assert!(
-        reader
-            .get_local_meta(META_DEVICE_ID)
-            .await
-            .expect("d")
-            .is_none()
-    );
-    assert!(!rt.has_refresh_token().expect("has rt"));
+    assert_deleted_account_clean().await;
     shutdown_core_sdk().await.expect("shutdown");
+}
+
+async fn assert_deleted_account_clean() {
+    let rt_after = super::super::runtime::get_runtime().expect("reopened runtime");
+    assert!(rt_after.current_user_id().is_none());
+    assert!(!rt_after.has_refresh_token().expect("has rt"));
+    let reader = rt_after.storage().reader();
+    let uid = reader
+        .get_local_meta(META_CURRENT_USER_ID)
+        .await
+        .expect("u");
+    let did = reader.get_local_meta(META_DEVICE_ID).await.expect("d");
+    assert!(uid.is_none() && did.is_none());
 }
 
 async fn serve_phase2_http_requests(listener: TcpListener, ice_hits: Arc<AtomicUsize>) {

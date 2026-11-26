@@ -1,9 +1,11 @@
 //! Disk-streaming HTTP/2 media transfer (`<= 64 KiB` chunks — never buffers 25 MiB in RAM),
 //! streaming SHA-256, 2-way Image Bomb Guard enforcement, `media_cache` tracking & LRU eviction
-//! (`WP-07`, `US-012`, `HRK-G2-01`).
+//! (`WP-07`, `US-012`, `HRK-G2-01`, Sub-Wave 5.1B `M1`).
 
 mod cache;
 mod download;
+pub mod origin_auth;
+mod stream_io;
 mod upload;
 
 use std::fmt;
@@ -20,12 +22,16 @@ use crate::transport::{
     CoreErrorCode, HttpClient, MediaTransferState, MediaUsageScope, SdkEvent, TransportError,
 };
 
+use stream_io::TransferCancelRegistry;
+
 /// Maximum per-chunk streaming buffer size (`64 KiB` — prevents loading 25 MiB files into RAM).
 pub const STREAM_CHUNK_BYTES: usize = 65_536;
 /// Connect timeout for outbound S3/R2/LocalFs media HTTP/2 transfers (`5 s`).
 pub const MEDIA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Overall transfer timeout for streaming up to `25 MiB` media files (`300 s`).
 pub const MEDIA_STREAM_TIMEOUT: Duration = Duration::from_secs(300);
+/// Server retention window (`14 days`) for message-scoped media (`STO-03`).
+pub const MESSAGE_MEDIA_TTL_MS: i64 = 14 * 86_400_000;
 
 /// Input descriptor for uploading a local file from disk without copying bytes through FFI.
 #[derive(Debug, Clone)]
@@ -91,6 +97,7 @@ pub struct MediaTransferService {
     pub(super) stream_client: reqwest::Client,
     pub(super) storage: LocalStorage,
     pub(super) cache_dir: PathBuf,
+    cancel_registry: TransferCancelRegistry,
     event_tx: Option<mpsc::Sender<SdkEvent>>,
 }
 
@@ -128,8 +135,15 @@ impl MediaTransferService {
             stream_client,
             storage,
             cache_dir: cache_dir.into(),
+            cancel_registry: TransferCancelRegistry::default(),
             event_tx,
         })
+    }
+
+    /// Cancels an active upload or download identified by `transfer_id` (`media_id`).
+    #[must_use]
+    pub fn cancel_transfer(&self, transfer_id: &str) -> bool {
+        self.cancel_registry.cancel(transfer_id)
     }
 
     pub(super) fn emit_progress(
