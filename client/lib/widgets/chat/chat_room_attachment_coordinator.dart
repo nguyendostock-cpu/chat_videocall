@@ -1,0 +1,214 @@
+import 'dart:async';
+
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
+import 'package:chat_client/shared/platform/media_picker_bridge.dart';
+import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/ui/adaptive_controls.dart';
+import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/media_lightbox_page.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+const String _kVisual = 'visual_media';
+const String _kDocument = 'document';
+const String _kCapture = 'capture_photo';
+const String _kSave = 'save';
+const String _kShare = 'share';
+const String _kOpen = 'open_external';
+
+/// Default Option P1 native picker implementation for `mediaFilePathPickerProvider`.
+Future<String?> defaultNativeMediaPathPicker(BuildContext context) async {
+  final picked = await showAttachmentSourcePicker(
+    context: context,
+    bridge: _readBridgeOrFallback(context),
+  );
+  return picked?.path;
+}
+
+/// Resolves an attachment candidate from native Option P1 picker or a test-overridden
+/// `mediaFilePathPickerProvider` callback.
+Future<PickedMediaFile?> pickAttachmentCandidate({
+  required BuildContext context,
+  required WidgetRef ref,
+  required Future<String?> Function(BuildContext) configuredPathPicker,
+  Offset? desktopAnchorPosition,
+}) async {
+  if (identical(configuredPathPicker, defaultNativeMediaPathPicker)) {
+    return showAttachmentSourcePicker(
+      context: context,
+      bridge: ref.read(mediaPickerBridgeProvider),
+      desktopAnchorPosition: desktopAnchorPosition,
+    );
+  }
+  final rawPath = await configuredPathPicker(context);
+  return (rawPath == null || rawPath.trim().isEmpty)
+      ? null
+      : PickedMediaFile.fromLocalPath(rawPath.trim());
+}
+
+/// Presents responsive attachment source selection (`< 720px` bottom sheet, `>= 720px` popover).
+Future<PickedMediaFile?> showAttachmentSourcePicker({
+  required BuildContext context,
+  required MediaPickerBridge bridge,
+  Offset? desktopAnchorPosition,
+  int maxBytes = kMaxMediaAttachmentBytes,
+}) async {
+  final size = MediaQuery.sizeOf(context);
+  final selectedAction = await showAdaptiveActionMenu(
+    context: context,
+    sheetTitle: L10nMediaMessages.resolve(L10nMediaMessages.pickerLimitNote),
+    globalPosition: size.width >= AppBreakpoints.mediumMinWidth
+        ? (desktopAnchorPosition ?? Offset(AppSpacing.lg, size.height - 120))
+        : null,
+    actions: <AdaptiveActionItem>[
+      AdaptiveActionItem(
+        id: _kVisual,
+        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerVisualMedia),
+        icon: Icons.photo_library_outlined,
+      ),
+      AdaptiveActionItem(
+        id: _kDocument,
+        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerDocument),
+        icon: Icons.insert_drive_file_outlined,
+      ),
+      AdaptiveActionItem(
+        id: _kCapture,
+        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerCapturePhoto),
+        icon: Icons.photo_camera_outlined,
+      ),
+    ],
+  );
+  if (selectedAction == null || !context.mounted) return null;
+  try {
+    return switch (selectedAction) {
+      _kVisual => await bridge.pickVisualMedia(maxBytes: maxBytes),
+      _kDocument => await bridge.pickDocument(maxBytes: maxBytes),
+      _kCapture => await bridge.capturePhoto(maxBytes: maxBytes),
+      _ => null,
+    };
+  } on MediaPickerException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(L10nMediaMessages.resolve(error.messageKey))));
+    }
+    return null;
+  }
+}
+
+/// Opens [MediaLightboxPage] for images, a clean file action sheet (zero path leak) for other
+/// attachments, or an expired-media dialog when [isExpired] is `true`.
+Future<void> openMediaViewerForMessage({
+  required BuildContext context,
+  required MessageDto message,
+  required bool isExpired,
+  required String? localPath,
+  MediaPickerBridge? bridge,
+}) async {
+  final cleanName = _resolveCleanMessageFileName(message);
+  if (isExpired) {
+    await _showNoticeDialog(context, cleanName, L10nKeys.resolve(L10nKeys.errorMediaExpired));
+    return;
+  }
+  if (localPath == null || localPath.trim().isEmpty) {
+    await _showNoticeDialog(
+      context,
+      cleanName,
+      L10nMediaMessages.resolve(L10nMediaMessages.errorDownloadFailed),
+    );
+    return;
+  }
+
+  final effectiveBridge = bridge ?? _readBridgeOrFallback(context);
+  final mime = message.media?.mimeType;
+  if (mime?.toLowerCase().startsWith('image/') ?? false) {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaLightboxPage(
+          localFilePath: localPath,
+          fileName: cleanName,
+          mimeType: mime,
+          caption: message.bodyText,
+          bridge: effectiveBridge,
+        ),
+      ),
+    );
+    return;
+  }
+  final sizeBytes = message.media?.sizeBytes ?? 0;
+  final action = await showAdaptiveActionMenu(
+    context: context,
+    sheetTitle: sizeBytes > 0 ? '$cleanName (${formatFileSize(sizeBytes)})' : cleanName,
+    actions: <AdaptiveActionItem>[
+      AdaptiveActionItem(
+        id: _kSave,
+        label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave),
+        icon: Icons.download_outlined,
+      ),
+      AdaptiveActionItem(
+        id: _kShare,
+        label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare),
+        icon: Icons.share_outlined,
+      ),
+      AdaptiveActionItem(
+        id: _kOpen,
+        label: L10nMediaMessages.resolve(L10nMediaMessages.actionOpenExternal),
+        icon: Icons.open_in_new,
+      ),
+    ],
+  );
+  if (action == _kSave) {
+    unawaited(
+      effectiveBridge.saveAsFile(
+        sourcePath: localPath,
+        suggestedFileName: cleanName,
+        mimeType: mime,
+      ),
+    );
+  } else if (action == _kShare) {
+    unawaited(effectiveBridge.shareFile(path: localPath, mimeType: mime, title: cleanName));
+  } else if (action == _kOpen) {
+    unawaited(effectiveBridge.openWithSystemApp(path: localPath, mimeType: mime));
+  }
+}
+
+Future<void> _showNoticeDialog(BuildContext context, String title, String content) {
+  final isApple = AppBreakpoints.isApplePlatform(Theme.of(context).platform);
+  final closeLabel = L10nMediaMessages.resolve(L10nMediaMessages.actionClose);
+  return showAdaptiveDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog.adaptive(
+      title: Text(title),
+      content: Text(content),
+      actions: <Widget>[
+        if (isApple)
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(closeLabel),
+          )
+        else
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: Text(closeLabel)),
+      ],
+    ),
+  );
+}
+
+String _resolveCleanMessageFileName(MessageDto message) {
+  final clean = extractCleanFileName(message.media?.fileName ?? '');
+  return clean.isNotEmpty && !looksLikeRawUuid(clean)
+      ? clean
+      : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName);
+}
+
+MediaPickerBridge _readBridgeOrFallback(BuildContext context) {
+  try {
+    return ProviderScope.containerOf(context, listen: false).read(mediaPickerBridgeProvider);
+  } on Object {
+    return MediaPickerBridge();
+  }
+}

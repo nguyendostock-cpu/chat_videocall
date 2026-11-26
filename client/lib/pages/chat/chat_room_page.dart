@@ -15,6 +15,7 @@ import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/pages/chat/chat_room_banners.dart';
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
+import 'package:chat_client/shared/platform/media_picker_bridge.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
@@ -24,7 +25,9 @@ import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_app_bar.dart';
+import 'package:chat_client/widgets/chat/chat_room_attachment_coordinator.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
+import 'package:chat_client/widgets/chat/composer_attachment_tray.dart';
 import 'package:chat_client/widgets/chat/message_bubble_list.dart';
 import 'package:chat_client/widgets/chat/message_composer_bar.dart';
 import 'package:chat_client/widgets/safety/report_abuse_dialog.dart';
@@ -62,6 +65,8 @@ class ChatRoomPage extends ConsumerStatefulWidget {
 
 class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   final _messageController = TextEditingController();
+  ComposerAttachmentDraft? _draft;
+  bool _isSendingMedia = false;
 
   ChatRoomArgs get _args =>
       ChatRoomArgs(conversationId: widget.conversationId, anchorRowId: widget.anchorRowId);
@@ -76,19 +81,19 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversationId != widget.conversationId) {
+      _clearDraft();
       _syncActiveConversation();
     }
   }
 
-  void _syncActiveConversation() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      ref.read(activeConversationIdProvider.notifier).setActive(widget.conversationId);
-    });
-  }
+  void _syncActiveConversation() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(activeConversationIdProvider.notifier).setActive(widget.conversationId);
+      });
 
   @override
   void dispose() {
+    _draft?.cleanupStagingIfNeeded(ref.read(mediaPickerBridgeProvider));
     _messageController.dispose();
     super.dispose();
   }
@@ -114,8 +119,11 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     try {
       final detail =
           await ref.read(chatCoreSdkProvider).getConversationDetails(widget.conversationId);
-      final localUserId = ref.read(authSessionProvider)?.user.id ?? '';
-      peerUserId = findDirectPeerUserId(detail: detail, localUserId: localUserId) ?? '';
+      peerUserId = findDirectPeerUserId(
+            detail: detail,
+            localUserId: ref.read(authSessionProvider)?.user.id ?? '',
+          ) ??
+          '';
     } on Object {
       // Keep empty peerUserId rather than misusing conversationId as userId.
     }
@@ -126,8 +134,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
           peerDisplayName: peerDisplayName,
           mediaKind: kind,
         );
-    if (!mounted || callId == null) return;
-    _pushCallPathIfNeeded(AppRoutes.callPath(callId));
+    if (mounted && callId != null) _pushCallPathIfNeeded(AppRoutes.callPath(callId));
   }
 
   Future<void> _handleGroupSfuCall(String roomTitle) async {
@@ -139,144 +146,159 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final joined = await ref
         .read(groupCallControllerProvider.notifier)
         .joinOrStartGroupCall(conversationId: widget.conversationId, roomTitle: roomTitle);
-    if (!mounted || joined) return;
-    final errMsg = ref.read(groupCallControllerProvider).errorMessage;
-    if (errMsg != null && errMsg.isNotEmpty) {
+    final errMsg = !joined ? ref.read(groupCallControllerProvider).errorMessage : null;
+    if (mounted && errMsg != null && errMsg.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errMsg)));
     }
   }
 
-  ConversationSummaryDto? _findConversation(
-    AsyncValue<List<ConversationSummaryDto>> conversationsAsync,
-  ) {
-    final conversations = conversationsAsync.asData?.value;
-    if (conversations == null) return null;
-    for (final item in conversations) {
-      if (item.id == widget.conversationId) return item;
-    }
-    return null;
-  }
+  ConversationSummaryDto? _findConversation(AsyncValue<List<ConversationSummaryDto>> async) =>
+      async.asData?.value.where((item) => item.id == widget.conversationId).firstOrNull;
 
-  String _resolveConversationTitle(AsyncValue<List<ConversationSummaryDto>> conversationsAsync) =>
-      safeConversationTitle(
-        title: _findConversation(conversationsAsync)?.title,
-        isGroup: widget.isGroup,
-      );
+  String _resolveConversationTitle(AsyncValue<List<ConversationSummaryDto>> async) =>
+      safeConversationTitle(title: _findConversation(async)?.title, isGroup: widget.isGroup);
 
   Map<String, String> _resolveMemberNames() {
-    final detailsProvider = groupDetailsProvider(widget.conversationId);
-    if (!ref.exists(detailsProvider)) return const <String, String>{};
-    final detail = ref.watch(detailsProvider).asData?.value;
-    if (detail == null || detail.members.isEmpty) return const <String, String>{};
+    final p = groupDetailsProvider(widget.conversationId);
+    final members = ref.exists(p) ? ref.watch(p).asData?.value.members : null;
+    if (members == null || members.isEmpty) return const <String, String>{};
     return <String, String>{
-      for (final member in detail.members)
-        if (member.displayName.trim().isNotEmpty) member.userId: member.displayName.trim(),
+      for (final m in members)
+        if (m.displayName.trim().isNotEmpty) m.userId: m.displayName.trim(),
     };
   }
 
-  Future<void> _openReportDialog({String? messageId, String? targetUserId}) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => ReportAbuseDialog(
-        onSubmitReport: (reason, details) async {
-          final reportId = await ref.read(safetyControllerProvider.notifier).submitReport(
-                reason: reason,
-                conversationId: widget.conversationId,
-                messageId: messageId,
-                targetUserId: targetUserId,
-                details: details,
-              );
-          if (reportId != null) return null;
-          return ref.read(safetyControllerProvider).errorMessage ?? 'Không thể gửi báo cáo.';
-        },
-      ),
-    );
+  Future<void> _openReportDialog({String? messageId, String? targetUserId}) => showDialog<void>(
+        context: context,
+        builder: (_) => ReportAbuseDialog(
+          onSubmitReport: (reason, details) async {
+            final notifier = ref.read(safetyControllerProvider.notifier);
+            final id = await notifier.submitReport(
+              reason: reason,
+              conversationId: widget.conversationId,
+              messageId: messageId,
+              targetUserId: targetUserId,
+              details: details,
+            );
+            return id != null
+                ? null
+                : (ref.read(safetyControllerProvider).errorMessage ?? 'Không thể gửi báo cáo.');
+          },
+        ),
+      );
+
+  void _clearDraft({bool cleanupStaging = true}) {
+    final prev = _draft;
+    if (prev == null) return;
+    _draft = null;
+    if (mounted) setState(() {});
+    if (cleanupStaging) prev.cleanupStagingIfNeeded(ref.read(mediaPickerBridgeProvider));
   }
 
-  Future<void> _sendText() async {
+  Future<void> _sendComposer() async {
+    final draft = _draft;
     final text = _messageController.text;
-    if (text.trim().isEmpty) return;
+    if (draft == null) {
+      if (text.trim().isEmpty) return;
+      _messageController.clear();
+      await ref.read(chatRoomProvider(_args).notifier).sendTextMessage(text);
+      return;
+    }
+    if (_isSendingMedia || !draft.canSend) return;
     _messageController.clear();
-    await ref.read(chatRoomProvider(_args).notifier).sendTextMessage(text);
+    _isSendingMedia = true;
+    _clearDraft(cleanupStaging: false);
+    try {
+      await draft.dispatchSend(
+        send: ref.read(chatRoomProvider(_args).notifier).sendMediaFile,
+        bridge: ref.read(mediaPickerBridgeProvider),
+        rawCaption: text,
+      );
+    } finally {
+      if (mounted) setState(() => _isSendingMedia = false);
+    }
   }
 
-  Future<void> _pickAndSendMedia() async {
-    final picker = ref.read(mediaFilePathPickerProvider);
-    final filePath = await picker(context);
-    if (!mounted || filePath == null || filePath.trim().isEmpty) return;
-    await ref.read(chatRoomProvider(_args).notifier).sendMediaFile(filePath.trim());
+  Future<void> _pickAttachment() async {
+    final picked = await pickAttachmentCandidate(
+      context: context,
+      ref: ref,
+      configuredPathPicker: ref.read(mediaFilePathPickerProvider),
+    );
+    if (!mounted || picked == null) return;
+    _clearDraft();
+    setState(() => _draft = ComposerAttachmentDraft.fromFile(picked));
   }
 
   Future<void> _openEditDialog(MessageDto msg) async {
-    final serverMsgId = msg.serverMsgId;
-    if (serverMsgId == null) return;
-    final newBody = await showDialog<String>(
+    if (msg.serverMsgId == null) return;
+    final body = await showDialog<String>(
       context: context,
       builder: (_) => EditMessageDialog(initialBody: msg.bodyText ?? ''),
     );
-    if (!mounted || newBody == null) return;
-    await ref.read(chatRoomProvider(_args).notifier).editMessage(serverMsgId, newBody);
+    if (mounted && body != null) {
+      await ref.read(chatRoomProvider(_args).notifier).editMessage(msg.serverMsgId!, body);
+    }
   }
 
   Future<void> _openMediaViewer(MessageDto msg) async {
     final mediaId = msg.mediaId ?? msg.media?.mediaId;
     if (mediaId == null) return;
-    final localPath = await ref.read(chatRoomProvider(_args).notifier).downloadMedia(mediaId);
+    final room = ref.read(chatRoomProvider(_args));
+    final cached = room.downloadedMediaPaths[mediaId];
+    final localPath =
+        cached ?? await ref.read(chatRoomProvider(_args).notifier).downloadMedia(mediaId);
     if (!mounted) return;
-    if (localPath != null) {
+    if (cached == null && localPath != null) {
       unawaited(ref.read(storagePressureControllerProvider.notifier).refresh());
     }
-    final isExpired = ref.read(chatRoomProvider(_args)).mediaExpiredIds.contains(mediaId);
-    await showMediaViewerDialog(
+    await openMediaViewerForMessage(
       context: context,
       message: msg,
-      isExpired: isExpired,
+      isExpired: ref.read(chatRoomProvider(_args)).mediaExpiredIds.contains(mediaId),
       localPath: localPath,
+      bridge: ref.read(mediaPickerBridgeProvider),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final provider = chatRoomProvider(_args);
-    final room = ref.watch(provider);
+    final room = ref.watch(chatRoomProvider(_args));
     final connectionState = ref.watch(connectionStateProvider);
     final roomTitle = ref.watch(conversationListProvider.select(_resolveConversationTitle));
     final e2eeState = ref.watch(e2eeControllerProvider(widget.conversationId));
 
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final isCompactApple = AppBreakpoints.isApplePlatform(Theme.of(context).platform) &&
-            constraints.maxWidth < AppBreakpoints.mediumMinWidth;
-        return Scaffold(
-          appBar: ChatRoomAppBar(
-            conversationId: widget.conversationId,
-            roomTitle: roomTitle,
-            isGroup: widget.isGroup,
-            embeddedMode: widget.embeddedMode,
-            isCompactApple: isCompactApple,
-            showFullGroupCallLabel: constraints.maxWidth >= 480,
-            conversationRemoved: room.conversationRemoved,
-            connectionState: connectionState,
-            e2eeEnabled: e2eeState.enabled,
-            hasKeyChangeWarning: e2eeState.hasUnverifiedKeyChange,
-            onOpenSafetyNumber: () => unawaited(
-              showSafetyNumberDialog(context: context, conversationId: widget.conversationId),
-            ),
-            onBackPressed: widget.onBackPressed,
-            onStartGroupSfuCall: () => unawaited(_handleGroupSfuCall(roomTitle)),
-            onStartAudioCall: () => unawaited(_startCall(CallMediaKind.audio, roomTitle)),
-            onStartVideoCall: () => unawaited(_startCall(CallMediaKind.video, roomTitle)),
-            onOpenSearch: widget.onOpenSearch ??
-                () => unawaited(
-                      context.push(AppRoutes.searchPath(conversationId: widget.conversationId)),
-                    ),
-            onOpenReport: () => unawaited(_openReportDialog()),
-            onToggleInspector: widget.onToggleInspector ??
-                () => unawaited(context.push(AppRoutes.groupDetailsPath(widget.conversationId))),
+      builder: (context, constraints) => Scaffold(
+        appBar: ChatRoomAppBar(
+          conversationId: widget.conversationId,
+          roomTitle: roomTitle,
+          isGroup: widget.isGroup,
+          embeddedMode: widget.embeddedMode,
+          isCompactApple: AppBreakpoints.isApplePlatform(Theme.of(context).platform) &&
+              constraints.maxWidth < AppBreakpoints.mediumMinWidth,
+          showFullGroupCallLabel: constraints.maxWidth >= 480,
+          conversationRemoved: room.conversationRemoved,
+          connectionState: connectionState,
+          e2eeEnabled: e2eeState.enabled,
+          hasKeyChangeWarning: e2eeState.hasUnverifiedKeyChange,
+          onOpenSafetyNumber: () => unawaited(
+            showSafetyNumberDialog(context: context, conversationId: widget.conversationId),
           ),
-          body: _buildRoomBody(context, room, roomTitle),
-        );
-      },
+          onBackPressed: widget.onBackPressed,
+          onStartGroupSfuCall: () => unawaited(_handleGroupSfuCall(roomTitle)),
+          onStartAudioCall: () => unawaited(_startCall(CallMediaKind.audio, roomTitle)),
+          onStartVideoCall: () => unawaited(_startCall(CallMediaKind.video, roomTitle)),
+          onOpenSearch: widget.onOpenSearch ??
+              () => unawaited(
+                    context.push(AppRoutes.searchPath(conversationId: widget.conversationId)),
+                  ),
+          onOpenReport: () => unawaited(_openReportDialog()),
+          onToggleInspector: widget.onToggleInspector ??
+              () => unawaited(context.push(AppRoutes.groupDetailsPath(widget.conversationId))),
+        ),
+        body: _buildRoomBody(context, room, roomTitle),
+      ),
     );
   }
 
@@ -287,6 +309,7 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
     final storageHealth = ref.watch(storagePressureControllerProvider);
     final storageNotifier = ref.read(storagePressureControllerProvider.notifier);
     final myRole = ref.watch(conversationListProvider.select((v) => _findConversation(v)?.myRole));
+    final draft = _draft;
 
     return Column(
       children: <Widget>[
@@ -325,6 +348,10 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                   memberNamesById: _resolveMemberNames(),
                   highlightedRowId: room.highlightedRowId,
                   mediaExpiredIds: room.mediaExpiredIds,
+                  mediaProgress: room.mediaProgress,
+                  downloadedMediaPaths: room.downloadedMediaPaths,
+                  thumbnailPaths: room.thumbnailPaths,
+                  failedMediaIds: room.failedMediaIds,
                   hasMoreOlder: room.hasMoreOlder,
                   isLoadingMore: room.isLoadingMore,
                   desyncMessageIds: e2eeState.desyncMessageIds,
@@ -336,6 +363,8 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
                   onEditMessage: (msg) => unawaited(_openEditDialog(msg)),
                   onRevokeMessage: (id) => unawaited(roomNotifier.revokeMessage(id)),
                   onOpenMedia: (msg) => unawaited(_openMediaViewer(msg)),
+                  onCancelMediaTransfer: (id) => unawaited(roomNotifier.cancelMediaTransfer(id)),
+                  onRequestThumbnail: (id) => unawaited(roomNotifier.loadMediaThumbnail(id)),
                   onReportMessage: (msg) => unawaited(
                     _openReportDialog(messageId: msg.serverMsgId, targetUserId: msg.senderId),
                   ),
@@ -344,8 +373,19 @@ class _ChatRoomPageState extends ConsumerState<ChatRoomPage> {
         MessageComposerBar(
           controller: _messageController,
           enabled: !room.conversationRemoved,
-          onAttachMedia: () => unawaited(_pickAndSendMedia()),
-          onSendText: () => unawaited(_sendText()),
+          hasPendingAttachment: draft != null,
+          canSendPendingAttachment: (draft?.canSend ?? false) && !_isSendingMedia,
+          attachmentTray: draft == null
+              ? null
+              : ComposerAttachmentTray.fromDraft(
+                  draft: draft,
+                  e2eeEnabled: e2eeState.enabled,
+                  onPreserveOriginalChanged: (v) =>
+                      setState(() => _draft = draft.withPreserveOriginal(v)),
+                  onRemove: _clearDraft,
+                ),
+          onAttachMedia: () => unawaited(_pickAttachment()),
+          onSendText: () => unawaited(_sendComposer()),
         ),
       ],
     );

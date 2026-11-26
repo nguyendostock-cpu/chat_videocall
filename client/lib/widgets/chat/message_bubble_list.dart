@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_events.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_avatar.dart';
@@ -45,6 +46,12 @@ class MessageBubbleList extends StatefulWidget {
     this.desyncMessageIds = const <String>{},
     this.resyncingMessageIds = const <String>{},
     this.onRetryDesync,
+    this.mediaProgress = const <String, MediaTransferProgressEvent>{},
+    this.downloadedMediaPaths = const <String, String>{},
+    this.thumbnailPaths = const <String, String>{},
+    this.failedMediaIds = const <String>{},
+    this.onCancelMediaTransfer,
+    this.onRequestThumbnail,
     super.key,
   });
 
@@ -70,6 +77,12 @@ class MessageBubbleList extends StatefulWidget {
   final Set<String> desyncMessageIds;
   final Set<String> resyncingMessageIds;
   final ValueChanged<String>? onRetryDesync;
+  final Map<String, MediaTransferProgressEvent> mediaProgress;
+  final Map<String, String> downloadedMediaPaths;
+  final Map<String, String> thumbnailPaths;
+  final Set<String> failedMediaIds;
+  final ValueChanged<String>? onCancelMediaTransfer;
+  final ValueChanged<String>? onRequestThumbnail;
 
   @override
   State<MessageBubbleList> createState() => _MessageBubbleListState();
@@ -287,6 +300,16 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
       onOpenMedia: widget.onOpenMedia,
       onReportMessage: widget.onReportMessage,
       onCopyMessage: widget.onCopyMessage,
+      mediaProgress: mediaId != null ? widget.mediaProgress[mediaId] : null,
+      localMediaPath: mediaId != null ? widget.downloadedMediaPaths[mediaId] : null,
+      thumbnailPath: mediaId != null ? widget.thumbnailPaths[mediaId] : null,
+      isMediaFailed: mediaId != null && widget.failedMediaIds.contains(mediaId),
+      onCancelMediaTransfer: mediaId != null && widget.onCancelMediaTransfer != null
+          ? () => widget.onCancelMediaTransfer!(mediaId)
+          : null,
+      onRequestThumbnail: mediaId != null && widget.onRequestThumbnail != null
+          ? () => widget.onRequestThumbnail!(mediaId)
+          : null,
     );
 
     final padding = EdgeInsets.only(top: isFirstInGroup ? 10.0 : 2.0);

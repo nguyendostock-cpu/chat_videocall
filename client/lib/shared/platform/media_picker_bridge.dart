@@ -1,0 +1,274 @@
+import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+const String kMediaPickerChannelName = 'chat.videocall/media_picker';
+const String kMediaActionsChannelName = 'chat.videocall/media_actions';
+const int kMaxMediaAttachmentBytes = 25 * 1024 * 1024;
+
+const Set<String> kForbiddenAttachmentExtensions = <String>{
+  '.exe',
+  '.msi',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.elf',
+  '.dll',
+  '.so',
+  '.dylib',
+  '.html',
+  '.htm',
+  '.svg',
+  '.js',
+  '.wasm',
+};
+
+const Set<String> _kForbiddenMimes = <String>{
+  'image/svg+xml',
+  'text/html',
+  'application/javascript',
+  'text/javascript',
+  'application/wasm',
+  'application/x-msdownload',
+  'application/x-executable',
+};
+
+enum MediaPickerErrorCode { payloadTooLarge, permissionDenied, unavailable, platformError }
+
+class MediaPickerException implements Exception {
+  const MediaPickerException(this.code, [this.message]);
+
+  final MediaPickerErrorCode code;
+  final String? message;
+
+  String get messageKey => switch (code) {
+        MediaPickerErrorCode.payloadTooLarge => L10nMediaMessages.errorTooLarge,
+        MediaPickerErrorCode.permissionDenied => L10nMediaMessages.errorPermissionDenied,
+        MediaPickerErrorCode.unavailable => L10nMediaMessages.errorUnavailable,
+        MediaPickerErrorCode.platformError => L10nMediaMessages.errorInvalidFile,
+      };
+}
+
+class PickedMediaFile {
+  const PickedMediaFile({
+    required this.path,
+    required this.fileName,
+    required this.mimeType,
+    required this.sizeBytes,
+    this.isStaging = false,
+  });
+
+  factory PickedMediaFile.fromLocalPath(
+    String localPath, {
+    int sizeBytes = 0,
+    bool isStaging = false,
+  }) {
+    final trimmed = localPath.trim();
+    final name = extractCleanFileName(trimmed);
+    return PickedMediaFile(
+      path: trimmed,
+      fileName: name,
+      mimeType: inferMimeTypeFromFileName(name),
+      sizeBytes: sizeBytes,
+      isStaging: isStaging,
+    );
+  }
+
+  final String path;
+  final String fileName;
+  final String mimeType;
+  final int sizeBytes;
+  final bool isStaging;
+
+  bool get isImage => mimeType.toLowerCase().startsWith('image/');
+  String get cleanFileName => extractCleanFileName(fileName.isNotEmpty ? fileName : path);
+
+  static PickedMediaFile? fromChannelMap(Map<Object?, Object?>? raw) {
+    final path = raw?['path'];
+    if (path is! String || path.trim().isEmpty) return null;
+    final rawName = raw!['fileName'];
+    final rawMime = raw['mimeType'];
+    final rawSize = raw['sizeBytes'];
+    final name = rawName is String && rawName.trim().isNotEmpty
+        ? rawName.trim()
+        : extractCleanFileName(path);
+    final mime = rawMime is String && rawMime.trim().isNotEmpty
+        ? rawMime.trim()
+        : inferMimeTypeFromFileName(name);
+    return PickedMediaFile(
+      path: path.trim(),
+      fileName: name,
+      mimeType: mime,
+      sizeBytes: rawSize is num && rawSize > 0 ? rawSize.toInt() : 0,
+      isStaging: raw['isStaging'] == true,
+    );
+  }
+}
+
+enum AttachmentValidationIssue { none, invalidPath, tooLarge, forbiddenExtension }
+
+class AttachmentValidationResult {
+  const AttachmentValidationResult({required this.issue, this.messageKey});
+
+  static const AttachmentValidationResult valid = AttachmentValidationResult(
+    issue: AttachmentValidationIssue.none,
+  );
+
+  final AttachmentValidationIssue issue;
+  final String? messageKey;
+  bool get isValid => issue == AttachmentValidationIssue.none;
+}
+
+/// Validates a picked attachment candidate against size caps and forbidden executable/web formats.
+AttachmentValidationResult validateAttachmentCandidate(
+  PickedMediaFile candidate, {
+  int maxBytes = kMaxMediaAttachmentBytes,
+}) {
+  if (candidate.path.trim().isEmpty) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.invalidPath,
+      messageKey: L10nMediaMessages.errorInvalidFile,
+    );
+  }
+  if (candidate.sizeBytes > maxBytes) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.tooLarge,
+      messageKey: L10nMediaMessages.errorTooLarge,
+    );
+  }
+  if (_kForbiddenMimes.contains(candidate.mimeType.trim().toLowerCase()) ||
+      kForbiddenAttachmentExtensions.contains(_ext(candidate.cleanFileName)) ||
+      kForbiddenAttachmentExtensions.contains(_ext(candidate.path))) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.forbiddenExtension,
+      messageKey: L10nMediaMessages.errorForbiddenExtension,
+    );
+  }
+  return AttachmentValidationResult.valid;
+}
+
+/// Extracts only the final filename segment, stripping any Unix/Windows directory prefixes.
+String extractCleanFileName(String rawValue) {
+  final normalized = rawValue.trim().replaceAll('\\', '/');
+  final slash = normalized.lastIndexOf('/');
+  return (slash >= 0 ? normalized.substring(slash + 1) : normalized).trim();
+}
+
+/// Best-effort MIME inference from filename extension for local paths.
+String inferMimeTypeFromFileName(String fileName) => switch (_ext(fileName)) {
+      '.jpg' || '.jpeg' => 'image/jpeg',
+      '.png' => 'image/png',
+      '.webp' => 'image/webp',
+      '.gif' => 'image/gif',
+      '.heic' || '.heif' => 'image/heic',
+      '.mp4' || '.m4v' || '.mov' => 'video/mp4',
+      '.webm' => 'video/webm',
+      '.mp3' || '.m4a' || '.aac' || '.ogg' || '.wav' => 'audio/mpeg',
+      '.pdf' => 'application/pdf',
+      _ => 'application/octet-stream',
+    };
+
+String _ext(String fileName) {
+  final clean = extractCleanFileName(fileName).toLowerCase();
+  final dot = clean.lastIndexOf('.');
+  return (dot <= 0 || dot >= clean.length - 1) ? '' : clean.substring(dot);
+}
+
+/// Native 5-OS MethodChannel bridge for `chat.videocall/media_picker` & `media_actions`.
+class MediaPickerBridge {
+  MediaPickerBridge({MethodChannel? pickerChannel, MethodChannel? actionsChannel})
+      : _picker = pickerChannel ?? const MethodChannel(kMediaPickerChannelName),
+        _actions = actionsChannel ?? const MethodChannel(kMediaActionsChannelName);
+
+  final MethodChannel _picker;
+  final MethodChannel _actions;
+
+  Future<PickedMediaFile?> pickVisualMedia({
+    int maxBytes = kMaxMediaAttachmentBytes,
+    bool allowVideo = true,
+  }) =>
+      _pick('pickVisualMedia', <String, Object?>{'maxBytes': maxBytes, 'allowVideo': allowVideo});
+
+  Future<PickedMediaFile?> pickDocument({int maxBytes = kMaxMediaAttachmentBytes}) =>
+      _pick('pickDocument', <String, Object?>{'maxBytes': maxBytes});
+
+  Future<PickedMediaFile?> capturePhoto({int maxBytes = kMaxMediaAttachmentBytes}) =>
+      _pick('capturePhoto', <String, Object?>{'maxBytes': maxBytes});
+
+  Future<PickedMediaFile?> readClipboardImage({int maxBytes = kMaxMediaAttachmentBytes}) async {
+    try {
+      return await _pick('readClipboardImage', <String, Object?>{'maxBytes': maxBytes});
+    } on MediaPickerException catch (e) {
+      if (e.code == MediaPickerErrorCode.unavailable) return null;
+      rethrow;
+    }
+  }
+
+  Future<bool> cleanupStagingFile(String path) =>
+      _bool(_picker, 'cleanupStagingFile', path, <String, Object?>{'path': path});
+
+  Future<bool> openWithSystemApp({required String path, String? mimeType}) => _bool(
+        _actions,
+        'openWithSystemApp',
+        path,
+        <String, Object?>{'path': path, 'mimeType': mimeType},
+      );
+
+  Future<String?> saveAsFile({
+    required String sourcePath,
+    required String suggestedFileName,
+    String? mimeType,
+  }) async {
+    if (sourcePath.trim().isEmpty) return null;
+    try {
+      return await _actions.invokeMethod<String>('saveAsFile', <String, Object?>{
+        'sourcePath': sourcePath,
+        'suggestedFileName': extractCleanFileName(suggestedFileName),
+        'mimeType': mimeType,
+      });
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<bool> shareFile({required String path, String? mimeType, String? title}) => _bool(
+        _actions,
+        'shareFile',
+        path,
+        <String, Object?>{'path': path, 'mimeType': mimeType, 'title': title},
+      );
+
+  Future<PickedMediaFile?> _pick(String method, Map<String, Object?> args) async {
+    try {
+      return PickedMediaFile.fromChannelMap(
+        await _picker.invokeMapMethod<Object?, Object?>(method, args),
+      );
+    } on MissingPluginException {
+      throw const MediaPickerException(MediaPickerErrorCode.unavailable);
+    } on PlatformException catch (error) {
+      final code = switch (error.code) {
+        'PAYLOAD_TOO_LARGE' => MediaPickerErrorCode.payloadTooLarge,
+        'PERMISSION_DENIED' => MediaPickerErrorCode.permissionDenied,
+        'UNAVAILABLE' => MediaPickerErrorCode.unavailable,
+        _ => MediaPickerErrorCode.platformError,
+      };
+      throw MediaPickerException(code, error.message);
+    }
+  }
+
+  Future<bool> _bool(
+    MethodChannel ch,
+    String method,
+    String path,
+    Map<String, Object?> args,
+  ) async {
+    if (path.trim().isEmpty) return false;
+    try {
+      return (await ch.invokeMethod<bool>(method, args)) ?? false;
+    } on Object {
+      return false;
+    }
+  }
+}
+
+final mediaPickerBridgeProvider = Provider<MediaPickerBridge>((ref) => MediaPickerBridge());

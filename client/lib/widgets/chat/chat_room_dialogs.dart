@@ -1,67 +1,17 @@
-import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/platform/media_picker_bridge.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
-import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/chat_room_attachment_coordinator.dart';
 import 'package:chat_client/widgets/chat/user_picker_sheet.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Injectable local file-path picker for Media Upload (`US-012`: path-only across FFI).
+/// Defaults to the Option P1 native picker sheet (`showAttachmentSourcePicker`).
 final mediaFilePathPickerProvider = Provider<Future<String?> Function(BuildContext)>((ref) {
-  return (context) {
-    return showDialog<String>(
-      context: context,
-      builder: (_) => const MediaPathPickerDialog(),
-    );
-  };
+  return defaultNativeMediaPathPicker;
 });
-
-/// Prompts the user for a local media file path to stream through `core-sdk`.
-class MediaPathPickerDialog extends StatefulWidget {
-  const MediaPathPickerDialog({super.key});
-
-  @override
-  State<MediaPathPickerDialog> createState() => _MediaPathPickerDialogState();
-}
-
-class _MediaPathPickerDialogState extends State<MediaPathPickerDialog> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Chọn đường dẫn tệp đính kèm'),
-      content: TextField(
-        controller: _controller,
-        decoration: const InputDecoration(
-          labelText: 'Đường dẫn tệp cục bộ',
-          hintText: '/path/to/image.jpg',
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Hủy'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final path = _controller.text.trim();
-            Navigator.of(context).pop(path.isEmpty ? null : path);
-          },
-          child: const Text('Gửi'),
-        ),
-      ],
-    );
-  }
-}
 
 /// Dialog for creating a new 1-1 or group conversation by searching `@username` / display name.
 class CreateConversationDialog extends StatefulWidget {
@@ -101,13 +51,12 @@ class _CreateConversationDialogState extends State<CreateConversationDialog> {
     );
     if (ids.isEmpty) return;
     final title = _titleController.text.trim();
-    Navigator.of(context).pop(
-      (
-        isGroup: _isGroup,
-        title: _isGroup && title.isNotEmpty ? title : null,
-        memberIds: _isGroup ? ids : <String>[ids.first],
-      ),
+    final result = (
+      isGroup: _isGroup,
+      title: _isGroup && title.isNotEmpty ? title : null,
+      memberIds: _isGroup ? ids : <String>[ids.first],
     );
+    Navigator.of(context).pop(result);
   }
 
   @override
@@ -163,14 +112,8 @@ class _CreateConversationDialogState extends State<CreateConversationDialog> {
         ),
       ),
       actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Hủy'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('Tạo'),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Hủy')),
+        FilledButton(onPressed: _submit, child: const Text('Tạo')),
       ],
     );
   }
@@ -178,10 +121,7 @@ class _CreateConversationDialogState extends State<CreateConversationDialog> {
 
 /// Dialog for editing an existing sent text message within the 24-hour edit window.
 class EditMessageDialog extends StatefulWidget {
-  const EditMessageDialog({
-    required this.initialBody,
-    super.key,
-  });
+  const EditMessageDialog({required this.initialBody, super.key});
 
   final String initialBody;
 
@@ -214,10 +154,7 @@ class _EditMessageDialogState extends State<EditMessageDialog> {
         decoration: const InputDecoration(hintText: 'Nhập nội dung tin nhắn...'),
       ),
       actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Hủy'),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Hủy')),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text),
           child: const Text('Lưu'),
@@ -227,39 +164,20 @@ class _EditMessageDialogState extends State<EditMessageDialog> {
   }
 }
 
-/// Displays the downloaded attachment path or expired-media error notice.
+/// Opens the clean media Lightbox (for images), native File Action Sheet (for files), or
+/// expired-media dialog without ever disclosing local filesystem paths.
 Future<void> showMediaViewerDialog({
   required BuildContext context,
   required MessageDto message,
   required bool isExpired,
   required String? localPath,
+  MediaPickerBridge? bridge,
 }) {
-  final isApple = AppBreakpoints.isApplePlatform(Theme.of(context).platform);
-  final contentText = isExpired
-      ? L10nKeys.resolve(L10nKeys.errorMediaExpired)
-      : (localPath != null ? 'Đã tải về bộ nhớ đệm: $localPath' : 'Không thể tải tệp đính kèm.');
-
-  return showAdaptiveDialog<void>(
+  return openMediaViewerForMessage(
     context: context,
-    builder: (dialogContext) {
-      return AlertDialog.adaptive(
-        title: Text(message.media?.fileName ?? 'Tệp đính kèm'),
-        content: Text(contentText),
-        actions: isApple
-            ? <Widget>[
-                CupertinoDialogAction(
-                  isDefaultAction: true,
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Đóng'),
-                ),
-              ]
-            : <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Đóng'),
-                ),
-              ],
-      );
-    },
+    message: message,
+    isExpired: isExpired,
+    localPath: localPath,
+    bridge: bridge,
   );
 }

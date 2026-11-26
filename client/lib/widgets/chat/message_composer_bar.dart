@@ -1,9 +1,10 @@
+import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Bottom tonal message composer bar with attachment picker and desktop `Enter` / `Shift+Enter`.
+/// Bottom tonal message composer bar with attachment staging tray and desktop `Enter`/`Shift+Enter`.
 class MessageComposerBar extends StatefulWidget {
   const MessageComposerBar({
     required this.controller,
@@ -11,6 +12,9 @@ class MessageComposerBar extends StatefulWidget {
     required this.onAttachMedia,
     required this.onSendText,
     this.focusNode,
+    this.hasPendingAttachment = false,
+    this.canSendPendingAttachment = false,
+    this.attachmentTray,
     super.key,
   });
 
@@ -19,6 +23,9 @@ class MessageComposerBar extends StatefulWidget {
   final VoidCallback onAttachMedia;
   final VoidCallback onSendText;
   final FocusNode? focusNode;
+  final bool hasPendingAttachment;
+  final bool canSendPendingAttachment;
+  final Widget? attachmentTray;
 
   @override
   State<MessageComposerBar> createState() => _MessageComposerBarState();
@@ -37,6 +44,12 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
     super.dispose();
   }
 
+  bool _canSubmit(String text) {
+    if (!widget.enabled) return false;
+    if (widget.hasPendingAttachment) return widget.canSendPendingAttachment;
+    return text.trim().isNotEmpty;
+  }
+
   KeyEventResult _handleDesktopKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
@@ -50,7 +63,7 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
       return KeyEventResult.ignored;
     }
 
-    if (widget.enabled) {
+    if (_canSubmit(widget.controller.text)) {
       widget.onSendText();
       _effectiveFocusNode.requestFocus();
     }
@@ -66,25 +79,37 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
     return Material(
       color: colors.surfaceContainerLow,
       child: DecoratedBox(
-        decoration: BoxDecoration(border: Border(top: BorderSide(color: colors.outlineVariant))),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                IconButton(
-                  tooltip: 'Đính kèm tệp',
-                  style: IconButton.styleFrom(minimumSize: Size.square(targetSize)),
-                  onPressed: widget.enabled ? widget.onAttachMedia : null,
-                  icon: const Icon(Icons.attach_file),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (widget.attachmentTray != null) widget.attachmentTray!,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.sm,
                 ),
-                Expanded(child: _buildPillField(colors, isDesktop)),
-                const SizedBox(width: AppSpacing.sm),
-                _buildSendButton(colors, isDesktop, targetSize),
-              ],
-            ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    IconButton(
+                      tooltip: 'Đính kèm tệp',
+                      style: IconButton.styleFrom(minimumSize: Size.square(targetSize)),
+                      onPressed: widget.enabled ? widget.onAttachMedia : null,
+                      icon: const Icon(Icons.attach_file),
+                    ),
+                    Expanded(child: _buildPillField(colors, isDesktop)),
+                    const SizedBox(width: AppSpacing.sm),
+                    _buildSendButton(colors, isDesktop, targetSize),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -92,6 +117,9 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
   }
 
   Widget _buildPillField(ColorScheme colors, bool isDesktop) {
+    final hintText = widget.hasPendingAttachment
+        ? L10nMediaMessages.resolve(L10nMediaMessages.stagingCaptionHint)
+        : 'Nhập tin nhắn...';
     final textField = TextField(
       controller: widget.controller,
       focusNode: _effectiveFocusNode,
@@ -100,16 +128,20 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
       maxLines: isDesktop ? 5 : 4,
       keyboardType: isDesktop ? TextInputType.multiline : TextInputType.text,
       textInputAction: isDesktop ? TextInputAction.newline : TextInputAction.send,
-      decoration: const InputDecoration(
-        hintText: 'Nhập tin nhắn...',
+      decoration: InputDecoration(
+        hintText: hintText,
         filled: false,
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
-        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         isDense: true,
       ),
-      onSubmitted: isDesktop ? null : (_) => widget.onSendText(),
+      onSubmitted: isDesktop
+          ? null
+          : (_) {
+              if (_canSubmit(widget.controller.text)) widget.onSendText();
+            },
     );
 
     return ListenableBuilder(
@@ -136,7 +168,7 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
       builder: (context, value, _) {
-        final isActive = widget.enabled && value.text.trim().isNotEmpty;
+        final isActive = _canSubmit(value.text);
         final bg = isActive ? colors.primary : colors.surfaceContainerHigh;
         final fg = isActive ? colors.onPrimary : colors.onSurfaceVariant;
         return AnimatedContainer(
