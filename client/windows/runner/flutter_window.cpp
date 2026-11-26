@@ -38,10 +38,13 @@ bool FlutterWindow::Create(const wchar_t* title, int width, int height) {
   }
 
   RegisterPlugins(flutter_controller_->engine());
+  auto* messenger = flutter_controller_->engine()->messenger();
   desktop_call_bridge_ = std::make_unique<DesktopCallBridge>(
-      flutter_controller_->engine()->messenger(),
+      messenger,
       flutter_controller_->engine()->texture_registrar(),
       hwnd_);
+  platform_storage_channel_ = std::make_unique<PlatformStorageChannel>(messenger);
+  media_picker_channel_ = std::make_unique<MediaPickerChannel>(messenger, hwnd_);
 
   SetParent(flutter_controller_->view()->GetNativeWindow(), hwnd_);
   ShowWindow(hwnd_, SW_SHOW);
@@ -49,6 +52,8 @@ bool FlutterWindow::Create(const wchar_t* title, int width, int height) {
 }
 
 void FlutterWindow::Destroy() {
+  media_picker_channel_.reset();
+  platform_storage_channel_.reset();
   desktop_call_bridge_.reset();
   flutter_controller_.reset();
   if (hwnd_ != nullptr) {

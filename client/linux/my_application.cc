@@ -4,11 +4,15 @@
 
 #include "desktop_call_bridge.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "media_picker_channel.h"
+#include "platform_storage_channel.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   DesktopCallBridge* call_bridge;
+  LinuxPlatformStorageChannel* storage_channel;
+  LinuxMediaPickerChannel* media_picker_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -33,10 +37,13 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   FlEngine* engine = fl_view_get_engine(view);
+  FlBinaryMessenger* messenger = fl_engine_get_binary_messenger(engine);
   self->call_bridge = desktop_call_bridge_new(
-      fl_engine_get_binary_messenger(engine),
+      messenger,
       fl_engine_get_texture_registrar(engine),
       window);
+  self->storage_channel = linux_platform_storage_channel_new(messenger);
+  self->media_picker_channel = linux_media_picker_channel_new(messenger, window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -61,6 +68,14 @@ static gboolean my_application_local_command_line(GApplication* application,
 
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->media_picker_channel != nullptr) {
+    linux_media_picker_channel_dispose(self->media_picker_channel);
+    self->media_picker_channel = nullptr;
+  }
+  if (self->storage_channel != nullptr) {
+    linux_platform_storage_channel_dispose(self->storage_channel);
+    self->storage_channel = nullptr;
+  }
   if (self->call_bridge != nullptr) {
     desktop_call_bridge_dispose(self->call_bridge);
     self->call_bridge = nullptr;
@@ -79,6 +94,8 @@ static void my_application_class_init(MyApplicationClass* klass) {
 static void my_application_init(MyApplication* self) {
   self->dart_entrypoint_arguments = nullptr;
   self->call_bridge = nullptr;
+  self->storage_channel = nullptr;
+  self->media_picker_channel = nullptr;
 }
 
 MyApplication* my_application_new() {

@@ -16,14 +16,6 @@ final class CallKitAudioController: NSObject {
   private var mediaChannel: IosWebRtcMediaChannel?
 
   func attachMediaChannel(registrar: FlutterPluginRegistrar, texturePool: IosGpuTexturePool? = nil) {
-    let storageChannel = FlutterMethodChannel(
-      name: "chat.videocall/platform_storage",
-      binaryMessenger: registrar.messenger()
-    )
-    storageChannel.setMethodCallHandler { [weak self] call, result in
-      self?.handleStorageMethod(call, result: result)
-    }
-
     mediaChannel = IosWebRtcMediaChannel(
       audioController: self,
       registrar: registrar,
@@ -130,31 +122,6 @@ final class CallKitAudioController: NSObject {
   func isCallConnected(callId: String) -> Bool {
     return queue.sync {
       connectedCallIds.contains(callId)
-    }
-  }
-
-  private func handleStorageMethod(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard call.method == "getAppFilesDir" else {
-      result(FlutterMethodNotImplemented)
-      return
-    }
-    // Strictly private Main App sandbox (never shared App Group container).
-    let fileManager = FileManager.default
-    let baseURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-      ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
-    guard let baseURL else {
-      result(FlutterError(code: "STORAGE_UNAVAILABLE", message: "Private container unavailable", details: nil))
-      return
-    }
-    var appDir = baseURL.appendingPathComponent("chat_videocall", isDirectory: true)
-    do {
-      try fileManager.createDirectory(at: appDir, withIntermediateDirectories: true)
-      var resourceValues = URLResourceValues()
-      resourceValues.isExcludedFromBackup = true
-      try? appDir.setResourceValues(resourceValues)
-      result(appDir.path)
-    } catch {
-      result(FlutterError(code: "STORAGE_CREATE_FAILED", message: "Failed to prepare private dir", details: nil))
     }
   }
 }

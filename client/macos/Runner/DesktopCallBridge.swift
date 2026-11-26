@@ -60,13 +60,6 @@ final class DesktopCallBridge: NSObject {
       name: "chat.videocall/desktop_notify_events", binaryMessenger: messenger
     )
     eventChannel.setStreamHandler(self)
-
-    let storageChannel = FlutterMethodChannel(
-      name: "chat.videocall/platform_storage", binaryMessenger: messenger
-    )
-    storageChannel.setMethodCallHandler { [weak self] call, result in
-      self?.handleStorageMethod(call, result: result)
-    }
   }
 
   private func handleNotifyMethod(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -185,25 +178,6 @@ final class DesktopCallBridge: NSObject {
     NSApp.activate(ignoringOtherApps: true)
     window?.deminiaturize(nil)
     window?.makeKeyAndOrderFront(nil)
-  }
-
-  private func handleStorageMethod(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard call.method == "getAppFilesDir" else {
-      result(FlutterMethodNotImplemented)
-      return
-    }
-    let fm = FileManager.default
-    guard let baseURL = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-      result(FlutterError(code: "STORAGE_UNAVAILABLE", message: "Application Support unavailable", details: nil))
-      return
-    }
-    let appDir = baseURL.appendingPathComponent("chat_videocall", isDirectory: true)
-    do {
-      try fm.createDirectory(at: appDir, withIntermediateDirectories: true)
-      result(appDir.path)
-    } catch {
-      result(FlutterError(code: "STORAGE_CREATE_FAILED", message: "Failed to create storage dir", details: nil))
-    }
   }
 
   private func emitEvent(_ payload: [String: Any]) {

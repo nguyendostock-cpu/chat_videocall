@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+  <cache-path name="media_staging" path="media_staging/" />
+  <files-path name="media_cache" path="chat_videocall/media_cache/" />
+</paths>

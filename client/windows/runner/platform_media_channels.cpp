@@ -1,8 +1,6 @@
 #include "platform_media_channels.h"
 
 #include <flutter/standard_method_codec.h>
-#include <knownfolders.h>
-#include <shlobj.h>
 
 #include <algorithm>
 #include <iomanip>
@@ -15,17 +13,6 @@ constexpr size_t kMaxIceCandidates = 128;
 constexpr const char* kOutgoingPrefix = "outgoing-";
 constexpr const char* kAlphabet =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-
-std::string WideToUtf8(const std::wstring& input) {
-  if (input.empty()) return "";
-  const int req = WideCharToMultiByte(
-      CP_UTF8, 0, input.data(), static_cast<int>(input.size()), nullptr, 0, nullptr, nullptr);
-  if (req <= 0) return "";
-  std::string out(static_cast<size_t>(req), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, input.data(), static_cast<int>(input.size()),
-                      out.data(), req, nullptr, nullptr);
-  return out;
-}
 
 std::string ArgStr(const flutter::EncodableMap* args, const char* k, const std::string& fb) {
   if (!args) return fb;
@@ -107,11 +94,6 @@ PlatformMediaChannels::PlatformMediaChannels(flutter::BinaryMessenger* messenger
     : texture_pool_(texture_pool ? std::move(texture_pool)
                                  : std::make_shared<GpuTexturePool>(texture_registrar)) {
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
-  storage_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "chat.videocall/platform_storage", &codec);
-  storage_channel_->SetMethodCallHandler(
-      [this](const auto& c, auto r) { HandleStorageMethod(c, std::move(r)); });
-
   media_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "chat.videocall/webrtc_media", &codec);
   media_channel_->SetMethodCallHandler(
@@ -119,22 +101,12 @@ PlatformMediaChannels::PlatformMediaChannels(flutter::BinaryMessenger* messenger
 }
 
 PlatformMediaChannels::~PlatformMediaChannels() {
-  if (storage_channel_) storage_channel_->SetMethodCallHandler(nullptr);
   if (media_channel_) media_channel_->SetMethodCallHandler(nullptr);
   sessions_.clear();
   for (int64_t id : owned_textures_) {
     if (texture_pool_) texture_pool_->Release(id);
   }
   owned_textures_.clear();
-}
-
-void PlatformMediaChannels::HandleStorageMethod(
-    const flutter::MethodCall<flutter::EncodableValue>& call,
-    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-  if (call.method_name() != "getAppFilesDir") { result->NotImplemented(); return; }
-  const std::string path = ResolveAppFilesDir();
-  if (path.empty()) result->Error("STORAGE_UNAVAILABLE", "Unable to resolve LocalAppData directory");
-  else result->Success(flutter::EncodableValue(path));
 }
 
 void PlatformMediaChannels::HandleMediaMethod(
@@ -325,14 +297,4 @@ void PlatformMediaChannels::DisposeSession(const std::string& call_id) {
   if (s->local_texture_id) ReleaseTexture(*s->local_texture_id);
   if (s->remote_texture_id) ReleaseTexture(*s->remote_texture_id);
   sessions_.erase(key);
-}
-
-std::string PlatformMediaChannels::ResolveAppFilesDir() {
-  PWSTR raw = nullptr;
-  if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw)) || !raw) return "";
-  std::wstring full(raw);
-  CoTaskMemFree(raw);
-  full += L"\\chat_videocall";
-  CreateDirectoryW(full.c_str(), nullptr);
-  return WideToUtf8(full);
 }

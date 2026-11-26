@@ -9,6 +9,8 @@
 #include <memory>
 
 #include "desktop_call_bridge.h"
+#include "media_picker_channel.h"
+#include "platform_storage_channel.h"
 
 class FlutterWindow {
  public:
@@ -27,6 +29,8 @@ class FlutterWindow {
   HWND hwnd_ = nullptr;
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<DesktopCallBridge> desktop_call_bridge_;
+  std::unique_ptr<PlatformStorageChannel> platform_storage_channel_;
+  std::unique_ptr<MediaPickerChannel> media_picker_channel_;
 };
 
 #endif  // CLIENT_WINDOWS_RUNNER_FLUTTER_WINDOW_H_

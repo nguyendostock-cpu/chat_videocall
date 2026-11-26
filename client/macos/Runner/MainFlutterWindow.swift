@@ -3,6 +3,8 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private var desktopCallBridge: DesktopCallBridge?
+  private var platformStorageChannel: PlatformStorageChannel?
+  private var mediaPickerPlugin: MediaPickerPlugin?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -11,7 +13,10 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let messenger = flutterViewController.engine.binaryMessenger
     desktopCallBridge = DesktopCallBridge(controller: flutterViewController, window: self)
+    platformStorageChannel = PlatformStorageChannel(messenger: messenger)
+    mediaPickerPlugin = MediaPickerPlugin(messenger: messenger, window: self)
 
     super.awakeFromNib()
   }
