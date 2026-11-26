@@ -17,6 +17,7 @@ import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_search_field.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/conversation_master_tiles.dart';
 import 'package:flutter/material.dart';
@@ -93,13 +94,14 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
     }
   }
 
-  List<ConversationSummaryDto> _filterConversations(List<ConversationSummaryDto> all) {
+  List<ConversationSummaryDto> _filterConversations(
+    List<ConversationSummaryDto> all,
+    String locale,
+  ) {
     if (_filterQuery.isEmpty) return all;
-    return all.where((item) {
-      final safeTitle = safeConversationTitle(title: item.title, isGroup: item.isGroup);
-      final previewMatch = item.lastMessagePreview?.toLowerCase().contains(_filterQuery) ?? false;
-      return safeTitle.toLowerCase().contains(_filterQuery) || previewMatch;
-    }).toList();
+    return all
+        .where((item) => matchesConversationFilter(item, _filterQuery, locale: locale))
+        .toList();
   }
 
   @override
@@ -298,7 +300,7 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
       );
     }
 
-    final filtered = _filterConversations(all);
+    final filtered = _filterConversations(all, resolveAppLocale(context));
     if (filtered.isEmpty) {
       return AppEmptyState(
         compact: true,

@@ -7,6 +7,7 @@ import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/settings/transport_region_chip.dart';
 import 'package:flutter/material.dart';
 
@@ -40,10 +41,37 @@ class ConversationMasterTile extends StatelessWidget {
       isGroup: conversation.isGroup,
     );
     final timeLabel = formatConversationTime(conversation.lastMessageAtMs);
-    final rawPreview = conversation.lastMessagePreview?.trim() ?? '';
-    final previewText = rawPreview.isNotEmpty
-        ? rawPreview
-        : (conversation.isGroup ? 'Nhóm chat' : 'Bắt đầu cuộc trò chuyện');
+    final preview = formatConversationPreview(
+      rawPreview: conversation.lastMessagePreview,
+      isGroup: conversation.isGroup,
+      locale: resolveAppLocale(context),
+    );
+    final normalTextColor = hasUnread
+        ? (isSelected ? colors.onSecondaryContainer : colors.onSurface)
+        : (isSelected
+            ? colors.onSecondaryContainer.withValues(alpha: 0.85)
+            : colors.onSurfaceVariant);
+    final mutedColor =
+        isSelected ? colors.onSecondaryContainer.withValues(alpha: 0.85) : colors.onSurfaceVariant;
+    final (Color previewTextColor, Color previewIconColor, FontWeight previewWeight) =
+        switch (preview.tone) {
+      ConversationPreviewTone.normal => (
+          normalTextColor,
+          normalTextColor,
+          hasUnread ? FontWeight.w600 : FontWeight.w400,
+        ),
+      ConversationPreviewTone.muted => (mutedColor, mutedColor, FontWeight.w400),
+      ConversationPreviewTone.alert => (
+          colors.error,
+          colors.error,
+          hasUnread ? FontWeight.w600 : FontWeight.w500,
+        ),
+      ConversationPreviewTone.e2ee => (
+          normalTextColor,
+          semantic.onE2eeVerifiedContainer,
+          hasUnread ? FontWeight.w600 : FontWeight.w400,
+        ),
+    };
 
     final titleStyle = textTheme.titleSmall?.copyWith(
       fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
@@ -112,18 +140,25 @@ class ConversationMasterTile extends StatelessWidget {
                         const SizedBox(height: 3),
                         Row(
                           children: <Widget>[
+                            if (preview.icon != null) ...<Widget>[
+                              ExcludeSemantics(
+                                child: Icon(preview.icon, size: 14, color: previewIconColor),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
                             Expanded(
                               child: Text(
-                                previewText,
+                                preview.text,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                softWrap: false,
                                 style: textTheme.bodySmall?.copyWith(
-                                  color: hasUnread
-                                      ? colors.onSurface
-                                      : (isSelected
-                                          ? colors.onSecondaryContainer.withValues(alpha: 0.85)
-                                          : colors.onSurfaceVariant),
-                                  fontWeight: hasUnread ? FontWeight.w600 : FontWeight.w400,
+                                  color: previewTextColor,
+                                  fontWeight: previewWeight,
+                                  fontStyle: preview.isItalic ? FontStyle.italic : FontStyle.normal,
+                                  fontFeatures: preview.useTabularFigures
+                                      ? const <FontFeature>[FontFeature.tabularFigures()]
+                                      : null,
                                 ),
                               ),
                             ),
