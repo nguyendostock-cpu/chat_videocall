@@ -9,16 +9,18 @@ import 'dto_auth.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `load_restored_user_profile`
+// These functions are ignored because they are not marked as `pub`: `complete_authenticated_session`, `load_restored_user_profile`, `wipe_previous_owner_preserving_new_session`
 
 /// Fetches server signup mode (`allow_public_signup`) and attachment/text byte limits (`HRK-G2-03`).
 Future<AuthConfigDto> getAuthConfig() => RustLib.instance.api.crateApiAuthGetAuthConfig();
 
-/// Registers a new user account, persists credentials in `SecretStore`, and connects WebSocket.
+/// Registers a new user account, wipes prior owner's local storage if switching accounts,
+/// persists credentials in `SecretStore`, and connects WebSocket.
 Future<AuthSessionDto> authRegister({required RegisterInput req}) =>
     RustLib.instance.api.crateApiAuthAuthRegister(req: req);
 
-/// Authenticates an existing user, persists credentials in `SecretStore`, and connects WebSocket.
+/// Authenticates an existing user, wipes prior owner's local storage if switching accounts while
+/// preserving the new user's session tokens, and connects WebSocket (`STO-07`, `HRK-W51-06`).
 Future<AuthSessionDto> authLogin({required LoginInput req}) =>
     RustLib.instance.api.crateApiAuthAuthLogin(req: req);
 
@@ -27,7 +29,8 @@ Future<AuthSessionDto> authLogin({required LoginInput req}) =>
 Future<AuthSessionDto?> authRestoreSession() =>
     RustLib.instance.api.crateApiAuthAuthRestoreSession();
 
-/// Logs out the current device, revoking its session on server and clearing local credentials.
+/// Logs out the current device, revoking its session on server and clearing local credentials
+/// including `META_DEVICE_ID` and `HttpClient::clear_device_id` (`HRK-W51-06`).
 Future<void> authLogout() => RustLib.instance.api.crateApiAuthAuthLogout();
 
 /// Changes the current user's password (revoking all other active devices on the server).
@@ -55,7 +58,8 @@ Future<void> updatePushTokens({String? pushToken, String? voipPushToken}) => Rus
 
 /// Permanently deletes the authenticated user's account (`DELETE /api/v1/users/me`, `US-006`).
 ///
-/// Only clears local `SQLite` metadata, `SecretStore` keychain, and WebSocket session once the
-/// server confirms `204 No Content`.
+/// Once the server confirms `204 No Content`, clears all `SecretStore` secrets, drops the active
+/// runtime cleanly, wipes local `SQLite` + `media_cache` + `ios_nse_spool`, and reopens a clean
+/// local database (`STO-07`, `HRK-W51-06`).
 Future<void> deleteAccount({required String currentPassword}) =>
     RustLib.instance.api.crateApiAuthDeleteAccount(currentPassword: currentPassword);

@@ -33,7 +33,8 @@ Future<void> onAppLifecycleChanged({required AppLifecyclePhase state}) =>
 Future<void> onNetworkChanged({required NetworkStatus status}) =>
     RustLib.instance.api.crateApiSystemOnNetworkChanged(status: status);
 
-/// Runs idle `SQLite` maintenance (`wal_checkpoint(TRUNCATE)` + `incremental_vacuum`) (`US-008`).
+/// Runs idle `SQLite` maintenance (`wal_checkpoint(TRUNCATE)` + yielding async `incremental_vacuum`
+/// loop stopping immediately on active calls) and returns real on-disk reclaimed bytes (`US-008`, `MED-W51-04`).
 Future<MaintenanceReportDto> runIdleMaintenance() =>
     RustLib.instance.api.crateApiSystemRunIdleMaintenance();
 

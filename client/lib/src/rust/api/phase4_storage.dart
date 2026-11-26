@@ -8,13 +8,14 @@ import 'dto_phase4.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `count_local_messages`, `derive_db_recovery_key_hex`, `inspect_db_pages_and_integrity`, `resolve_or_generate_db_key`, `resolve_unlock_key_hex`, `seed_disk_probe_cache`, `sum_ready_media_cache_bytes`
+// These functions are ignored because they are not marked as `pub`: `count_local_messages`, `derive_db_recovery_key_hex`, `inspect_db_pages_and_integrity`, `resolve_or_generate_db_key`, `resolve_unlock_key_hex`, `sum_ready_media_cache_bytes`
 
 /// Returns the current Pure-Rust Encrypting `SQLite` VFS encryption status (`US-032`).
 Future<DbEncryptionStatusDto> getLocalDbEncryptionStatus() =>
     RustLib.instance.api.crateApiPhase4StorageGetLocalDbEncryptionStatus();
 
-/// Performs atomic Encrypt-in-Place migration from plaintext `SQLite` to `chat_chacha20_vfs` (`US-032`).
+/// Performs atomic Encrypt-in-Place migration from plaintext `SQLite` to `chat_chacha20_vfs`
+/// after verifying `>= 2 * (DB + WAL) + 16 MiB` free headroom (`US-032`, `STO-06`).
 Future<DbEncryptionMigrationReportDto> enableEncryptedDb({String? keyHex}) =>
     RustLib.instance.api.crateApiPhase4StorageEnableEncryptedDb(keyHex: keyHex);
 
@@ -29,16 +30,17 @@ Future<DbEncryptionStatusDto> unlockEncryptedDb({String? recoveryPassphrase}) =>
 Future<bool> verifyLocalDbIntegrity() =>
     RustLib.instance.api.crateApiPhase4StorageVerifyLocalDbIntegrity();
 
-/// Checks available disk space against `< 50 MiB` (`52_428_800` B); if low, automatically evicts
-/// oldest LRU temporary media/thumbnails while preserving 100% of text messages (`US-031` AC#3).
+/// Checks available disk space against `< 50 MiB` (`52_428_800` B), honoring `storage_cleanup_mode`:
+/// under default `ASK_BEFORE_FREE`, performs zero silent deletions (`freed_bytes = 0`).
 Future<StoragePressureReportDto> checkStoragePressure({required BigInt availableBytes}) =>
     RustLib.instance.api.crateApiPhase4StorageCheckStoragePressure(availableBytes: availableBytes);
 
-/// Returns current storage health by probing real OS free space (`15s` cache), automatically
-/// triggering `< 50 MiB` LRU media cache eviction when low (`HRK-G3-P4-02`, `US-031` AC#3).
+/// Returns current storage health by probing real OS free space (`15s` cache) — 100% read-only
+/// with zero silent auto-eviction (`STO-01`).
 Future<StoragePressureReportDto> getStorageHealth() =>
     RustLib.instance.api.crateApiPhase4StorageGetStorageHealth();
 
-/// Manually evicts LRU cached media/thumbnails and returns updated storage health (`US-031` AC#3).
+/// Manually evicts recoverable (`< 14d` / `AVATAR`) cached media/thumbnails and orphan temp files
+/// without the legacy `50 MiB - 1` clamp, preserving 100% of text messages and `>= 14d` media.
 Future<StoragePressureReportDto> evictMediaCacheForLowStorage() =>
     RustLib.instance.api.crateApiPhase4StorageEvictMediaCacheForLowStorage();

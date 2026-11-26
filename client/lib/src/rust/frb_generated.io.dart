@@ -13,6 +13,7 @@ import 'api/dto_calls.dart';
 import 'api/dto_chat.dart';
 import 'api/dto_events.dart';
 import 'api/dto_phase4.dart';
+import 'api/dto_storage.dart';
 import 'api/error.dart';
 import 'api/media.dart';
 import 'api/messages.dart';
@@ -20,6 +21,7 @@ import 'api/phase4_backup.dart';
 import 'api/phase4_e2ee.dart';
 import 'api/phase4_storage.dart';
 import 'api/phase4_telemetry.dart';
+import 'api/storage_management.dart';
 import 'api/system.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -126,6 +128,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RegisterInput dco_decode_box_autoadd_register_input(dynamic raw);
 
   @protected
+  StorageCleanupPlanDto dco_decode_box_autoadd_storage_cleanup_plan_dto(dynamic raw);
+
+  @protected
+  StoragePolicyDto dco_decode_box_autoadd_storage_policy_dto(dynamic raw);
+
+  @protected
   TimelineMarkerKindDto dco_decode_box_autoadd_timeline_marker_kind_dto(dynamic raw);
 
   @protected
@@ -163,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationMemberDto dco_decode_conversation_member_dto(dynamic raw);
+
+  @protected
+  ConversationStorageUsageDto dco_decode_conversation_storage_usage_dto(dynamic raw);
 
   @protected
   ConversationSummaryDto dco_decode_conversation_summary_dto(dynamic raw);
@@ -241,6 +252,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ConversationMemberDto> dco_decode_list_conversation_member_dto(dynamic raw);
+
+  @protected
+  List<ConversationStorageUsageDto> dco_decode_list_conversation_storage_usage_dto(dynamic raw);
 
   @protected
   List<ConversationSummaryDto> dco_decode_list_conversation_summary_dto(dynamic raw);
@@ -369,6 +383,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SfuJoinInfoDto dco_decode_sfu_join_info_dto(dynamic raw);
 
   @protected
+  StorageAlertLevelDto dco_decode_storage_alert_level_dto(dynamic raw);
+
+  @protected
+  StorageBreakdownDto dco_decode_storage_breakdown_dto(dynamic raw);
+
+  @protected
+  StorageCleanupPlanDto dco_decode_storage_cleanup_plan_dto(dynamic raw);
+
+  @protected
+  StorageCleanupResultDto dco_decode_storage_cleanup_result_dto(dynamic raw);
+
+  @protected
+  StoragePolicyDto dco_decode_storage_policy_dto(dynamic raw);
+
+  @protected
   StoragePressureReportDto dco_decode_storage_pressure_report_dto(dynamic raw);
 
   @protected
@@ -493,6 +522,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RegisterInput sse_decode_box_autoadd_register_input(SseDeserializer deserializer);
 
   @protected
+  StorageCleanupPlanDto sse_decode_box_autoadd_storage_cleanup_plan_dto(
+      SseDeserializer deserializer);
+
+  @protected
+  StoragePolicyDto sse_decode_box_autoadd_storage_policy_dto(SseDeserializer deserializer);
+
+  @protected
   TimelineMarkerKindDto sse_decode_box_autoadd_timeline_marker_kind_dto(
       SseDeserializer deserializer);
 
@@ -531,6 +567,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationMemberDto sse_decode_conversation_member_dto(SseDeserializer deserializer);
+
+  @protected
+  ConversationStorageUsageDto sse_decode_conversation_storage_usage_dto(
+      SseDeserializer deserializer);
 
   @protected
   ConversationSummaryDto sse_decode_conversation_summary_dto(SseDeserializer deserializer);
@@ -610,6 +650,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ConversationMemberDto> sse_decode_list_conversation_member_dto(SseDeserializer deserializer);
+
+  @protected
+  List<ConversationStorageUsageDto> sse_decode_list_conversation_storage_usage_dto(
+      SseDeserializer deserializer);
 
   @protected
   List<ConversationSummaryDto> sse_decode_list_conversation_summary_dto(
@@ -745,6 +789,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SfuJoinInfoDto sse_decode_sfu_join_info_dto(SseDeserializer deserializer);
 
   @protected
+  StorageAlertLevelDto sse_decode_storage_alert_level_dto(SseDeserializer deserializer);
+
+  @protected
+  StorageBreakdownDto sse_decode_storage_breakdown_dto(SseDeserializer deserializer);
+
+  @protected
+  StorageCleanupPlanDto sse_decode_storage_cleanup_plan_dto(SseDeserializer deserializer);
+
+  @protected
+  StorageCleanupResultDto sse_decode_storage_cleanup_result_dto(SseDeserializer deserializer);
+
+  @protected
+  StoragePolicyDto sse_decode_storage_policy_dto(SseDeserializer deserializer);
+
+  @protected
   StoragePressureReportDto sse_decode_storage_pressure_report_dto(SseDeserializer deserializer);
 
   @protected
@@ -873,6 +932,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_register_input(RegisterInput self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_storage_cleanup_plan_dto(
+      StorageCleanupPlanDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_storage_policy_dto(StoragePolicyDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_timeline_marker_kind_dto(
       TimelineMarkerKindDto self, SseSerializer serializer);
 
@@ -912,6 +978,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_conversation_member_dto(ConversationMemberDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_conversation_storage_usage_dto(
+      ConversationStorageUsageDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_conversation_summary_dto(ConversationSummaryDto self, SseSerializer serializer);
@@ -994,6 +1064,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_conversation_member_dto(
       List<ConversationMemberDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_conversation_storage_usage_dto(
+      List<ConversationStorageUsageDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_conversation_summary_dto(
@@ -1131,6 +1205,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sfu_join_info_dto(SfuJoinInfoDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_storage_alert_level_dto(StorageAlertLevelDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_storage_breakdown_dto(StorageBreakdownDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_storage_cleanup_plan_dto(StorageCleanupPlanDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_storage_cleanup_result_dto(
+      StorageCleanupResultDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_storage_policy_dto(StoragePolicyDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_storage_pressure_report_dto(

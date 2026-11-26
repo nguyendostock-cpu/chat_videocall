@@ -9,7 +9,7 @@ import 'dto_chat.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_media_message_dto`, `infer_media_kind`
+// These functions are ignored because they are not marked as `pub`: `build_media_message_dto`, `download_media_internal`, `infer_media_kind`, `resolve_media_conversation_id`
 
 /// Uploads a local file from disk (2-way Image Bomb Guard + `<= 64 KiB` HTTP/2 streaming) and
 /// enqueues a `MEDIA` message into the offline outbox (`US-012`).
@@ -18,10 +18,34 @@ Future<MessageDto> sendMediaFile(
     RustLib.instance.api
         .crateApiMediaSendMediaFile(convId: convId, localFilePath: localFilePath, caption: caption);
 
-/// Downloads a media object directly to the local cache directory via streaming HTTP/2 + Image Bomb Guard.
+/// Uploads a local file with explicit quality preference (`preserve_original_quality`), copying
+/// into the app sandbox cache before recording `media_cache.local_path` (`ATT-06`, `ATT-12`).
+Future<MessageDto> sendMediaFileWithOptions(
+        {required String convId,
+        required String localFilePath,
+        String? caption,
+        required bool preserveOriginalQuality}) =>
+    RustLib.instance.api.crateApiMediaSendMediaFileWithOptions(
+        convId: convId,
+        localFilePath: localFilePath,
+        caption: caption,
+        preserveOriginalQuality: preserveOriginalQuality);
+
+/// Downloads a media object directly to the local sandbox cache via streaming HTTP/2 + Image Bomb
+/// Guard (zero silent auto-eviction, cache-hit short-circuit, nullable `conversation_id`).
 Future<String> downloadMediaFile({required String mediaId}) =>
     RustLib.instance.api.crateApiMediaDownloadMediaFile(mediaId: mediaId);
 
-/// Evicts oldest cached media files from disk in LRU order until at least `target_free_bytes` are freed.
+/// Downloads a media thumbnail directly to the local sandbox cache via streaming HTTP/2 + Image
+/// Bomb Guard (cache-hit short-circuit, preserves `local_path` via `COALESCE`).
+Future<String> downloadMediaThumbnail({required String mediaId}) =>
+    RustLib.instance.api.crateApiMediaDownloadMediaThumbnail(mediaId: mediaId);
+
+/// Cancels an active upload or download transfer by `transfer_id` (`media_id`).
+Future<bool> cancelMediaTransfer({required String transferId}) =>
+    RustLib.instance.api.crateApiMediaCancelMediaTransfer(transferId: transferId);
+
+/// Evicts oldest recoverable (`< 14d` / `AVATAR`) unpinned cached media files from disk in LRU
+/// order until at least `target_free_bytes` are freed (`HRK-W51-06`).
 Future<BigInt> evictMediaCacheLru({required BigInt targetFreeBytes}) =>
     RustLib.instance.api.crateApiMediaEvictMediaCacheLru(targetFreeBytes: targetFreeBytes);

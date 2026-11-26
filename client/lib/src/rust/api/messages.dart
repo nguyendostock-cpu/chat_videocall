@@ -9,7 +9,7 @@ import 'dto_chat.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `load_conversation_row`, `lookup_anchor_cursor`
+// These functions are ignored because they are not marked as `pub`: `lookup_anchor_cursor`
 
 /// Queries a keyset-paginated slice of messages from local `SQLite` (`idx_messages_timeline_page`).
 Future<List<MessageDto>> getMessagesPage(
