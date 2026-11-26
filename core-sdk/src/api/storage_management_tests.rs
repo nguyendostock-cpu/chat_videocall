@@ -20,19 +20,21 @@ use crate::secrets::KEY_REFRESH_TOKEN;
 use crate::storage::{ConversationRow, MediaCacheRow, NewMessageRecord};
 
 use super::auth::{auth_login, auth_logout, delete_account};
-use super::dto::{ClientPlatform, CoreInitConfig};
+use super::dto::{ClientPlatform, CoreEvent, CoreInitConfig};
 use super::dto_auth::LoginInput;
 use super::dto_storage::{StorageAlertLevelDto, StorageCleanupPlanDto, StoragePolicyDto};
 use super::error::CoreErrorCode;
+use super::media::cancel_media_transfer;
 use super::phase4_backup::{
     export_encrypted_backup, import_encrypted_backup, lan_transfer_start_receiver,
 };
 use super::phase4_headroom::HINT_INSUFFICIENT_HEADROOM;
 use super::phase4_storage::{check_storage_pressure, enable_encrypted_db, get_storage_health};
 use super::runtime::{
-    META_CURRENT_USER_ID, META_DB_OWNER_USER_ID, META_DEVICE_ID, get_runtime,
-    init_runtime_with_volatile_secrets, shutdown_runtime,
+    META_CURRENT_USER_ID, META_DB_OWNER_USER_ID, META_DEVICE_ID, get_runtime, init_runtime,
+    init_runtime_with_volatile_secrets, shutdown_runtime, subscribe_event_bus,
 };
+use super::runtime_wipe::clear_directory_contents;
 use super::storage_management::{
     execute_storage_cleanup, get_storage_policy, inspect_storage_breakdown,
     report_host_available_disk_bytes, set_storage_policy,
@@ -113,7 +115,7 @@ async fn seed_conv_and_text(conv_id: &str, title: &str, body: &str) {
 
 async fn seed_breakdown_media_files(root: &Path) -> SeededBreakdownFiles {
     let cache_dir = root.join("media_cache");
-    let staging_dir = root.join("staging");
+    let staging_dir = root.join("media_staging");
     fs::create_dir_all(&cache_dir).expect("mkdir cache");
     fs::create_dir_all(&staging_dir).expect("mkdir staging");
 
@@ -593,4 +595,155 @@ async fn account_lifecycle_wipe_handles_logout_same_user_switch_user_and_delete_
 
     drop(srv);
     shutdown_runtime().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn invalid_staging_dir_path_is_rejected_by_inspect_and_cleanup() {
+    let _lock = runtime_test_lock().lock().await;
+    let dir = tempdir().expect("tempdir");
+    init_storage_test_runtime(dir.path(), "http://127.0.0.1:9").await;
+
+    let wrong_name = dir.path().join("not_media_staging");
+    let inspect_err =
+        inspect_storage_breakdown(None, Some(wrong_name.to_string_lossy().into_owned()))
+            .await
+            .expect_err("inspect must reject invalid staging dir");
+    assert_eq!(inspect_err.code, CoreErrorCode::InvalidInput);
+
+    let cleanup_err = execute_storage_cleanup(StorageCleanupPlanDto {
+        clean_orphans_and_temp: true,
+        clean_recoverable_media_under_14d: false,
+        clean_local_only_media_over_14d: false,
+        explicit_permanent_loss_ack: false,
+        optimize_sqlite_in_place: false,
+        conversation_id_filter: None,
+        staging_dir_path: Some(dir.path().join("db").to_string_lossy().into_owned()),
+    })
+    .await
+    .expect_err("cleanup must reject db_dir as staging dir");
+    assert_eq!(cleanup_err.code, CoreErrorCode::InvalidInput);
+
+    let cancel_err =
+        cancel_media_transfer("../evil".to_owned()).expect_err("cancel must reject traversal id");
+    assert_eq!(cancel_err.code, CoreErrorCode::InvalidInput);
+
+    shutdown_runtime().await.expect("shutdown");
+}
+
+async fn init_mobile_test_runtime(root: &Path, base_url: &str) {
+    let cfg = CoreInitConfig {
+        db_dir_path: root.join("db").to_string_lossy().into_owned(),
+        media_cache_dir_path: root.join("media_cache").to_string_lossy().into_owned(),
+        server_base_url: base_url.to_owned(),
+        ws_url: "ws://127.0.0.1:9/v1/ws".to_owned(),
+        platform: ClientPlatform::Android,
+        app_version: "0.5.1".to_owned(),
+        device_name: "wave51b-mobile-test".to_owned(),
+        mobile_db_key_hex: None,
+    };
+    init_runtime(cfg).await.expect("init mobile runtime");
+}
+
+fn drain_secret_save_events(
+    events_rx: &mut tokio::sync::broadcast::Receiver<CoreEvent>,
+) -> Vec<Option<String>> {
+    let mut save_events = Vec::new();
+    while let Ok(evt) = events_rx.try_recv() {
+        if let CoreEvent::SecretStoreSaveRequested { refresh_token } = evt {
+            save_events.push(refresh_token);
+        }
+    }
+    save_events
+}
+
+#[tokio::test]
+async fn mobile_account_switch_emits_secret_save_for_user_b_and_wipes_fresh_media_staging() {
+    let _lock = runtime_test_lock().lock().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(serve_auth_lifecycle_mock(
+        listener,
+        Arc::new(Mutex::new(String::new())),
+    ));
+
+    let dir = tempdir().expect("tempdir");
+    let staging_dir = dir.path().join("media_staging");
+    fs::create_dir_all(&staging_dir).expect("mkdir media_staging");
+    let fresh_pick = staging_dir.join("fresh_under_1h.jpg");
+    fs::write(&fresh_pick, b"sensitive-user-a-photo").expect("write fresh staging");
+    init_mobile_test_runtime(dir.path(), &format!("http://{addr}")).await;
+
+    let mut events_rx = subscribe_event_bus();
+    let _ = auth_login(LoginInput {
+        identifier: "user_a".to_owned(),
+        password: "Password!1".to_owned(),
+    })
+    .await
+    .expect("login A");
+    let _ = inspect_storage_breakdown(None, Some(staging_dir.to_string_lossy().into_owned()))
+        .await
+        .expect("remember valid staging dir");
+    while events_rx.try_recv().is_ok() {}
+
+    let sess_b = auth_login(LoginInput {
+        identifier: "user_b".to_owned(),
+        password: "Password!2".to_owned(),
+    })
+    .await
+    .expect("switch to user B");
+    assert_eq!(sess_b.user.id, "u-b");
+    assert!(!fresh_pick.exists(), "< 1h staging file must be wiped");
+
+    let save_events = drain_secret_save_events(&mut events_rx);
+    assert!(save_events.contains(&None));
+    assert_eq!(save_events.last().and_then(|v| v.as_deref()), Some("ref-b"));
+    assert_eq!(
+        get_runtime()
+            .expect("rt")
+            .read_secret(KEY_REFRESH_TOKEN)
+            .expect("sec")
+            .map(|s| s.expose().to_owned())
+            .as_deref(),
+        Some("ref-b")
+    );
+
+    drop(srv);
+    shutdown_runtime().await.expect("shutdown");
+}
+
+#[cfg(windows)]
+#[test]
+fn clear_directory_contents_removes_ntfs_junction_without_deleting_target_files() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("media_cache");
+    let external_victim = dir.path().join("external_victim");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+    fs::create_dir_all(&external_victim).expect("mkdir victim");
+    let canary = external_victim.join("canary.txt");
+    fs::write(&canary, b"do-not-delete").expect("write canary");
+    let local_blob = cache_dir.join("local.bin");
+    fs::write(&local_blob, b"wipe-me").expect("write local");
+
+    let junction = cache_dir.join("evil_junction");
+    let created = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &junction.to_string_lossy(),
+            &external_victim.to_string_lossy(),
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success());
+
+    clear_directory_contents(&cache_dir).expect("clear cache dir");
+
+    assert!(!local_blob.exists(), "regular cache file must be removed");
+    if created {
+        assert!(!junction.exists(), "junction entry must be removed");
+    }
+    assert!(
+        canary.exists(),
+        "external target file behind NTFS junction must NEVER be deleted"
+    );
 }

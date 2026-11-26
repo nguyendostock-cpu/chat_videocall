@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 
+use crate::storage::staging_guard::validate_optional_staging_dir;
 use crate::storage::storage_breakdown::{
     DEFAULT_MEDIA_CACHE_QUOTA_BYTES, StorageAlertLevel, StorageBreakdown, StorageInspectParams,
     inspect_local_storage_breakdown,
@@ -29,6 +30,7 @@ use super::phase4_disk_probe::{
 use super::phase4_headroom::measure_db_and_wal_bytes;
 use super::phase4_transport_bridge::record_sqlite_health_telemetry;
 use super::runtime::{CoreRuntime, get_runtime};
+use super::runtime_wipe::remember_staging_dir;
 
 /// `local_meta` key persisting storage cleanup mode (`ASK_BEFORE_FREE` default).
 pub(super) const META_STORAGE_CLEANUP_MODE: &str = "storage_cleanup_mode";
@@ -62,7 +64,10 @@ pub async fn inspect_storage_breakdown(
     let policy = load_storage_policy(&rt).await?;
     let db_dir = PathBuf::from(&rt.config().db_dir_path);
     let cache_dir = PathBuf::from(&rt.config().media_cache_dir_path);
-    let staging_buf = trim_optional_path(staging_dir_path.as_deref());
+    let staging_buf = validate_optional_staging_dir(staging_dir_path.as_deref(), &db_dir)?;
+    if let Some(ref staging_path) = staging_buf {
+        remember_staging_dir(staging_path);
+    }
     let now_ms = Utc::now().timestamp_millis();
 
     let breakdown = inspect_local_storage_breakdown(
@@ -94,8 +99,12 @@ pub async fn execute_storage_cleanup(
         ));
     }
     let rt = get_runtime()?;
+    let db_dir = PathBuf::from(&rt.config().db_dir_path);
     let cache_dir = PathBuf::from(&rt.config().media_cache_dir_path);
-    let staging_buf = trim_optional_path(plan.staging_dir_path.as_deref());
+    let staging_buf = validate_optional_staging_dir(plan.staging_dir_path.as_deref(), &db_dir)?;
+    if let Some(ref staging_path) = staging_buf {
+        remember_staging_dir(staging_path);
+    }
     let core_plan = build_core_cleanup_plan(&plan);
     let now_ms = Utc::now().timestamp_millis();
 
@@ -291,12 +300,6 @@ pub(super) async fn run_async_sqlite_maintenance(
         reclaimed_bytes,
         wal_checkpointed,
     })
-}
-
-fn trim_optional_path(raw: Option<&str>) -> Option<PathBuf> {
-    raw.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
 }
 
 fn build_core_cleanup_plan(plan: &StorageCleanupPlanDto) -> StorageCleanupPlan {

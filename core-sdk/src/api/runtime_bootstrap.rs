@@ -70,6 +70,7 @@ pub(super) async fn init_runtime_with_volatile_secrets(
 
 /// Gracefully shuts down the active [`CoreRuntime`] and flushes `SQLite` WAL.
 pub(super) async fn shutdown_runtime() -> Result<(), CoreError> {
+    super::runtime_wipe::clear_remembered_staging_dir();
     let previous = swap_runtime(None)?;
     if let Some(rt) = previous {
         rt.shutdown().await;

@@ -7,6 +7,7 @@ mod download;
 pub mod origin_auth;
 mod stream_io;
 mod upload;
+pub mod validation;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -120,7 +121,8 @@ impl MediaTransferService {
     ) -> Result<Self, TransportError> {
         let mut stream_builder = reqwest::Client::builder()
             .connect_timeout(MEDIA_CONNECT_TIMEOUT)
-            .timeout(MEDIA_STREAM_TIMEOUT);
+            .timeout(MEDIA_STREAM_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none());
         if http.is_loopback() {
             stream_builder = stream_builder.no_proxy();
         }
@@ -143,6 +145,9 @@ impl MediaTransferService {
     /// Cancels an active upload or download identified by `transfer_id` (`media_id`).
     #[must_use]
     pub fn cancel_transfer(&self, transfer_id: &str) -> bool {
+        if validation::validate_media_id(transfer_id).is_err() {
+            return false;
+        }
         self.cancel_registry.cancel(transfer_id)
     }
 

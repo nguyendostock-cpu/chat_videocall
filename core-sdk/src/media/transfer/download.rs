@@ -17,8 +17,12 @@ use crate::transport::{
     CoreErrorCode, MediaDownloadUrlResponse, MediaTransferState, TransportError,
 };
 
+use super::MediaTransferService;
 use super::stream_io::{sanitize_cache_filename, stream_get_to_disk};
-use super::{MESSAGE_MEDIA_TTL_MS, MediaTransferService};
+use super::validation::{
+    assert_finalized_cache_path, build_contained_cache_path, resolve_usage_scope_and_expiry,
+    validate_media_id,
+};
 
 impl MediaTransferService {
     /// Downloads a media object or thumbnail directly to disk (`<= 64 KiB` streaming chunks),
@@ -31,6 +35,7 @@ impl MediaTransferService {
         is_thumbnail: bool,
         now_ms: i64,
     ) -> Result<PathBuf, TransportError> {
+        validate_media_id(media_id)?;
         if let Some(hit_path) = self.try_cache_hit(media_id, is_thumbnail, now_ms).await? {
             return Ok(hit_path);
         }
@@ -69,6 +74,7 @@ impl MediaTransferService {
                 format!("failed to finalize cached media file: {err}"),
             )
         })?;
+        assert_finalized_cache_path(&self.cache_dir, &final_path)?;
 
         let final_path_str = final_path.to_string_lossy().into_owned();
         self.record_downloaded_cache(
@@ -199,13 +205,10 @@ impl MediaTransferService {
             )
         })?;
         let suffix = if is_thumbnail { "thumb" } else { "file" };
-        let part_path = self
-            .cache_dir
-            .join(format!("{media_id}_{suffix}_{}.part", Uuid::now_v7()));
-        let final_path = self.cache_dir.join(format!(
-            "{media_id}_{suffix}_{}",
-            sanitize_cache_filename(file_name)
-        ));
+        let part_name = format!("{media_id}_{suffix}_{}.part", Uuid::now_v7());
+        let final_name = format!("{media_id}_{suffix}_{}", sanitize_cache_filename(file_name));
+        let part_path = build_contained_cache_path(&self.cache_dir, &part_name)?;
+        let final_path = build_contained_cache_path(&self.cache_dir, &final_name)?;
         let max_bytes = if is_thumbnail {
             MAX_THUMBNAIL_BYTES
         } else {
@@ -271,13 +274,12 @@ impl MediaTransferService {
         final_path_str: &str,
         now_ms: i64,
     ) -> Result<(), TransportError> {
-        let (usage_scope, expires_at_ms) = if conversation_id.is_some() {
-            (
-                "MESSAGE".to_owned(),
-                Some(now_ms.saturating_add(MESSAGE_MEDIA_TTL_MS)),
-            )
+        let (usage_scope, expires_at_ms) =
+            resolve_usage_scope_and_expiry(info.expires_at.as_deref(), conversation_id, now_ms);
+        let (row_width, row_height) = if is_thumbnail {
+            (None, None)
         } else {
-            ("AVATAR".to_owned(), None)
+            verified_dims
         };
         let tracked_size = if is_thumbnail {
             info.actual_size_bytes.max(downloaded_bytes)
@@ -292,8 +294,8 @@ impl MediaTransferService {
                 file_name: info.file_name.clone(),
                 mime_type: info.detected_mime.clone(),
                 size_bytes: i64::try_from(tracked_size).unwrap_or(i64::MAX),
-                width: verified_dims.0,
-                height: verified_dims.1,
+                width: row_width,
+                height: row_height,
                 local_path: (!is_thumbnail).then(|| final_path_str.to_owned()),
                 thumbnail_path: is_thumbnail.then(|| final_path_str.to_owned()),
                 download_status: "READY".to_owned(),

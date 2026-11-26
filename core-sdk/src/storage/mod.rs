@@ -14,6 +14,7 @@ pub mod preview;
 pub mod preview_backfill;
 pub mod reader;
 pub mod sandbox_fs;
+pub mod staging_guard;
 pub mod storage_breakdown;
 pub mod storage_cleanup;
 pub mod vfs_crypto;
@@ -45,6 +46,7 @@ pub use preview_backfill::{
 };
 pub use reader::SqliteReadOnlyPool;
 pub use sandbox_fs::{is_path_inside_sandbox, normalize_verbatim_path, safe_remove_sandboxed_file};
+pub use staging_guard::{is_symlink_or_reparse, validate_staging_dir};
 pub use vfs_crypto::{KEYMETA_SALT_LEN, MasterDbKey, keymeta_path_for, read_keymeta_salt};
 pub use writer::{SqliteWriterHandle, WriteBatchConfig};
 

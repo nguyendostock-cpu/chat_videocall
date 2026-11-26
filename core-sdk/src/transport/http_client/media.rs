@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
+use crate::media::transfer::validation::validate_media_id;
 use crate::transport::TransportError;
 
 use super::HttpClient;
@@ -97,6 +98,7 @@ impl HttpClient {
         &self,
         media_id: &str,
     ) -> Result<CompleteMediaResponse, TransportError> {
+        validate_media_id(media_id)?;
         let path = format!("/api/v1/media/{media_id}/complete");
         self.send_json_authed(Method::POST, &path, Option::<&()>::None, None)
             .await
@@ -107,6 +109,7 @@ impl HttpClient {
         &self,
         media_id: &str,
     ) -> Result<MediaDownloadUrlResponse, TransportError> {
+        validate_media_id(media_id)?;
         let path = format!("/api/v1/media/{media_id}/download-url");
         self.send_json_authed(Method::GET, &path, Option::<&()>::None, None)
             .await

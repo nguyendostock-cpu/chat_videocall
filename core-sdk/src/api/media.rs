@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 
+use crate::media::transfer::validation::validate_media_id;
 use crate::media::{UploadMediaParams, is_raster_image_extension};
 use crate::sync::OutboundMediaMeta;
 use crate::transport::MediaUsageScope;
@@ -107,11 +108,9 @@ pub async fn download_media_thumbnail(media_id: String) -> Result<String, CoreEr
 
 /// Cancels an active upload or download transfer by `transfer_id` (`media_id`).
 pub fn cancel_media_transfer(transfer_id: String) -> Result<bool, CoreError> {
-    if transfer_id.trim().is_empty() {
-        return Err(CoreError::invalid_input("error.common.invalid_input"));
-    }
+    validate_media_id(&transfer_id)?;
     let rt = get_runtime()?;
-    Ok(rt.media().cancel_transfer(transfer_id.trim()))
+    Ok(rt.media().cancel_transfer(&transfer_id))
 }
 
 /// Evicts oldest recoverable (`< 14d` / `AVATAR`) unpinned cached media files from disk in LRU
@@ -126,9 +125,7 @@ async fn download_media_internal(
     media_id: String,
     is_thumbnail: bool,
 ) -> Result<String, CoreError> {
-    if media_id.trim().is_empty() {
-        return Err(CoreError::invalid_input("error.common.invalid_input"));
-    }
+    validate_media_id(&media_id)?;
     let rt = get_runtime()?;
     let conv_id = resolve_media_conversation_id(&rt, &media_id).await?;
     let now_ms = Utc::now().timestamp_millis();

@@ -243,3 +243,51 @@ fn migration_v3_rebuilds_media_cache_with_nullable_conv_id_and_seven_columns() {
     );
     assert_eq!((row.4, row.5, lru_idx), (0, 0, 1));
 }
+
+#[test]
+fn migration_v3_nullifies_orphan_media_cache_conversation_id_under_foreign_keys_on() {
+    // Arrange: build a v2 database containing an orphan media_cache row pointing to a missing conversation
+    let mut conn = seed_v2_db_with_media();
+    conn.pragma_update(None, "foreign_keys", "OFF")
+        .expect("disable fk to seed legacy orphan");
+    conn.execute(
+        "INSERT INTO media_cache (media_id, conversation_id, file_name, mime_type, size_bytes, local_path, download_status, last_accessed_at_ms)
+         VALUES ('m-orphan', 'c-deleted-missing', 'orphan.jpg', 'image/jpeg', 1024, '/tmp/orphan.jpg', 'READY', 700)",
+        [],
+    )
+    .expect("seed orphan v2 row");
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .expect("re-enable fk before v2->v3 migration");
+
+    // Act
+    let migrated_ver = run_migrations(&mut conn).expect("v2->v3 migration must succeed with FK ON");
+
+    // Assert
+    assert_eq!(migrated_ver, 3);
+    let orphan_conv: Option<String> = conn
+        .query_row(
+            "SELECT conversation_id FROM media_cache WHERE media_id = 'm-orphan'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query orphan row");
+    let valid_conv: Option<String> = conn
+        .query_row(
+            "SELECT conversation_id FROM media_cache WHERE media_id = 'm-v2'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query valid row");
+    let fk_violations: i64 = conn
+        .prepare("PRAGMA foreign_key_check")
+        .expect("prepare fk check")
+        .query_map([], |_| Ok(()))
+        .expect("query fk check")
+        .count()
+        .try_into()
+        .expect("count fits i64");
+
+    assert_eq!(orphan_conv, None);
+    assert_eq!(valid_conv.as_deref(), Some("c-v2"));
+    assert_eq!(fk_violations, 0);
+}

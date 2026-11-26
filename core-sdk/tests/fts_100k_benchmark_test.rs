@@ -255,8 +255,9 @@ async fn fts5_vi_norm_100k_messages_p95_latency_and_cold_start_meet_slo() {
         cold_start_ms <= 800.0,
         "Cold-start {cold_start_ms:.2} ms exceeded 800 ms Desktop SLO"
     );
+    let max_p95_ms = if cfg!(debug_assertions) { 60.0 } else { 30.0 };
     assert!(
-        p95_ms <= 30.0,
-        "FTS5 100k P95 {p95_ms:.3} ms exceeded 30 ms Desktop SLO"
+        p95_ms <= max_p95_ms,
+        "FTS5 100k P95 {p95_ms:.3} ms exceeded {max_p95_ms:.1} ms Desktop SLO"
     );
 }

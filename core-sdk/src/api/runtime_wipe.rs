@@ -7,13 +7,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use tracing::warn;
 
 use crate::secrets::{KEY_REFRESH_TOKEN, SecretBackendKind};
 use crate::storage::keymeta_path_for;
+use crate::storage::staging_guard::{is_symlink_or_reparse, validate_staging_dir};
 use crate::storage::vfs_crypto::unregister_db_key;
 
 use super::error::{CoreError, CoreErrorCode};
@@ -23,6 +24,30 @@ use super::runtime::CoreRuntime;
 use super::runtime_bootstrap::{
     build_and_start_runtime, get_runtime, open_storage_blocking, swap_runtime,
 };
+
+static REMEMBERED_STAGING_DIR: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+
+fn staging_dir_slot() -> &'static RwLock<Option<PathBuf>> {
+    REMEMBERED_STAGING_DIR.get_or_init(|| RwLock::new(None))
+}
+
+/// Remembers a validated `media_staging/` directory so account switch & deletion wipe it too.
+pub(super) fn remember_staging_dir(path: &Path) {
+    if let Ok(mut guard) = staging_dir_slot().write() {
+        *guard = Some(path.to_path_buf());
+    }
+}
+
+/// Clears the remembered `media_staging/` path on runtime shutdown.
+pub(super) fn clear_remembered_staging_dir() {
+    if let Ok(mut guard) = staging_dir_slot().write() {
+        *guard = None;
+    }
+}
+
+fn registered_staging_dir() -> Option<PathBuf> {
+    staging_dir_slot().read().ok().and_then(|g| g.clone())
+}
 
 /// Clears all local user secrets from `SecretStore` (refresh token, DB master key, iOS NSE spool
 /// key, and persisted E2EE device key store slot).
@@ -81,7 +106,8 @@ pub(super) async fn wipe_and_reopen_local_storage(
 
     let db_dir = PathBuf::from(&old_config.db_dir_path);
     let cache_dir = PathBuf::from(&old_config.media_cache_dir_path);
-    wipe_files_with_retry(db_dir, cache_dir, staging_dir).await?;
+    let effective_staging = staging_dir.or_else(registered_staging_dir);
+    wipe_files_with_retry(db_dir, cache_dir, effective_staging).await?;
 
     let mut clean_config = old_config;
     clean_config.mobile_db_key_hex = None;
@@ -143,10 +169,9 @@ fn wipe_local_storage_files(
 
     clear_directory_contents(cache_dir)?;
     let nse_spool = db_dir.join("ios_nse_spool");
-    if nse_spool.exists() {
-        let _ = fs::remove_dir_all(&nse_spool);
-    }
+    remove_entry_safely(&nse_spool);
     if let Some(staging) = staging_dir
+        && validate_staging_dir(staging, db_dir).is_ok()
         && staging.exists()
     {
         clear_directory_contents(staging)?;
@@ -168,23 +193,48 @@ fn remove_file_if_exists(path: &Path) -> Result<(), CoreError> {
     })
 }
 
-fn clear_directory_contents(dir: &Path) -> Result<(), CoreError> {
-    if !dir.exists() {
+pub(super) fn clear_directory_contents(dir: &Path) -> Result<(), CoreError> {
+    let Ok(dir_meta) = fs::symlink_metadata(dir) else {
+        return Ok(());
+    };
+    if is_symlink_or_reparse(&dir_meta) || !dir_meta.is_dir() {
         return Ok(());
     }
     let entries = fs::read_dir(dir).map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
     for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() || meta.is_file() {
-            let _ = fs::remove_file(&path);
-        } else if meta.is_dir() {
-            let _ = fs::remove_dir_all(&path);
-        }
+        remove_entry_safely(&entry.path());
     }
     Ok(())
+}
+
+fn remove_entry_safely(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if is_symlink_or_reparse(&meta) {
+        remove_symlink_or_reparse(path, &meta);
+    } else if meta.is_file() {
+        let _ = fs::remove_file(path);
+    } else if meta.is_dir() {
+        let _ = clear_directory_contents(path);
+        let _ = fs::remove_dir(path);
+    }
+}
+
+fn remove_symlink_or_reparse(path: &Path, meta: &fs::Metadata) {
+    #[cfg(windows)]
+    {
+        if meta.is_dir() {
+            let _ = fs::remove_dir(path);
+        } else {
+            let _ = fs::remove_file(path);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn sidecar_path(base: &Path, suffix: &str) -> PathBuf {

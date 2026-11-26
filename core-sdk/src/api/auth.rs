@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 
-use crate::secrets::SecretString;
+use crate::secrets::{KEY_REFRESH_TOKEN, SecretString};
 use crate::storage::UserCacheRecord;
 use crate::transport::{
     AuthSessionResponse, ChangePasswordRequest, DeleteAccountRequest, ForgotPasswordRequest,
@@ -13,7 +13,7 @@ use super::dto::{ConnectionStateDto, CoreEvent};
 use super::dto_auth::{
     AuthConfigDto, AuthSessionDto, DeviceDto, LoginInput, RegisterInput, UserProfileDto,
 };
-use super::error::CoreError;
+use super::error::{CoreError, CoreErrorCode};
 use super::mappers::{map_auth_config, map_auth_session, map_device};
 use super::phase4_e2ee_pipeline::{ensure_persisted_e2ee_keys, spawn_sync_e2ee_prekey_bundle};
 use super::runtime::{
@@ -144,7 +144,10 @@ async fn wipe_previous_owner_preserving_new_session(
     wipe_and_reopen_local_storage(None).await?;
 
     let fresh_rt = get_runtime()?;
-    fresh_rt.hydrate_mobile_refresh_token(Some(new_refresh))?;
+    fresh_rt
+        .secret_store()
+        .set_secret(KEY_REFRESH_TOKEN, &SecretString::new(new_refresh))
+        .map_err(|_| CoreError::from_code(CoreErrorCode::Internal))?;
     fresh_rt
         .http()
         .set_session_credentials(None, Some(new_device_id));
