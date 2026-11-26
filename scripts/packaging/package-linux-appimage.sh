@@ -32,6 +32,18 @@ esac
 
 mkdir -p "$OUTPUT_DIR" "$SYMBOLS_DIR"
 
+SERVER_URL="${CHAT_SERVER_URL:-https://127.0.0.1:8443}"
+SERVER_URL="${SERVER_URL%/}"
+if [[ -n "${CHAT_WS_URL:-}" ]]; then
+  WS_URL="$CHAT_WS_URL"
+elif [[ "$SERVER_URL" == https://* ]]; then
+  WS_URL="wss://${SERVER_URL#https://}/v1/ws"
+elif [[ "$SERVER_URL" == http://* ]]; then
+  WS_URL="ws://${SERVER_URL#http://}/v1/ws"
+else
+  WS_URL="wss://127.0.0.1:8443/v1/ws"
+fi
+
 if [[ "$SKIP_BUILD" != "true" ]]; then
   echo "==> [AppImage] Building core-sdk (${RUST_TARGET})..."
   (
@@ -43,7 +55,10 @@ if [[ "$SKIP_BUILD" != "true" ]]; then
   (
     cd "$CLIENT_DIR"
     flutter pub get
-    flutter build linux --release --obfuscate --split-debug-info="${SYMBOLS_DIR}/dart"
+    flutter build linux --release --obfuscate --split-debug-info="${SYMBOLS_DIR}/dart" \
+      --dart-define="CHAT_SERVER_URL=${SERVER_URL}" \
+      --dart-define="CHAT_WS_URL=${WS_URL}" \
+      --dart-define="CHAT_APP_VERSION=${VERSION}"
   )
 fi
 

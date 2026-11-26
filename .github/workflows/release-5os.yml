@@ -10,12 +10,28 @@ on:
         description: "Release semantic version (without leading v)"
         required: true
         default: "0.4.0"
+      server_url:
+        description: "Client CHAT_SERVER_URL (e.g. https://chat.example.com or https://127.0.0.1:8443)"
+        required: true
+        default: "https://127.0.0.1:8443"
+      ws_url:
+        description: "Optional CHAT_WS_URL override (auto-derived from server_url when blank)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Create or update GitHub Release v<version> with all built installers"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+  CHAT_SERVER_URL: ${{ inputs.server_url || 'https://127.0.0.1:8443' }}
+  CHAT_WS_URL: ${{ inputs.ws_url || '' }}
 
 jobs:
   package-windows:
@@ -30,22 +46,45 @@ jobs:
           target: x86_64-pc-windows-msvc
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          prefix-key: "v1-rust-pkg-windows"
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true
-      - name: Build & Package Windows (.exe/.msi)
+      - name: Ensure Inno Setup 6 and WiX v4 CLI
         shell: pwsh
         run: |
-          $ver = "${{ github.event.inputs.version || github.ref_name }}".TrimStart('v')
+          $innoDir = 'C:\Program Files (x86)\Inno Setup 6'
+          if (Test-Path (Join-Path $innoDir 'iscc.exe')) {
+            Add-Content -Path $env:GITHUB_PATH -Value $innoDir
+          } elseif (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            if (Test-Path $innoDir) {
+              Add-Content -Path $env:GITHUB_PATH -Value $innoDir
+            }
+          }
+          $dotnetTools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          if (-not (Test-Path (Join-Path $dotnetTools 'wix.exe'))) {
+            dotnet tool install --global wix --version 4.0.5
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $dotnetTools
+      - name: Build & Package Windows (.exe/.msi)
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $rawVer = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { "${{ github.ref_name }}" }
+          $ver = $rawVer.TrimStart('v')
           ./scripts/packaging/package-windows.ps1 -Version $ver -Format both
       - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
         with:
           name: windows-package
           path: dist/packages/windows/*
+          if-no-files-found: error
 
   package-macos:
-    name: macOS Single-Arch DMG (<= 45 MB, Hardened Runtime)
+    name: macOS Single-Arch DMG (<= 45 MB)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -56,18 +95,24 @@ jobs:
           target: aarch64-apple-darwin
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          prefix-key: "v1-rust-pkg-macos"
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true
       - name: Build & Package macOS (.dmg)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
         run: |
-          ver="${{ github.event.inputs.version || github.ref_name }}"
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
           bash scripts/packaging/package-macos.sh --version "${ver#v}" --arch arm64
       - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
         with:
           name: macos-package
           path: dist/packages/macos/*
+          if-no-files-found: error
 
   package-linux-desktop:
     name: Linux .deb (<= 45 MB) & AppImage (<= 75 MB, Ubuntu 22.04)
@@ -79,7 +124,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
-            libsecret-1-dev patchelf dpkg-dev desktop-file-utils
+            libsecret-1-dev patchelf dpkg-dev desktop-file-utils file zsync
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage" \
+            -o /tmp/appimagetool.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          (cd /tmp && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
+          sudo rm -rf /opt/appimagetool
+          sudo mv /tmp/squashfs-root /opt/appimagetool
+          sudo ln -sf /opt/appimagetool/AppRun /usr/local/bin/appimagetool
+          rm -f /tmp/appimagetool.AppImage
+          appimagetool --version
       - name: Install Rust 1.94.1
         uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
@@ -87,19 +141,25 @@ jobs:
           target: x86_64-unknown-linux-gnu
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          prefix-key: "v1-rust-pkg-linux"
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true
       - name: Build & Package Linux .deb and AppImage
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          ver="${{ github.event.inputs.version || github.ref_name }}"
-          bash scripts/packaging/package-linux-deb.sh --version "${ver#v}" --arch amd64
-          bash scripts/packaging/package-linux-appimage.sh --version "${ver#v}" --arch x86_64 --skip-build
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          ver="${ver#v}"
+          bash scripts/packaging/package-linux-deb.sh --version "$ver" --arch amd64
+          bash scripts/packaging/package-linux-appimage.sh --version "$ver" --arch x86_64 --skip-build
       - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
         with:
           name: linux-packages
           path: dist/packages/linux/*
+          if-no-files-found: error
 
   package-android:
     name: Android Split-ABI APK & AAB (<= 35 MB/ABI)
@@ -113,19 +173,80 @@ jobs:
           target: aarch64-linux-android, armv7-linux-androideabi
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          prefix-key: "v1-rust-pkg-android"
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true
+      - name: Configure Android NDK toolchains & JDK 17
+        run: |
+          if [[ -n "${JAVA_HOME_17_X64:-}" && -d "${JAVA_HOME_17_X64}" ]]; then
+            echo "JAVA_HOME=${JAVA_HOME_17_X64}" >> "$GITHUB_ENV"
+            echo "${JAVA_HOME_17_X64}/bin" >> "$GITHUB_PATH"
+          fi
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [[ -z "$NDK_HOME" ]]; then
+            NDK_HOME="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n1)"
+          fi
+          NDK_VER="$(basename "$NDK_HOME")"
+          TOOLCHAIN_BIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          API_LEVEL=26
+          if [[ ! -x "${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang" ]]; then
+            API_LEVEL=24
+          fi
+          CC_AARCH64="${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang"
+          CXX_AARCH64="${TOOLCHAIN_BIN}/aarch64-linux-android${API_LEVEL}-clang++"
+          CC_ARMV7="${TOOLCHAIN_BIN}/armv7a-linux-androideabi${API_LEVEL}-clang"
+          CXX_ARMV7="${TOOLCHAIN_BIN}/armv7a-linux-androideabi${API_LEVEL}-clang++"
+          AR_BIN="${TOOLCHAIN_BIN}/llvm-ar"
+          test -x "$CC_AARCH64" && test -x "$CXX_AARCH64"
+          test -x "$CC_ARMV7" && test -x "$CXX_ARMV7"
+          test -x "$AR_BIN"
+          echo "$TOOLCHAIN_BIN" >> "$GITHUB_PATH"
+          {
+            echo "ANDROID_NDK_VERSION=${NDK_VER}"
+            echo "CC_aarch64_linux_android=${CC_AARCH64}"
+            echo "CXX_aarch64_linux_android=${CXX_AARCH64}"
+            echo "AR_aarch64_linux_android=${AR_BIN}"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${CC_AARCH64}"
+            echo "CC_armv7_linux_androideabi=${CC_ARMV7}"
+            echo "CXX_armv7_linux_androideabi=${CXX_ARMV7}"
+            echo "AR_armv7_linux_androideabi=${AR_BIN}"
+            echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=${CC_ARMV7}"
+          } >> "$GITHUB_ENV"
+      - name: Configure optional Android release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/release.jks"
+            {
+              echo "ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/release.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=${KS_PASS}"
+              echo "ANDROID_KEY_ALIAS=${KEY_ALIAS}"
+              echo "ANDROID_KEY_PASSWORD=${KEY_PASS}"
+            } >> "$GITHUB_ENV"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not set; using \$0 Gradle debug signing."
+          fi
       - name: Build & Package Android split-per-abi
-        run: bash scripts/packaging/package-mobile.sh --target android
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          bash scripts/packaging/package-mobile.sh --target android --version "${ver#v}"
       - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
         with:
           name: android-packages
           path: dist/packages/mobile/android/*
+          if-no-files-found: error
 
   package-ios:
-    name: iOS IPA (<= 35 MB) & NSE 0-WAL Guard
+    name: iOS Unsigned/Ad-Hoc IPA (<= 35 MB) & NSE 0-WAL Guard
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -136,13 +257,124 @@ jobs:
           target: aarch64-apple-ios
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          prefix-key: "v1-rust-pkg-ios"
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
           cache: true
       - name: Build & Package iOS .ipa
-        run: bash scripts/packaging/package-mobile.sh --target ios
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          IOS_CODESIGN_ENABLED: "false"
+        run: |
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          bash scripts/packaging/package-mobile.sh --target ios --version "${ver#v}"
       - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
         with:
           name: ios-package
           path: dist/packages/mobile/ios/*
+          if-no-files-found: error
+
+  package-server-linux:
+    name: Linux Server Bundle (chat-gateway & chat-admin-cli)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Rust 1.94.1
+        uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          toolchain: "1.94.1"
+          target: x86_64-unknown-linux-gnu
+          cache: "false"
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          prefix-key: "v1-rust-pkg-server-linux"
+      - name: Build & package Linux x86_64 server bundle
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          ver="${ver#v}"
+          cargo build --release --target x86_64-unknown-linux-gnu -p chat-gateway -p chat-admin-cli
+          stage_dir="dist/stage/server-linux-x64"
+          out_dir="dist/packages/server"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir" "$out_dir"
+          cp -f target/x86_64-unknown-linux-gnu/release/chat-gateway "${stage_dir}/chat-gateway"
+          cp -f target/x86_64-unknown-linux-gnu/release/chat-admin-cli "${stage_dir}/chat-admin-cli"
+          strip --strip-unneeded "${stage_dir}/chat-gateway" "${stage_dir}/chat-admin-cli" || true
+          cp -f .env.example "${stage_dir}/.env.example"
+          cp -a deploy "${stage_dir}/deploy"
+          archive="${out_dir}/ChatVideoCall-${ver}-server-linux-x64.tar.gz"
+          tar -czf "$archive" -C "dist/stage" "server-linux-x64"
+          (cd "$out_dir" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+        with:
+          name: server-linux-x64-package
+          path: dist/packages/server/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release Assets
+    runs-on: ubuntu-latest
+    needs:
+      - package-windows
+      - package-macos
+      - package-linux-desktop
+      - package-android
+      - package-ios
+      - package-server-linux
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true }}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download built artifacts & prepare release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          ver="${ver#v}"
+          mkdir -p dist/release-assets dist/release-upload
+          gh run download "${{ github.run_id }}" -R "${{ github.repository }}" -D dist/release-assets
+          find dist/release-assets -type f ! -name '*.sha256' -exec cp -f {} dist/release-upload/ \;
+          (
+            cd dist/release-upload
+            sha256sum * > SHA256SUMS.txt
+            ls -lh
+          )
+      - name: Create or update GitHub Release v<version>
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          ver="${ver#v}"
+          tag="v${ver}"
+          cat > /tmp/release-notes.md <<EOF
+          ## Chat & Video Call ${tag} (5-OS Installers + Linux Server Bundle)
+
+          - **Configured Server URL**: \`${CHAT_SERVER_URL}\`
+          - **Signing mode**: \$0 Internal / Testing distribution
+
+          ### Install Notes (\$0 Certificate Mode)
+          - **Windows (\`.exe\` / \`.msi\`)**: If SmartScreen prompts, click **More info -> Run anyway**.
+          - **Linux (\`.deb\` / \`.AppImage\`)**: Ready out of the box (\`sudo apt install ./chat-videocall_*.deb\` or \`chmod +x *.AppImage\`).
+          - **macOS (\`.dmg\`, Apple Silicon)**: Ad-hoc signed; right-click app -> **Open** (or \`xattr -cr /Applications/chat_client.app\`) on first launch.
+          - **Android (\`.apk\` / \`.aab\`)**: Split-per-ABI APKs (\`arm64-v8a\` for modern phones, \`armeabi-v7a\` for older 32-bit devices).
+          - **iOS (\`-unsigned.ipa\`)**: Sideload via Sideloadly / AltStore with a free personal Apple ID.
+          - **Server (\`server-linux-x64.tar.gz\`)**: Prebuilt \`chat-gateway\`, \`chat-admin-cli\`, \`.env.example\`, and \`deploy/\` for Ubuntu 22.04/24.04 VPS.
+          EOF
+          if gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/release-upload/* --clobber -R "${{ github.repository }}"
+            gh release edit "$tag" --notes-file /tmp/release-notes.md -R "${{ github.repository }}"
+          else
+            gh release create "$tag" dist/release-upload/* \
+              --target "${{ github.sha }}" \
+              --title "Chat & Video Call ${tag}" \
+              --notes-file /tmp/release-notes.md \
+              -R "${{ github.repository }}"
+          fi

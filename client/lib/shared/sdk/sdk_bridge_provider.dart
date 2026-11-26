@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:chat_client/shared/sdk/sdk_bridge_auth_mixin.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_calls_mixin.dart';
@@ -13,6 +14,7 @@ import 'package:chat_client/src/rust/api/dto_events.dart' as frb_events;
 import 'package:chat_client/src/rust/frb_generated.dart' as frb_gen;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show ExternalLibrary;
 
 export 'package:chat_client/shared/sdk/sdk_bridge_events.dart'
     show CallSignalNotification, SfuEventNotification;
@@ -178,7 +180,29 @@ BootstrapSdkFactory createBootstrapSdkFactory({frb_gen.RustLibApi? api}) {
 }
 
 /// Initializes the native `flutter_rust_bridge` v2 dynamic library once at app startup.
-Future<void> ensureFrbInitialized() => frb_gen.RustLib.init();
+///
+/// Falls back cleanly for macOS app bundles (`Contents/Frameworks/libcore_sdk.dylib`) and iOS
+/// statically linked `libcore_sdk.a` executables when default FRB search paths do not apply.
+Future<void> ensureFrbInitialized() async {
+  try {
+    await frb_gen.RustLib.init();
+  } on Object catch (error, stackTrace) {
+    if (Platform.isMacOS) {
+      final dylibPath =
+          '${File(Platform.resolvedExecutable).parent.parent.path}/Frameworks/libcore_sdk.dylib';
+      if (File(dylibPath).existsSync()) {
+        await frb_gen.RustLib.init(externalLibrary: ExternalLibrary.open(dylibPath));
+        return;
+      }
+    } else if (Platform.isIOS) {
+      await frb_gen.RustLib.init(
+        externalLibrary: ExternalLibrary.process(iKnowHowToUseIt: true),
+      );
+      return;
+    }
+    Error.throwWithStackTrace(error, stackTrace);
+  }
+}
 
 /// Riverpod provider exposing the FRB v2-backed [FrbChatCoreSdk] instance.
 final frbChatCoreSdkProvider = Provider<FrbChatCoreSdk>((ref) => FrbChatCoreSdk());

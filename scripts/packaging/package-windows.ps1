@@ -30,10 +30,23 @@ if (-not $SkipBuild) {
     }
 
     Write-Host '==> [Windows] Building Flutter Windows release (obfuscated + split debug info)...'
+    $ServerUrl = if ($env:CHAT_SERVER_URL) { $env:CHAT_SERVER_URL.TrimEnd('/') } else { 'https://127.0.0.1:8443' }
+    if ($env:CHAT_WS_URL) {
+        $WsUrl = $env:CHAT_WS_URL
+    } elseif ($ServerUrl -match '^https://') {
+        $WsUrl = ($ServerUrl -replace '^https://', 'wss://') + '/v1/ws'
+    } elseif ($ServerUrl -match '^http://') {
+        $WsUrl = ($ServerUrl -replace '^http://', 'ws://') + '/v1/ws'
+    } else {
+        $WsUrl = 'wss://127.0.0.1:8443/v1/ws'
+    }
     Push-Location $ClientDir
     try {
         flutter pub get
-        flutter build windows --release --obfuscate --split-debug-info="$SymbolsDir\dart"
+        flutter build windows --release --obfuscate --split-debug-info="$SymbolsDir\dart" `
+            "--dart-define=CHAT_SERVER_URL=$ServerUrl" `
+            "--dart-define=CHAT_WS_URL=$WsUrl" `
+            "--dart-define=CHAT_APP_VERSION=$Version"
     } finally {
         Pop-Location
     }
@@ -93,7 +106,7 @@ if ($Format -in @('wix', 'both')) {
     if ($Wix) {
         $WxsPath = Join-Path $ClientDir 'windows\installer\chat-client.wxs'
         $MsiOut = Join-Path $OutPath "ChatVideoCall-$Version-win64.msi"
-        & $Wix.Source build $WxsPath -d "AppVersion=$Version" -d "StageDir=$StageDir" -o $MsiOut
+        & $Wix.Source build $WxsPath -arch x64 -d "AppVersion=$Version" -d "StageDir=$StageDir" -o $MsiOut
         $Produced.Add($MsiOut)
     } elseif ($Format -eq 'wix') {
         throw 'wix.exe (WiX Toolset v4) not found in PATH.'
