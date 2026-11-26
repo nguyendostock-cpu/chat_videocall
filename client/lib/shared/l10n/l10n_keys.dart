@@ -2,6 +2,7 @@ import 'package:chat_client/shared/l10n/l10n_phase2_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase3_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_phase4_messages.dart';
 import 'package:chat_client/shared/l10n/l10n_preview_messages.dart';
+import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
 
 /// Localization keys aligned 1:1 with `api-design.md` §5 (`user_hint_key`) and Phase 2 UI.
 abstract final class L10nKeys {
@@ -23,6 +24,8 @@ abstract final class L10nKeys {
   static const String errorPayloadTooLarge = 'error.media.payload_too_large';
   static const String errorImageDimensionsExceeded = 'error.media.image_dimensions_exceeded';
   static const String errorDailyQuotaExceeded = 'error.media.daily_quota_exceeded';
+  static const String errorStorageInsufficientHeadroom =
+      L10nStorageMessages.errorInsufficientHeadroom;
   static const String errorMediaExpired = 'error.media.expired';
   static const String infoSyncGapExpired = 'info.sync.gap_expired';
   static const String infoSyncEpochReset = 'info.sync.epoch_reset';
@@ -327,11 +330,13 @@ abstract final class L10nKeys {
           L10nPhase3Messages.en[key] ??
           L10nPhase4Messages.en[key] ??
           L10nPreviewMessages.en[key] ??
+          L10nStorageMessages.en[key] ??
           _englishMessages[key] ??
           L10nPhase2Messages.vi[key] ??
           L10nPhase3Messages.vi[key] ??
           L10nPhase4Messages.vi[key] ??
           L10nPreviewMessages.vi[key] ??
+          L10nStorageMessages.vi[key] ??
           _defaultMessages[key] ??
           _englishMessages[errorInternal]!;
     }
@@ -339,6 +344,7 @@ abstract final class L10nKeys {
         L10nPhase3Messages.vi[key] ??
         L10nPhase4Messages.vi[key] ??
         L10nPreviewMessages.vi[key] ??
+        L10nStorageMessages.vi[key] ??
         _defaultMessages[key] ??
         _defaultMessages[errorInternal]!;
   }

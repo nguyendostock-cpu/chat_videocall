@@ -20,10 +20,12 @@ import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/call/active_call_return_bar.dart';
 import 'package:chat_client/widgets/chat/chat_room_dialogs.dart';
 import 'package:chat_client/widgets/chat/conversation_master_pane.dart';
 import 'package:chat_client/widgets/storage/low_storage_banner.dart';
+import 'package:chat_client/widgets/storage/storage_banner_host_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -268,6 +270,8 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
                 onOpenQuickSearch: () => setState(() => _quickSearchOpen = true),
               );
 
+        final showFallbackLowStorage =
+            storageHealth.isLowStorage && !StorageBannerHostScope.isHosted(context);
         return CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
@@ -279,11 +283,12 @@ class _AdaptiveWorkspaceShellState extends ConsumerState<AdaptiveWorkspaceShell>
           child: Focus(
             focusNode: _shellFocusNode,
             autofocus: true,
-            child: storageHealth.isLowStorage
+            child: showFallbackLowStorage
                 ? Column(
                     children: <Widget>[
                       LowStorageBanner(
                         health: storageHealth,
+                        locale: resolveAppLocale(context),
                         onQuickClearMediaCache: () => unawaited(
                           ref
                               .read(storagePressureControllerProvider.notifier)

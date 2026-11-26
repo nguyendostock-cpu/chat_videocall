@@ -3,14 +3,17 @@ import 'dart:developer' as developer;
 
 import 'package:chat_client/app/app.dart';
 import 'package:chat_client/app/phase4_gateways.dart';
+import 'package:chat_client/app/phase4_storage_management_gateway.dart';
 import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/entities/storage/storage_backup_gateway.dart';
+import 'package:chat_client/entities/storage/storage_management_gateway.dart';
 import 'package:chat_client/entities/transport/telemetry_transport_gateway.dart';
 import 'package:chat_client/shared/sdk/mobile_secret_token_vault.dart';
 import 'package:chat_client/shared/sdk/platform_storage_paths.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_storage_management_interface.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +46,7 @@ class BootstrapOptions {
     this.appVersion = defaultAppVersion,
     this.e2eeGatewayOverride,
     this.storageBackupGatewayOverride,
+    this.storageManagementGatewayOverride,
     this.telemetryTransportGatewayOverride,
   });
 
@@ -58,6 +62,7 @@ class BootstrapOptions {
   final String appVersion;
   final E2eeGateway? e2eeGatewayOverride;
   final StorageBackupGateway? storageBackupGatewayOverride;
+  final StorageManagementGateway? storageManagementGatewayOverride;
   final TelemetryTransportGateway? telemetryTransportGatewayOverride;
 }
 
@@ -67,6 +72,9 @@ Future<Widget> bootstrapWidget({BootstrapOptions options = const BootstrapOption
   final paths = options.storagePathsOverride ??
       await resolveAppStoragePaths(platformOverride: options.platformOverride);
   final isMobile = isMobilePlatform(paths.platform);
+  if (paths.platform == ClientPlatform.ios || paths.platform == ClientPlatform.macos) {
+    await excludeFromBackupBestEffort(<String>[paths.mediaCacheDirPath]);
+  }
 
   if (options.sdkOverride == null && options.sdkFactory == null) {
     final initFrb = options.ensureFrbInit ?? ensureFrbInitialized;
@@ -105,12 +113,20 @@ Future<Widget> bootstrapWidget({BootstrapOptions options = const BootstrapOption
     final ChatPhase4Sdk p4 => p4,
     _ => null,
   };
+  final storageManagementSdk = switch (sdk) {
+    final ChatStorageManagementSdk sm => sm,
+    _ => null,
+  };
   final e2eeGateway = options.e2eeGatewayOverride ??
       (phase4Sdk != null ? FrbE2eeGateway(phase4Sdk) : const FallbackE2eeGateway());
   final storageGateway = options.storageBackupGatewayOverride ??
       (phase4Sdk != null
           ? FrbStorageBackupGateway(phase4Sdk)
           : const FallbackStorageBackupGateway());
+  final storageManagementGateway = options.storageManagementGatewayOverride ??
+      (storageManagementSdk != null
+          ? FrbStorageManagementGateway(storageManagementSdk)
+          : const FallbackStorageManagementGateway());
   final telemetryGateway = options.telemetryTransportGatewayOverride ??
       (phase4Sdk != null
           ? FrbTelemetryTransportGateway(phase4Sdk)
@@ -126,6 +142,7 @@ Future<Widget> bootstrapWidget({BootstrapOptions options = const BootstrapOption
       initialAuthSessionProvider.overrideWithValue(initialSession),
       e2eeGatewayProvider.overrideWithValue(e2eeGateway),
       storageBackupGatewayProvider.overrideWithValue(storageGateway),
+      storageManagementGatewayProvider.overrideWithValue(storageManagementGateway),
       telemetryTransportGatewayProvider.overrideWithValue(telemetryGateway),
       connectivityStreamProvider.overrideWith(
         (ref) => options.connectivityStream ?? Connectivity().onConnectivityChanged,

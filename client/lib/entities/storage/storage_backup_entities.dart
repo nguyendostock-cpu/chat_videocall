@@ -1,3 +1,5 @@
+import 'package:chat_client/entities/storage/storage_management_entities.dart';
+
 /// Local SQLite Encrypted VFS lifecycle state (`US-032`).
 enum EncryptedDbStatus {
   loading,
@@ -241,7 +243,7 @@ class LanTransferSessionState {
 /// Mandatory `< 50 MiB` low-storage threshold (`US-031` AC#3).
 const int kLowStorageThresholdBytes = 50 * 1024 * 1024;
 
-/// Device storage pressure & LRU media cache health state (`US-031` AC#3).
+/// Device storage pressure & LRU media cache health state (`US-031` AC#3, `S-Phase 1`).
 class StorageHealthState {
   const StorageHealthState({
     this.freeBytes = 512 * 1024 * 1024,
@@ -253,6 +255,10 @@ class StorageHealthState {
     this.isClearing = false,
     this.textMessagesPreserved = true,
     this.errorMessage,
+    this.alertLevel,
+    this.probeSource,
+    this.breakdown,
+    this.dismissedInfoUntilMs,
   });
 
   final int freeBytes;
@@ -264,8 +270,27 @@ class StorageHealthState {
   final bool isClearing;
   final bool textMessagesPreserved;
   final String? errorMessage;
+  final StorageAlertLevel? alertLevel;
+  final String? probeSource;
+  final StorageBreakdown? breakdown;
+  final int? dismissedInfoUntilMs;
 
   bool get isLowStorage => freeBytes < thresholdBytes;
+
+  /// Resolves the active 3-tier warning level from explicit `core-sdk` [alertLevel] or [freeBytes].
+  StorageAlertLevel get effectiveAlertLevel {
+    final explicit = alertLevel;
+    if (explicit != null) return explicit;
+    if (freeBytes < thresholdBytes) return StorageAlertLevel.critical;
+    if (freeBytes < kStorageWarningThresholdBytes) return StorageAlertLevel.warning;
+    if (freeBytes < kStorageInfoThresholdBytes) return StorageAlertLevel.info;
+    return StorageAlertLevel.none;
+  }
+
+  bool get isFallbackProbe => probeSource?.trim().toUpperCase() == 'FALLBACK';
+
+  bool isInfoAlertDismissed(int nowMs) =>
+      dismissedInfoUntilMs != null && nowMs < dismissedInfoUntilMs!;
 
   double get freeMb => freeBytes / (1024 * 1024);
 
@@ -286,6 +311,12 @@ class StorageHealthState {
     bool? textMessagesPreserved,
     String? errorMessage,
     bool clearError = false,
+    StorageAlertLevel? alertLevel,
+    bool clearAlertLevel = false,
+    String? probeSource,
+    StorageBreakdown? breakdown,
+    int? dismissedInfoUntilMs,
+    bool clearDismissedInfo = false,
   }) {
     return StorageHealthState(
       freeBytes: freeBytes ?? this.freeBytes,
@@ -297,6 +328,11 @@ class StorageHealthState {
       isClearing: isClearing ?? this.isClearing,
       textMessagesPreserved: textMessagesPreserved ?? this.textMessagesPreserved,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      alertLevel: clearAlertLevel ? null : (alertLevel ?? this.alertLevel),
+      probeSource: probeSource ?? this.probeSource,
+      breakdown: breakdown ?? this.breakdown,
+      dismissedInfoUntilMs:
+          clearDismissedInfo ? null : (dismissedInfoUntilMs ?? this.dismissedInfoUntilMs),
     );
   }
 }
