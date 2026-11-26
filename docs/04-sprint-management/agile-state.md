@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-26
-- **Chặng hiện tại**: `Sub-Wave 5.1A IN PROGRESS — Triển khai Typed Conversation Preview & call_id JSON Self-Heal (Wave 5.1 Gate 2 APPROVED)`
+- **Chặng hiện tại**: `Sub-Wave 5.1A HOÀN TẤT (QA PASS & Critic APPROVED) — Chờ lập kế hoạch Sub-Wave 5.1B (M1 + S-Phase 1)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -375,3 +375,7 @@
     - Request C (`docs/03-system-design/client-storage-management-review.md`, `201`d, `CR=0`): Kiểm toán 4 P0 (`STO-01..04`) + `STO-05..08` và thiết kế `sandbox_fs.rs` 5 lớp, `migrations_v3.rs` 12-step rebuild (`conversation_id` nullable + TTL 14d), Native 5 OS Disk Probe (`PlatformStorageChannel`), cảnh báo 3 cấp tại `AppThemeShell` + `StorageCleanupConsentDialog` (`ASK_BEFORE_FREE` `500 MB`), headroom guard `QuotaExceeded`, iOS `isExcludedFromBackup` & `wipe_and_reopen_local_storage`.
   - Phản biện Độc lập `critic-preview` (`docs/05-quality-assurance/critique-reviews/wave-5-1-design-critique.md`, `102`d, `CR=0`): Vòng 1 (`[REVISE REQUIRED]`, `4 BLK · 6 HRK · 5 MED · 3 LOW`) → Vòng 2 **`[APPROVED FOR GATE]`** (`18/18 VERIFIED CLOSED`, `0 BLK / 0 HRK / 0 MED`).
   - Người dùng chính thức phê duyệt **Wave 5.1 Gate 2 (`A1` + `A2`)**, mở khóa **`Sub-Wave 5.1A`** trước (`dev-preview-rust` + `dev-preview-flutter`), sau đó mới sang **`Sub-Wave 5.1B`** (`M1` + `S-Phase 1`).
+- **2026-11-26 (`Sub-Wave 5.1A` HOÀN TẤT — Typed Conversation Preview & `call_id` JSON Self-Heal trên `main @ cb70b9b`, `0` active workers)**:
+  - **Triển khai & Vá Phản biện**: Hợp nhất `dev-preview-rust` (`c97c50e`) + `dev-preview-flutter` (`32b659c`) + vòng vá `dev-preview-fix` (`2d5d15f` → merge `cb70b9b`, đóng trọn `MED-W51A-01..03` & `LOW-W51A-01..02`), toàn bộ 3 worker đã `kill`. Đóng `8/8` `RC-01..RC-08`, giữ cứng `CURRENT_SCHEMA_VERSION = 2`, `0` thay đổi FRB v2 / `server/` / `proto/` / `Cargo.*` / `pubspec.yaml`, `PROD_OVER400 = 0`, `CR = 0` trên `41/41` tệp.
+  - **Kiểm chứng trực tiếp trên `main @ cb70b9b`**: `scripts/check-dependency-policy.ps1` **PASSED (`0 violations`)**; Rust `cargo fmt --check` PASS, `cargo clippy -p core-sdk --all-targets --all-features -- -W clippy::cognitive_complexity -W clippy::too_many_lines -D warnings` PASS, `cargo test -p core-sdk --lib --tests --all-features` PASS (**`237/237`**: `216` lib + `21` integration, `0` failed, `0` ignored); Docker `chat-flutter-sdk:local` `dart format` (`261` files, `0` changed), `flutter analyze --fatal-infos --fatal-warnings` (`No issues found`), `flutter test --reporter expanded` PASS (**`224/224`**, `0` failed).
+  - **Nghiệm thu Độc lập Vòng 2**: `qa-wave51a` (`docs/05-quality-assurance/test-reports/wave-5-1a-qa-report.md`) chốt **`[PASS - ĐẠT DoD]`**; `critic-wave51a` (`docs/05-quality-assurance/critique-reviews/wave-5-1a-critique.md`) chốt **`[APPROVED FOR GATE]`** (`0 BLK · 0 HRK · 0 MED · 0 LOW` tồn đọng); sẵn sàng chuyển sang lập kế hoạch **`Sub-Wave 5.1B`** (`M1` + `S-Phase 1`).
