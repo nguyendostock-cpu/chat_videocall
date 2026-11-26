@@ -25,8 +25,7 @@ import '../../support/call_e2e_harness.dart';
 
 class _MockExtendedMediaSdk extends MockChatCoreSdk implements ChatMediaExtendedSdk {}
 
-class _AnyLocaleMaterialLocalizationsDelegate
-    extends LocalizationsDelegate<MaterialLocalizations> {
+class _AnyLocaleMaterialLocalizationsDelegate extends LocalizationsDelegate<MaterialLocalizations> {
   const _AnyLocaleMaterialLocalizationsDelegate();
 
   @override

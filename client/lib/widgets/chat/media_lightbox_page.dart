@@ -178,31 +178,37 @@ class _MediaLightboxPageState extends ConsumerState<MediaLightboxPage> {
               horizontal: AppSpacing.md,
               vertical: AppSpacing.sm,
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: <Widget>[
-                _LightboxActionButton(
-                  icon: Icons.download_outlined,
-                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave, locale: locale),
-                  foregroundColor: semantic.onCallScrim,
-                  onPressed: _busy ? null : () => unawaited(_saveFile()),
-                ),
-                _LightboxActionButton(
-                  icon: Icons.share_outlined,
-                  label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare, locale: locale),
-                  foregroundColor: semantic.onCallScrim,
-                  onPressed: _busy ? null : () => unawaited(_shareFile()),
-                ),
-                _LightboxActionButton(
-                  icon: Icons.open_in_new,
-                  label: L10nMediaMessages.resolve(
-                    L10nMediaMessages.actionOpenExternal,
-                    locale: locale,
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceEvenly,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: <Widget>[
+                  _LightboxActionButton(
+                    icon: Icons.download_outlined,
+                    label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave, locale: locale),
+                    foregroundColor: semantic.onCallScrim,
+                    onPressed: _busy ? null : () => unawaited(_saveFile()),
                   ),
-                  foregroundColor: semantic.onCallScrim,
-                  onPressed: _busy ? null : () => unawaited(_openExternal()),
-                ),
-              ],
+                  _LightboxActionButton(
+                    icon: Icons.share_outlined,
+                    label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare, locale: locale),
+                    foregroundColor: semantic.onCallScrim,
+                    onPressed: _busy ? null : () => unawaited(_shareFile()),
+                  ),
+                  _LightboxActionButton(
+                    icon: Icons.open_in_new,
+                    label: L10nMediaMessages.resolve(
+                      L10nMediaMessages.actionOpenExternal,
+                      locale: locale,
+                    ),
+                    foregroundColor: semantic.onCallScrim,
+                    onPressed: _busy ? null : () => unawaited(_openExternal()),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -134,7 +134,8 @@ Future<Widget> bootstrapWidget({BootstrapOptions options = const BootstrapOption
           ? FrbTelemetryTransportGateway(phase4Sdk)
           : const FallbackTelemetryTransportGateway());
 
-  if (storageManagementGateway is! FallbackStorageManagementGateway) {
+  if (storageManagementGateway is! FallbackStorageManagementGateway &&
+      (options.storagePathsOverride == null || options.mediaStagingDirResolver != null)) {
     await _registerMediaStagingDirSafely(
       storageManagementGateway,
       stagingDirResolver: options.mediaStagingDirResolver,

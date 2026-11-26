@@ -122,7 +122,7 @@ void main() {
         'Executable file format is blocked for security reasons.',
       );
       expect(
-        L10nKeys.resolve(L10nMediaMessages.errorPickerAlreadyActive, locale: L10nKeys.localeVi),
+        L10nKeys.resolve(L10nMediaMessages.errorPickerAlreadyActive),
         contains('đang mở'),
       );
       expect(

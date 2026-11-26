@@ -107,9 +107,8 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
                         locale: locale,
                       ),
                       style: IconButton.styleFrom(minimumSize: Size.square(targetSize)),
-                      onPressed: (widget.enabled && widget.attachEnabled)
-                          ? widget.onAttachMedia
-                          : null,
+                      onPressed:
+                          (widget.enabled && widget.attachEnabled) ? widget.onAttachMedia : null,
                       icon: const Icon(Icons.attach_file),
                     ),
                     Expanded(child: _buildPillField(colors, isDesktop, locale)),

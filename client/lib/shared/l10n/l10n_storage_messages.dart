@@ -77,8 +77,7 @@ abstract final class L10nStorageMessages {
     cleanupSecurityCardTitle: 'Giải phóng bộ nhớ có chọn lọc',
     cleanupSecurityCardSubtitle:
         'Chọn tệp tạm, ảnh/tệp < 14 ngày hoặc tối ưu SQLite mà không ảnh hưởng tin nhắn chữ.',
-    lanTransferCardSubtitle:
-        'Chuyển lịch sử > 30 ngày qua Wi-Fi nội bộ, hỗ trợ nối lại tại 60%.',
+    lanTransferCardSubtitle: 'Chuyển lịch sử > 30 ngày qua Wi-Fi nội bộ, hỗ trợ nối lại tại 60%.',
     dbEncryptConfirmBody: 'Vui lòng giữ ứng dụng mở trong vài giây để mã hóa tại chỗ.',
     dbEncryptedSummary: '100% tin nhắn ({count}) & chỉ mục FTS5 được mã hóa page-level.',
     dbUnencryptedSummary:

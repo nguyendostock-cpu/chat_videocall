@@ -224,10 +224,16 @@ fn remove_entry_safely(path: &Path) {
 fn remove_symlink_or_reparse(path: &Path, meta: &fs::Metadata) {
     #[cfg(windows)]
     {
-        if meta.is_dir() {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+        let is_dir_entry =
+            meta.is_dir() || (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if is_dir_entry {
+            if fs::remove_dir(path).is_err() {
+                let _ = fs::remove_file(path);
+            }
+        } else if fs::remove_file(path).is_err() {
             let _ = fs::remove_dir(path);
-        } else {
-            let _ = fs::remove_file(path);
         }
     }
     #[cfg(not(windows))]
