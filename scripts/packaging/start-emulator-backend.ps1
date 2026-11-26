@@ -42,9 +42,35 @@ function Get-DockerHostPort {
     return $FallbackPort
 }
 
+function Wait-DockerContainerHealthy {
+    param([string]$ContainerName, [int]$TimeoutSeconds = 60)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $status = (& docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $ContainerName 2>$null | Select-Object -First 1)
+        if ($LASTEXITCODE -eq 0 -and ($status -eq 'healthy' -or $status -eq 'running')) {
+            return
+        }
+        if ($status -eq 'unhealthy' -or $status -eq 'exited' -or $status -eq 'dead') {
+            throw "Container '$ContainerName' entered unhealthy state '$status'."
+        }
+        if ((Get-Date) -ge $deadline) {
+            throw "Timed out waiting for container '$ContainerName' to become healthy (last status: '$status')."
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+$env:MINIO_HOST_BIND = $BindHost
+
 $pgRunning = (& docker ps --filter 'name=^/chat-videocall-postgres-1$' --format '{{.Names}}' 2>$null)
 $minioRunning = (& docker ps --filter 'name=^/chat-videocall-minio-1$' --format '{{.Names}}' 2>$null)
-if (-not $pgRunning -or -not $minioRunning) {
+$minioPortBindings = @(& docker port chat-videocall-minio-1 9000/tcp 2>$null)
+$minioPortExit = $LASTEXITCODE
+$minioLoopbackMismatch = ($BindHost -ne '127.0.0.1') -and (($minioPortBindings | Where-Object { $_ -match '^127\.0\.0\.1:' }).Count -gt 0)
+$minioBindMismatch = ($minioPortBindings | Where-Object { $_ -match "^$([regex]::Escape($BindHost)):\d+" }).Count -eq 0
+$minioNeedsRecreate = (-not $minioRunning) -or ($minioPortExit -ne 0) -or ($minioPortBindings.Count -eq 0) -or $minioLoopbackMismatch -or $minioBindMismatch
+
+if (-not $pgRunning -and $minioNeedsRecreate) {
     if (-not $env:POSTGRES_HOST_PORT) { $env:POSTGRES_HOST_PORT = '15432' }
     Write-Host 'Starting PostgreSQL 18 and MinIO via deploy/docker-compose.yml...' -ForegroundColor Cyan
     & docker compose -f $ComposeFile up -d --wait postgres minio
@@ -55,6 +81,28 @@ if (-not $pgRunning -or -not $minioRunning) {
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to initialize MinIO bucket via '$ComposeFile'."
     }
+} elseif (-not $pgRunning) {
+    if (-not $env:POSTGRES_HOST_PORT) { $env:POSTGRES_HOST_PORT = '15432' }
+    Write-Host 'Starting PostgreSQL 18 via deploy/docker-compose.yml...' -ForegroundColor Cyan
+    & docker compose -f $ComposeFile up -d --wait postgres
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to start postgres from '$ComposeFile'."
+    }
+} elseif ($minioNeedsRecreate) {
+    Write-Host ("Starting/recreating MinIO (MINIO_HOST_BIND={0}) via deploy/docker-compose.yml..." -f $BindHost) -ForegroundColor Cyan
+    & docker compose -f $ComposeFile up -d --wait minio
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to start/recreate minio from '$ComposeFile'."
+    }
+    & docker compose -f $ComposeFile up minio-init
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to initialize MinIO bucket via '$ComposeFile'."
+    }
+}
+
+if (-not $pgRunning -or $minioNeedsRecreate) {
+    Wait-DockerContainerHealthy -ContainerName 'chat-videocall-postgres-1'
+    Wait-DockerContainerHealthy -ContainerName 'chat-videocall-minio-1'
 }
 
 $PgPort = Get-DockerHostPort -ContainerName 'chat-videocall-postgres-1' -ContainerPort '5432/tcp' -FallbackPort 15432
