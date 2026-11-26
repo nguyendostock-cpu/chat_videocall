@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-26
-- **Chặng hiện tại**: `Wave 5 HOÀN TẤT — Gate 3 APPROVED (2026-11-26) & Đóng gói 5-OS thành công`
+- **Chặng hiện tại**: `Sub-Wave 5.1A IN PROGRESS — Triển khai Typed Conversation Preview & call_id JSON Self-Heal (Wave 5.1 Gate 2 APPROVED)`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -17,6 +17,7 @@
 | **Gate 3 (GĐ4)** | Phase 4: Đóng gói 5 OS, SQLCipher/LAN Transfer, E2EE/SFrame/iOS NSE Spool, Scale 100k+, Geo-SFU, QUIC & Đóng nợ AppSec (`7 US / 53 SP`) | `APPROVED (2026-11-25)` | Người dùng đã duyệt Gate 3 GĐ4 (**`G3-P4-D1`**, chấp thuận **6 Đánh đổi Chiến lược**, hoàn tất **`45/45` US / `258/258 SP`**): AppSec **`[SECURITY PASS]`** (`40aecfe`), QA V3 **`[PASS - ĐẠT DoD]`** (`1239748`, `688/688` tests PASS, Cluster `ws_fanout_ms = 154,20 ms`, `singleflight_ok = 500/500`, đóng `LOW-G3-P4-01`), Critic V2 **`[APPROVED FOR GATE]`** (`88fc885`, `7/7` đóng hoàn toàn) |
 | **Wave 5 Gate 2** | Design Council: Unified 5-OS Visual Design System v2 + Active Call Recovery `20s` & SFU Rejoin + 3 Android Logcat Fixes | `APPROVED (2026-11-26)` | Người dùng đã phê duyệt Wave 5 Gate 2 (lộ trình `A1` trọn gói UX 5-OS + Call Recovery `20s` + 3 bản vá Logcat Android + 3 Đánh đổi Chiến lược); `critic-ux` V2 **`[APPROVED FOR GATE]`**. Mở khóa Stage 1 (`5A` + `W4`). |
 | **Wave 5 Gate 3** | Wave 5: Unified 5-OS UX Overhaul + Active Call Recovery `20s` + 3 Android Logcat Fixes + 5-OS Packaging | `APPROVED (2026-11-26)` | Người dùng đã duyệt Wave 5 Gate 3 (`A1`); QA **`[PASS - ĐẠT DoD]`** (`wave-5-qa-report.md`), Critic R2 **`[APPROVED FOR GATE]`** (`gate-3-wave-5-critique.md`, `0` Blocker/High/Medium/Low), Policy `0 violations`, Rust `4+179+193` PASS, Flutter `206/206` PASS, Packaging `verify-package-budgets.ps1` `6/6` PASS |
+| **Wave 5.1 Gate 2** | Design Council 3 phạm vi: Preview `call_id` (5.1A) + Đính kèm 5 OS (5.1B `M1`) + Lưu trữ Client & Consent Gate (5.1B `S-Phase 1`) | `APPROVED (2026-11-26)` | Người dùng đã duyệt **`A1`** (tuần tự `Sub-Wave 5.1A → Sub-Wave 5.1B (M1 + S-Phase 1)`) & **`A2`** (**Option P1** Native Picker 5 OS `0` plugin + mặc định **`ASK_BEFORE_FREE` `500 MB`**); `critic-preview` V2 **`[APPROVED FOR GATE]`** (`wave-5-1-design-critique.md`, `18/18` đóng, `0 BLK / 0 HRK / 0 MED`). Mở khóa **`Sub-Wave 5.1A`**. |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -367,3 +368,10 @@
       - **Android (`mesh-vpn/ci-android:1.94.1`, `cargo ndk` mới cho cả `arm64-v8a` & `x86_64`)**: `ChatVideoCall-0.4.0-android-x86_64-emulator.apk` (`30.62 MiB` / `32,109,490 B <= 35 MiB`), `ChatVideoCall-0.4.0-android-arm64-v8a.apk` (`27.23 MiB` / `28,555,222 B <= 35 MiB`), `ChatVideoCall-0.4.0-android-release.aab` (`22.39 MiB` / `23,475,541 B <= 35 MiB`, `ZERO_ARMEABI_V7A_IN_AAB_OK`).
       - **Linux x64 Server & Desktop (`chat-linux-packager:local`)**: `chat-gateway` (`18.48 MiB` / `19,381,328 B`), `chat-admin-cli` (`0.95 MiB` / `994,856 B`), `libcore_sdk.so` (`12.43 MiB` / `13,035,064 B`), `chat-videocall_0.4.0_amd64.deb` (`11.19 MiB` / `11,737,772 B <= 45 MiB`, `ZERO_FORBIDDEN_LIBS_OK`), `ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` (`15.13 MiB` / `15,862,334 B`).
     - Đã cập nhật bảng gói, SHA-256 và kịch bản kiểm thử Wave 5 tại `docs/06-release-deployment/emulator-install-and-test-guide.md`.
+- **2026-11-26 (Wave 5.1 Gate 2 APPROVED → Khởi động `Sub-Wave 5.1A`)**:
+  - Hội đồng Thiết kế Wave 5.1 (`researcher-preview`, `ui-ux-preview`, `tech-lead-preview`, `critic-preview`; đã đóng gọn `0` worker còn hoạt động) hoàn tất kiểm toán 0 chỉnh sửa mã nguồn cho 3 phạm vi:
+    - Request A (`docs/03-system-design/message-preview-architecture.md`, `303`d, `CR=0`): Sửa lỗi rò rỉ JSON `call_id` & chuẩn hóa Typed Conversation Preview 5 OS (`PA-B` `\u{001F}p1|...`, `v2`, `0` FRB drift, 3 tầng `seq_id IS NULL`, tự chữa lành JSON cụt MuMuPlayer, `VI`/`EN` + tìm kiếm sạch).
+    - Request B (`docs/03-system-design/media-attachment-review.md`, `176`d, `CR=0`): Kiểm toán 5 P0 (`ATT-01..05`) + `ATT-06..13` và thiết kế Native Picker P1 (`0` plugin ngoài, Android streaming `<= 64 KiB` + HEIC→JPEG), `S3_PUBLIC_ENDPOINT` (`public_bucket` + LAN host), Staging Tray + Caption, Image Bubble 0-CLS + Lightbox, E2EE streaming `ring::aead::CHACHA20_POLY1305` (`M3`).
+    - Request C (`docs/03-system-design/client-storage-management-review.md`, `201`d, `CR=0`): Kiểm toán 4 P0 (`STO-01..04`) + `STO-05..08` và thiết kế `sandbox_fs.rs` 5 lớp, `migrations_v3.rs` 12-step rebuild (`conversation_id` nullable + TTL 14d), Native 5 OS Disk Probe (`PlatformStorageChannel`), cảnh báo 3 cấp tại `AppThemeShell` + `StorageCleanupConsentDialog` (`ASK_BEFORE_FREE` `500 MB`), headroom guard `QuotaExceeded`, iOS `isExcludedFromBackup` & `wipe_and_reopen_local_storage`.
+  - Phản biện Độc lập `critic-preview` (`docs/05-quality-assurance/critique-reviews/wave-5-1-design-critique.md`, `102`d, `CR=0`): Vòng 1 (`[REVISE REQUIRED]`, `4 BLK · 6 HRK · 5 MED · 3 LOW`) → Vòng 2 **`[APPROVED FOR GATE]`** (`18/18 VERIFIED CLOSED`, `0 BLK / 0 HRK / 0 MED`).
+  - Người dùng chính thức phê duyệt **Wave 5.1 Gate 2 (`A1` + `A2`)**, mở khóa **`Sub-Wave 5.1A`** trước (`dev-preview-rust` + `dev-preview-flutter`), sau đó mới sang **`Sub-Wave 5.1B`** (`M1` + `S-Phase 1`).
