@@ -16,9 +16,9 @@ pub const CURRENT_PREVIEW_FORMAT_VERSION: &str = "1";
 
 const META_KEY_CURRENT_USER_ID: &str = "current_user_id";
 
-const SQL_SELECT_TIER_A_PENDING: &str = "SELECT msg_type, body_text, metadata_json, sender_id, media_id, send_status, revoked_at_ms, created_at_ms FROM messages WHERE conversation_id = ?1 AND seq_id IS NULL ORDER BY created_at_ms DESC, local_rowid DESC LIMIT 1";
-const SQL_SELECT_TIER_B_COMMITTED: &str = "SELECT msg_type, body_text, metadata_json, sender_id, media_id, send_status, revoked_at_ms, created_at_ms FROM messages WHERE conversation_id = ?1 AND seq_id IS NOT NULL AND msg_type NOT IN ('SYSTEM_SYNC_GAP', 'SYSTEM_EPOCH_RESET') ORDER BY timeline_epoch DESC, seq_id DESC, seq_sub_order DESC, local_rowid DESC LIMIT 1";
-const SQL_SELECT_TIER_C_MARKER: &str = "SELECT msg_type, body_text, metadata_json, sender_id, media_id, send_status, revoked_at_ms, created_at_ms FROM messages WHERE conversation_id = ?1 AND seq_id IS NOT NULL AND msg_type IN ('SYSTEM_SYNC_GAP', 'SYSTEM_EPOCH_RESET') ORDER BY timeline_epoch DESC, seq_id DESC, seq_sub_order DESC, local_rowid DESC LIMIT 1";
+const SQL_SELECT_TIER_A_PENDING: &str = "SELECT msg_type, body_text, metadata_json, sender_id, media_id, send_status, revoked_at_ms, created_at_ms, local_rowid FROM messages WHERE conversation_id = ?1 AND seq_id IS NULL AND send_status NOT IN ('FAILED_NO_PERMISSION', 'FAILED_PAYLOAD_TOO_LARGE') ORDER BY created_at_ms DESC, local_rowid DESC LIMIT 1";
+const SQL_SELECT_TIER_B_COMMITTED: &str = "SELECT msg_type, body_text, metadata_json, sender_id, media_id, send_status, revoked_at_ms, created_at_ms, local_rowid FROM messages WHERE conversation_id = ?1 AND seq_id IS NOT NULL AND msg_type NOT IN ('SYSTEM_SYNC_GAP', 'SYSTEM_EPOCH_RESET') ORDER BY timeline_epoch DESC, seq_id DESC, seq_sub_order DESC, local_rowid DESC LIMIT 1";
+const SQL_SELECT_TIER_C_MARKER: &str = "SELECT msg_type, body_text, metadata_json, sender_id, media_id, send_status, revoked_at_ms, created_at_ms, local_rowid FROM messages WHERE conversation_id = ?1 AND seq_id IS NOT NULL AND msg_type IN ('SYSTEM_SYNC_GAP', 'SYSTEM_EPOCH_RESET') ORDER BY timeline_epoch DESC, seq_id DESC, seq_sub_order DESC, local_rowid DESC LIMIT 1";
 
 const SQL_LOOKUP_MEDIA_CACHE: &str =
     "SELECT mime_type, file_name FROM media_cache WHERE media_id = ?1";
@@ -42,6 +42,7 @@ pub struct PreviewCandidateRow {
     pub send_status: String,
     pub revoked_at_ms: Option<i64>,
     pub created_at_ms: i64,
+    pub local_rowid: i64,
     pub media_mime_fallback: Option<String>,
     pub media_file_name_fallback: Option<String>,
     pub target_display_name: Option<String>,
@@ -66,9 +67,9 @@ pub fn encode_candidate_preview(
     })
 }
 
-/// Selects the latest preview candidate using 3-tier arbitration (`HRK-W51-01`):
-/// Tier (a) pending outbox vs Tier (b) committed non-markers, discarding permanently failed Tier (a)
-/// whenever Tier (b) exists and picking Tier (a) iff `cand_a.created_at_ms >= cand_b.created_at_ms`,
+/// Selects the latest preview candidate using 3-tier arbitration (`HRK-W51-01`, `MED-W51A-02`):
+/// Tier (a) non-permanently-failed pending outbox vs Tier (b) committed non-markers, picking
+/// Tier (a) iff `(cand_a.created_at_ms, cand_a.local_rowid) >= (cand_b.created_at_ms, cand_b.local_rowid)`,
 /// with Tier (c) marker fallback.
 pub fn select_latest_preview_candidate(
     conn: &Connection,
@@ -77,8 +78,11 @@ pub fn select_latest_preview_candidate(
     let cand_a = query_candidate(conn, SQL_SELECT_TIER_A_PENDING, conversation_id)?;
     let cand_b = query_candidate(conn, SQL_SELECT_TIER_B_COMMITTED, conversation_id)?;
     let chosen = match (cand_a, cand_b) {
-        (Some(a), Some(b)) if is_permanent_failed(&a.send_status) => Some(b),
-        (Some(a), Some(b)) if a.created_at_ms >= b.created_at_ms => Some(a),
+        (Some(a), Some(b))
+            if (a.created_at_ms, a.local_rowid) >= (b.created_at_ms, b.local_rowid) =>
+        {
+            Some(a)
+        }
         (_, Some(b)) => Some(b),
         (Some(a), None) => Some(a),
         (None, None) => query_candidate(conn, SQL_SELECT_TIER_C_MARKER, conversation_id)?,
@@ -172,13 +176,6 @@ fn is_preview_format_current(conn: &Connection) -> Result<bool, StorageError> {
     )
 }
 
-fn is_permanent_failed(send_status: &str) -> bool {
-    matches!(
-        send_status,
-        "FAILED_NO_PERMISSION" | "FAILED_PAYLOAD_TOO_LARGE"
-    )
-}
-
 fn query_candidate(
     conn: &Connection,
     sql: &str,
@@ -196,6 +193,7 @@ fn query_candidate(
                 send_status: r.get(5)?,
                 revoked_at_ms: r.get(6)?,
                 created_at_ms: r.get(7)?,
+                local_rowid: r.get(8)?,
                 media_mime_fallback: None,
                 media_file_name_fallback: None,
                 target_display_name: None,

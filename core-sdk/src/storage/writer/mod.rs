@@ -174,20 +174,23 @@ impl SqliteWriterHandle {
         recv_reply(rx).await
     }
 
-    /// Updates a message body and `edited_at_ms`, triggering `trg_messages_au` to refresh `FTS5`.
+    /// Updates a message body, `edited_at_ms`, and optional `metadata_json`, triggering
+    /// `trg_messages_au` to refresh or clear `FTS5`.
     pub async fn edit_message(
         &self,
         conversation_id: impl Into<String>,
         server_msg_id: impl Into<String>,
-        new_body_text: impl Into<String>,
+        new_body_text: Option<String>,
         edited_at_ms: i64,
+        new_metadata_json: Option<String>,
     ) -> Result<bool, StorageError> {
         let (reply, rx) = oneshot::channel();
         self.send_cmd(WriteCommand::EditMessage {
             conversation_id: conversation_id.into(),
             server_msg_id: server_msg_id.into(),
-            new_body_text: new_body_text.into(),
+            new_body_text,
             edited_at_ms,
+            new_metadata_json,
             reply,
         })
         .await?;

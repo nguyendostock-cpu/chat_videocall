@@ -10,11 +10,11 @@ use crate::transport::{SdkEvent, TransportError, WsTransport};
 
 use super::domain::{
     LiveMessageAdvance, META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
-    convert_proto_message, plan_live_message_advance, should_apply_edit,
+    convert_proto_message, plan_live_message_advance,
 };
 use super::edit_decrypt::{
-    refresh_affected_rooms_outside_statuses, refresh_conversation_preview_and_emit,
-    resolve_offline_edit_body,
+    apply_edit_to_local, apply_offline_edit_item, refresh_affected_rooms_outside_statuses,
+    refresh_conversation_preview_and_emit,
 };
 use super::{InboundDecryptResult, WatermarkSyncEngine};
 
@@ -132,14 +132,15 @@ impl WatermarkSyncEngine {
         &self,
         evt: &proto::MessageEditedEvent,
     ) -> Result<bool, TransportError> {
-        let changed = self
-            .apply_edit_to_local(
-                &evt.conversation_id,
-                &evt.server_msg_id,
-                &evt.new_body_text,
-                evt.edited_at_ms,
-            )
-            .await?;
+        let changed = apply_edit_to_local(
+            self,
+            &evt.conversation_id,
+            &evt.server_msg_id,
+            Some(&evt.new_body_text),
+            evt.edited_at_ms,
+            false,
+        )
+        .await?;
         if changed {
             refresh_conversation_preview_and_emit(self, &evt.conversation_id).await?;
         }
@@ -298,18 +299,7 @@ impl WatermarkSyncEngine {
         summary: &mut SyncSummary,
     ) -> Result<(), TransportError> {
         for edited in edited_messages {
-            let Some(new_body_text) = resolve_offline_edit_body(self, edited).await else {
-                continue;
-            };
-            let changed = self
-                .apply_edit_to_local(
-                    &edited.conversation_id,
-                    &edited.server_msg_id,
-                    &new_body_text,
-                    edited.edited_at_ms,
-                )
-                .await?;
-            if changed {
+            if apply_offline_edit_item(self, edited).await? {
                 summary.edited_applied = summary.edited_applied.saturating_add(1);
                 affected_conv_ids.insert(edited.conversation_id.clone());
             }
@@ -323,41 +313,6 @@ impl WatermarkSyncEngine {
                 .await?;
         }
         Ok(())
-    }
-
-    async fn apply_edit_to_local(
-        &self,
-        conversation_id: &str,
-        server_msg_id: &str,
-        new_body_text: &str,
-        edited_at_ms: i64,
-    ) -> Result<bool, TransportError> {
-        let Some(row) = self
-            .storage
-            .reader()
-            .get_message_by_server_id(conversation_id, server_msg_id)
-            .await?
-        else {
-            return Ok(false);
-        };
-        if !should_apply_edit(&row, edited_at_ms) {
-            return Ok(false);
-        }
-        let changed = self
-            .storage
-            .writer()
-            .edit_message(conversation_id, server_msg_id, new_body_text, edited_at_ms)
-            .await?;
-        if changed {
-            self.emit_event(SdkEvent::MessageUpserted {
-                conversation_id: conversation_id.to_owned(),
-                client_msg_id: row.client_msg_id,
-                server_msg_id: Some(server_msg_id.to_owned()),
-                seq_id: row.seq_id.and_then(|s| u64::try_from(s).ok()),
-                send_status: row.send_status,
-            });
-        }
-        Ok(changed)
     }
 }
 

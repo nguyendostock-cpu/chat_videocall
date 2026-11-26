@@ -28,7 +28,7 @@ class ConversationPreviewView {
 const String _previewSentinel = '\u001F';
 const String _envelopeV1Prefix = '\u001Fp1|';
 final RegExp _unsafePreviewChars = RegExp(
-  r'[\u0000-\u001F\u007F-\u009F\u2028\u2029\u202A-\u202E\u2066-\u2069]+',
+  r'[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]+',
 );
 final RegExp _multiWhitespace = RegExp(r'\s+');
 

@@ -1,30 +1,150 @@
-//! Offline E2EE edit decryption & affected-conversation preview refresh helpers for
-//! [`WatermarkSyncEngine`] (`BLK-W51-03`, `HRK-W51-02`).
+//! Offline E2EE edit decryption, desync metadata reconciliation, and affected-conversation
+//! preview refresh helpers for [`WatermarkSyncEngine`] (`BLK-W51-03`, `HRK-W51-02`, `MED-W51A-01`).
 
 use std::collections::HashSet;
 
 use chat_proto::v1 as proto;
+use serde_json::{Map, Value};
 
 use crate::transport::{SdkEvent, TransportError};
 
+use super::domain::should_apply_edit;
 use super::{InboundDecryptResult, WatermarkSyncEngine};
 
-/// Resolves the plaintext body for an offline `edited_messages` entry, decrypting
-/// `edited.e2ee_ciphertext` when present so E2EE offline edits never wipe `body_text` to empty.
+/// Outcome of resolving an offline `edited_messages` entry before applying it locally.
+pub(super) enum OfflineEditResolution {
+    Plaintext(String),
+    Desync,
+    Skip,
+}
+
+/// Resolves the body outcome for an offline `edited_messages` entry, decrypting
+/// `edited.e2ee_ciphertext` when present so E2EE offline edits either persist new plaintext
+/// or mark `Desync` (clearing stale plaintext instead of leaking it).
 pub(super) async fn resolve_offline_edit_body(
     engine: &WatermarkSyncEngine,
     edited: &proto::MessageItem,
-) -> Option<String> {
+) -> OfflineEditResolution {
     if !edited.e2ee_ciphertext.is_empty() {
         if let Some(ref decryptor) = engine.e2ee_decryptor {
             return match decryptor.decrypt_incoming(edited).await {
-                InboundDecryptResult::Plaintext(plain) if !plain.is_empty() => Some(plain),
-                InboundDecryptResult::Plaintext(_) | InboundDecryptResult::Desync { .. } => None,
+                InboundDecryptResult::Plaintext(plain) if !plain.is_empty() => {
+                    OfflineEditResolution::Plaintext(plain)
+                }
+                InboundDecryptResult::Plaintext(_) => OfflineEditResolution::Skip,
+                InboundDecryptResult::Desync { .. } => OfflineEditResolution::Desync,
             };
         }
-        return (!edited.body_text.is_empty()).then(|| edited.body_text.clone());
+        return if edited.body_text.is_empty() {
+            OfflineEditResolution::Skip
+        } else {
+            OfflineEditResolution::Plaintext(edited.body_text.clone())
+        };
     }
-    Some(edited.body_text.clone())
+    OfflineEditResolution::Plaintext(edited.body_text.clone())
+}
+
+/// Applies a single offline `edited_messages` item, updating `body_text` and `metadata_json`
+/// (`e2ee_desync` cleared on plaintext recovery, or `body_text = NULL` + `e2ee_desync = true`
+/// on `Desync`) and emitting `SdkEvent::MessageUpserted`.
+pub(super) async fn apply_offline_edit_item(
+    engine: &WatermarkSyncEngine,
+    edited: &proto::MessageItem,
+) -> Result<bool, TransportError> {
+    let is_e2ee = !edited.e2ee_ciphertext.is_empty();
+    match resolve_offline_edit_body(engine, edited).await {
+        OfflineEditResolution::Plaintext(text) => {
+            apply_edit_to_local(
+                engine,
+                &edited.conversation_id,
+                &edited.server_msg_id,
+                Some(&text),
+                edited.edited_at_ms,
+                is_e2ee,
+            )
+            .await
+        }
+        OfflineEditResolution::Desync => {
+            apply_edit_to_local(
+                engine,
+                &edited.conversation_id,
+                &edited.server_msg_id,
+                None,
+                edited.edited_at_ms,
+                true,
+            )
+            .await
+        }
+        OfflineEditResolution::Skip => Ok(false),
+    }
+}
+
+/// Applies a validated message edit to `SQLite`, keeping `e2ee_desync` metadata consistent
+/// with `new_body_text` and emitting `SdkEvent::MessageUpserted` when updated.
+pub(super) async fn apply_edit_to_local(
+    engine: &WatermarkSyncEngine,
+    conversation_id: &str,
+    server_msg_id: &str,
+    new_body_text: Option<&str>,
+    edited_at_ms: i64,
+    is_e2ee: bool,
+) -> Result<bool, TransportError> {
+    let Some(row) = engine
+        .storage
+        .reader()
+        .get_message_by_server_id(conversation_id, server_msg_id)
+        .await?
+    else {
+        return Ok(false);
+    };
+    if !should_apply_edit(&row, edited_at_ms) {
+        return Ok(false);
+    }
+    let new_metadata_json = if new_body_text.is_some() {
+        clear_e2ee_desync_metadata(&row.metadata_json, is_e2ee)
+    } else {
+        Some(mark_e2ee_desync_metadata(&row.metadata_json))
+    };
+    let changed = engine
+        .storage
+        .writer()
+        .edit_message(
+            conversation_id,
+            server_msg_id,
+            new_body_text.map(ToOwned::to_owned),
+            edited_at_ms,
+            new_metadata_json,
+        )
+        .await?;
+    if changed {
+        engine.emit_event(SdkEvent::MessageUpserted {
+            conversation_id: conversation_id.to_owned(),
+            client_msg_id: row.client_msg_id,
+            server_msg_id: Some(server_msg_id.to_owned()),
+            seq_id: row.seq_id.and_then(|s| u64::try_from(s).ok()),
+            send_status: row.send_status,
+        });
+    }
+    Ok(changed)
+}
+
+fn clear_e2ee_desync_metadata(existing_json: &str, ensure_e2ee: bool) -> Option<String> {
+    let mut map = serde_json::from_str::<Map<String, Value>>(existing_json).unwrap_or_default();
+    let removed = map.remove("e2ee_desync").is_some();
+    let added_e2ee = if ensure_e2ee && map.get("e2ee").and_then(Value::as_bool) != Some(true) {
+        map.insert("e2ee".to_owned(), Value::Bool(true));
+        true
+    } else {
+        false
+    };
+    (removed || added_e2ee).then(|| Value::Object(map).to_string())
+}
+
+fn mark_e2ee_desync_metadata(existing_json: &str) -> String {
+    let mut map = serde_json::from_str::<Map<String, Value>>(existing_json).unwrap_or_default();
+    map.insert("e2ee".to_owned(), Value::Bool(true));
+    map.insert("e2ee_desync".to_owned(), Value::Bool(true));
+    Value::Object(map).to_string()
 }
 
 /// Recomputes `conversations.last_message_preview` from `messages` for `conversation_id` and

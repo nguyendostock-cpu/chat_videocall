@@ -26,6 +26,18 @@ impl InboundE2eeDecryptor for StaticDecryptor {
     }
 }
 
+#[derive(Debug)]
+struct DesyncDecryptor;
+
+#[async_trait]
+impl InboundE2eeDecryptor for DesyncDecryptor {
+    async fn decrypt_incoming(&self, _item: &proto::MessageItem) -> InboundDecryptResult {
+        InboundDecryptResult::Desync {
+            reason: "missing sender key".to_owned(),
+        }
+    }
+}
+
 async fn read_preview(storage: &LocalStorage, conv_id: &str) -> Option<String> {
     storage
         .reader()
@@ -221,4 +233,258 @@ async fn offline_e2ee_edit_and_tombstone_outside_statuses_refresh_preview() {
     let upserted = drain_upserted_ids(&mut ev_rx);
     assert!(upserted.contains(&"room-e2ee-edit".to_owned()));
     assert!(upserted.contains(&"room-tomb-only".to_owned()));
+}
+
+fn build_single_e2ee_edit_response(
+    cid: &str,
+    srv: &str,
+    cli: &str,
+    edited_at_ms: i64,
+) -> proto::SyncWatermarksResponse {
+    proto::SyncWatermarksResponse {
+        edited_messages: vec![proto::MessageItem {
+            server_msg_id: srv.to_owned(),
+            client_msg_id: cli.to_owned(),
+            conversation_id: cid.to_owned(),
+            timeline_epoch: 1,
+            seq_id: 1,
+            sender_id: "u1".to_owned(),
+            msg_type: proto::MessageType::Text as i32,
+            body_text: String::new(),
+            e2ee_ciphertext: vec![9, 8, 7],
+            edited_at_ms,
+            ..proto::MessageItem::default()
+        }],
+        server_edit_cursor_ms: edited_at_ms,
+        ..proto::SyncWatermarksResponse::default()
+    }
+}
+
+async fn seed_e2ee_plain_message(
+    storage: &LocalStorage,
+    cid: &str,
+    srv: &str,
+    cli: &str,
+    body: &str,
+) {
+    seed_conv(storage, cid, 1, 1).await;
+    let mut rec = seed_text_record(cid, srv, cli, 1, 1, body, 2_000);
+    rec.metadata_json = r#"{"e2ee":true}"#.to_owned();
+    let _ = storage.writer().insert_message(rec).await.expect("seed");
+    let _ = storage
+        .writer()
+        .refresh_conversation_preview(cid, None)
+        .await
+        .expect("seed preview");
+}
+
+#[tokio::test]
+async fn offline_e2ee_edit_desync_clears_stale_body_fts_and_marks_desync_preview() {
+    let (_dir, storage) = setup_storage();
+    seed_e2ee_plain_message(
+        &storage,
+        "room-desync-edit",
+        "srv-d1",
+        "cli-d1",
+        "confidential old secret",
+    )
+    .await;
+    let pre_hits = storage
+        .reader()
+        .search_messages_fts("confidential", Some("room-desync-edit".to_owned()), 10, 0)
+        .await
+        .expect("fts pre");
+    assert_eq!(pre_hits.len(), 1);
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+    let engine = WatermarkSyncEngine::new(storage.clone(), Some(ev_tx))
+        .with_e2ee_decryptor(Arc::new(DesyncDecryptor));
+    let transport = Arc::new(MockSyncTransport::default());
+    transport.set_sync_response(build_single_e2ee_edit_response(
+        "room-desync-edit",
+        "srv-d1",
+        "cli-d1",
+        8_500,
+    ));
+    let summary = engine
+        .sync_all(transport.as_ref(), 9_000)
+        .await
+        .expect("sync");
+    assert_eq!(summary.edited_applied, 1);
+
+    let stored = storage
+        .reader()
+        .get_message_by_server_id("room-desync-edit", "srv-d1")
+        .await
+        .expect("get")
+        .expect("row");
+    assert_eq!(stored.body_text, None);
+    let meta: serde_json::Value = serde_json::from_str(&stored.metadata_json).expect("json");
+    assert_eq!(meta["e2ee"].as_bool(), Some(true));
+    assert_eq!(meta["e2ee_desync"].as_bool(), Some(true));
+    let post_hits = storage
+        .reader()
+        .search_messages_fts("confidential", Some("room-desync-edit".to_owned()), 10, 0)
+        .await
+        .expect("fts post");
+    assert!(post_hits.is_empty());
+    assert_eq!(
+        read_preview(&storage, "room-desync-edit").await.as_deref(),
+        Some("\u{001F}p1|e2ee|desync")
+    );
+    assert!(drain_upserted_ids(&mut ev_rx).contains(&"room-desync-edit".to_owned()));
+}
+
+#[tokio::test]
+async fn sql_edit_message_rejects_older_edited_at_ms_timestamp() {
+    let (_dir, storage) = setup_storage();
+    seed_conv(&storage, "room-edit-guard", 1, 1).await;
+    let _ = storage
+        .writer()
+        .insert_message(seed_text_record(
+            "room-edit-guard",
+            "srv-g1",
+            "cli-g1",
+            1,
+            1,
+            "v1",
+            1_000,
+        ))
+        .await
+        .expect("seed");
+    assert!(
+        storage
+            .writer()
+            .edit_message(
+                "room-edit-guard",
+                "srv-g1",
+                Some("v2".to_owned()),
+                8_500,
+                None
+            )
+            .await
+            .expect("v2")
+    );
+    assert!(
+        !storage
+            .writer()
+            .edit_message(
+                "room-edit-guard",
+                "srv-g1",
+                Some("stale".to_owned()),
+                8_000,
+                None
+            )
+            .await
+            .expect("stale")
+    );
+    let row = storage
+        .reader()
+        .get_message_by_server_id("room-edit-guard", "srv-g1")
+        .await
+        .expect("get")
+        .expect("row");
+    assert_eq!(row.body_text.as_deref(), Some("v2"));
+}
+
+async fn seed_desync_message(storage: &LocalStorage, cid: &str, srv: &str, cli: &str) {
+    seed_conv(storage, cid, 1, 1).await;
+    let mut rec = seed_text_record(cid, srv, cli, 1, 1, "", 2_000);
+    rec.body_text = None;
+    rec.metadata_json = r#"{"e2ee":true,"e2ee_desync":true}"#.to_owned();
+    let _ = storage.writer().insert_message(rec).await.expect("seed");
+    let preview = storage
+        .writer()
+        .refresh_conversation_preview(cid, None)
+        .await
+        .expect("seed preview");
+    assert_eq!(preview.as_deref(), Some("\u{001F}p1|e2ee|desync"));
+}
+
+#[tokio::test]
+async fn e2ee_desync_recovery_via_offline_edit_clears_desync_flag() {
+    let (_dir, storage) = setup_storage();
+    seed_desync_message(&storage, "room-rec-edit", "srv-re1", "cli-re1").await;
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+    let engine = WatermarkSyncEngine::new(storage.clone(), Some(ev_tx))
+        .with_e2ee_decryptor(Arc::new(StaticDecryptor("recovered plaintext".to_owned())));
+    let transport = Arc::new(MockSyncTransport::default());
+    transport.set_sync_response(proto::SyncWatermarksResponse {
+        edited_messages: vec![proto::MessageItem {
+            server_msg_id: "srv-re1".to_owned(),
+            client_msg_id: "cli-re1".to_owned(),
+            conversation_id: "room-rec-edit".to_owned(),
+            timeline_epoch: 1,
+            seq_id: 1,
+            sender_id: "u1".to_owned(),
+            msg_type: proto::MessageType::Text as i32,
+            body_text: String::new(),
+            e2ee_ciphertext: vec![4, 5, 6],
+            edited_at_ms: 9_100,
+            ..proto::MessageItem::default()
+        }],
+        server_edit_cursor_ms: 9_100,
+        ..proto::SyncWatermarksResponse::default()
+    });
+    let summary = engine
+        .sync_all(transport.as_ref(), 9_200)
+        .await
+        .expect("sync");
+    assert_eq!(summary.edited_applied, 1);
+
+    let row_edit = storage
+        .reader()
+        .get_message_by_server_id("room-rec-edit", "srv-re1")
+        .await
+        .expect("get")
+        .expect("row");
+    assert_eq!(row_edit.body_text.as_deref(), Some("recovered plaintext"));
+    let meta_edit: serde_json::Value = serde_json::from_str(&row_edit.metadata_json).expect("json");
+    assert_eq!(
+        meta_edit.get("e2ee").and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(meta_edit.get("e2ee_desync"), None);
+    assert_eq!(
+        read_preview(&storage, "room-rec-edit").await.as_deref(),
+        Some("recovered plaintext")
+    );
+    assert!(drain_upserted_ids(&mut ev_rx).contains(&"room-rec-edit".to_owned()));
+}
+
+#[tokio::test]
+async fn e2ee_desync_recovery_via_batch_upsert_updates_metadata_and_preview() {
+    let (_dir, storage) = setup_storage();
+    seed_desync_message(&storage, "room-rec-batch", "srv-rb1", "cli-rb1").await;
+
+    let engine = WatermarkSyncEngine::new(storage.clone(), None)
+        .with_e2ee_decryptor(Arc::new(StaticDecryptor("recovered plaintext".to_owned())));
+    let mut redelivered = make_proto_msg("room-rec-batch", 1, 1, "");
+    redelivered.server_msg_id = "srv-rb1".to_owned();
+    redelivered.client_msg_id = "cli-rb1".to_owned();
+    redelivered.e2ee_ciphertext = vec![1, 1, 1];
+    let _ = engine
+        .apply_live_message(&redelivered, 9_500)
+        .await
+        .expect("live recover");
+
+    let row_batch = storage
+        .reader()
+        .get_message_by_server_id("room-rec-batch", "srv-rb1")
+        .await
+        .expect("get")
+        .expect("row");
+    assert_eq!(row_batch.body_text.as_deref(), Some("recovered plaintext"));
+    let meta_batch: serde_json::Value =
+        serde_json::from_str(&row_batch.metadata_json).expect("json");
+    assert_eq!(
+        meta_batch.get("e2ee").and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(meta_batch.get("e2ee_desync"), None);
+    assert_eq!(
+        read_preview(&storage, "room-rec-batch").await.as_deref(),
+        Some("recovered plaintext")
+    );
 }

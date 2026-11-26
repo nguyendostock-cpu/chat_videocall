@@ -27,7 +27,7 @@ pub struct PreviewInput<'a> {
 
 /// Encodes a message candidate into `conversations.last_message_preview` in deterministic 9-step
 /// order: `revoked` -> `CALL_EVENT` -> `MEDIA` -> `SYSTEM_GROUP` -> `SYNC_GAP/EPOCH_RESET` ->
-/// `e2ee_desync` -> sanitized `TEXT` -> `e2ee` encrypted -> `None`.
+/// sanitized `TEXT` -> `e2ee_desync` -> `e2ee` encrypted -> `None`.
 #[must_use]
 pub fn encode_message_preview(input: &PreviewInput<'_>) -> Option<String> {
     if input.revoked {
@@ -74,14 +74,14 @@ pub fn sanitize_single_line(raw: &str, max_chars: usize) -> String {
 pub fn classify_media_kind(mime_type: Option<&str>, file_name: Option<&str>) -> &'static str {
     if let Some(mime) = mime_type.map(str::trim).filter(|m| !m.is_empty()) {
         let lower = mime.to_ascii_lowercase();
-        if lower.starts_with("image/") {
-            return "image";
-        }
-        if lower.starts_with("video/") {
-            return "video";
-        }
-        if lower.starts_with("audio/") {
-            return "audio";
+        for (prefix, kind) in [
+            ("image/", "image"),
+            ("video/", "video"),
+            ("audio/", "audio"),
+        ] {
+            if lower.starts_with(prefix) {
+                return kind;
+            }
         }
     }
     let Some(ext) = file_name
@@ -158,26 +158,31 @@ fn is_forbidden_preview_char(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,
-            '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            '\u{061C}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
         )
 }
 
 fn encode_call_event_preview(input: &PreviewInput<'_>) -> String {
     let meta_val = input.metadata_json.and_then(parse_json_object).filter(|v| {
-        v.get("call_id").is_some()
-            || v.get("media_kind").is_some()
-            || v.get("outcome").is_some()
-            || v.get("duration_secs").is_some()
+        ["call_id", "media_kind", "outcome", "duration_secs"]
+            .iter()
+            .any(|k| v.get(*k).is_some())
     });
     let body_val = input.body_text.and_then(parse_json_object);
     let src = meta_val.as_ref().or(body_val.as_ref());
 
     let media = src
         .and_then(|v| json_str(v, "media_kind"))
-        .map_or("unk", normalize_call_media);
+        .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, false));
     let outcome = src
         .and_then(|v| json_str(v, "outcome"))
-        .map_or("unk", normalize_call_outcome);
+        .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, false));
     let raw_dur = src
         .and_then(|v| v.get("duration_secs").and_then(Value::as_u64))
         .unwrap_or(0);
@@ -227,15 +232,15 @@ fn encode_system_group_preview(input: &PreviewInput<'_>) -> String {
 }
 
 fn encode_text_or_e2ee_preview(input: &PreviewInput<'_>) -> Option<String> {
-    let root = input.metadata_json.and_then(parse_json_object);
-    if root.as_ref().is_some_and(|v| json_bool(v, "e2ee_desync")) {
-        return Some(format!("{PREVIEW_SENTINEL}e2ee|desync"));
-    }
     if let Some(raw) = input.body_text {
         let sanitized = sanitize_single_line(raw, MAX_PREVIEW_CHARS);
         if !sanitized.is_empty() {
             return Some(sanitized);
         }
+    }
+    let root = input.metadata_json.and_then(parse_json_object);
+    if root.as_ref().is_some_and(|v| json_bool(v, "e2ee_desync")) {
+        return Some(format!("{PREVIEW_SENTINEL}e2ee|desync"));
     }
     root.as_ref()
         .is_some_and(|v| json_bool(v, "e2ee"))
@@ -246,18 +251,21 @@ fn heal_legacy_call_json(trimmed: &str) -> Option<String> {
     let (media, mut outcome, raw_dur) =
         if let Some(obj) = parse_json_object(trimmed).filter(|v| v.get("call_id").is_some()) {
             (
-                json_str(&obj, "media_kind").map_or("unk", normalize_call_media),
-                json_str(&obj, "outcome").map_or("unk", normalize_call_outcome),
+                json_str(&obj, "media_kind")
+                    .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, false)),
+                json_str(&obj, "outcome")
+                    .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, false)),
                 obj.get("duration_secs")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
             )
-        } else if trimmed.starts_with("{\"call_id\":\"") && trimmed.contains("\"duration_secs\":") {
+        } else if is_truncated_legacy_call_json(trimmed) {
             (
-                extract_json_str(trimmed, "\"media_kind\":\"")
-                    .map_or("unk", normalize_call_media_prefix),
-                extract_json_str(trimmed, "\"outcome\":\"").map_or("unk", normalize_call_outcome),
-                extract_json_u64(trimmed, "\"duration_secs\":").unwrap_or(0),
+                extract_json_str(trimmed, "media_kind")
+                    .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, true)),
+                extract_json_str(trimmed, "outcome")
+                    .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, true)),
+                extract_json_u64(trimmed, "duration_secs").unwrap_or(0),
             )
         } else {
             return None;
@@ -269,6 +277,26 @@ fn heal_legacy_call_json(trimmed: &str) -> Option<String> {
     Some(format!(
         "{PREVIEW_SENTINEL}call|{media}|{outcome}|unk|{dur}"
     ))
+}
+
+fn is_truncated_legacy_call_json(trimmed: &str) -> bool {
+    let Some(rest) = trimmed
+        .strip_prefix('{')
+        .map(str::trim_start)
+        .and_then(|s| {
+            s.strip_prefix("\"call_id\"")
+                .or_else(|| s.strip_prefix("'call_id'"))
+        })
+        .map(str::trim_start)
+    else {
+        return false;
+    };
+    rest.starts_with(':')
+        && (trimmed.ends_with('…')
+            || trimmed.ends_with("...")
+            || ["duration_secs", "ended_at_ms", "media_kind", "outcome"]
+                .iter()
+                .any(|k| trimmed.contains(k)))
 }
 
 fn sanitize_safe_label(raw: Option<&str>) -> Option<String> {
@@ -305,33 +333,27 @@ fn resolve_call_direction(sender_id: Option<&str>, current_user_id: Option<&str>
     }
 }
 
-fn normalize_call_media(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "audio" => "audio",
-        "video" => "video",
-        _ => "unk",
-    }
-}
+const CALL_MEDIA_TABLE: &[(&str, &str)] = &[("audio", "audio"), ("video", "video")];
+const CALL_OUTCOME_TABLE: &[(&str, &str)] = &[
+    ("completed", "completed"),
+    ("missed", "missed"),
+    ("canceled", "canceled"),
+    ("cancelled", "canceled"),
+    ("rejected", "rejected"),
+    ("declined", "rejected"),
+];
 
-fn normalize_call_media_prefix(raw: &str) -> &'static str {
-    let lower = raw.trim().trim_end_matches('…').to_ascii_lowercase();
-    if lower == "audio" || (lower.len() >= 3 && "audio".starts_with(&lower)) {
-        "audio"
-    } else if lower == "video" || (lower.len() >= 3 && "video".starts_with(&lower)) {
-        "video"
+fn match_call_token(raw: &str, table: &[(&str, &'static str)], prefix: bool) -> &'static str {
+    let trimmed = if prefix {
+        raw.trim().trim_end_matches(['…', '.'])
     } else {
-        "unk"
-    }
-}
-
-fn normalize_call_outcome(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "completed" => "completed",
-        "missed" => "missed",
-        "canceled" | "cancelled" => "canceled",
-        "rejected" | "declined" => "rejected",
-        _ => "unk",
-    }
+        raw.trim()
+    };
+    let lower = trimmed.to_ascii_lowercase();
+    table
+        .iter()
+        .find(|(k, _)| lower == *k || (prefix && lower.len() >= 3 && k.starts_with(&lower)))
+        .map_or("unk", |(_, v)| *v)
 }
 
 fn normalize_system_event_kind(raw: &str) -> &'static str {
@@ -345,15 +367,29 @@ fn normalize_system_event_kind(raw: &str) -> &'static str {
     }
 }
 
-fn extract_json_str<'a>(haystack: &'a str, needle: &str) -> Option<&'a str> {
-    let rest = haystack.get(haystack.find(needle)? + needle.len()..)?;
-    Some(rest.find('"').and_then(|e| rest.get(..e)).unwrap_or(rest))
+fn find_json_field_value<'a>(haystack: &'a str, key: &str) -> Option<&'a str> {
+    for q in ['"', '\''] {
+        let pat = format!("{q}{key}{q}");
+        if let Some(after) = haystack
+            .find(&pat)
+            .and_then(|i| haystack.get(i + pat.len()..))
+            && let Some(val) = after.trim_start().strip_prefix(':')
+        {
+            return Some(val.trim_start());
+        }
+    }
+    None
 }
 
-fn extract_json_u64(haystack: &str, needle: &str) -> Option<u64> {
-    let rest = haystack
-        .get(haystack.find(needle)? + needle.len()..)?
-        .trim_start();
+fn extract_json_str<'a>(haystack: &'a str, key: &str) -> Option<&'a str> {
+    let rest = find_json_field_value(haystack, key)?;
+    let q = rest.chars().next().filter(|&c| c == '"' || c == '\'')?;
+    let inner = rest.get(q.len_utf8()..)?;
+    Some(inner.find(q).and_then(|e| inner.get(..e)).unwrap_or(inner))
+}
+
+fn extract_json_u64(haystack: &str, key: &str) -> Option<u64> {
+    let rest = find_json_field_value(haystack, key)?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse::<u64>().ok()
 }
