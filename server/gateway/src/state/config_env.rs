@@ -179,10 +179,14 @@ where
     let Some(endpoint) = lookup("S3_ENDPOINT") else {
         return Ok(None);
     };
+    let public_endpoint = lookup("S3_PUBLIC_ENDPOINT")
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let access_key_id = required_lookup(lookup, "S3_ACCESS_KEY_ID")?;
     let secret_access_key = required_lookup(lookup, "S3_SECRET_ACCESS_KEY")?;
     Ok(Some(S3StorageConfig {
         endpoint,
+        public_endpoint,
         region: lookup("S3_REGION").unwrap_or_else(|| "us-east-1".to_owned()),
         bucket: lookup("S3_BUCKET").unwrap_or_else(|| "chat-media".to_owned()),
         access_key_id: Redacted::new(access_key_id),

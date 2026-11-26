@@ -9,6 +9,7 @@
 param(
     [int]$Port = 8080,
     [string]$BindHost = '0.0.0.0',
+    [string]$PublicHost = '',
     [int]$MetricsPort = 9091,
     [int]$AdminPort = 9092,
     [string]$GatewayBin = ''
@@ -68,13 +69,24 @@ $MinioPass = if ($env:MINIO_ROOT_PASSWORD) { $env:MINIO_ROOT_PASSWORD } else { '
 if (-not $env:JWT_ED25519_SEED_HEX) { $env:JWT_ED25519_SEED_HEX = New-RandomHex32 }
 if (-not $env:AUDIT_LOG_SALT_HEX) { $env:AUDIT_LOG_SALT_HEX = New-RandomHex32 }
 
+$LanIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object {
+        $_.IPAddress -notlike '127.*' -and
+        $_.IPAddress -notlike '169.254.*' -and
+        $_.InterfaceAlias -notlike '*vEthernet*' -and
+        $_.PrefixOrigin -ne 'WellKnown'
+    } | Select-Object -ExpandProperty IPAddress -Unique)
+
+$EffectivePublicHost = if ($PublicHost) { $PublicHost } elseif ($LanIps.Count -gt 0) { $LanIps[0] } else { '10.0.2.2' }
+
 $env:GATEWAY_LISTEN_ADDR = "${BindHost}:${Port}"
 $env:METRICS_LISTEN_ADDR = "127.0.0.1:${MetricsPort}"
 $env:ADMIN_BIND_ADDR = "127.0.0.1:${AdminPort}"
 $env:DATABASE_URL = "postgres://${PgUser}:${PgPass}@127.0.0.1:${PgPort}/${PgDb}"
-$env:PUBLIC_BASE_URL = "http://127.0.0.1:${Port}"
+$env:PUBLIC_BASE_URL = "http://${EffectivePublicHost}:${Port}"
 $env:STORAGE_BACKEND = 's3'
 $env:S3_ENDPOINT = "http://127.0.0.1:${MinioPort}"
+$env:S3_PUBLIC_ENDPOINT = "http://${EffectivePublicHost}:${MinioPort}"
 $env:S3_REGION = 'us-east-1'
 $env:S3_BUCKET = if ($env:MINIO_BUCKET) { $env:MINIO_BUCKET } else { 'chat-media' }
 $env:S3_ACCESS_KEY_ID = $MinioUser
@@ -93,18 +105,11 @@ $env:TELEMETRY_ENABLED = 'true'
 $env:RUN_MIGRATIONS = 'true'
 if (-not $env:RUST_LOG) { $env:RUST_LOG = 'info,chat_gateway=info,sqlx=warn' }
 
-$LanIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-    Where-Object {
-        $_.IPAddress -notlike '127.*' -and
-        $_.IPAddress -notlike '169.254.*' -and
-        $_.InterfaceAlias -notlike '*vEthernet*' -and
-        $_.PrefixOrigin -ne 'WellKnown'
-    } | Select-Object -ExpandProperty IPAddress -Unique)
-
 Write-Host ''
 Write-Host '=== ChatVideoCall Emulator Test Backend Ready ===' -ForegroundColor Green
 Write-Host ("Gateway Listen  : http://{0}:{1} (metrics 127.0.0.1:{2})" -f $BindHost, $Port, $MetricsPort)
 Write-Host ("Database / S3   : 127.0.0.1:{0} (pg) | http://127.0.0.1:{1} (minio)" -f $PgPort, $MinioPort)
+Write-Host ("Public Media/S3 : http://{0}:{1} (api) | http://{0}:{2} (s3)" -f $EffectivePublicHost, $Port, $MinioPort)
 Write-Host ("Android AVD     : HTTP http://10.0.2.2:{0} | WS ws://10.0.2.2:{0}/v1/ws" -f $Port)
 Write-Host ("Linux WSLg / VM : HTTP http://127.0.0.1:{0} | WS ws://127.0.0.1:{0}/v1/ws" -f $Port)
 foreach ($ip in $LanIps) {

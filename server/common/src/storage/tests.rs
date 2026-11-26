@@ -13,6 +13,7 @@ async fn s3_presign_get_signs_only_sigv4_compliant_response_params() {
     // Arrange
     let storage = S3PresignedStorage::new(&S3StorageConfig {
         endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: None,
         region: "us-east-1".to_owned(),
         bucket: "chat-media".to_owned(),
         access_key_id: Redacted::new("minioadmin".to_owned()),
@@ -46,6 +47,7 @@ async fn s3_presign_put_includes_content_length_and_sha256_headers() {
     // Arrange
     let storage = S3PresignedStorage::new(&S3StorageConfig {
         endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: None,
         region: "auto".to_owned(),
         bucket: "chat-media".to_owned(),
         access_key_id: Redacted::new("key".to_owned()),
@@ -84,6 +86,112 @@ async fn s3_presign_put_includes_content_length_and_sha256_headers() {
             .iter()
             .any(|(k, v)| k == "x-amz-content-sha256" && v == "UNSIGNED-PAYLOAD")
     );
+}
+
+#[tokio::test]
+async fn s3_presign_uses_public_endpoint_for_sigv4_put_and_get() {
+    // Arrange
+    let storage = S3PresignedStorage::new(&S3StorageConfig {
+        endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: Some("http://192.168.1.50:9000".to_owned()),
+        region: "us-east-1".to_owned(),
+        bucket: "chat-media".to_owned(),
+        access_key_id: Redacted::new("minioadmin".to_owned()),
+        secret_access_key: Redacted::new("minioadmin".to_owned()),
+        path_style: true,
+    })
+    .expect("s3 storage init with public endpoint");
+
+    // Act
+    let upload = storage
+        .presign_put(&PresignedUploadRequest {
+            object_key: "msg/2026-11-26/photo.png".to_owned(),
+            content_length: 2048,
+            sha256_hex: "a".repeat(64),
+            expires_in_secs: 300,
+        })
+        .await
+        .expect("presign_put");
+    let download_url = storage
+        .presign_get(&PresignedDownloadRequest {
+            object_key: "msg/2026-11-26/photo.png".to_owned(),
+            file_name: "photo.png".to_owned(),
+            content_type: "image/png".to_owned(),
+            allow_inline: true,
+            expires_in_secs: 300,
+        })
+        .await
+        .expect("presign_get");
+
+    // Assert
+    assert!(upload.url.starts_with("http://192.168.1.50:9000/"));
+    assert!(!upload.url.contains("127.0.0.1:9000"));
+    assert!(upload.url.contains("X-Amz-Signature="));
+    assert!(download_url.starts_with("http://192.168.1.50:9000/"));
+    assert!(!download_url.contains("127.0.0.1:9000"));
+    assert!(download_url.contains("X-Amz-Signature="));
+}
+
+#[tokio::test]
+async fn s3_presign_falls_back_to_internal_endpoint_when_public_endpoint_absent() {
+    // Arrange
+    let storage = S3PresignedStorage::new(&S3StorageConfig {
+        endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: None,
+        region: "us-east-1".to_owned(),
+        bucket: "chat-media".to_owned(),
+        access_key_id: Redacted::new("minioadmin".to_owned()),
+        secret_access_key: Redacted::new("minioadmin".to_owned()),
+        path_style: true,
+    })
+    .expect("s3 storage init without public endpoint");
+
+    // Act
+    let upload = storage
+        .presign_put(&PresignedUploadRequest {
+            object_key: "msg/2026-11-26/fallback.bin".to_owned(),
+            content_length: 512,
+            sha256_hex: "b".repeat(64),
+            expires_in_secs: 300,
+        })
+        .await
+        .expect("presign_put");
+    let download_url = storage
+        .presign_get(&PresignedDownloadRequest {
+            object_key: "msg/2026-11-26/fallback.bin".to_owned(),
+            file_name: "fallback.bin".to_owned(),
+            content_type: "application/octet-stream".to_owned(),
+            allow_inline: false,
+            expires_in_secs: 300,
+        })
+        .await
+        .expect("presign_get");
+
+    // Assert
+    assert!(upload.url.starts_with("http://127.0.0.1:9000/"));
+    assert!(upload.url.contains("X-Amz-Signature="));
+    assert!(download_url.starts_with("http://127.0.0.1:9000/"));
+    assert!(download_url.contains("X-Amz-Signature="));
+}
+
+#[test]
+fn s3_new_rejects_invalid_public_endpoint_url() {
+    // Arrange
+    let config = S3StorageConfig {
+        endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: Some("not a valid url".to_owned()),
+        region: "us-east-1".to_owned(),
+        bucket: "chat-media".to_owned(),
+        access_key_id: Redacted::new("minioadmin".to_owned()),
+        secret_access_key: Redacted::new("minioadmin".to_owned()),
+        path_style: true,
+    };
+
+    // Act
+    let result = S3PresignedStorage::new(&config);
+
+    // Assert
+    assert!(matches!(result, Err(AppError::InvalidInput { .. })));
 }
 
 #[test]

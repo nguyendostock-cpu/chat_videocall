@@ -25,6 +25,7 @@ const S3_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub struct S3StorageConfig {
     pub endpoint: String,
+    pub public_endpoint: Option<String>,
     pub region: String,
     pub bucket: String,
     pub access_key_id: Redacted<String>,
@@ -36,6 +37,7 @@ impl fmt::Debug for S3StorageConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("S3StorageConfig")
             .field("endpoint", &self.endpoint)
+            .field("public_endpoint", &self.public_endpoint)
             .field("region", &self.region)
             .field("bucket", &self.bucket)
             .field("access_key_id", &self.access_key_id)
@@ -47,7 +49,8 @@ impl fmt::Debug for S3StorageConfig {
 
 /// Lightweight S3/R2/`MinIO` adapter backed by `rusty-s3` `SigV4` + `reqwest` (`rustls`).
 pub struct S3PresignedStorage {
-    bucket: Bucket,
+    internal_bucket: Bucket,
+    public_bucket: Option<Bucket>,
     credentials: Credentials,
     http: reqwest::Client,
 }
@@ -55,8 +58,9 @@ pub struct S3PresignedStorage {
 impl fmt::Debug for S3PresignedStorage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("S3PresignedStorage")
-            .field("bucket", &self.bucket.name())
-            .field("region", &self.bucket.region())
+            .field("bucket", &self.internal_bucket.name())
+            .field("region", &self.internal_bucket.region())
+            .field("has_public_endpoint", &self.public_bucket.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -72,7 +76,7 @@ impl S3PresignedStorage {
         } else {
             UrlStyle::VirtualHost
         };
-        let bucket = Bucket::new(
+        let internal_bucket = Bucket::new(
             endpoint_url,
             style,
             config.bucket.clone(),
@@ -81,6 +85,30 @@ impl S3PresignedStorage {
         .map_err(|err| AppError::InvalidInput {
             message: format!("invalid S3 bucket configuration: {err}"),
         })?;
+        let public_bucket = match config
+            .public_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(raw_public_endpoint) => {
+                let public_url =
+                    Url::parse(raw_public_endpoint).map_err(|err| AppError::InvalidInput {
+                        message: format!("invalid S3 public endpoint URL: {err}"),
+                    })?;
+                let bucket = Bucket::new(
+                    public_url,
+                    style,
+                    config.bucket.clone(),
+                    config.region.clone(),
+                )
+                .map_err(|err| AppError::InvalidInput {
+                    message: format!("invalid S3 public bucket configuration: {err}"),
+                })?;
+                Some(bucket)
+            }
+            None => None,
+        };
         let credentials = Credentials::new(
             config.access_key_id.expose().clone(),
             config.secret_access_key.expose().clone(),
@@ -91,10 +119,15 @@ impl S3PresignedStorage {
             .build()
             .map_err(|err| AppError::Internal(Box::new(err)))?;
         Ok(Self {
-            bucket,
+            internal_bucket,
+            public_bucket,
             credentials,
             http,
         })
+    }
+
+    fn signing_bucket(&self) -> &Bucket {
+        self.public_bucket.as_ref().unwrap_or(&self.internal_bucket)
     }
 }
 
@@ -107,7 +140,11 @@ impl ObjectStorage for S3PresignedStorage {
     async fn presign_put(&self, req: &PresignedUploadRequest) -> Result<PresignedUpload, AppError> {
         validate_object_key(&req.object_key)?;
         let content_length = req.content_length.to_string();
-        let mut action = PutObject::new(&self.bucket, Some(&self.credentials), &req.object_key);
+        let mut action = PutObject::new(
+            self.signing_bucket(),
+            Some(&self.credentials),
+            &req.object_key,
+        );
         action
             .headers_mut()
             .insert("content-length", &content_length);
@@ -131,7 +168,11 @@ impl ObjectStorage for S3PresignedStorage {
 
     async fn presign_get(&self, req: &PresignedDownloadRequest) -> Result<String, AppError> {
         validate_object_key(&req.object_key)?;
-        let mut action = GetObject::new(&self.bucket, Some(&self.credentials), &req.object_key);
+        let mut action = GetObject::new(
+            self.signing_bucket(),
+            Some(&self.credentials),
+            &req.object_key,
+        );
         let disposition =
             build_content_disposition(&req.file_name, &req.content_type, req.allow_inline);
         // HRK-G2-01: Sign ONLY AWS SigV4-compliant response override query params.
@@ -148,7 +189,7 @@ impl ObjectStorage for S3PresignedStorage {
 
     async fn head_object(&self, object_key: &str) -> Result<Option<ObjectHeadInfo>, AppError> {
         validate_object_key(object_key)?;
-        let action = HeadObject::new(&self.bucket, Some(&self.credentials), object_key);
+        let action = HeadObject::new(&self.internal_bucket, Some(&self.credentials), object_key);
         let url = action.sign(Duration::from_secs(60));
         let resp = self
             .http
@@ -183,7 +224,7 @@ impl ObjectStorage for S3PresignedStorage {
                 message: "invalid byte range".to_owned(),
             });
         }
-        let action = GetObject::new(&self.bucket, Some(&self.credentials), object_key);
+        let action = GetObject::new(&self.internal_bucket, Some(&self.credentials), object_key);
         let url = action.sign(Duration::from_secs(60));
         let range_header = format!("bytes={start}-{end_inclusive}");
         let resp = self
@@ -209,7 +250,7 @@ impl ObjectStorage for S3PresignedStorage {
     async fn delete_objects(&self, object_keys: &[String]) -> Result<(), AppError> {
         for key in object_keys {
             validate_object_key(key)?;
-            let action = DeleteObject::new(&self.bucket, Some(&self.credentials), key);
+            let action = DeleteObject::new(&self.internal_bucket, Some(&self.credentials), key);
             let url = action.sign(Duration::from_secs(60));
             let resp = self
                 .http
