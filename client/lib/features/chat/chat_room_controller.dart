@@ -7,19 +7,19 @@ import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_events.dart';
+import 'package:chat_client/shared/sdk/sdk_media_extensions.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-final chatRoomProvider =
-    NotifierProvider.autoDispose.family<ChatRoomController, ChatRoomState, ChatRoomArgs>(
-  ChatRoomController.new,
-);
+final chatRoomProvider = NotifierProvider.autoDispose
+    .family<ChatRoomController, ChatRoomState, ChatRoomArgs>(ChatRoomController.new);
 
 /// Controls chat room message loading, outbox sends/retries, edits, revokes, and media streaming.
 class ChatRoomController extends Notifier<ChatRoomState> {
   ChatRoomController(this.args);
 
   final ChatRoomArgs args;
+  final Set<String> _inFlightThumbnails = <String>{};
 
   @override
   ChatRoomState build() {
@@ -53,10 +53,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       );
     } on Object catch (error) {
       if (!ref.mounted) return;
-      state = state.copyWith(
-        isLoadingMore: false,
-        errorMessage: resolveCoreErrorMessage(error),
-      );
+      state = state.copyWith(isLoadingMore: false, errorMessage: resolveCoreErrorMessage(error));
     }
   }
 
@@ -64,10 +61,9 @@ class ChatRoomController extends Notifier<ChatRoomState> {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     try {
-      final sent = await ref.read(chatCoreSdkProvider).sendTextMessage(
-            conversationId: args.conversationId,
-            bodyText: trimmed,
-          );
+      final sent = await ref
+          .read(chatCoreSdkProvider)
+          .sendTextMessage(conversationId: args.conversationId, bodyText: trimmed);
       if (!ref.mounted) return;
       state = state.copyWith(
         messages: mergeAndSortMessages(<MessageDto>[...state.messages, sent]),
@@ -116,10 +112,9 @@ class ChatRoomController extends Notifier<ChatRoomState> {
 
   Future<void> revokeMessage(String serverMsgId) async {
     try {
-      await ref.read(chatCoreSdkProvider).revokeMessage(
-            conversationId: args.conversationId,
-            serverMsgId: serverMsgId,
-          );
+      await ref
+          .read(chatCoreSdkProvider)
+          .revokeMessage(conversationId: args.conversationId, serverMsgId: serverMsgId);
       if (!ref.mounted) return;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       state = state.copyWith(
@@ -132,13 +127,28 @@ class ChatRoomController extends Notifier<ChatRoomState> {
     }
   }
 
-  Future<void> sendMediaFile(String localFilePath, {String? caption}) async {
+  Future<void> sendMediaFile(
+    String localFilePath, {
+    String? caption,
+    bool preserveOriginalQuality = false,
+  }) async {
     try {
-      final sent = await ref.read(chatCoreSdkProvider).sendMediaFile(
-            conversationId: args.conversationId,
-            localFilePath: localFilePath,
-            caption: caption,
-          );
+      final extendedSdk = ref.read(chatMediaExtendedSdkProvider);
+      final MessageDto sent;
+      if (extendedSdk != null) {
+        sent = await extendedSdk.sendMediaFileWithOptions(
+          conversationId: args.conversationId,
+          localFilePath: localFilePath,
+          caption: caption,
+          preserveOriginalQuality: preserveOriginalQuality,
+        );
+      } else {
+        sent = await ref.read(chatCoreSdkProvider).sendMediaFile(
+              conversationId: args.conversationId,
+              localFilePath: localFilePath,
+              caption: caption,
+            );
+      }
       if (!ref.mounted) return;
       state = state.copyWith(
         messages: mergeAndSortMessages(<MessageDto>[...state.messages, sent]),
@@ -151,30 +161,85 @@ class ChatRoomController extends Notifier<ChatRoomState> {
   }
 
   Future<String?> downloadMedia(String mediaId) async {
+    if (state.failedMediaIds.contains(mediaId)) {
+      state = state.copyWith(failedMediaIds: Set<String>.of(state.failedMediaIds)..remove(mediaId));
+    }
     try {
       final localPath = await ref.read(chatCoreSdkProvider).downloadMediaFile(mediaId);
       if (!ref.mounted) return null;
-      final nextPaths = Map<String, String>.of(state.downloadedMediaPaths)..[mediaId] = localPath;
-      state = state.copyWith(downloadedMediaPaths: nextPaths, clearError: true);
+      state = state.copyWith(
+        downloadedMediaPaths: Map<String, String>.of(state.downloadedMediaPaths)
+          ..[mediaId] = localPath,
+        failedMediaIds: Set<String>.of(state.failedMediaIds)..remove(mediaId),
+        clearError: true,
+      );
       unawaited(_probeStorageHealthBestEffort());
       return localPath;
-    } on CoreError catch (error) {
-      if (!ref.mounted) return null;
-      if (error.code == CoreErrorCode.mediaExpired) {
-        final nextExpired = Set<String>.of(state.mediaExpiredIds)..add(mediaId);
-        state = state.copyWith(
-          mediaExpiredIds: nextExpired,
-          errorMessage: resolveCoreErrorMessage(error),
-        );
-      } else {
-        state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
-      }
-      return null;
     } on Object catch (error) {
-      if (!ref.mounted) return null;
-      state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      if (ref.mounted) _recordMediaError(mediaId, error, surfaceError: true);
       return null;
     }
+  }
+
+  Future<String?> loadMediaThumbnail(String mediaId) async {
+    if (mediaId.isEmpty || state.mediaExpiredIds.contains(mediaId)) return null;
+    final cached = state.downloadedMediaPaths[mediaId] ?? state.thumbnailPaths[mediaId];
+    if (cached != null || _inFlightThumbnails.contains(mediaId)) return cached;
+    final extendedSdk = ref.read(chatMediaExtendedSdkProvider);
+    if (extendedSdk == null) return null;
+
+    _inFlightThumbnails.add(mediaId);
+    try {
+      final thumbPath = await extendedSdk.downloadMediaThumbnail(mediaId);
+      if (!ref.mounted) return null;
+      state = state.copyWith(
+        thumbnailPaths: Map<String, String>.of(state.thumbnailPaths)..[mediaId] = thumbPath,
+        failedMediaIds: Set<String>.of(state.failedMediaIds)..remove(mediaId),
+      );
+      return thumbPath;
+    } on Object catch (error) {
+      if (ref.mounted) _recordMediaError(mediaId, error, surfaceError: false);
+      return null;
+    } finally {
+      _inFlightThumbnails.remove(mediaId);
+    }
+  }
+
+  Future<bool> cancelMediaTransfer(String mediaId) async {
+    var canceled = false;
+    final extendedSdk = ref.read(chatMediaExtendedSdkProvider);
+    if (extendedSdk != null) {
+      try {
+        canceled = await extendedSdk.cancelMediaTransfer(mediaId);
+      } on Object {
+        canceled = false;
+      }
+    }
+    if (!ref.mounted) return canceled;
+    if (state.mediaProgress.containsKey(mediaId)) {
+      state = state.copyWith(
+        mediaProgress: Map<String, MediaTransferProgressEvent>.of(state.mediaProgress)
+          ..remove(mediaId),
+      );
+    }
+    return canceled;
+  }
+
+  void _recordMediaError(String mediaId, Object error, {required bool surfaceError}) {
+    final isExpired = error is CoreError && error.code == CoreErrorCode.mediaExpired;
+    final nextExpired =
+        isExpired ? (Set<String>.of(state.mediaExpiredIds)..add(mediaId)) : state.mediaExpiredIds;
+    final nextFailed = Set<String>.of(state.failedMediaIds);
+    if (isExpired) {
+      nextFailed.remove(mediaId);
+    } else {
+      nextFailed.add(mediaId);
+    }
+    state = state.copyWith(
+      mediaExpiredIds: nextExpired,
+      failedMediaIds: nextFailed,
+      errorMessage: surfaceError ? resolveCoreErrorMessage(error) : null,
+    );
   }
 
   Future<void> _loadInitial() async {
@@ -214,10 +279,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       unawaited(_markLatestRead(loaded));
     } on Object catch (error) {
       if (!ref.mounted) return;
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: resolveCoreErrorMessage(error),
-      );
+      state = state.copyWith(isLoading: false, errorMessage: resolveCoreErrorMessage(error));
     }
   }
 
@@ -230,9 +292,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       case MessageRevokedEvent(:final conversationId, :final serverMsgId)
           when conversationId == args.conversationId:
         final nowMs = DateTime.now().millisecondsSinceEpoch;
-        state = state.copyWith(
-          messages: markMessageRevoked(state.messages, serverMsgId, nowMs),
-        );
+        state = state.copyWith(messages: markMessageRevoked(state.messages, serverMsgId, nowMs));
       case TimelineMarkerInsertedEvent(:final conversationId, :final kind)
           when conversationId == args.conversationId:
         _appendTimelineMarker(kind);
@@ -268,29 +328,32 @@ class ChatRoomController extends Notifier<ChatRoomState> {
     final nextProgress = Map<String, MediaTransferProgressEvent>.of(state.mediaProgress)
       ..[event.mediaId] = event;
     final nextPaths = Map<String, String>.of(state.downloadedMediaPaths);
-    if (event.state == MediaTransferStateDto.completed && event.localPath != null) {
-      nextPaths[event.mediaId] = event.localPath!;
+    final nextFailed = Set<String>.of(state.failedMediaIds);
+    if (event.state == MediaTransferStateDto.failed) {
+      nextFailed.add(event.mediaId);
+    } else {
+      nextFailed.remove(event.mediaId);
+      if (event.state == MediaTransferStateDto.completed && event.localPath != null) {
+        nextPaths[event.mediaId] = event.localPath!;
+      }
     }
     state = state.copyWith(
       mediaProgress: nextProgress,
       downloadedMediaPaths: nextPaths,
+      failedMediaIds: nextFailed,
     );
   }
 
   Future<void> _markLatestRead(List<MessageDto> items) async {
     var maxSeq = 0;
     for (final msg in items) {
-      final seq = msg.seqId;
-      if (seq != null && seq > maxSeq) {
-        maxSeq = seq;
-      }
+      if ((msg.seqId ?? 0) > maxSeq) maxSeq = msg.seqId!;
     }
     if (maxSeq <= 0) return;
     try {
-      await ref.read(chatCoreSdkProvider).markConversationRead(
-            conversationId: args.conversationId,
-            seqId: maxSeq,
-          );
+      await ref
+          .read(chatCoreSdkProvider)
+          .markConversationRead(conversationId: args.conversationId, seqId: maxSeq);
     } on Object {
       // Non-fatal background ack.
     }

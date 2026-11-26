@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_events.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
@@ -30,6 +31,12 @@ class MessageBubbleCard extends StatefulWidget {
     this.senderName,
     this.onReportMessage,
     this.onCopyMessage,
+    this.mediaProgress,
+    this.localMediaPath,
+    this.thumbnailPath,
+    this.isMediaFailed = false,
+    this.onCancelMediaTransfer,
+    this.onRequestThumbnail,
     super.key,
   });
 
@@ -47,6 +54,12 @@ class MessageBubbleCard extends StatefulWidget {
   final ValueChanged<MessageDto> onOpenMedia;
   final ValueChanged<MessageDto>? onReportMessage;
   final ValueChanged<MessageDto>? onCopyMessage;
+  final MediaTransferProgressEvent? mediaProgress;
+  final String? localMediaPath;
+  final String? thumbnailPath;
+  final bool isMediaFailed;
+  final VoidCallback? onCancelMediaTransfer;
+  final VoidCallback? onRequestThumbnail;
 
   @override
   State<MessageBubbleCard> createState() => _MessageBubbleCardState();
@@ -193,6 +206,12 @@ class _MessageBubbleCardState extends State<MessageBubbleCard> {
                     isMediaExpired: widget.isMediaExpired,
                     textColor: textColor,
                     onTap: () => widget.onOpenMedia(msg),
+                    localFilePath: widget.localMediaPath,
+                    thumbnailPath: widget.thumbnailPath,
+                    transferProgress: widget.mediaProgress,
+                    isMediaFailed: widget.isMediaFailed,
+                    onCancelTransfer: widget.onCancelMediaTransfer,
+                    onRequestThumbnail: widget.onRequestThumbnail,
                   ),
                 if (msg.bodyText != null && msg.bodyText!.isNotEmpty)
                   Text(

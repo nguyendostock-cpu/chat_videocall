@@ -3,10 +3,7 @@ import 'package:chat_client/shared/sdk/sdk_events.dart';
 
 /// Route arguments identifying a chat room timeline and optional anchored search hit.
 class ChatRoomArgs {
-  const ChatRoomArgs({
-    required this.conversationId,
-    this.anchorRowId,
-  });
+  const ChatRoomArgs({required this.conversationId, this.anchorRowId});
 
   final String conversationId;
   final int? anchorRowId;
@@ -35,6 +32,8 @@ class ChatRoomState {
     this.mediaProgress = const <String, MediaTransferProgressEvent>{},
     this.mediaExpiredIds = const <String>{},
     this.downloadedMediaPaths = const <String, String>{},
+    this.thumbnailPaths = const <String, String>{},
+    this.failedMediaIds = const <String>{},
   });
 
   final List<MessageDto> messages;
@@ -47,6 +46,8 @@ class ChatRoomState {
   final Map<String, MediaTransferProgressEvent> mediaProgress;
   final Set<String> mediaExpiredIds;
   final Map<String, String> downloadedMediaPaths;
+  final Map<String, String> thumbnailPaths;
+  final Set<String> failedMediaIds;
 
   ChatRoomState copyWith({
     List<MessageDto>? messages,
@@ -60,6 +61,8 @@ class ChatRoomState {
     Map<String, MediaTransferProgressEvent>? mediaProgress,
     Set<String>? mediaExpiredIds,
     Map<String, String>? downloadedMediaPaths,
+    Map<String, String>? thumbnailPaths,
+    Set<String>? failedMediaIds,
   }) {
     return ChatRoomState(
       messages: messages ?? this.messages,
@@ -72,6 +75,8 @@ class ChatRoomState {
       mediaProgress: mediaProgress ?? this.mediaProgress,
       mediaExpiredIds: mediaExpiredIds ?? this.mediaExpiredIds,
       downloadedMediaPaths: downloadedMediaPaths ?? this.downloadedMediaPaths,
+      thumbnailPaths: thumbnailPaths ?? this.thumbnailPaths,
+      failedMediaIds: failedMediaIds ?? this.failedMediaIds,
     );
   }
 }

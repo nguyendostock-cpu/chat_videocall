@@ -7,6 +7,8 @@ import 'package:chat_client/shared/ui/app_section_header.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:flutter/material.dart';
 
+export 'package:chat_client/widgets/chat/group_inspector_media_section.dart';
+
 /// Top summary header differentiating 1-1 Direct chats vs Group rooms with quick actions.
 class GroupInspectorHeaderSection extends StatelessWidget {
   const GroupInspectorHeaderSection({
@@ -176,10 +178,7 @@ class GroupInspectorMembersSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        AppSectionHeader(
-          icon: Icons.group_outlined,
-          title: 'Thành viên (${members.length})',
-        ),
+        AppSectionHeader(icon: Icons.group_outlined, title: 'Thành viên (${members.length})'),
         const SizedBox(height: AppSpacing.xs),
         Card(
           margin: EdgeInsets.zero,
@@ -276,66 +275,6 @@ class _MemberRowTile extends StatelessWidget {
               ],
             )
           : null,
-    );
-  }
-}
-
-/// Recent media and file list rendered inside `GroupInspectorPanel` without leaking raw IDs.
-class GroupInspectorMediaSection extends StatelessWidget {
-  const GroupInspectorMediaSection({required this.mediaItems, super.key});
-
-  final List<MessageDto> mediaItems;
-
-  String _safeFileLabel(MessageDto item) {
-    final name = item.media?.fileName.trim() ?? '';
-    return (name.isEmpty || looksLikeRawUuid(name)) ? 'Tệp đính kèm' : name;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        const AppSectionHeader(
-          icon: Icons.photo_library_outlined,
-          title: 'Media & tệp gần đây',
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        if (mediaItems.isEmpty)
-          const AppEmptyState(
-            compact: true,
-            icon: Icons.photo_library_outlined,
-            title: 'Chưa có ảnh hoặc tệp nào.',
-          )
-        else
-          Card(
-            margin: EdgeInsets.zero,
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: <Widget>[
-                for (final item in mediaItems.take(8))
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                    leading: const Icon(Icons.insert_drive_file_outlined, size: 18),
-                    title: Text(
-                      _safeFileLabel(item),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: item.media != null
-                        ? Text(
-                            formatFileSize(item.media!.sizeBytes),
-                            style: const TextStyle(
-                              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-                            ),
-                          )
-                        : null,
-                  ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 }
