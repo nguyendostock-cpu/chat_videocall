@@ -19,7 +19,7 @@ final nativeAvailableDiskBytesProbeProvider = Provider<NativeAvailableDiskBytesP
 );
 
 final mediaStagingDirPathResolverProvider = Provider<MediaStagingDirPathResolver>(
-  (ref) => resolveMediaStagingDirPath,
+  (ref) => resolveMediaStagingDirBestEffort,
 );
 
 final storageClockMsProvider = Provider<int Function()>(

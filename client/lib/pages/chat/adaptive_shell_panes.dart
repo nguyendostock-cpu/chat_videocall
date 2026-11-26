@@ -119,6 +119,7 @@ class MediumOverlayInspector extends StatelessWidget {
     required this.recentMediaMessages,
     required this.onClose,
     required this.onLeaveGroupCompleted,
+    this.anchorRowId,
     super.key,
   });
 
@@ -126,6 +127,7 @@ class MediumOverlayInspector extends StatelessWidget {
   final List<MessageDto> recentMediaMessages;
   final VoidCallback onClose;
   final VoidCallback onLeaveGroupCompleted;
+  final int? anchorRowId;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +148,7 @@ class MediumOverlayInspector extends StatelessWidget {
             elevation: AppElevation.overlay,
             child: GroupInspectorPanel(
               conversationId: conversationId,
+              anchorRowId: anchorRowId,
               recentMediaMessages: recentMediaMessages,
               onClose: onClose,
               onLeaveGroupCompleted: onLeaveGroupCompleted,

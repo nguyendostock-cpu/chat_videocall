@@ -32,6 +32,12 @@ abstract final class L10nStorageMessages {
   static const String cleanupDoneNotice = 'storage.cleanup.done_notice';
   static const String cleanupSecurityCardTitle = 'storage.cleanup.security_card.title';
   static const String cleanupSecurityCardSubtitle = 'storage.cleanup.security_card.subtitle';
+  static const String lanTransferCardSubtitle = 'storage.lan_transfer.card_subtitle';
+  static const String dbEncryptConfirmBody = 'storage.db.encrypt_confirm_body';
+  static const String dbEncryptedSummary = 'storage.db.encrypted_summary';
+  static const String dbUnencryptedSummary = 'storage.db.unencrypted_summary';
+  static const String backupFileLabel = 'storage.backup.file_label';
+  static const String actionRetry = 'storage.action.retry';
 
   static const Map<String, String> vi = <String, String>{
     errorInsufficientHeadroom: 'Bộ nhớ trống thiết bị không đủ cho thao tác này. '
@@ -71,6 +77,14 @@ abstract final class L10nStorageMessages {
     cleanupSecurityCardTitle: 'Giải phóng bộ nhớ có chọn lọc',
     cleanupSecurityCardSubtitle:
         'Chọn tệp tạm, ảnh/tệp < 14 ngày hoặc tối ưu SQLite mà không ảnh hưởng tin nhắn chữ.',
+    lanTransferCardSubtitle:
+        'Chuyển lịch sử > 30 ngày qua Wi-Fi nội bộ, hỗ trợ nối lại tại 60%.',
+    dbEncryptConfirmBody: 'Vui lòng giữ ứng dụng mở trong vài giây để mã hóa tại chỗ.',
+    dbEncryptedSummary: '100% tin nhắn ({count}) & chỉ mục FTS5 được mã hóa page-level.',
+    dbUnencryptedSummary:
+        'Toàn bộ tin nhắn & chỉ mục FTS5 sẽ được mã hóa tại chỗ, giữ nguyên 100% lịch sử.',
+    backupFileLabel: 'Tệp sao lưu (.cchatbak)',
+    actionRetry: 'Thử lại',
   };
 
   static const Map<String, String> en = <String, String>{
@@ -111,5 +125,13 @@ abstract final class L10nStorageMessages {
     cleanupSecurityCardTitle: 'Selective storage cleanup',
     cleanupSecurityCardSubtitle:
         'Clean temp files, < 14 day media, or compact SQLite while keeping all text messages.',
+    lanTransferCardSubtitle:
+        'Transfer > 30 days of history over local Wi-Fi, with resume support at 60%.',
+    dbEncryptConfirmBody: 'Please keep the app open for a few seconds to encrypt in place.',
+    dbEncryptedSummary: '100% of messages ({count}) & FTS5 index are page-level encrypted.',
+    dbUnencryptedSummary:
+        'All messages & FTS5 index will be encrypted in place, preserving 100% of history.',
+    backupFileLabel: 'Backup file (.cchatbak)',
+    actionRetry: 'Retry',
   };
 }

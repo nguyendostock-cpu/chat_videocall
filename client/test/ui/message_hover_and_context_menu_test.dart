@@ -12,6 +12,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _AnyLocaleMaterialLocalizationsDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const _AnyLocaleMaterialLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      DefaultMaterialLocalizations.load(const Locale('en', 'US'));
+
+  @override
+  bool shouldReload(_AnyLocaleMaterialLocalizationsDelegate old) => false;
+}
+
+Widget _withViLocale(Widget child) => Builder(
+      builder: (context) => Localizations.override(
+        context: context,
+        locale: const Locale('vi'),
+        delegates: const <LocalizationsDelegate<dynamic>>[
+          _AnyLocaleMaterialLocalizationsDelegate(),
+        ],
+        child: child,
+      ),
+    );
+
 void main() {
   group('Desktop Hover Toolbar, Context Menu & Composer Shortcuts', () {
     testWidgets(
@@ -205,20 +231,22 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light(),
-            home: Scaffold(
-              body: MessageBubbleList(
-                messages: messages,
-                currentUserId: 'u-me',
-                isGroup: true,
-                highlightedRowId: null,
-                mediaExpiredIds: const <String>{},
-                hasMoreOlder: false,
-                isLoadingMore: false,
-                onLoadOlder: () {},
-                onRetryOutbox: (_) {},
-                onEditMessage: (_) {},
-                onRevokeMessage: (_) {},
-                onOpenMedia: (_) {},
+            home: _withViLocale(
+              Scaffold(
+                body: MessageBubbleList(
+                  messages: messages,
+                  currentUserId: 'u-me',
+                  isGroup: true,
+                  highlightedRowId: null,
+                  mediaExpiredIds: const <String>{},
+                  hasMoreOlder: false,
+                  isLoadingMore: false,
+                  onLoadOlder: () {},
+                  onRetryOutbox: (_) {},
+                  onEditMessage: (_) {},
+                  onRevokeMessage: (_) {},
+                  onOpenMedia: (_) {},
+                ),
               ),
             ),
           ),

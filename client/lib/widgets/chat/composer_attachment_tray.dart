@@ -6,6 +6,7 @@ import 'package:chat_client/shared/platform/media_picker_bridge.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_semantic_colors.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/message_media_attachment_card.dart';
 import 'package:flutter/material.dart';
 
@@ -34,21 +35,21 @@ class ComposerAttachmentDraft {
     if (file.isStaging) unawaited(bridge.cleanupStagingFile(file.path));
   }
 
-  Future<void> dispatchSend({
-    required Future<void> Function(String, {String? caption, bool preserveOriginalQuality}) send,
+  Future<bool> dispatchSend({
+    required Future<bool> Function(String, {String? caption, bool preserveOriginalQuality}) send,
     required MediaPickerBridge bridge,
     required String rawCaption,
   }) async {
     final trimmed = rawCaption.trim();
-    try {
-      await send(
-        file.path,
-        caption: trimmed.isEmpty ? null : trimmed,
-        preserveOriginalQuality: preserveOriginalQuality,
-      );
-    } finally {
+    final sent = await send(
+      file.path,
+      caption: trimmed.isEmpty ? null : trimmed,
+      preserveOriginalQuality: preserveOriginalQuality,
+    );
+    if (sent) {
       cleanupStagingIfNeeded(bridge);
     }
+    return sent;
   }
 }
 
@@ -62,6 +63,7 @@ class ComposerAttachmentTray extends StatelessWidget {
     required this.e2eeEnabled,
     required this.onPreserveOriginalChanged,
     required this.onRemove,
+    this.isSending = false,
     super.key,
   });
 
@@ -70,6 +72,7 @@ class ComposerAttachmentTray extends StatelessWidget {
     required this.e2eeEnabled,
     required this.onPreserveOriginalChanged,
     required this.onRemove,
+    this.isSending = false,
     super.key,
   })  : attachment = draft.file,
         validation = draft.validation,
@@ -81,15 +84,17 @@ class ComposerAttachmentTray extends StatelessWidget {
   final bool e2eeEnabled;
   final ValueChanged<bool> onPreserveOriginalChanged;
   final VoidCallback onRemove;
+  final bool isSending;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final semantic = AppSemanticColors.of(context);
+    final locale = resolveAppLocale(context);
     final cleanName = attachment.cleanFileName.isNotEmpty
         ? attachment.cleanFileName
-        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName);
+        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName, locale: locale);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, 0),
@@ -132,12 +137,24 @@ class ComposerAttachmentTray extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: L10nMediaMessages.resolve(L10nMediaMessages.stagingRemoveTooltip),
-                    onPressed: onRemove,
+                    tooltip: L10nMediaMessages.resolve(
+                      L10nMediaMessages.stagingRemoveTooltip,
+                      locale: locale,
+                    ),
+                    onPressed: isSending ? null : onRemove,
                     icon: const Icon(Icons.close, size: 18),
                   ),
                 ],
               ),
+              if (isSending) ...<Widget>[
+                const SizedBox(height: AppSpacing.xs),
+                const LinearProgressIndicator(minHeight: 2),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  L10nMediaMessages.resolve(L10nMediaMessages.stagingUploading, locale: locale),
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
               if (!validation.isValid && validation.messageKey != null) ...<Widget>[
                 const SizedBox(height: AppSpacing.xs),
                 _buildNoticeChip(
@@ -145,7 +162,7 @@ class ComposerAttachmentTray extends StatelessWidget {
                   bg: colors.errorContainer,
                   fg: colors.onErrorContainer,
                   icon: Icons.error_outline,
-                  message: L10nMediaMessages.resolve(validation.messageKey!),
+                  message: L10nMediaMessages.resolve(validation.messageKey!, locale: locale),
                 ),
               ],
               if (attachment.isImage && validation.isValid) ...<Widget>[
@@ -154,13 +171,16 @@ class ComposerAttachmentTray extends StatelessWidget {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        L10nMediaMessages.resolve(L10nMediaMessages.stagingOriginalQuality),
+                        L10nMediaMessages.resolve(
+                          L10nMediaMessages.stagingOriginalQuality,
+                          locale: locale,
+                        ),
                         style: theme.textTheme.labelMedium,
                       ),
                     ),
                     Switch.adaptive(
                       value: preserveOriginalQuality,
-                      onChanged: onPreserveOriginalChanged,
+                      onChanged: isSending ? null : onPreserveOriginalChanged,
                     ),
                   ],
                 ),
@@ -172,7 +192,10 @@ class ComposerAttachmentTray extends StatelessWidget {
                   bg: semantic.e2eeWarningContainer,
                   fg: semantic.onE2eeWarningContainer,
                   icon: Icons.lock_outline,
-                  message: L10nMediaMessages.resolve(L10nMediaMessages.stagingE2eeM1Note),
+                  message: L10nMediaMessages.resolve(
+                    L10nMediaMessages.stagingE2eeM1Note,
+                    locale: locale,
+                  ),
                 ),
               ],
             ],

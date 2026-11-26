@@ -98,7 +98,7 @@ Future<AppStoragePaths> resolveAppStoragePaths({
       error: error,
       stackTrace: stackTrace,
     );
-    final fallbackRoot = _joinPath(fallbackTemp, _appDataFolderName, separator);
+    final fallbackRoot = _appendAppDataFolderIdempotent(fallbackTemp, separator);
     final fallbackPaths = _buildPaths(
       platform: platform,
       deviceName: deviceName,
@@ -150,21 +150,19 @@ String _resolveAppDataRoot({
 }) {
   final home = _nonEmpty(env['HOME']);
   return switch (platform) {
-    ClientPlatform.windows => _joinPath(
+    ClientPlatform.windows => _appendAppDataFolderIdempotent(
         _nonEmpty(env['LOCALAPPDATA']) ?? _nonEmpty(env['APPDATA']) ?? fallbackTemp,
-        _appDataFolderName,
         separator,
       ),
     ClientPlatform.macos => home != null
         ? _joinSegments(<String>[home, 'Library', 'Application Support', _appDataFolderName], '/')
-        : _joinPath(fallbackTemp, _appDataFolderName, '/'),
+        : _appendAppDataFolderIdempotent(fallbackTemp, '/'),
     ClientPlatform.linux => _resolveLinuxRoot(env: env, home: home, fallbackTemp: fallbackTemp),
     ClientPlatform.ios => home != null
         ? _joinSegments(<String>[home, 'Library', 'Application Support', _appDataFolderName], '/')
-        : _joinPath(fallbackTemp, _appDataFolderName, '/'),
-    ClientPlatform.android => _joinPath(
+        : _appendAppDataFolderIdempotent(fallbackTemp, '/'),
+    ClientPlatform.android => _appendAppDataFolderIdempotent(
         _nonEmpty(androidFilesDir) ?? _nonEmpty(env['XDG_DATA_HOME']) ?? home ?? fallbackTemp,
-        _appDataFolderName,
         '/',
       ),
   };
@@ -177,12 +175,26 @@ String _resolveLinuxRoot({
 }) {
   final xdg = _nonEmpty(env['XDG_DATA_HOME']);
   if (xdg != null) {
-    return _joinPath(xdg, _appDataFolderName, '/');
+    return _appendAppDataFolderIdempotent(xdg, '/');
   }
   if (home != null) {
     return _joinSegments(<String>[home, '.local', 'share', _appDataFolderName], '/');
   }
-  return _joinPath(fallbackTemp, _appDataFolderName, '/');
+  return _appendAppDataFolderIdempotent(fallbackTemp, '/');
+}
+
+String _appendAppDataFolderIdempotent(String base, String separator) {
+  var clean = base.trim();
+  while (clean.length > 1 && (clean.endsWith('/') || clean.endsWith(r'\'))) {
+    clean = clean.substring(0, clean.length - 1);
+  }
+  final lower = clean.toLowerCase();
+  if (lower == _appDataFolderName ||
+      lower.endsWith('/$_appDataFolderName') ||
+      lower.endsWith(r'\' '$_appDataFolderName')) {
+    return clean;
+  }
+  return _joinPath(clean, _appDataFolderName, separator);
 }
 
 AppStoragePaths _buildPaths({
@@ -268,6 +280,17 @@ Future<String?> resolveMediaStagingDirPath({
 }) async {
   if (overrideResolver != null) return _nonEmpty(await overrideResolver());
   return _nonEmpty(await _invokeStorageMethod<String>('getMediaStagingDir'));
+}
+
+/// Best-effort wrapper around [resolveMediaStagingDirPath] that never throws (`HRK-W51B-03`).
+Future<String?> resolveMediaStagingDirBestEffort({
+  Future<String?> Function()? overrideResolver,
+}) async {
+  try {
+    return await resolveMediaStagingDirPath(overrideResolver: overrideResolver);
+  } on Object {
+    return null;
+  }
 }
 
 /// Marks cache/spool directories as excluded from iCloud/Time Machine backup (`STO-07`).

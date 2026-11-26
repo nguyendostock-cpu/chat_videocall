@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_client/entities/e2ee/e2ee_entities.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
+import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/features/chat/group_details_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
@@ -14,6 +15,7 @@ import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/widgets/chat/chat_room_attachment_coordinator.dart';
 import 'package:chat_client/widgets/chat/group_details_dialogs.dart';
 import 'package:chat_client/widgets/chat/group_inspector_sections.dart';
 import 'package:flutter/material.dart';
@@ -26,7 +28,9 @@ class GroupInspectorPanel extends ConsumerWidget {
   const GroupInspectorPanel({
     required this.conversationId,
     required this.onClose,
+    this.anchorRowId,
     this.recentMediaMessages = const <MessageDto>[],
+    this.onTapMedia,
     this.onLeaveGroupCompleted,
     this.onOpenSafetyNumber,
     this.onStartAudioCall,
@@ -37,7 +41,9 @@ class GroupInspectorPanel extends ConsumerWidget {
 
   final String conversationId;
   final VoidCallback onClose;
+  final int? anchorRowId;
   final List<MessageDto> recentMediaMessages;
+  final ValueChanged<MessageDto>? onTapMedia;
   final VoidCallback? onLeaveGroupCompleted;
   final VoidCallback? onOpenSafetyNumber;
   final VoidCallback? onStartAudioCall;
@@ -128,9 +134,8 @@ class GroupInspectorPanel extends ConsumerWidget {
     final canManage = me?.role == MemberRoleDto.owner || me?.role == MemberRoleDto.admin;
     final canToggleE2ee = (!detail.summary.isGroup || canManage) && !isOffline;
     final isOwner = me?.role == MemberRoleDto.owner;
-    final mediaItems = recentMediaMessages
-        .where((m) => (m.mediaId ?? m.media?.mediaId) != null && m.revokedAtMs == null)
-        .toList();
+    final mediaItems = filterActiveMediaMessages(recentMediaMessages);
+    final roomArgs = ChatRoomArgs(conversationId: conversationId, anchorRowId: anchorRowId);
 
     return AdaptiveScrollbar(
       builder: (context, scrollController) => ListView(
@@ -174,7 +179,23 @@ class GroupInspectorPanel extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: AppSpacing.lg),
-          GroupInspectorMediaSection(mediaItems: mediaItems),
+          GroupInspectorMediaSection(
+            mediaItems: mediaItems,
+            onTapMedia: (item) {
+              if (onTapMedia != null) {
+                onTapMedia!(item);
+                return;
+              }
+              unawaited(
+                openConversationMediaItem(
+                  context: context,
+                  ref: ref,
+                  roomArgs: roomArgs,
+                  message: item,
+                ),
+              );
+            },
+          ),
           if (detail.summary.isGroup && currentUserId != null) ...<Widget>[
             const SizedBox(height: AppSpacing.xl),
             OutlinedButton.icon(

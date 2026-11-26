@@ -12,6 +12,7 @@ import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/storage/backup_password_form.dart';
 import 'package:chat_client/widgets/storage/encrypted_db_status_card.dart';
 import 'package:chat_client/widgets/storage/low_storage_banner.dart';
@@ -23,14 +24,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Local SQLite Encrypted VFS (`Encrypt-in-Place`), AEAD Backup, LAN QR, and `< 50 MB` page.
 class StorageSecurityPage extends ConsumerWidget {
   const StorageSecurityPage({
-    this.locale = L10nKeys.localeVi,
+    this.locale,
     super.key,
   });
 
-  final String locale;
+  final String? locale;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final effectiveLocale = locale ?? resolveAppLocale(context);
     final dbState = ref.watch(encryptedDbControllerProvider);
     final backupState = ref.watch(backupTransferControllerProvider);
     final storageHealth = ref.watch(storagePressureControllerProvider);
@@ -38,14 +40,14 @@ class StorageSecurityPage extends ConsumerWidget {
     final backup = ref.read(backupTransferControllerProvider.notifier);
     final storage = ref.read(storagePressureControllerProvider.notifier);
     final isHosted = StorageBannerHostScope.isHosted(context);
-    final lanTitle = L10nKeys.resolve(L10nKeys.lanTransferTitle, locale: locale);
+    final lanTitle = L10nKeys.resolve(L10nKeys.lanTransferTitle, locale: effectiveLocale);
     final isMigrating = dbState.status == EncryptedDbStatus.migrating;
 
     return PopScope(
       canPop: !isMigrating,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(L10nKeys.resolve(L10nKeys.storageSecurityTitle, locale: locale)),
+          title: Text(L10nKeys.resolve(L10nKeys.storageSecurityTitle, locale: effectiveLocale)),
         ),
         body: LayoutBuilder(
           builder: (context, constraints) {
@@ -64,7 +66,7 @@ class StorageSecurityPage extends ConsumerWidget {
                         if (!isHosted) ...<Widget>[
                           LowStorageBanner(
                             health: storageHealth,
-                            locale: locale,
+                            locale: effectiveLocale,
                             onQuickClearMediaCache: () => unawaited(storage.quickClearMediaCache()),
                             onRefresh: () => unawaited(storage.refresh()),
                           ),
@@ -76,26 +78,31 @@ class StorageSecurityPage extends ConsumerWidget {
                             title: Text(
                               L10nKeys.resolve(
                                 L10nStorageMessages.cleanupSecurityCardTitle,
-                                locale: locale,
+                                locale: effectiveLocale,
                               ),
                             ),
                             subtitle: Text(
                               L10nKeys.resolve(
                                 L10nStorageMessages.cleanupSecurityCardSubtitle,
-                                locale: locale,
+                                locale: effectiveLocale,
                               ),
                             ),
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => unawaited(
-                              _openCleanupConsent(context, storageHealth, storage),
+                              _openCleanupConsent(
+                                context,
+                                storageHealth,
+                                storage,
+                                effectiveLocale,
+                              ),
                             ),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.md),
                         EncryptedDbStatusCard(
                           dbState: dbState,
-                          locale: locale,
-                          onStartEncryption: () => _confirmEncrypt(context, db),
+                          locale: effectiveLocale,
+                          onStartEncryption: () => _confirmEncrypt(context, db, effectiveLocale),
                           onUnlockWithPassphrase: (pass) {
                             unawaited(db.unlockDatabase(recoveryPassphrase: pass));
                           },
@@ -105,7 +112,7 @@ class StorageSecurityPage extends ConsumerWidget {
                         BackupPasswordForm(
                           state: backupState,
                           isLowStorage: storageHealth.isLowStorage,
-                          locale: locale,
+                          locale: effectiveLocale,
                           onModeChanged: backup.setMode,
                           onSubmitExport: (path, pass) {
                             unawaited(backup.startExport(outputPath: path, passphrase: pass));
@@ -119,11 +126,17 @@ class StorageSecurityPage extends ConsumerWidget {
                           child: ListTile(
                             leading: const Icon(Icons.qr_code_2),
                             title: Text(lanTitle),
-                            subtitle: const Text(
-                              'Chuyển lịch sử > 30 ngày qua Wi-Fi nội bộ, hỗ trợ nối lại tại 60%.',
+                            subtitle: Text(
+                              L10nKeys.resolve(
+                                L10nStorageMessages.lanTransferCardSubtitle,
+                                locale: effectiveLocale,
+                              ),
                             ),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _openPage(context, LanQrTransferPage(locale: locale)),
+                            onTap: () => _openPage(
+                              context,
+                              LanQrTransferPage(locale: effectiveLocale),
+                            ),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.sm),
@@ -132,11 +145,11 @@ class StorageSecurityPage extends ConsumerWidget {
                           child: TextButton.icon(
                             onPressed: () => _openPage(
                               context,
-                              EncryptedBackupWizardPage(locale: locale),
+                              EncryptedBackupWizardPage(locale: effectiveLocale),
                             ),
                             icon: const Icon(Icons.open_in_new, size: 16),
                             label: Text(
-                              L10nKeys.resolve(L10nKeys.backupWizardTitle, locale: locale),
+                              L10nKeys.resolve(L10nKeys.backupWizardTitle, locale: effectiveLocale),
                             ),
                           ),
                         ),
@@ -152,12 +165,16 @@ class StorageSecurityPage extends ConsumerWidget {
     );
   }
 
-  Future<void> _confirmEncrypt(BuildContext context, EncryptedDbController dbNotifier) async {
+  Future<void> _confirmEncrypt(
+    BuildContext context,
+    EncryptedDbController dbNotifier,
+    String effectiveLocale,
+  ) async {
     final confirmed = await showAdaptiveConfirmDialog(
       context: context,
-      title: L10nKeys.resolve(L10nKeys.storageDbEncryptAction, locale: locale),
-      message: 'Vui lòng giữ ứng dụng mở trong vài giây để mã hóa tại chỗ.',
-      confirmLabel: L10nKeys.resolve(L10nKeys.storageDbEncryptAction, locale: locale),
+      title: L10nKeys.resolve(L10nKeys.storageDbEncryptAction, locale: effectiveLocale),
+      message: L10nKeys.resolve(L10nStorageMessages.dbEncryptConfirmBody, locale: effectiveLocale),
+      confirmLabel: L10nKeys.resolve(L10nKeys.storageDbEncryptAction, locale: effectiveLocale),
     );
     if (confirmed == true) {
       await dbNotifier.startEncryptInPlace();
@@ -168,14 +185,15 @@ class StorageSecurityPage extends ConsumerWidget {
     BuildContext context,
     StorageHealthState health,
     StoragePressureController storage,
+    String effectiveLocale,
   ) async {
     final plan = await showStorageCleanupConsentDialog(
       context: context,
       health: health,
-      locale: locale,
+      locale: effectiveLocale,
       onOpenBackupBeforeCleanup: () => _openPage(
         context,
-        EncryptedBackupWizardPage(locale: locale),
+        EncryptedBackupWizardPage(locale: effectiveLocale),
       ),
     );
     if (plan == null) return;
@@ -187,7 +205,7 @@ class StorageSecurityPage extends ConsumerWidget {
           L10nKeys.resolveParams(
             L10nStorageMessages.cleanupDoneNotice,
             <String, String>{'size': formatFileSize(result.totalFreedBytes)},
-            locale: locale,
+            locale: effectiveLocale,
           ),
         ),
       ),

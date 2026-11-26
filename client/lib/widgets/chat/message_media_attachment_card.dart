@@ -6,6 +6,7 @@ import 'package:chat_client/shared/sdk/sdk_events.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/media_image_bubble.dart';
 import 'package:flutter/material.dart';
 
@@ -49,14 +50,19 @@ class MessageMediaAttachmentCard extends StatelessWidget {
   final VoidCallback? onCancelTransfer;
   final VoidCallback? onRequestThumbnail;
 
-  String _resolveLabel(MediaMetadataDto? media) {
+  String _resolveLabel(MediaMetadataDto? media, String locale) {
     final name = extractCleanFileName(media?.fileName ?? '');
     return name.isNotEmpty && !looksLikeRawUuid(name)
         ? name
-        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName);
+        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName, locale: locale);
   }
 
-  String? _resolveSubtitle(MediaMetadataDto? media, bool isTransferring, bool isDownloaded) {
+  String? _resolveSubtitle(
+    MediaMetadataDto? media,
+    bool isTransferring,
+    bool isDownloaded,
+    String locale,
+  ) {
     if (isMediaExpired) return null;
     final sizeLabel = media != null && media.sizeBytes > 0 ? formatFileSize(media.sizeBytes) : null;
     if (isTransferring) {
@@ -65,10 +71,13 @@ class MessageMediaAttachmentCard extends StatelessWidget {
       return [if (sizeLabel != null) sizeLabel, if (pct.isNotEmpty) pct].join(' · ');
     }
     if (isMediaFailed || transferProgress?.state == MediaTransferStateDto.failed) {
-      return L10nMediaMessages.resolve(L10nMediaMessages.bubbleRetry);
+      return L10nMediaMessages.resolve(L10nMediaMessages.bubbleRetry, locale: locale);
     }
     if (isDownloaded) {
-      final downloaded = L10nMediaMessages.resolve(L10nMediaMessages.bubbleDownloaded);
+      final downloaded = L10nMediaMessages.resolve(
+        L10nMediaMessages.bubbleDownloaded,
+        locale: locale,
+      );
       return sizeLabel != null ? '$sizeLabel · $downloaded' : downloaded;
     }
     return sizeLabel;
@@ -116,11 +125,13 @@ class MessageMediaAttachmentCard extends StatelessWidget {
 
     final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final locale = resolveAppLocale(context);
     final isTransferring = transferProgress?.state == MediaTransferStateDto.inProgress;
     final isDownloaded = localFilePath != null && localFilePath!.isNotEmpty && !isMediaExpired;
-    final label =
-        isMediaExpired ? L10nKeys.resolve(L10nKeys.errorMediaExpired) : _resolveLabel(media);
-    final subtitle = _resolveSubtitle(media, isTransferring, isDownloaded);
+    final label = isMediaExpired
+        ? L10nKeys.resolve(L10nKeys.errorMediaExpired, locale: locale)
+        : _resolveLabel(media, locale);
+    final subtitle = _resolveSubtitle(media, isTransferring, isDownloaded, locale);
     final palette = _resolvePalette(colors, media?.mimeType);
     final fraction = isTransferring && transferProgress!.totalBytes > 0
         ? (transferProgress!.transferredBytes / transferProgress!.totalBytes).clamp(0.0, 1.0)
@@ -186,7 +197,10 @@ class MessageMediaAttachmentCard extends StatelessWidget {
                     if (isTransferring && onCancelTransfer != null) ...<Widget>[
                       const SizedBox(width: AppSpacing.xs),
                       IconButton(
-                        tooltip: L10nMediaMessages.resolve(L10nMediaMessages.bubbleCancelTransfer),
+                        tooltip: L10nMediaMessages.resolve(
+                          L10nMediaMessages.bubbleCancelTransfer,
+                          locale: locale,
+                        ),
                         visualDensity: VisualDensity.compact,
                         onPressed: onCancelTransfer,
                         icon: Icon(Icons.close, size: 18, color: palette.titleColor),

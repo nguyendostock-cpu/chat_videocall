@@ -8,10 +8,40 @@ const int kMaxMediaAttachmentBytes = 25 * 1024 * 1024;
 
 const Set<String> kForbiddenAttachmentExtensions = <String>{
   '.exe',
-  '.msi',
+  '.com',
   '.bat',
   '.cmd',
+  '.ps1',
+  '.psm1',
+  '.vbs',
+  '.vbe',
+  '.js',
+  '.jse',
+  '.wsf',
+  '.wsh',
+  '.hta',
+  '.msi',
+  '.msp',
+  '.scr',
+  '.pif',
+  '.lnk',
+  '.url',
+  '.scf',
+  '.reg',
+  '.cpl',
+  '.msc',
+  '.jar',
+  '.py',
   '.sh',
+  '.desktop',
+  '.command',
+  '.terminal',
+  '.pkg',
+  '.dmg',
+  '.app',
+  '.appimage',
+  '.run',
+  '.bin',
   '.elf',
   '.dll',
   '.so',
@@ -19,7 +49,6 @@ const Set<String> kForbiddenAttachmentExtensions = <String>{
   '.html',
   '.htm',
   '.svg',
-  '.js',
   '.wasm',
 };
 
@@ -33,7 +62,14 @@ const Set<String> _kForbiddenMimes = <String>{
   'application/x-executable',
 };
 
-enum MediaPickerErrorCode { payloadTooLarge, permissionDenied, unavailable, platformError }
+enum MediaPickerErrorCode {
+  payloadTooLarge,
+  permissionDenied,
+  unavailable,
+  blockedExecutableType,
+  alreadyActive,
+  platformError,
+}
 
 class MediaPickerException implements Exception {
   const MediaPickerException(this.code, [this.message]);
@@ -45,6 +81,8 @@ class MediaPickerException implements Exception {
         MediaPickerErrorCode.payloadTooLarge => L10nMediaMessages.errorTooLarge,
         MediaPickerErrorCode.permissionDenied => L10nMediaMessages.errorPermissionDenied,
         MediaPickerErrorCode.unavailable => L10nMediaMessages.errorUnavailable,
+        MediaPickerErrorCode.blockedExecutableType => L10nMediaMessages.errorBlockedExecutable,
+        MediaPickerErrorCode.alreadyActive => L10nMediaMessages.errorPickerAlreadyActive,
         MediaPickerErrorCode.platformError => L10nMediaMessages.errorInvalidFile,
       };
 }
@@ -250,6 +288,8 @@ class MediaPickerBridge {
         'PAYLOAD_TOO_LARGE' => MediaPickerErrorCode.payloadTooLarge,
         'PERMISSION_DENIED' => MediaPickerErrorCode.permissionDenied,
         'UNAVAILABLE' => MediaPickerErrorCode.unavailable,
+        'BLOCKED_EXECUTABLE_TYPE' => MediaPickerErrorCode.blockedExecutableType,
+        'ALREADY_ACTIVE' => MediaPickerErrorCode.alreadyActive,
         _ => MediaPickerErrorCode.platformError,
       };
       throw MediaPickerException(code, error.message);

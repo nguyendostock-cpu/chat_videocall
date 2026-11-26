@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:chat_client/features/chat/chat_room_controller.dart';
+import 'package:chat_client/features/chat/chat_room_state.dart';
+import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/platform/media_picker_bridge.dart';
@@ -8,6 +11,7 @@ import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/media_lightbox_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -50,6 +54,40 @@ Future<PickedMediaFile?> pickAttachmentCandidate({
       : PickedMediaFile.fromLocalPath(rawPath.trim());
 }
 
+/// Filters active (non-revoked) media messages from a conversation timeline.
+List<MessageDto> filterActiveMediaMessages(List<MessageDto> messages) {
+  return messages
+      .where((m) => (m.mediaId ?? m.media?.mediaId) != null && m.revokedAtMs == null)
+      .toList();
+}
+
+/// Downloads (if not cached) and opens a media message from ChatRoom, Desktop Inspector,
+/// or Mobile GroupDetailsPage.
+Future<void> openConversationMediaItem({
+  required BuildContext context,
+  required WidgetRef ref,
+  required ChatRoomArgs roomArgs,
+  required MessageDto message,
+}) async {
+  final mediaId = message.mediaId ?? message.media?.mediaId;
+  if (mediaId == null) return;
+  final room = ref.read(chatRoomProvider(roomArgs));
+  final cached = room.downloadedMediaPaths[mediaId];
+  final localPath =
+      cached ?? await ref.read(chatRoomProvider(roomArgs).notifier).downloadMedia(mediaId);
+  if (!context.mounted) return;
+  if (cached == null && localPath != null) {
+    unawaited(ref.read(storagePressureControllerProvider.notifier).refresh());
+  }
+  await openMediaViewerForMessage(
+    context: context,
+    message: message,
+    isExpired: ref.read(chatRoomProvider(roomArgs)).mediaExpiredIds.contains(mediaId),
+    localPath: localPath,
+    bridge: ref.read(mediaPickerBridgeProvider),
+  );
+}
+
 /// Presents responsive attachment source selection (`< 720px` bottom sheet, `>= 720px` popover).
 Future<PickedMediaFile?> showAttachmentSourcePicker({
   required BuildContext context,
@@ -57,27 +95,28 @@ Future<PickedMediaFile?> showAttachmentSourcePicker({
   Offset? desktopAnchorPosition,
   int maxBytes = kMaxMediaAttachmentBytes,
 }) async {
+  final locale = resolveAppLocale(context);
   final size = MediaQuery.sizeOf(context);
   final selectedAction = await showAdaptiveActionMenu(
     context: context,
-    sheetTitle: L10nMediaMessages.resolve(L10nMediaMessages.pickerLimitNote),
+    sheetTitle: L10nMediaMessages.resolve(L10nMediaMessages.pickerLimitNote, locale: locale),
     globalPosition: size.width >= AppBreakpoints.mediumMinWidth
         ? (desktopAnchorPosition ?? Offset(AppSpacing.lg, size.height - 120))
         : null,
     actions: <AdaptiveActionItem>[
       AdaptiveActionItem(
         id: _kVisual,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerVisualMedia),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerVisualMedia, locale: locale),
         icon: Icons.photo_library_outlined,
       ),
       AdaptiveActionItem(
         id: _kDocument,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerDocument),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerDocument, locale: locale),
         icon: Icons.insert_drive_file_outlined,
       ),
       AdaptiveActionItem(
         id: _kCapture,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerCapturePhoto),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.pickerCapturePhoto, locale: locale),
         icon: Icons.photo_camera_outlined,
       ),
     ],
@@ -92,9 +131,9 @@ Future<PickedMediaFile?> showAttachmentSourcePicker({
     };
   } on MediaPickerException catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(L10nMediaMessages.resolve(error.messageKey))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(L10nMediaMessages.resolve(error.messageKey, locale: locale))),
+      );
     }
     return null;
   }
@@ -109,16 +148,23 @@ Future<void> openMediaViewerForMessage({
   required String? localPath,
   MediaPickerBridge? bridge,
 }) async {
-  final cleanName = _resolveCleanMessageFileName(message);
+  final locale = resolveAppLocale(context);
+  final cleanName = _resolveCleanMessageFileName(message, locale: locale);
   if (isExpired) {
-    await _showNoticeDialog(context, cleanName, L10nKeys.resolve(L10nKeys.errorMediaExpired));
+    await _showNoticeDialog(
+      context,
+      cleanName,
+      L10nKeys.resolve(L10nKeys.errorMediaExpired, locale: locale),
+      locale: locale,
+    );
     return;
   }
   if (localPath == null || localPath.trim().isEmpty) {
     await _showNoticeDialog(
       context,
       cleanName,
-      L10nMediaMessages.resolve(L10nMediaMessages.errorDownloadFailed),
+      L10nMediaMessages.resolve(L10nMediaMessages.errorDownloadFailed, locale: locale),
+      locale: locale,
     );
     return;
   }
@@ -146,17 +192,17 @@ Future<void> openMediaViewerForMessage({
     actions: <AdaptiveActionItem>[
       AdaptiveActionItem(
         id: _kSave,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.actionSave, locale: locale),
         icon: Icons.download_outlined,
       ),
       AdaptiveActionItem(
         id: _kShare,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.actionShare, locale: locale),
         icon: Icons.share_outlined,
       ),
       AdaptiveActionItem(
         id: _kOpen,
-        label: L10nMediaMessages.resolve(L10nMediaMessages.actionOpenExternal),
+        label: L10nMediaMessages.resolve(L10nMediaMessages.actionOpenExternal, locale: locale),
         icon: Icons.open_in_new,
       ),
     ],
@@ -176,9 +222,14 @@ Future<void> openMediaViewerForMessage({
   }
 }
 
-Future<void> _showNoticeDialog(BuildContext context, String title, String content) {
+Future<void> _showNoticeDialog(
+  BuildContext context,
+  String title,
+  String content, {
+  required String locale,
+}) {
   final isApple = AppBreakpoints.isApplePlatform(Theme.of(context).platform);
-  final closeLabel = L10nMediaMessages.resolve(L10nMediaMessages.actionClose);
+  final closeLabel = L10nMediaMessages.resolve(L10nMediaMessages.actionClose, locale: locale);
   return showAdaptiveDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog.adaptive(
@@ -198,11 +249,11 @@ Future<void> _showNoticeDialog(BuildContext context, String title, String conten
   );
 }
 
-String _resolveCleanMessageFileName(MessageDto message) {
+String _resolveCleanMessageFileName(MessageDto message, {required String locale}) {
   final clean = extractCleanFileName(message.media?.fileName ?? '');
   return clean.isNotEmpty && !looksLikeRawUuid(clean)
       ? clean
-      : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName);
+      : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName, locale: locale);
 }
 
 MediaPickerBridge _readBridgeOrFallback(BuildContext context) {

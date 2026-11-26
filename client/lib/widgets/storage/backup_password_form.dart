@@ -1,5 +1,6 @@
 import 'package:chat_client/entities/storage/storage_backup_entities.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_notice_banner.dart';
@@ -50,7 +51,12 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
     final path = _pathController.text.trim();
     final pass = _passController.text;
     if (path.isEmpty) {
-      setState(() => _localValidationError = L10nKeys.resolve(L10nKeys.backupEmptyHint));
+      setState(
+        () => _localValidationError = L10nKeys.resolve(
+          L10nKeys.backupEmptyHint,
+          locale: widget.locale,
+        ),
+      );
       return;
     }
     if (pass.length < 10) {
@@ -124,8 +130,11 @@ class _BackupPasswordFormState extends State<BackupPasswordForm> {
             TextField(
               controller: _pathController,
               enabled: !isRunning,
-              decoration: const InputDecoration(
-                labelText: 'Tệp sao lưu (.cchatbak)',
+              decoration: InputDecoration(
+                labelText: L10nKeys.resolve(
+                  L10nStorageMessages.backupFileLabel,
+                  locale: widget.locale,
+                ),
                 isDense: true,
               ),
             ),
