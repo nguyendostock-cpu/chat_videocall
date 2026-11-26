@@ -167,8 +167,9 @@ bool WriteDibToBmpFile(const void* dib_ptr, size_t dib_size,
   if (hdr->biSize < sizeof(BITMAPINFOHEADER) || hdr->biSize > dib_size) return false;
   DWORD color_bytes = 0;
   if (hdr->biClrUsed > 0) color_bytes = hdr->biClrUsed * sizeof(RGBQUAD);
-  else if (hdr->biBitCount <= 8) color_bytes = (1U << hdr->biBitCount) * sizeof(RGBQUAD);
-  else if (hdr->biCompression == BI_BITFIELDS && hdr->biSize == sizeof(BITMAPINFOHEADER)) {
+  else if (hdr->biBitCount > 0 && hdr->biBitCount <= 8) {
+    color_bytes = static_cast<DWORD>((1ULL << hdr->biBitCount) * sizeof(RGBQUAD));
+  } else if (hdr->biCompression == BI_BITFIELDS && hdr->biSize == sizeof(BITMAPINFOHEADER)) {
     color_bytes = 3 * sizeof(DWORD);
   }
   const int64_t total = static_cast<int64_t>(sizeof(BITMAPFILEHEADER) + dib_size);

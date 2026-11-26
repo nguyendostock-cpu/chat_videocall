@@ -67,11 +67,12 @@ class StoragePressureController extends Notifier<StorageHealthState> {
       return;
     }
 
+    final managementGateway = ref.read(storageManagementGatewayProvider);
+    if (managementGateway is FallbackStorageManagementGateway) return;
+
     final hostAvailableBytes = await _probeNativeAvailableBytes();
     final stagingDirPath = await _resolveStagingDir();
     if (!ref.mounted) return;
-
-    final managementGateway = ref.read(storageManagementGatewayProvider);
     if (hostAvailableBytes != null) {
       final reported = await _reportHostBytesBestEffort(managementGateway, hostAvailableBytes);
       if (!ref.mounted) return;
