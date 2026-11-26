@@ -265,3 +265,42 @@ fn gateway_config_build_sfu_token_signer_supports_secret_and_jwt_seed_fallback()
     let signer_seed = cfg_seed.build_sfu_token_signer().expect("signer seed");
     assert!(signer_seed.to_verifier().is_ok());
 }
+
+#[test]
+fn gateway_config_from_lookup_parses_and_trims_s3_public_endpoint() {
+    // Arrange
+    let with_public = env_lookup(&[
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("S3_ENDPOINT", "http://127.0.0.1:9000"),
+        ("S3_PUBLIC_ENDPOINT", "  http://192.168.1.50:9000  "),
+        ("S3_ACCESS_KEY_ID", "minioadmin"),
+        ("S3_SECRET_ACCESS_KEY", "secret"),
+    ]);
+    let with_blank_public = env_lookup(&[
+        (
+            "DATABASE_URL",
+            "postgres://chat_app:secret@127.0.0.1:5432/chat_videocall",
+        ),
+        ("S3_ENDPOINT", "http://127.0.0.1:9000"),
+        ("S3_PUBLIC_ENDPOINT", "   "),
+        ("S3_ACCESS_KEY_ID", "minioadmin"),
+        ("S3_SECRET_ACCESS_KEY", "secret"),
+    ]);
+
+    // Act
+    let cfg_public = GatewayConfig::from_lookup(&with_public).expect("s3 with public endpoint");
+    let cfg_blank =
+        GatewayConfig::from_lookup(&with_blank_public).expect("s3 with blank public endpoint");
+
+    // Assert
+    let s3_public = cfg_public.s3.expect("s3 config present");
+    assert_eq!(
+        s3_public.public_endpoint.as_deref(),
+        Some("http://192.168.1.50:9000")
+    );
+    let s3_blank = cfg_blank.s3.expect("s3 config present");
+    assert_eq!(s3_blank.public_endpoint, None);
+}

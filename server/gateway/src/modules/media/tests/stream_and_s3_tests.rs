@@ -169,6 +169,7 @@ async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_n
     );
     let s3 = Arc::new(S3PresignedStorage::new(&S3StorageConfig {
         endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: None,
         region: "us-east-1".to_owned(),
         bucket: "chat-media".to_owned(),
         access_key_id: Redacted::new("minioadmin".to_owned()),

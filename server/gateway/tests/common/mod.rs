@@ -92,6 +92,11 @@ pub(crate) fn s3_config_from_env() -> Option<S3StorageConfig> {
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())?;
+    let public_endpoint = std::env::var("TEST_S3_PUBLIC_ENDPOINT")
+        .or_else(|_| std::env::var("S3_PUBLIC_ENDPOINT"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| "chat-media".to_owned());
     let access_key_id =
         std::env::var("S3_ACCESS_KEY_ID").unwrap_or_else(|_| "minioadmin".to_owned());
@@ -99,6 +104,7 @@ pub(crate) fn s3_config_from_env() -> Option<S3StorageConfig> {
         .unwrap_or_else(|_| "CHANGE_ME_MINIO_SECRET".to_owned());
     Some(S3StorageConfig {
         endpoint,
+        public_endpoint,
         region: std::env::var("S3_REGION").unwrap_or_else(|_| "us-east-1".to_owned()),
         bucket,
         access_key_id: Redacted::new(access_key_id),
