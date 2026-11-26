@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use zeroize::Zeroize;
 
-use super::desktop::KeyringAdapter;
+use super::desktop::{AdapterError, KeyringAdapter};
 use super::{
     KEY_REFRESH_TOKEN, KeyringSecretStore, MobileCallbackSecretStore, SecretBackendKind,
     SecretBytes, SecretError, SecretStore, SecretString,
@@ -19,16 +19,16 @@ impl KeyringAdapter for UnavailableKeyringAdapter {
         false
     }
 
-    fn set_password(&self, _service: &str, _key: &str, _value: &str) -> Result<(), keyring::Error> {
-        Err(keyring::Error::NoDefaultStore)
+    fn set_password(&self, _service: &str, _key: &str, _value: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unavailable)
     }
 
-    fn get_password(&self, _service: &str, _key: &str) -> Result<String, keyring::Error> {
-        Err(keyring::Error::NoDefaultStore)
+    fn get_password(&self, _service: &str, _key: &str) -> Result<String, AdapterError> {
+        Err(AdapterError::Unavailable)
     }
 
-    fn delete_credential(&self, _service: &str, _key: &str) -> Result<(), keyring::Error> {
-        Err(keyring::Error::NoDefaultStore)
+    fn delete_credential(&self, _service: &str, _key: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unavailable)
     }
 }
 
@@ -43,39 +43,33 @@ impl KeyringAdapter for MockOsKeyringAdapter {
         true
     }
 
-    fn set_password(&self, service: &str, key: &str, value: &str) -> Result<(), keyring::Error> {
+    fn set_password(&self, service: &str, key: &str, value: &str) -> Result<(), AdapterError> {
         if self.fail_runtime {
-            return Err(keyring::Error::NoStorageAccess(Box::new(
-                std::io::Error::other("dbus secret service locked"),
-            )));
+            return Err(AdapterError::Unavailable);
         }
         let mut map = self.entries.lock().expect("lock");
         map.insert((service.to_owned(), key.to_owned()), value.to_owned());
         Ok(())
     }
 
-    fn get_password(&self, service: &str, key: &str) -> Result<String, keyring::Error> {
+    fn get_password(&self, service: &str, key: &str) -> Result<String, AdapterError> {
         if self.fail_runtime {
-            return Err(keyring::Error::NoStorageAccess(Box::new(
-                std::io::Error::other("dbus secret service locked"),
-            )));
+            return Err(AdapterError::Unavailable);
         }
         let map = self.entries.lock().expect("lock");
         map.get(&(service.to_owned(), key.to_owned()))
             .cloned()
-            .ok_or(keyring::Error::NoEntry)
+            .ok_or(AdapterError::NoEntry)
     }
 
-    fn delete_credential(&self, service: &str, key: &str) -> Result<(), keyring::Error> {
+    fn delete_credential(&self, service: &str, key: &str) -> Result<(), AdapterError> {
         if self.fail_runtime {
-            return Err(keyring::Error::NoStorageAccess(Box::new(
-                std::io::Error::other("dbus secret service locked"),
-            )));
+            return Err(AdapterError::Unavailable);
         }
         let mut map = self.entries.lock().expect("lock");
         map.remove(&(service.to_owned(), key.to_owned()))
             .map(|_| ())
-            .ok_or(keyring::Error::NoEntry)
+            .ok_or(AdapterError::NoEntry)
     }
 }
 

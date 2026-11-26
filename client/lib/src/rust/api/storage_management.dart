@@ -9,7 +9,7 @@ import 'dto_storage.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_core_cleanup_plan`, `evaluate_storage_pressure_with_policy`, `load_storage_policy`, `map_alert_level`, `map_breakdown_dto`, `record_cleanup_freed`, `run_async_sqlite_maintenance`, `sum_ready_media_bytes`, `trim_optional_path`
+// These functions are ignored because they are not marked as `pub`: `build_core_cleanup_plan`, `evaluate_storage_pressure_with_policy`, `load_storage_policy`, `map_alert_level`, `map_breakdown_dto`, `record_cleanup_freed`, `run_async_sqlite_maintenance`, `sum_ready_media_bytes`
 
 /// 100% read-only client storage breakdown (`SQLite` + WAL/SHM/.keymeta + freelist + categorized
 /// media + per-conversation + `.part`/staging > 1h + 3-tier alert + honest `probe_source`).

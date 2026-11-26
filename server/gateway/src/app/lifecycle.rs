@@ -49,17 +49,16 @@ pub fn init_tracing() {
 pub async fn wait_for_shutdown_signal() -> &'static str {
     #[cfg(unix)]
     {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut sigterm) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => "SIGINT",
-                    _ = sigterm.recv() => "SIGTERM",
-                }
+        if let Ok(mut sigterm) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => "SIGINT",
+                _ = sigterm.recv() => "SIGTERM",
             }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-                "SIGINT"
-            }
+        } else {
+            let _ = tokio::signal::ctrl_c().await;
+            "SIGINT"
         }
     }
     #[cfg(not(unix))]

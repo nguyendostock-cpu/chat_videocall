@@ -34,7 +34,6 @@ use super::runtime::{
     META_CURRENT_USER_ID, META_DB_OWNER_USER_ID, META_DEVICE_ID, get_runtime, init_runtime,
     init_runtime_with_volatile_secrets, shutdown_runtime, subscribe_event_bus,
 };
-use super::runtime_wipe::clear_directory_contents;
 use super::storage_management::{
     execute_storage_cleanup, get_storage_policy, inspect_storage_breakdown,
     report_host_available_disk_bytes, set_storage_policy,
@@ -736,7 +735,7 @@ fn clear_directory_contents_removes_ntfs_junction_without_deleting_target_files(
         .output()
         .is_ok_and(|o| o.status.success());
 
-    clear_directory_contents(&cache_dir).expect("clear cache dir");
+    super::runtime_wipe::clear_directory_contents(&cache_dir).expect("clear cache dir");
 
     assert!(!local_blob.exists(), "regular cache file must be removed");
     if created {

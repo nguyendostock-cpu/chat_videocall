@@ -70,7 +70,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "r
 
 # Security, Auth & Crypto (Ed25519 + Argon2id + Zeroize + Phase 4 Cargo.lock-only primitives)
 argon2 = "0.6.0"
-jsonwebtoken = { version = "11.1.0", default-features = false, features = ["rust_crypto", "use_pem"] }
+jsonwebtoken = { version = "11.1.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 ed25519-dalek = { version = "3.0.0", features = ["fast"] }
 curve25519-dalek = "5.0.0"
 ring = "0.17.14"

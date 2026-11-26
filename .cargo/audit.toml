@@ -1,0 +1,9 @@
+# Security vulnerabilities (CVEs), unsound, and yanked crates ALWAYS fail CI.
+# Only upstream consolidation/informational `unmaintained` notices (cvss = null) are listed below.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0370", # zvariant 5.15.1 merged into zbus 6.0 (via keyring -> zbus 5, cvss = null)
+    "RUSTSEC-2026-0371", # zbus_names 4.3.5 merged into zbus 6.0 (via keyring -> zbus 5, cvss = null)
+    "RUSTSEC-2026-0372", # zvariant_derive 5.15.1 merged into zbus 6.0 (via keyring -> zbus 5, cvss = null)
+    "RUSTSEC-2026-0543", # chrono 0.4.45 informational notice (cvss = null)
+]

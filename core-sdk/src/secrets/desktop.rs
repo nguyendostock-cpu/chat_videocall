@@ -11,35 +11,62 @@ use zeroize::Zeroize;
 
 use super::{SecretBackendKind, SecretError, SecretStore, SecretString, validate_secret_key};
 
+#[derive(Debug)]
+pub(super) enum AdapterError {
+    NoEntry,
+    Unavailable,
+    Backend(String),
+}
+
 /// Internal adapter decoupling `KeyringSecretStore` from the real OS `keyring` crate for tests.
 pub(super) trait KeyringAdapter: Send + Sync + fmt::Debug {
     fn is_available(&self) -> bool;
-    fn set_password(&self, service: &str, key: &str, value: &str) -> Result<(), keyring::Error>;
-    fn get_password(&self, service: &str, key: &str) -> Result<String, keyring::Error>;
-    fn delete_credential(&self, service: &str, key: &str) -> Result<(), keyring::Error>;
+    fn set_password(&self, service: &str, key: &str, value: &str) -> Result<(), AdapterError>;
+    fn get_password(&self, service: &str, key: &str) -> Result<String, AdapterError>;
+    fn delete_credential(&self, service: &str, key: &str) -> Result<(), AdapterError>;
 }
 
 #[derive(Debug, Default)]
 struct SystemKeyringAdapter;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl KeyringAdapter for SystemKeyringAdapter {
     fn is_available(&self) -> bool {
         keyring::Entry::store_status().is_ok()
     }
 
-    fn set_password(&self, service: &str, key: &str, value: &str) -> Result<(), keyring::Error> {
-        let entry = keyring::Entry::new(service, key)?;
-        entry.set_password(value)
+    fn set_password(&self, service: &str, key: &str, value: &str) -> Result<(), AdapterError> {
+        let entry = keyring::Entry::new(service, key).map_err(map_keyring_error)?;
+        entry.set_password(value).map_err(map_keyring_error)
     }
 
-    fn get_password(&self, service: &str, key: &str) -> Result<String, keyring::Error> {
-        let entry = keyring::Entry::new(service, key)?;
-        entry.get_password()
+    fn get_password(&self, service: &str, key: &str) -> Result<String, AdapterError> {
+        let entry = keyring::Entry::new(service, key).map_err(map_keyring_error)?;
+        entry.get_password().map_err(map_keyring_error)
     }
 
-    fn delete_credential(&self, service: &str, key: &str) -> Result<(), keyring::Error> {
-        let entry = keyring::Entry::new(service, key)?;
-        entry.delete_credential()
+    fn delete_credential(&self, service: &str, key: &str) -> Result<(), AdapterError> {
+        let entry = keyring::Entry::new(service, key).map_err(map_keyring_error)?;
+        entry.delete_credential().map_err(map_keyring_error)
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl KeyringAdapter for SystemKeyringAdapter {
+    fn is_available(&self) -> bool {
+        false
+    }
+
+    fn set_password(&self, _service: &str, _key: &str, _value: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unavailable)
+    }
+
+    fn get_password(&self, _service: &str, _key: &str) -> Result<String, AdapterError> {
+        Err(AdapterError::Unavailable)
+    }
+
+    fn delete_credential(&self, _service: &str, _key: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unavailable)
     }
 }
 
@@ -184,11 +211,14 @@ impl SecretStore for KeyringSecretStore {
             .set_password(&self.service_name, key, value.expose())
         {
             Ok(()) => Ok(()),
-            Err(err) if is_keyring_unavailable(&err) => {
+            Err(AdapterError::Unavailable) => {
                 self.activate_fallback("secret_service_unavailable_on_set");
                 self.set_in_memory(key, value)
             }
-            Err(err) => Err(SecretError::Backend(err.to_string())),
+            Err(AdapterError::Backend(msg)) => Err(SecretError::Backend(msg)),
+            Err(AdapterError::NoEntry) => {
+                Err(SecretError::Backend("unexpected missing entry".to_owned()))
+            }
         }
     }
 
@@ -200,12 +230,12 @@ impl SecretStore for KeyringSecretStore {
 
         match self.adapter.get_password(&self.service_name, key) {
             Ok(secret) => Ok(Some(SecretString::new(secret))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) if is_keyring_unavailable(&err) => {
+            Err(AdapterError::NoEntry) => Ok(None),
+            Err(AdapterError::Unavailable) => {
                 self.activate_fallback("secret_service_unavailable_on_get");
                 self.get_from_memory(key)
             }
-            Err(err) => Err(SecretError::Backend(err.to_string())),
+            Err(AdapterError::Backend(msg)) => Err(SecretError::Backend(msg)),
         }
     }
 
@@ -216,24 +246,25 @@ impl SecretStore for KeyringSecretStore {
         }
 
         match self.adapter.delete_credential(&self.service_name, key) {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(err) if is_keyring_unavailable(&err) => {
+            Ok(()) | Err(AdapterError::NoEntry) => Ok(()),
+            Err(AdapterError::Unavailable) => {
                 self.activate_fallback("secret_service_unavailable_on_delete");
                 self.delete_from_memory(key)
             }
-            Err(err) => Err(SecretError::Backend(err.to_string())),
+            Err(AdapterError::Backend(msg)) => Err(SecretError::Backend(msg)),
         }
     }
 }
 
-/// Returns `true` if a `keyring::Error` indicates the OS Secret Service / Keychain is unavailable.
-const fn is_keyring_unavailable(err: &keyring::Error) -> bool {
-    matches!(
-        err,
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn map_keyring_error(err: keyring::Error) -> AdapterError {
+    match err {
+        keyring::Error::NoEntry => AdapterError::NoEntry,
         keyring::Error::NoDefaultStore
-            | keyring::Error::NoStorageAccess(_)
-            | keyring::Error::PlatformFailure(_)
-            | keyring::Error::Invalid(_, _)
-            | keyring::Error::NotSupportedByStore(_)
-    )
+        | keyring::Error::NoStorageAccess(_)
+        | keyring::Error::PlatformFailure(_)
+        | keyring::Error::Invalid(_, _)
+        | keyring::Error::NotSupportedByStore(_) => AdapterError::Unavailable,
+        other => AdapterError::Backend(other.to_string()),
+    }
 }
