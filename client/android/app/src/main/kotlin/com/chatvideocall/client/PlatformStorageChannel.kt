@@ -74,20 +74,42 @@ class PlatformStorageChannel(
   }
 
   private fun resolveExistingPath(requestedPath: String?): File? {
-    if (!requestedPath.isNullOrEmpty()) {
-      var cursor: File? = File(requestedPath)
-      while (cursor != null) {
-        if (cursor.exists()) {
-          return if (cursor.isDirectory) cursor else cursor.parentFile
-        }
-        cursor = cursor.parentFile
-      }
-    }
     val fallback = context.filesDir
     if (!fallback.exists()) {
       fallback.mkdirs()
     }
+    if (!requestedPath.isNullOrEmpty() && !requestedPath.startsWith("\\\\") && !requestedPath.contains('\u0000')) {
+      try {
+        val filesCanon = fallback.canonicalPath
+        val cacheCanon = context.cacheDir.canonicalPath
+        val candCanonFile = File(requestedPath).canonicalFile
+        if (isWithinAppDirs(candCanonFile.path, filesCanon, cacheCanon)) {
+          var cursor: File? = candCanonFile
+          var steps = 0
+          while (cursor != null && steps < 128) {
+            if (!isWithinAppDirs(cursor.path, filesCanon, cacheCanon)) break
+            if (cursor.exists()) {
+              val dir = if (cursor.isDirectory) cursor else cursor.parentFile
+              if (dir != null && isWithinAppDirs(dir.canonicalPath, filesCanon, cacheCanon)) {
+                return dir
+              }
+              break
+            }
+            cursor = cursor.parentFile
+            steps++
+          }
+        }
+      } catch (_: Exception) {
+      }
+    }
     return if (fallback.exists()) fallback else null
+  }
+
+  private fun isWithinAppDirs(candCanon: String, filesCanon: String, cacheCanon: String): Boolean {
+    val filesPrefix = if (filesCanon.endsWith(File.separator)) filesCanon else filesCanon + File.separator
+    val cachePrefix = if (cacheCanon.endsWith(File.separator)) cacheCanon else cacheCanon + File.separator
+    return candCanon == filesCanon || candCanon.startsWith(filesPrefix) ||
+      candCanon == cacheCanon || candCanon.startsWith(cachePrefix)
   }
 
   fun dispose() {

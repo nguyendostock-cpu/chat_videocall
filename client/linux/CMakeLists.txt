@@ -43,6 +43,7 @@ set(CHAT_LINUX_RUNNER_SOURCES
   "desktop_call_bridge.cc"
   "desktop_notifications.cc"
   "linux_gpu_texture_pool.cc"
+  "media_path_guard.cc"
   "media_picker_channel.cc"
   "platform_media_channels.cc"
   "platform_storage_channel.cc"

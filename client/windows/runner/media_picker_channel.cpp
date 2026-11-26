@@ -94,7 +94,7 @@ void MediaPickerChannel::HandlePickerMethod(
   const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
   const std::string& method = call.method_name();
   if (method == "pickVisualMedia") {
-    HandleOpenDialog(true, ArgBool(args, "allowVideo", false), ArgMaxBytes(args), std::move(result));
+    HandleOpenDialog(true, ArgBool(args, "allowVideo", true), ArgMaxBytes(args), std::move(result));
   } else if (method == "pickDocument") {
     HandleOpenDialog(false, false, ArgMaxBytes(args), std::move(result));
   } else if (method == "capturePhoto") {
@@ -116,22 +116,40 @@ void MediaPickerChannel::HandleActionsMethod(
   const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
   const std::string& method = call.method_name();
   if (method == "openWithSystemApp") {
-    const std::wstring wide = media_staging_win::Utf8ToWide(ArgStr(args, "path"));
-    int64_t sz = 0;
-    if (!media_staging_win::QueryRegularFileSize(wide, &sz)) {
-      result->Success(flutter::EncodableValue(false)); return;
+    const std::string raw_path = ArgStr(args, "path");
+    if (raw_path.empty()) {
+      result->Error("INVALID_ARGUMENT", "File path is required");
+      return;
     }
-    HINSTANCE res = ShellExecuteW(hwnd_, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    const std::wstring wide = media_staging_win::Utf8ToWide(raw_path);
+    std::wstring canon;
+    if (!media_staging_win::ResolveAllowedActionFile(wide, &canon)) {
+      result->Error("PERMISSION_DENIED", "File path is outside allowed media directories");
+      return;
+    }
+    if (!media_staging_win::IsSafeForSystemOpen(wide) ||
+        !media_staging_win::IsSafeForSystemOpen(canon)) {
+      result->Error("BLOCKED_EXECUTABLE_TYPE",
+                    "File type cannot be opened directly; use Save As instead");
+      return;
+    }
+    HINSTANCE res = ShellExecuteW(hwnd_, L"open", canon.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     result->Success(flutter::EncodableValue(reinterpret_cast<INT_PTR>(res) > 32));
   } else if (method == "saveAsFile") {
     HandleSaveAsFile(args, std::move(result));
   } else if (method == "shareFile") {
-    const std::wstring wide = media_staging_win::Utf8ToWide(ArgStr(args, "path"));
-    int64_t sz = 0;
-    if (!media_staging_win::QueryRegularFileSize(wide, &sz)) {
-      result->Success(flutter::EncodableValue(false)); return;
+    const std::string raw_path = ArgStr(args, "path");
+    if (raw_path.empty()) {
+      result->Error("INVALID_ARGUMENT", "File path is required");
+      return;
     }
-    const std::wstring params = L"/select,\"" + wide + L"\"";
+    const std::wstring wide = media_staging_win::Utf8ToWide(raw_path);
+    std::wstring canon;
+    if (!media_staging_win::ResolveAllowedActionFile(wide, &canon)) {
+      result->Error("PERMISSION_DENIED", "File path is outside allowed media directories");
+      return;
+    }
+    const std::wstring params = L"/select,\"" + canon + L"\"";
     HINSTANCE res = ShellExecuteW(hwnd_, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
     result->Success(flutter::EncodableValue(reinterpret_cast<INT_PTR>(res) > 32));
   } else {
@@ -230,10 +248,15 @@ void MediaPickerChannel::HandleReadClipboardImage(
 void MediaPickerChannel::HandleSaveAsFile(
     const flutter::EncodableMap* args,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-  const std::wstring source = media_staging_win::Utf8ToWide(ArgStr(args, "sourcePath"));
-  int64_t size_bytes = 0;
-  if (!media_staging_win::QueryRegularFileSize(source, &size_bytes)) {
-    result->Error("NOT_FOUND", "Source file unavailable");
+  const std::string raw_source = ArgStr(args, "sourcePath");
+  if (raw_source.empty()) {
+    result->Error("INVALID_ARGUMENT", "Source file path is required");
+    return;
+  }
+  const std::wstring source = media_staging_win::Utf8ToWide(raw_source);
+  std::wstring canon_source;
+  if (!media_staging_win::ResolveAllowedActionFile(source, &canon_source)) {
+    result->Error("PERMISSION_DENIED", "Source file is outside allowed media directories");
     return;
   }
   ComInitGuard com;
@@ -256,7 +279,7 @@ void MediaPickerChannel::HandleSaveAsFile(
   const std::wstring dest = ExtractDialogResultPath(dialog);
   dialog->Release();
   if (dest.empty()) { result->Success(); return; }
-  if (!media_staging_win::StreamCopyFile(source, dest)) {
+  if (!media_staging_win::StreamCopyFile(canon_source, dest)) {
     result->Error("SAVE_FAILED", "Unable to write destination file");
     return;
   }

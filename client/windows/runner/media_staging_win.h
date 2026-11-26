@@ -15,7 +15,9 @@ std::wstring Utf8ToWide(const std::string& input);
 std::string WideToUtf8(const std::wstring& input);
 std::string GuessMimeFromPath(const std::wstring& path);
 bool IsImageExtension(const std::wstring& path);
+bool IsSafeForSystemOpen(const std::wstring& path);
 bool QueryRegularFileSize(const std::wstring& path, int64_t* out_size);
+bool ResolveAllowedActionFile(const std::wstring& candidate, std::wstring* out_canonical);
 flutter::EncodableValue BuildPayload(const std::wstring& wide_path,
                                      const std::string& mime,
                                      int64_t size_bytes,
