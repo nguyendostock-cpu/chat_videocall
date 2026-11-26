@@ -373,12 +373,12 @@ void main() {
       expect(view.tone, ConversationPreviewTone.normal);
     });
 
-    test('collapses newlines and strips Bidi override characters in plain TEXT', () {
+    test('collapses newlines and strips Bidi control characters in plain TEXT', () {
       final view = formatConversationPreview(
-        rawPreview: '  Xin chào\n\u202Efdp.exe\u2028thế giới  ',
+        rawPreview: '  Xin chào\n\u202Efdp.exe\u2028\u061Calm\u200Elrm\u200Frlm thế giới  ',
         isGroup: false,
       );
-      expect(view.text, 'Xin chào fdp.exe thế giới');
+      expect(view.text, 'Xin chào fdp.exe alm lrm rlm thế giới');
     });
 
     test('empty rooms return empty searchableText and forward-compat tokens fall back cleanly', () {

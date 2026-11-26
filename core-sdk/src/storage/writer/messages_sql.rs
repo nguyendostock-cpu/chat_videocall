@@ -27,6 +27,7 @@ ON CONFLICT(conversation_id, client_msg_id) DO UPDATE SET
     timeline_epoch = excluded.timeline_epoch,
     seq_id = COALESCE(excluded.seq_id, messages.seq_id),
     body_text = excluded.body_text,
+    metadata_json = excluded.metadata_json,
     send_status = excluded.send_status,
     edited_at_ms = excluded.edited_at_ms,
     revoked_at_ms = excluded.revoked_at_ms
@@ -52,8 +53,13 @@ WHERE conversation_id = ?4 AND client_msg_id = ?5
 
 const SQL_EDIT_MESSAGE: &str = r"
 UPDATE messages
-SET body_text = ?1, edited_at_ms = ?2
-WHERE conversation_id = ?3 AND server_msg_id = ?4 AND revoked_at_ms IS NULL
+SET body_text = ?1,
+    edited_at_ms = ?2,
+    metadata_json = COALESCE(?3, metadata_json)
+WHERE conversation_id = ?4
+  AND server_msg_id = ?5
+  AND revoked_at_ms IS NULL
+  AND (edited_at_ms IS NULL OR edited_at_ms <= ?2)
 ";
 
 const SQL_REVOKE_MESSAGE: &str = r"
@@ -139,13 +145,20 @@ pub(super) fn edit_message(
     conn: &mut Connection,
     conversation_id: &str,
     server_msg_id: &str,
-    new_body_text: &str,
+    new_body_text: Option<&str>,
     edited_at_ms: i64,
+    new_metadata_json: Option<&str>,
 ) -> Result<bool, StorageError> {
     exec_immediate(conn, |tx| {
         let changed = tx.execute(
             SQL_EDIT_MESSAGE,
-            params![new_body_text, edited_at_ms, conversation_id, server_msg_id],
+            params![
+                new_body_text,
+                edited_at_ms,
+                new_metadata_json,
+                conversation_id,
+                server_msg_id
+            ],
         )?;
         Ok(changed > 0)
     })

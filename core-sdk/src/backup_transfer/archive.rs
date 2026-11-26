@@ -165,7 +165,8 @@ pub fn merge_snapshot_into_db(
     payload: &BackupPayload,
     extra_tombstones: &[ExportedTombstone],
 ) -> Result<ImportReport, BackupTransferError> {
-    if !(1..=CURRENT_SCHEMA_VERSION).contains(&payload.schema_version) {
+    let max_ver = BACKUP_PAYLOAD_FORMAT_VERSION.max(CURRENT_SCHEMA_VERSION);
+    if !(1..=max_ver).contains(&payload.schema_version) {
         return Err(BackupTransferError::InvalidInput(format!(
             "unsupported backup schema_version {}",
             payload.schema_version

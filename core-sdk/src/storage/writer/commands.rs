@@ -115,8 +115,9 @@ pub(super) enum WriteCommand {
     EditMessage {
         conversation_id: String,
         server_msg_id: String,
-        new_body_text: String,
+        new_body_text: Option<String>,
         edited_at_ms: i64,
+        new_metadata_json: Option<String>,
         reply: oneshot::Sender<Result<bool, StorageError>>,
     },
     RevokeMessage {

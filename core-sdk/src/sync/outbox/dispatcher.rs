@@ -331,8 +331,9 @@ impl OutboxDispatcher {
                 .edit_message(
                     &ack.conversation_id,
                     &ack.server_msg_id,
-                    req.new_body_text,
+                    Some(req.new_body_text),
                     ack.edited_at_ms,
+                    None,
                 )
                 .await?;
         }

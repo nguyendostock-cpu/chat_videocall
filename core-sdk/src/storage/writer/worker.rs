@@ -218,14 +218,16 @@ fn dispatch_message_command(
             server_msg_id,
             new_body_text,
             edited_at_ms,
+            new_metadata_json,
             reply,
         } => {
             let res = messages_sql::edit_message(
                 conn,
                 &conversation_id,
                 &server_msg_id,
-                &new_body_text,
+                new_body_text.as_deref(),
                 edited_at_ms,
+                new_metadata_json.as_deref(),
             );
             reply_one(res, reply, written_rows);
         }
