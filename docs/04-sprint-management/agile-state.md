@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: 2026-11-26
-- **Chặng hiện tại**: `Wave 5 Stage 2 HOÀN TẤT (W1 + W2 + W3 + W5 hợp nhất & kiểm chứng 100%) — Sẵn sàng mở Wave 5 Stage 3 (QA + Critic + Gate 3 + Packaging 5 OS)`
+- **Chặng hiện tại**: `Wave 5 HOÀN TẤT — Gate 3 APPROVED (2026-11-26) & Đóng gói 5-OS thành công`
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
 
@@ -16,6 +16,7 @@
 | **Gate 3 (GĐ3)** | Phase 3: Group Call 3–16 SFU, Screen Share 5 OS, Platform-Adaptive UI `UI-D1` & AppSec `SEC-G2-M01..M02` (`5 US / 40 SP`) | `APPROVED (2026-11-24)` | Người dùng đã duyệt Gate 3 GĐ3 & 3 Đánh đổi Chiến lược (`G3-P3-D1`, `G3-P3-D2`, `main @ 9f6ab6a`); AppSec **`[SECURITY PASS]`**, QA V2 **`[PASS - ĐẠT DoD]`** (`514/514` tests, VPS 4 GB `1.121,98 MiB`), Critic V2 **`[APPROVED FOR GATE]`** |
 | **Gate 3 (GĐ4)** | Phase 4: Đóng gói 5 OS, SQLCipher/LAN Transfer, E2EE/SFrame/iOS NSE Spool, Scale 100k+, Geo-SFU, QUIC & Đóng nợ AppSec (`7 US / 53 SP`) | `APPROVED (2026-11-25)` | Người dùng đã duyệt Gate 3 GĐ4 (**`G3-P4-D1`**, chấp thuận **6 Đánh đổi Chiến lược**, hoàn tất **`45/45` US / `258/258 SP`**): AppSec **`[SECURITY PASS]`** (`40aecfe`), QA V3 **`[PASS - ĐẠT DoD]`** (`1239748`, `688/688` tests PASS, Cluster `ws_fanout_ms = 154,20 ms`, `singleflight_ok = 500/500`, đóng `LOW-G3-P4-01`), Critic V2 **`[APPROVED FOR GATE]`** (`88fc885`, `7/7` đóng hoàn toàn) |
 | **Wave 5 Gate 2** | Design Council: Unified 5-OS Visual Design System v2 + Active Call Recovery `20s` & SFU Rejoin + 3 Android Logcat Fixes | `APPROVED (2026-11-26)` | Người dùng đã phê duyệt Wave 5 Gate 2 (lộ trình `A1` trọn gói UX 5-OS + Call Recovery `20s` + 3 bản vá Logcat Android + 3 Đánh đổi Chiến lược); `critic-ux` V2 **`[APPROVED FOR GATE]`**. Mở khóa Stage 1 (`5A` + `W4`). |
+| **Wave 5 Gate 3** | Wave 5: Unified 5-OS UX Overhaul + Active Call Recovery `20s` + 3 Android Logcat Fixes + 5-OS Packaging | `APPROVED (2026-11-26)` | Người dùng đã duyệt Wave 5 Gate 3 (`A1`); QA **`[PASS - ĐẠT DoD]`** (`wave-5-qa-report.md`), Critic R2 **`[APPROVED FOR GATE]`** (`gate-3-wave-5-critique.md`, `0` Blocker/High/Medium/Low), Policy `0 violations`, Rust `4+179+193` PASS, Flutter `206/206` PASS, Packaging `verify-package-budgets.ps1` `6/6` PASS |
 
 ## 2. Mục tiêu & Quyết định Đã Chốt (`A1`–`A4`, `G1-D1`..`G1-D4`, `G2-D1`..`G2-D3`)
 
@@ -354,3 +355,15 @@
     - Docker `chat-flutter-sdk:local` (gắn `chat_flutter_pub_cache`): `dart format --line-length=100 --output=none --set-exit-if-changed lib test` (`257` tệp, `0` đổi), `flutter analyze --fatal-infos --fatal-warnings` (`No issues found!` trong `148.7s`), `flutter test --reporter expanded` (**`205/205` All tests passed!**).
     - *Ghi chú Android Kotlin*: Image `mesh-vpn/ci-android:1.94.1` chưa có SDK platform `android-37.0` (`Failed to find target with hash string 'android-37.0'`), chưa chặn Stage 2; sẽ kiểm chứng compile & đóng gói APK bằng image Android chuẩn của dự án trong Stage 3 Packaging.
   - Sẵn sàng bàn giao Planner mở **Wave 5 Stage 3** (Independent QA + Critic + Wave 5 Gate 3 + Đóng gói 5 OS).
+- **2026-11-26 (Wave 5 Stage 3 & Stage 4 HOÀN TẤT — Gate 3 APPROVED & Đóng gói 5-OS Wave 5)**:
+  - **Stage 3A/3B (`911d708`, `29711ec`, `896f481`)**:
+    - `qa-wave5` (`docs/05-quality-assurance/test-reports/wave-5-qa-report.md`): **`[PASS - ĐẠT DoD]`** (`0` Critical/Major/Minor).
+    - `critic-wave5` Vòng 1 (`[REVISE REQUIRED]`): phát hiện `1` High Risk (`[HRK-G3-W5-01]`), `1` Medium (`[MED-G3-W5-01]`), `2` Low (`[LOW-G3-W5-01..02]`). Swarm khắc phục triệt để (`dev-w5-remediation-rust` -> `911d708`: tách `ParticipantDisconnectState` `caller_disconnect` / `callee_disconnect` + `earliest_reconnecting_since_ms()` + `2` regression tests dual-disconnect; `dev-w5-fix-client` -> `29711ec`: đồng bộ `createIceRestartAnswer` iOS/macOS/Windows/Linux, nối `graceTimeoutSecs` + `callRecoveringLocalBanner`, chuyển `currentRouterUri` về `shared/routing/app_routes.dart` đúng FSD).
+    - **Kiểm chứng độc lập trên `main @ 29711ec`**: `scripts/check-dependency-policy.ps1` **PASSED (`0 violations`)**; `CR = 0`; `0` diff khóa (`Cargo.*`, `pubspec.yaml`, `frb_generated.rs`, `client/lib/src/rust/**`); `cargo fmt --check` PASS, `cargo clippy --workspace --all-targets --all-features` **`0` warnings**; `chat-proto --lib` **`4/4`**, `chat-gateway --lib` **`179/179`**, `core-sdk --lib` **`193/193`** PASS; Docker `chat-flutter-sdk:local`: `dart format` **`257` files (`0` changed)**, `flutter analyze --fatal-infos --fatal-warnings` (`No issues found!`), `flutter test --reporter expanded` (**`206/206` All tests passed!**); `swiftc -parse` PASS (`exit 0`) và `g++ -std=c++17 -fsyntax-only` PASS (`LINUX_CPP_SYNTAX_OK`).
+    - `critic-wave5-r2` Vòng 2 (`docs/05-quality-assurance/critique-reviews/gate-3-wave-5-critique.md`): chốt **`[APPROVED FOR GATE]`** (`0` Blocker, `0` High Risk, `0` Medium, `0` Low tồn đọng).
+  - **Wave 5 Gate 3 APPROVED & Stage 4 Packaging (`6/6 verify-package-budgets.ps1 PASS`, `0` active workers)**:
+    - Người dùng chính thức phê duyệt **Wave 5 Gate 3 (`A1`)**. Dừng tiến trình `chat-gateway.exe` Wave 4.2 cũ (`PID 12168`) để cập nhật bộ binary Wave 5 mới nhất:
+      - **Windows x64 Server & Core SDK (`dist/packages/server/windows-x64/`)**: `chat-gateway.exe` (`12.11 MiB` / `12,701,184 B`), `chat-admin-cli.exe` (`0.62 MiB` / `652,800 B`), `core_sdk.dll` (`9.53 MiB` / `9,988,608 B`).
+      - **Android (`mesh-vpn/ci-android:1.94.1`, `cargo ndk` mới cho cả `arm64-v8a` & `x86_64`)**: `ChatVideoCall-0.4.0-android-x86_64-emulator.apk` (`30.62 MiB` / `32,109,490 B <= 35 MiB`), `ChatVideoCall-0.4.0-android-arm64-v8a.apk` (`27.23 MiB` / `28,555,222 B <= 35 MiB`), `ChatVideoCall-0.4.0-android-release.aab` (`22.39 MiB` / `23,475,541 B <= 35 MiB`, `ZERO_ARMEABI_V7A_IN_AAB_OK`).
+      - **Linux x64 Server & Desktop (`chat-linux-packager:local`)**: `chat-gateway` (`18.48 MiB` / `19,381,328 B`), `chat-admin-cli` (`0.95 MiB` / `994,856 B`), `libcore_sdk.so` (`12.43 MiB` / `13,035,064 B`), `chat-videocall_0.4.0_amd64.deb` (`11.19 MiB` / `11,737,772 B <= 45 MiB`, `ZERO_FORBIDDEN_LIBS_OK`), `ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` (`15.13 MiB` / `15,862,334 B`).
+    - Đã cập nhật bảng gói, SHA-256 và kịch bản kiểm thử Wave 5 tại `docs/06-release-deployment/emulator-install-and-test-guide.md`.

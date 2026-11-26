@@ -1,6 +1,6 @@
-# Hướng Dẫn Cài Đặt & Kiểm Thử Trên Thiết Bị Giả Lập (5 OS) — `v0.4.0`
+# Hướng Dẫn Cài Đặt & Kiểm Thử Trên Thiết Bị Giả Lập (5 OS) — `v0.4.0 (Wave 5 — Unified 5-OS UX & 20s Active Call Recovery)`
 
-- **Phiên bản đóng gói**: `0.4.0` (chế độ **Local Emulator Test**, không yêu cầu chứng chỉ TLS công khai)
+- **Phiên bản đóng gói**: `0.4.0` — **Wave 5 Stage 4** (chế độ **Local Emulator Test**, không yêu cầu chứng chỉ TLS công khai)
 - **Thư mục chứa gói cài đặt**: `dist/packages/` (không track trong Git)
 - **Script khởi động Backend cục bộ**: [start-emulator-backend.ps1](../../scripts/packaging/start-emulator-backend.ps1)
 
@@ -8,21 +8,21 @@
 
 ## 0. Danh Mục Gói Đã Đóng Gói & Kiểm Chứng Trên Host Windows
 
-Toàn bộ các gói dưới đây đã được biên dịch thực tế kèm native Rust `core-sdk` (`libcore_sdk.so` / `core_sdk.dll`), vượt qua kiểm định ngưỡng kích thước (`scripts/packaging/verify-package-budgets.sh`) và ghi nhận SHA-256 từ các tệp `SHA256SUMS.txt`:
+Toàn bộ các gói dưới đây đã được biên dịch thực tế từ mã nguồn Wave 5 kèm native Rust `core-sdk` (`libcore_sdk.so` / `core_sdk.dll`), vượt qua kiểm định ngưỡng kích thước (`scripts/packaging/verify-package-budgets.sh` & `verify-package-budgets.ps1` `6/6 PASS`) và ghi nhận SHA-256 từ các tệp `SHA256SUMS.txt`:
 
 | Nền tảng / Thành phần | Tệp tạo sẵn (`dist/packages/...`) | Dung lượng thực tế | Giới hạn | SHA-256 |
 | :--- | :--- | :---: | :---: | :--- |
-| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `30.53 MiB` (`32,010,846 B`) | `≤ 35 MiB` | `9cfa8aa7ee2bb7b2fb40813323665a78a4ec196034f6d5cc5ac14684fb650bb3` |
-| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `27.14 MiB` (`28,456,582 B`) | `≤ 35 MiB` | `b59b3b8fcd1e4c4391609d595c7bb680ffadc02a600335311fa49be78508b4b1` |
-| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.34 MiB` (`23,422,448 B`) | `≤ 35 MiB` | `9fbabf8b2ca582e45d08ea51784d647778a91ba3a9716cab2c8b9308f7ebfdc4` |
-| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.18 MiB` (`11,723,768 B`) | `≤ 45 MiB` | `326b272b5104295b70589a8cd04b1076a3ffe9ec3fc38a9ff2d93a2d7d5e0eb7` |
-| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.10 MiB` (`15,830,917 B`) | — | `341380eac804ba9ef4575695ee41605e9675d8da0887d35da26fd1fc07c9d3c8` |
-| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.06 MiB` (`12,645,376 B`) | — | `f739b8db7b3d1654751b0ee574c21558deb7da269885f12767e0737b291cb463` |
-| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | — | `103df31ccb48e230535462006c26b4b395daf1fb2cc26df645ec5329b6070a61` |
-| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.49 MiB` (`9,952,256 B`) | — | `d75082cba54c025b6d9648fa8fb7a5d8457d105d43ee0991d59163cb28960d19` |
-| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `18.41 MiB` (`19,306,888 B`) | — | `f5624991d96a3f006a24006ba3e4ef36faafb62fe64cd30efac9828d0dd9011d` |
+| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `30.62 MiB` (`32,109,490 B`) | `≤ 35 MiB` | `d50cdbf0c14c80e7e6bb9dcdd863b0d01245ccbf9714e08740df1ec7d17e25e1` |
+| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `27.23 MiB` (`28,555,222 B`) | `≤ 35 MiB` | `b392206dd584de6f3332f8dd155af1d65d0e367e6df31ec73e68cfa882573144` |
+| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.39 MiB` (`23,475,541 B`) | `≤ 35 MiB` | `8850e583a7e37c44e9843efb876cc657edb64a256d1a5463d7e2623ca1152c0d` |
+| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.19 MiB` (`11,737,772 B`) | `≤ 45 MiB` | `824560f54cab3d434ccc9ede1453860f1d15496efc0d893378a34984171e8bc9` |
+| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.13 MiB` (`15,862,334 B`) | — | `cfafe238e9246595146a7b53fa5ce596653f35fbbe2fac08ae6dc4005f79d670` |
+| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.11 MiB` (`12,701,184 B`) | `≤ 45 MiB` | `f9e25d9527713e6a14bffa4bc7a845cf3548d3523a7a9f3868cbe4d236fbdc4e` |
+| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `7562b304f3a36ca71b5e93e660fca14ad54a72d54d12ca49892c68f89c96421c` |
+| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.53 MiB` (`9,988,608 B`) | — | `e78af3484bb3cad7ec5152b8a9c77308688881f2f9ce3792f32caf5cbf99b2c4` |
+| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `18.48 MiB` (`19,381,328 B`) | — | `645c48c6e59fbf0012b5880fc98fcf9c1197a3ef741617210037673b50fb6f5e` |
 | **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`994,856 B`) | — | `2f9f5d702d9fafda879786c30b2b5b2207e4545e76910ac874d15872efdc7fdd` |
-| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.39 MiB` (`12,990,904 B`) | — | `85b7c1814df8fe587b32a2edaba32e3c0059c3575bb1b91dc409928bea496deb` |
+| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.43 MiB` (`13,035,064 B`) | — | `0b843018c2f95528739286546ea1f98a4c2b16e5b419b6a0eab3903cdda7f760` |
 
 > **Lưu ý về Windows Desktop & macOS / iOS**: Trên máy Windows hiện tại không cài sẵn Flutter Windows/CMake/Inno Setup/WiX hoặc Xcode/macOS, vì vậy Mục 4 và Mục 5 bên dưới cung cấp quy trình tự build và chạy giả lập đầy đủ cho 2 nền tảng này.
 
@@ -216,8 +216,19 @@ Sau khi bật `start-emulator-backend.ps1` và cài ứng dụng lên **ít nh�
    - Xác nhận SQLite FTS5 (`vi_norm`) vẫn khớp và định vị đúng tin nhắn.
 4. **Tải lên / tải xuống tệp đính kèm qua MinIO**:
    - Gửi 1 ảnh hoặc tệp từ máy khách; kiểm tra bên nhận tải được thông qua Presigned URL tới `http://127.0.0.1:9000` (lưu ý nếu test trên thiết bị ngoài localhost cần cấu hình MinIO endpoint phù hợp).
-5. **Cuộc gọi 1-1 & nhóm SFU (`/calls/:callId`)**:
+5. **Cuộc gọi 1-1 & nhóm SFU (`/calls/:callId`) & Bộ Kịch Bản Wave 5**:
    - Thực hiện cuộc gọi từ `alice` tới `bob`; kiểm tra báo cuộc gọi đến, chấp nhận/kết thúc cuộc gọi (Android `ConnectionService` / foreground service, Linux desktop notification bridge), và nâng cấp/tham gia phòng nhóm SFU.
+   - **6.5a — Khôi phục cuộc gọi 1-1 sau khi tắt/mở lại app trong `20s` (Track C)**:
+     1. Thực hiện cuộc gọi 1-1 đang kết nối (`ACTIVE`) giữa thiết bị **A** (ví dụ Android MuMuPlayer / AVD) và thiết bị **B** (Linux Desktop / Android clone).
+     2. Tắt hẳn app **A** (*Force stop* hoặc vuốt đóng từ Recents). Trên **B**, biểu ngữ nổi `"Đối phương đang kết nối lại... (20s)"` xuất hiện nhưng nút Kết thúc vẫn thao tác được bình thường.
+     3. Mở lại app **A** trong vòng `< 20s`: app **A** tự động truy vấn `GET /api/v1/calls/active`, khôi phục `CallPage` với biểu ngữ `"Đang kết nối lại cuộc gọi... (Xs)"`, trao đổi 2-way `CallIceRestart` Offer/Answer và trở lại trạng thái `ACTIVE` với bộ đếm thời lượng liên tục. *(Nếu mở lại sau khi hết `20s`, server ngắt phiên sạch với lý do `PEER_DISCONNECTED` và không bị kẹt `CallBusy` ở lần gọi tiếp theo.)*
+   - **6.5b — Thu nhỏ cuộc gọi, thanh quay lại toàn cục & thông báo Android (`41001`)**:
+     1. Trong lúc gọi 1-1 hoặc nhóm, nhấn nút thu nhỏ (`↓`), phím Back hoặc phím `Escape` (khi không focus ô nhập chữ) để quay về màn hình chat: thanh `ActiveCallReturnBar` xuất hiện ở đầu ứng dụng kèm bộ đếm `MM:SS`, chạm để quay thẳng lại màn hình gọi mà không tạo cuộc gọi trùng.
+     2. Trên Android, chạm vào thông báo cuộc gọi đang diễn ra (`notification 41001`, `ACTION_OPEN_ACTIVE_CALL`) để nhảy thẳng về đúng màn gọi; vuốt tắt app khỏi Recents sẽ gọi `onTaskRemoved` hủy sạch thông báo `41001`.
+   - **6.5c — Tham gia lại phòng họp nhóm SFU tự nguyện**:
+     - Khi một phòng gọi nhóm SFU vẫn đang có người hoạt động, tắt rồi mở lại app trên thiết bị thành viên: thanh biểu ngữ `ActiveSfuRoomBanner` hiển thị lời nhắc **"Cuộc gọi nhóm đang diễn ra · Tham gia lại"** (`Tham gia lại` / `Bỏ qua`) mà **tuyệt đối không** tự động bật Mic/Cam hoặc tự nối lại SFU.
+   - **6.5d — Trải nghiệm đồng nhất 5-OS & Cô lập nút Media**:
+     - Xác nhận sân khấu tối đồng nhất giữa `CallPage` và `GroupCallPage`, thanh 5 nút điều khiển P2P nằm trọn trên 1 hàng ở màn hình `390px`, và thao tác tắt Mic/tắt Camera trên **A** chỉ hiển thị nhãn trạng thái đối phương bên **B** mà không làm đổi trạng thái nút cục bộ của **B**.
 6. **Lưu trữ mã hóa, LAN Transfer & Quyền riêng tư**:
    - Mở `/settings/storage-security`: kiểm tra thông tin SQLite mã hóa & thao tác sao lưu cục bộ.
    - Mở `/settings/lan-transfer`: kiểm tra màn hình chuyển dữ liệu QR LAN.
