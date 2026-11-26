@@ -19,9 +19,13 @@ use crate::transport::{
 };
 
 use super::stream_io::{sanitize_cache_filename, stream_put_file};
+use super::validation::{
+    assert_finalized_cache_path, build_contained_cache_path, resolve_usage_scope_and_expiry,
+    validate_media_id,
+};
 use super::{
-    MESSAGE_MEDIA_TTL_MS, MediaTransferService, STREAM_CHUNK_BYTES, UploadMediaParams,
-    UploadedMediaResult, compute_file_sha256_streaming,
+    MediaTransferService, STREAM_CHUNK_BYTES, UploadMediaParams, UploadedMediaResult,
+    compute_file_sha256_streaming,
 };
 
 struct PreparedUploadArtifact {
@@ -43,11 +47,13 @@ impl MediaTransferService {
     ) -> Result<UploadedMediaResult, TransportError> {
         let prepared = self.prepare_upload_artifact(&params).await?;
         let presign = self.request_upload_presign(&params, &prepared).await?;
+        validate_media_id(&presign.media_id)?;
 
         self.upload_presigned_objects(&params, &prepared, &presign)
             .await?;
 
         let completed = self.http.complete_media_upload(&presign.media_id).await?;
+        validate_media_id(&completed.media_id)?;
         let sandbox_path = copy_file_into_sandbox(
             &params.local_file_path,
             &self.cache_dir,
@@ -154,13 +160,15 @@ impl MediaTransferService {
         completed: &CompleteMediaResponse,
         sandbox_path_str: &str,
     ) -> Result<(), TransportError> {
-        let (usage_scope, expires_at_ms) = match params.usage_scope {
-            MediaUsageScope::Message => (
-                "MESSAGE".to_owned(),
-                Some(params.now_ms.saturating_add(MESSAGE_MEDIA_TTL_MS)),
-            ),
-            MediaUsageScope::Avatar => ("AVATAR".to_owned(), None),
+        let effective_conv = match params.usage_scope {
+            MediaUsageScope::Message => params.conversation_id.as_deref().or(Some("")),
+            MediaUsageScope::Avatar => None,
         };
+        let (usage_scope, expires_at_ms) = resolve_usage_scope_and_expiry(
+            completed.expires_at.as_deref(),
+            effective_conv,
+            params.now_ms,
+        );
         self.storage
             .writer()
             .upsert_media_cache(MediaCacheRow {
@@ -290,16 +298,15 @@ async fn copy_file_into_sandbox(
     media_id: &str,
     file_name: &str,
 ) -> Result<PathBuf, TransportError> {
+    validate_media_id(media_id)?;
     fs::create_dir_all(cache_dir).await.map_err(|err| {
         TransportError::new(
             CoreErrorCode::Internal,
             format!("failed to create media cache dir: {err}"),
         )
     })?;
-    let final_path = cache_dir.join(format!(
-        "{media_id}_file_{}",
-        sanitize_cache_filename(file_name)
-    ));
+    let final_name = format!("{media_id}_file_{}", sanitize_cache_filename(file_name));
+    let final_path = build_contained_cache_path(cache_dir, &final_name)?;
     if let (Ok(c_src), Ok(c_dst)) = (
         std::fs::canonicalize(src_path),
         std::fs::canonicalize(&final_path),
@@ -307,7 +314,8 @@ async fn copy_file_into_sandbox(
     {
         return Ok(final_path);
     }
-    let part_path = cache_dir.join(format!("{media_id}_copy_{}.part", Uuid::now_v7()));
+    let part_name = format!("{media_id}_copy_{}.part", Uuid::now_v7());
+    let part_path = build_contained_cache_path(cache_dir, &part_name)?;
     if let Err(err) = stream_copy_to_part(src_path, &part_path).await {
         let _ = fs::remove_file(&part_path).await;
         return Err(err);
@@ -318,6 +326,7 @@ async fn copy_file_into_sandbox(
             format!("failed to finalize sandboxed upload copy: {err}"),
         )
     })?;
+    assert_finalized_cache_path(cache_dir, &final_path)?;
     Ok(final_path)
 }
 

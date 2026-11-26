@@ -43,3 +43,25 @@ fn gateway_media_stream_guard_requires_all_three_conditions() {
     assert!(!is_gateway_media_stream_url(&base, &sigv4_sig));
     assert!(!is_gateway_media_stream_url(&base, &sigv4_cred));
 }
+
+#[test]
+fn gateway_media_stream_guard_rejects_traversal_and_encoded_path_tricks() {
+    let base = Url::parse("https://chat.example.com:8443").expect("base");
+    let attacks = [
+        "https://chat.example.com:8443/api/v1/media/%2e%2e/admin/secret",
+        "https://chat.example.com:8443/api/v1/media/%2E%2E/admin/secret",
+        "https://chat.example.com:8443/api/v1/media/m-1%2f..%2fadmin",
+        "https://chat.example.com:8443/api/v1/media/m-1%2Fsub",
+        "https://chat.example.com:8443/api/v1/media/m-1%5csub",
+        "https://chat.example.com:8443/api/v1/media/m-1%5Csub",
+        "https://chat.example.com:8443/api/v1/media/m-1%00.png",
+        "https://chat.example.com:8443/api/v1/media/foo..bar/stream",
+    ];
+    for raw in attacks {
+        let target = Url::parse(raw).expect("parse attack url");
+        assert!(
+            !is_gateway_media_stream_url(&base, &target),
+            "must reject unsafe media stream URL: {raw}"
+        );
+    }
+}

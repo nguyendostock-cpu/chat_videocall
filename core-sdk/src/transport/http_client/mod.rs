@@ -140,7 +140,8 @@ impl HttpClient {
         })?;
         let mut builder = reqwest::Client::builder()
             .connect_timeout(config.connect_timeout)
-            .timeout(config.request_timeout);
+            .timeout(config.request_timeout)
+            .redirect(reqwest::redirect::Policy::none());
         if is_loopback_url(&base_url) {
             builder = builder.no_proxy();
         }

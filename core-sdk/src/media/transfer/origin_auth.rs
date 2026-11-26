@@ -11,9 +11,10 @@ use url::{Host, Url};
 
 use crate::transport::{CoreErrorCode, HttpClient, TransportError};
 
-/// Returns `true` iff `target` is a Gateway `LocalFs` media stream endpoint matching ALL 3 rules:
+/// Returns `true` iff `target` is a Gateway `LocalFs` media stream endpoint matching ALL rules:
 /// 1. Exact same `(scheme, host, port_or_known_default)` as `gateway_base`;
-/// 2. Path starts with `"/api/v1/media/"`;
+/// 2. Path starts with `"/api/v1/media/"` and contains no traversal/separator encodings
+///    (`..`, `\`, `%2e`, `%2f`, `%5c`, `%00`);
 /// 3. Query string does NOT contain AWS `SigV4` parameters `X-Amz-Signature` or `X-Amz-Credential`
 ///    (case-insensitive).
 #[must_use]
@@ -21,13 +22,22 @@ pub fn is_gateway_media_stream_url(gateway_base: &Url, target: &Url) -> bool {
     if !same_origin(gateway_base, target) {
         return false;
     }
-    if !target.path().starts_with("/api/v1/media/") {
+    let path = target.path();
+    if !path.starts_with("/api/v1/media/") || has_unsafe_path_sequence(path) {
         return false;
     }
     let has_sigv4 = target.query_pairs().any(|(k, _)| {
         k.eq_ignore_ascii_case("x-amz-signature") || k.eq_ignore_ascii_case("x-amz-credential")
     });
     !has_sigv4
+}
+
+fn has_unsafe_path_sequence(path: &str) -> bool {
+    if path.contains("..") || path.contains('\\') || path.contains('\0') {
+        return true;
+    }
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00")
 }
 
 fn same_origin(a: &Url, b: &Url) -> bool {
