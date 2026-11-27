@@ -6,6 +6,9 @@ use std::collections::HashSet;
 use chat_proto::v1 as proto;
 
 use crate::storage::{NewMessageRecord, SyncStateRow};
+use crate::sync::outbox::e2ee_media_meta::{
+    build_bound_e2ee_media_metadata, parse_e2ee_media_cipher_payload,
+};
 use crate::transport::{SdkEvent, TransportError, WsTransport};
 
 use super::domain::{
@@ -322,7 +325,18 @@ fn apply_inbound_e2ee_outcome(
 ) {
     match outcome {
         InboundDecryptResult::Plaintext(plain) => {
-            record.body_text = (!plain.is_empty()).then_some(plain);
+            if record.msg_type == "MEDIA"
+                && let Some(payload) = parse_e2ee_media_cipher_payload(&plain)
+            {
+                record.body_text = (!payload.caption.is_empty()).then_some(payload.caption.clone());
+                record.metadata_json = build_bound_e2ee_media_metadata(
+                    Some(&record.metadata_json),
+                    record.media_id.as_deref(),
+                    &payload,
+                );
+            } else {
+                record.body_text = (!plain.is_empty()).then_some(plain);
+            }
         }
         InboundDecryptResult::Desync { .. } => {
             record.body_text = None;
@@ -330,6 +344,7 @@ fn apply_inbound_e2ee_outcome(
                 &record.metadata_json,
             )
             .unwrap_or_default();
+            map.insert("e2ee".to_owned(), serde_json::Value::Bool(true));
             map.insert("e2ee_desync".to_owned(), serde_json::Value::Bool(true));
             record.metadata_json = serde_json::Value::Object(map).to_string();
         }

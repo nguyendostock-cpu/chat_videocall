@@ -175,11 +175,11 @@ class ComposerAttachmentTray extends StatelessWidget {
                 const SizedBox(height: AppSpacing.xs),
                 _buildNoticeChip(
                   context,
-                  bg: semantic.e2eeWarningContainer,
-                  fg: semantic.onE2eeWarningContainer,
-                  icon: Icons.lock_outline,
+                  bg: semantic.e2eeVerifiedContainer,
+                  fg: semantic.onE2eeVerifiedContainer,
+                  icon: Icons.lock,
                   message: L10nMediaMessages.resolve(
-                    L10nMediaMessages.stagingE2eeM1Note,
+                    L10nMediaMessages.stagingE2eeActiveNote,
                     locale: locale,
                   ),
                 ),

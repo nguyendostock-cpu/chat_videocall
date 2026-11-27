@@ -216,5 +216,6 @@ fn record_from_new_object(obj: &NewMediaObject) -> MediaObjectRecord {
         created_at: obj.created_at,
         completed_at: None,
         idempotency_key: obj.idempotency_key.clone(),
+        is_encrypted: obj.is_encrypted,
     }
 }

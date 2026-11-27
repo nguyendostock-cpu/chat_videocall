@@ -1,10 +1,22 @@
 //! Media pipeline: 2-way Image Bomb guard, EXIF/Orientation sanitizer, and HTTP/2 disk-streaming transfer.
 
 mod container_strip;
+pub mod decrypted_guard;
+pub mod e2ee_stream;
 pub mod exif_sanitize;
 mod gif_strip;
 pub mod image_guard;
 pub mod transfer;
+
+pub use decrypted_guard::{
+    contains_dangerous_magic_or_markup, validate_decrypted_file_async, validate_decrypted_header,
+};
+pub use e2ee_stream::{
+    AEAD_MAX_OVERHEAD_BYTES, AEAD_THUMB_MAX_OVERHEAD_BYTES, CME1_CHUNK_PLAIN_CAP, CME1_HEADER_LEN,
+    CME1_KEY_LEN, CME1_MAGIC, CME1_NONCE_PREFIX_LEN, DecryptedStreamResult, EncryptedStreamResult,
+    decrypt_file_streaming, decrypt_file_streaming_async, encrypt_file_streaming,
+    encrypt_file_streaming_async, generate_e2ee_media_key_and_nonce,
+};
 
 pub use exif_sanitize::{
     MAX_STANDARD_IMAGE_EDGE, STANDARD_JPEG_QUALITY, SanitizedImageOutput, apply_exif_orientation,
@@ -21,6 +33,7 @@ pub use image_guard::{
 };
 pub use transfer::{
     MEDIA_CONNECT_TIMEOUT, MEDIA_STREAM_TIMEOUT, MediaTransferService, STREAM_CHUNK_BYTES,
-    StageOutboundMediaParams, StagedMediaArtifact, UploadMediaParams, UploadStagedMediaParams,
-    UploadedMediaResult, compute_file_sha256_streaming,
+    StageOutboundMediaParams, StagedMediaArtifact, UploadMediaParams, UploadStagedE2eeMediaParams,
+    UploadStagedMediaParams, UploadedE2eeMediaResult, UploadedMediaResult,
+    compute_file_sha256_streaming,
 };

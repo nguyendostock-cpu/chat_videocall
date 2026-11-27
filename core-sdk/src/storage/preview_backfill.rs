@@ -1,12 +1,14 @@
 //! `SQLite` imperative shell for 3-tier conversation preview candidate selection, transactional
-//! preview recomputation, and idempotent cold-start self-healing (`Sub-Wave 5.1A`, `HRK-W51-01`).
+//! preview recomputation, and idempotent cold-start legacy orphan self-healing (`Sub-Wave 5.1A`).
 
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
+use serde_json::Value;
 
 use crate::storage::StorageError;
 use crate::storage::preview::{
-    PreviewInput, encode_message_preview, extract_system_event_target_user_id,
-    heal_orphan_legacy_preview, looks_like_raw_uuid, media_metadata_needs_cache_fallback,
+    CALL_MEDIA_TABLE, CALL_OUTCOME_TABLE, PREVIEW_SENTINEL, PreviewInput, encode_message_preview,
+    extract_system_event_target_user_id, json_str, looks_like_raw_uuid, match_call_token,
+    media_metadata_needs_cache_fallback, parse_json_object,
 };
 
 /// `local_meta` key gating the one-shot legacy preview self-heal (`0` `SQLite` schema bump in 5.1A).
@@ -48,6 +50,23 @@ pub struct PreviewCandidateRow {
     pub target_display_name: Option<String>,
 }
 
+/// Heals an orphan legacy `last_message_preview` when a room has 0 rows in `messages` (`MED-W51-01`).
+#[must_use]
+pub fn heal_orphan_legacy_preview(raw: &str) -> Option<String> {
+    if raw.starts_with(PREVIEW_SENTINEL) {
+        return None;
+    }
+    let trimmed = raw.trim();
+    match trimmed {
+        "[Cuộc gọi]" => return Some(format!("{PREVIEW_SENTINEL}call|unk|unk|unk|0")),
+        "[Tệp đính kèm]" => return Some(format!("{PREVIEW_SENTINEL}media|file|")),
+        "[Thông báo nhóm]" => return Some(format!("{PREVIEW_SENTINEL}sys|other|")),
+        "Tin nhắn đã bị thu hồi" => return Some(format!("{PREVIEW_SENTINEL}revoked")),
+        _ => {}
+    }
+    heal_legacy_call_json(trimmed)
+}
+
 /// Encodes a hydrated [`PreviewCandidateRow`] via the pure preview encoder.
 #[must_use]
 pub fn encode_candidate_preview(
@@ -67,10 +86,7 @@ pub fn encode_candidate_preview(
     })
 }
 
-/// Selects the latest preview candidate using 3-tier arbitration (`HRK-W51-01`, `MED-W51A-02`):
-/// Tier (a) non-permanently-failed pending outbox vs Tier (b) committed non-markers, picking
-/// Tier (a) iff `(cand_a.created_at_ms, cand_a.local_rowid) >= (cand_b.created_at_ms, cand_b.local_rowid)`,
-/// with Tier (c) marker fallback.
+/// Selects the latest preview candidate using 3-tier arbitration (`HRK-W51-01`, `MED-W51A-02`).
 pub fn select_latest_preview_candidate(
     conn: &Connection,
     conversation_id: &str,
@@ -167,6 +183,85 @@ pub fn heal_legacy_previews_if_needed(
 pub fn read_current_user_id_in_tx(tx: &Transaction<'_>) -> Result<Option<String>, StorageError> {
     let raw = read_local_meta_conn(tx, META_KEY_CURRENT_USER_ID)?;
     Ok(raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))
+}
+
+fn heal_legacy_call_json(trimmed: &str) -> Option<String> {
+    let (media, mut outcome, raw_dur) =
+        if let Some(obj) = parse_json_object(trimmed).filter(|v| v.get("call_id").is_some()) {
+            (
+                json_str(&obj, "media_kind")
+                    .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, false)),
+                json_str(&obj, "outcome")
+                    .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, false)),
+                obj.get("duration_secs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            )
+        } else if is_truncated_legacy_call_json(trimmed) {
+            (
+                extract_json_str(trimmed, "media_kind")
+                    .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, true)),
+                extract_json_str(trimmed, "outcome")
+                    .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, true)),
+                extract_json_u64(trimmed, "duration_secs").unwrap_or(0),
+            )
+        } else {
+            return None;
+        };
+    if outcome == "unk" && raw_dur > 0 {
+        outcome = "completed";
+    }
+    let dur = if outcome == "completed" { raw_dur } else { 0 };
+    Some(format!(
+        "{PREVIEW_SENTINEL}call|{media}|{outcome}|unk|{dur}"
+    ))
+}
+
+fn is_truncated_legacy_call_json(trimmed: &str) -> bool {
+    let Some(rest) = trimmed
+        .strip_prefix('{')
+        .map(str::trim_start)
+        .and_then(|s| {
+            s.strip_prefix("\"call_id\"")
+                .or_else(|| s.strip_prefix("'call_id'"))
+        })
+        .map(str::trim_start)
+    else {
+        return false;
+    };
+    rest.starts_with(':')
+        && (trimmed.ends_with('…')
+            || trimmed.ends_with("...")
+            || ["duration_secs", "ended_at_ms", "media_kind", "outcome"]
+                .iter()
+                .any(|k| trimmed.contains(k)))
+}
+
+fn find_json_field_value<'a>(haystack: &'a str, key: &str) -> Option<&'a str> {
+    for q in ['"', '\''] {
+        let pat = format!("{q}{key}{q}");
+        if let Some(after) = haystack
+            .find(&pat)
+            .and_then(|i| haystack.get(i + pat.len()..))
+            && let Some(val) = after.trim_start().strip_prefix(':')
+        {
+            return Some(val.trim_start());
+        }
+    }
+    None
+}
+
+fn extract_json_str<'a>(haystack: &'a str, key: &str) -> Option<&'a str> {
+    let rest = find_json_field_value(haystack, key)?;
+    let q = rest.chars().next().filter(|&c| c == '"' || c == '\'')?;
+    let inner = rest.get(q.len_utf8()..)?;
+    Some(inner.find(q).and_then(|e| inner.get(..e)).unwrap_or(inner))
+}
+
+fn extract_json_u64(haystack: &str, key: &str) -> Option<u64> {
+    let rest = find_json_field_value(haystack, key)?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse::<u64>().ok()
 }
 
 fn is_preview_format_current(conn: &Connection) -> Result<bool, StorageError> {

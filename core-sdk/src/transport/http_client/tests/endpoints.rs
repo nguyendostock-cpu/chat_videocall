@@ -335,7 +335,7 @@ async fn http_client_media_presign_sends_thumbnail_sha256_and_download_parses_ha
         write_json_response(
             &mut s2,
             "200 OK",
-            r#"{"download_url":"http://127.0.0.1/dl","thumbnail_download_url":"http://127.0.0.1/th","detected_mime":"image/jpeg","file_name":"a.jpg","actual_size_bytes":123,"sha256_hex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","thumbnail_sha256_hex":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+            r#"{"download_url":"http://127.0.0.1/dl","thumbnail_download_url":"http://127.0.0.1/th","detected_mime":"image/jpeg","file_name":"a.jpg","actual_size_bytes":123,"sha256_hex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","thumbnail_sha256_hex":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","is_encrypted":true}"#,
         )
         .await;
     });
@@ -359,6 +359,7 @@ async fn http_client_media_presign_sends_thumbnail_sha256_and_download_parses_ha
                 has_thumbnail: true,
                 thumbnail_size_bytes: Some(45),
                 thumbnail_sha256_hex: Some("b".repeat(64)),
+                is_encrypted: false,
             },
             "idem-media-1",
         )
@@ -374,4 +375,5 @@ async fn http_client_media_presign_sends_thumbnail_sha256_and_download_parses_ha
         dl.thumbnail_sha256_hex.as_deref(),
         Some("b".repeat(64).as_str())
     );
+    assert!(dl.is_encrypted);
 }

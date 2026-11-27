@@ -36,10 +36,19 @@ pub async fn get_download_url(
             .await
             .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
-    let detected_mime = record
-        .detected_mime
-        .clone()
-        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let detected_mime = if record.is_encrypted {
+        "application/octet-stream".to_owned()
+    } else {
+        record
+            .detected_mime
+            .clone()
+            .unwrap_or_else(|| "application/octet-stream".to_owned())
+    };
+    let response_file_name = if record.is_encrypted {
+        "encrypted.bin".to_owned()
+    } else {
+        record.file_name.clone()
+    };
     let backend_kind = state.storage.backend_kind();
 
     let download_url = presign_main_download(&state, backend_kind, &record, &detected_mime)
@@ -58,11 +67,12 @@ pub async fn get_download_url(
             download_url,
             thumbnail_download_url,
             detected_mime,
-            file_name: record.file_name,
+            file_name: response_file_name,
             actual_size_bytes: u64::try_from(actual_size).unwrap_or(0),
             expires_at: record.expires_at,
             sha256_hex: record.sha256_hex,
             thumbnail_sha256_hex: record.thumbnail_sha256_hex,
+            is_encrypted: record.is_encrypted,
         }),
     ))
 }
@@ -106,6 +116,15 @@ async fn presign_main_download(
     record: &MediaObjectRecord,
     detected_mime: &str,
 ) -> Result<String, AppError> {
+    let (file_name, content_type, allow_inline) = if record.is_encrypted {
+        (
+            "encrypted.bin".to_owned(),
+            "application/octet-stream".to_owned(),
+            false,
+        )
+    } else {
+        (record.file_name.clone(), detected_mime.to_owned(), true)
+    };
     presign_or_local_download(
         state,
         backend_kind,
@@ -113,9 +132,9 @@ async fn presign_main_download(
         false,
         PresignedDownloadRequest {
             object_key: record.object_key.clone(),
-            file_name: record.file_name.clone(),
-            content_type: detected_mime.to_owned(),
-            allow_inline: true,
+            file_name,
+            content_type,
+            allow_inline,
             expires_in_secs: DEFAULT_PRESIGN_TTL_SECS,
         },
     )
@@ -130,6 +149,19 @@ async fn presign_thumbnail_download(
     let Some(ref thumb_key) = record.thumbnail_object_key else {
         return Ok(None);
     };
+    let (file_name, content_type, allow_inline) = if record.is_encrypted {
+        (
+            "encrypted.bin".to_owned(),
+            "application/octet-stream".to_owned(),
+            false,
+        )
+    } else {
+        (
+            format!("thumb_{}", record.file_name),
+            "image/jpeg".to_owned(),
+            true,
+        )
+    };
     let url = presign_or_local_download(
         state,
         backend_kind,
@@ -137,9 +169,9 @@ async fn presign_thumbnail_download(
         true,
         PresignedDownloadRequest {
             object_key: thumb_key.clone(),
-            file_name: format!("thumb_{}", record.file_name),
-            content_type: "image/jpeg".to_owned(),
-            allow_inline: true,
+            file_name,
+            content_type,
+            allow_inline,
             expires_in_secs: DEFAULT_PRESIGN_TTL_SECS,
         },
     )

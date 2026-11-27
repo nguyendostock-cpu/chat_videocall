@@ -240,6 +240,7 @@ fn matches_idempotency_fingerprint(
             == meta.thumbnail_sha256_hex.as_deref()
         && existing.media_kind == body.media_kind.as_db_str()
         && existing.thumbnail_object_key.is_some() == body.has_thumbnail
+        && existing.is_encrypted == body.is_encrypted
 }
 
 async fn build_presigned_upload_response(
@@ -322,6 +323,7 @@ async fn persist_uploading_media_object(
             expires_at,
             created_at: ctx.now,
             idempotency_key: ctx.idempotency_key.map(str::to_owned),
+            is_encrypted: ctx.body.is_encrypted,
         })
         .await?;
     Ok((object_key, thumbnail_object_key))

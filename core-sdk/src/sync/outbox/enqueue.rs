@@ -9,25 +9,13 @@ use crate::transport::{CoreErrorCode, SdkEvent, TransportError};
 
 use super::dispatcher::OutboxDispatcher;
 use super::domain::{
-    EnqueuedMessage, MAX_TEXT_MESSAGE_BYTES, OUTBOX_STATUS_PENDING, OutboundMediaMeta,
-    PAYLOAD_TYPE_EDIT_MSG, PAYLOAD_TYPE_REVOKE_MSG, PAYLOAD_TYPE_SEND_MEDIA,
+    EnqueuedMessage, MAX_TEXT_MESSAGE_BYTES, OUTBOX_STATUS_PENDING, OptimisticMessageParams,
+    OutboundMediaMeta, PAYLOAD_TYPE_EDIT_MSG, PAYLOAD_TYPE_REVOKE_MSG, PAYLOAD_TYPE_SEND_MEDIA,
     PAYLOAD_TYPE_SEND_TEXT, SEND_STATUS_SENDING, StagedOutboundMedia, build_edit_request,
-    build_outbound_media_metadata, build_revoke_request, validate_media_enqueue,
-    validate_non_empty_text, validate_staged_media_enqueue,
+    build_optimistic_message, build_outbound_media_metadata, build_revoke_request,
+    validate_media_enqueue, validate_non_empty_text, validate_staged_media_enqueue,
 };
-
-struct OptimisticMessageParams<'a> {
-    conv_id: &'a str,
-    client_msg_id: &'a str,
-    current_epoch: i64,
-    sender_id: String,
-    msg_type: &'a str,
-    body_text: Option<String>,
-    media_id: Option<String>,
-    reply_to_msg_id: Option<String>,
-    metadata_json: String,
-    now_ms: i64,
-}
+use super::e2ee_media_meta::{build_staged_e2ee_media_metadata, generate_staged_e2ee_media_keys};
 
 struct MediaEnqueueSpec {
     conv_id: String,
@@ -41,8 +29,7 @@ struct MediaEnqueueSpec {
 }
 
 impl OutboxDispatcher {
-    /// Generates a `UUIDv7` `client_msg_id`, persists an optimistic `SENDING` text message plus a
-    /// `PENDING` `outbox_queue` entry, and emits `SdkEvent::MessageUpserted`.
+    /// Enqueues an optimistic `SENDING` text message plus `PENDING` outbox item (`0 ms`).
     pub async fn enqueue_text_message(
         &self,
         conversation_id: impl Into<String>,
@@ -57,11 +44,11 @@ impl OutboxDispatcher {
         })?;
         let client_msg_id = Uuid::now_v7().to_string();
         let current_epoch = self.current_room_epoch(&conv_id).await?;
-        let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &body).await?;
-        let metadata_json = if wire_ciphertext.is_empty() {
+        let (wire_body, wire_ct) = self.prepare_wire_body(&conv_id, &body).await?;
+        let metadata_json = if wire_ct.is_empty() {
             "{}".to_owned()
         } else {
-            serde_json::json!({ "e2ee": true }).to_string()
+            r#"{"e2ee":true}"#.to_owned()
         };
         let req = proto::SendMessageRequest {
             conversation_id: conv_id.clone(),
@@ -70,7 +57,7 @@ impl OutboxDispatcher {
             body_text: wire_body,
             media_id: String::new(),
             reply_to_msg_id: reply_to_msg_id.clone().unwrap_or_default(),
-            e2ee_ciphertext: wire_ciphertext,
+            e2ee_ciphertext: wire_ct,
         };
         let msg = build_optimistic_message(OptimisticMessageParams {
             conv_id: &conv_id,
@@ -119,8 +106,8 @@ impl OutboxDispatcher {
         .await
     }
 
-    /// Enqueues an offline-first locally staged `SEND_MEDIA` message at `0 ms` (`req.media_id = ""`,
-    /// `local_file_path = Some(staged_file_path)`) for asynchronous upload in `drain_ready`.
+    /// Enqueues a staged offline-first `SEND_MEDIA` message; for E2EE rooms, persists deterministic
+    /// `CME1` keys in `messages.metadata_json` so Crash Window `(b)` retries are bit-identical.
     pub async fn enqueue_staged_media_message(
         &self,
         conversation_id: impl Into<String>,
@@ -167,12 +154,12 @@ impl OutboxDispatcher {
         new_body_text: impl Into<String>,
         now_ms: i64,
     ) -> Result<String, TransportError> {
-        let (conv_id, srv_id, new_body) = (
+        let (conv_id, srv_id, body) = (
             conversation_id.into(),
             server_msg_id.into(),
             new_body_text.into(),
         );
-        validate_non_empty_text(&new_body, "edited message body must not be empty", |_| {
+        validate_non_empty_text(&body, "edited message body must not be empty", |_| {
             format!("edited body exceeds {MAX_TEXT_MESSAGE_BYTES} byte limit")
         })?;
         let target = self
@@ -180,11 +167,9 @@ impl OutboxDispatcher {
             .reader()
             .get_message_by_server_id(&conv_id, &srv_id)
             .await?
-            .ok_or_else(|| {
-                TransportError::new(CoreErrorCode::NotFound, "edit target not found in SQLite")
-            })?;
-        let req = build_edit_request(&target, srv_id, new_body)?;
-        self.enqueue_mutation_op(conv_id, PAYLOAD_TYPE_EDIT_MSG, req.encode_to_vec(), now_ms)
+            .ok_or_else(|| TransportError::new(CoreErrorCode::NotFound, "edit target not found"))?;
+        let blob = build_edit_request(&target, srv_id, body)?.encode_to_vec();
+        self.enqueue_mutation_op(conv_id, PAYLOAD_TYPE_EDIT_MSG, blob, now_ms)
             .await
     }
 
@@ -202,16 +187,11 @@ impl OutboxDispatcher {
             .get_message_by_server_id(&conv_id, &srv_id)
             .await?
             .ok_or_else(|| {
-                TransportError::new(CoreErrorCode::NotFound, "revoke target not found in SQLite")
+                TransportError::new(CoreErrorCode::NotFound, "revoke target not found")
             })?;
-        let req = build_revoke_request(&target, srv_id)?;
-        self.enqueue_mutation_op(
-            conv_id,
-            PAYLOAD_TYPE_REVOKE_MSG,
-            req.encode_to_vec(),
-            now_ms,
-        )
-        .await
+        let blob = build_revoke_request(&target, srv_id)?.encode_to_vec();
+        self.enqueue_mutation_op(conv_id, PAYLOAD_TYPE_REVOKE_MSG, blob, now_ms)
+            .await
     }
 
     /// Manually resets a previously failed outbox item back to `PENDING` for immediate retry.
@@ -237,13 +217,22 @@ impl OutboxDispatcher {
         spec: MediaEnqueueSpec,
     ) -> Result<EnqueuedMessage, TransportError> {
         let current_epoch = self.current_room_epoch(&spec.conv_id).await?;
-        let raw_caption = spec.caption.clone().unwrap_or_default();
-        let (wire_body, wire_ciphertext) =
-            self.prepare_wire_body(&spec.conv_id, &raw_caption).await?;
-        let metadata_json = build_outbound_media_metadata(&spec.media, !wire_ciphertext.is_empty());
-        let local_file_path = spec.media.local_file_path;
-        let display_media_id = spec.media.media_id;
-
+        let is_staged_e2ee =
+            spec.wire_media_id.is_empty() && self.is_conversation_e2ee(&spec.conv_id).await;
+        let (wire_body, wire_ct, metadata_json) = if is_staged_e2ee {
+            let keys = generate_staged_e2ee_media_keys(spec.media.has_thumbnail)?;
+            (
+                String::new(),
+                Vec::new(),
+                build_staged_e2ee_media_metadata(&spec.media, &keys),
+            )
+        } else {
+            let cap = spec.caption.clone().unwrap_or_default();
+            let (wb, wc) = self.prepare_wire_body(&spec.conv_id, &cap).await?;
+            let meta = build_outbound_media_metadata(&spec.media, !wc.is_empty());
+            (wb, wc, meta)
+        };
+        let (local_path, display_id) = (spec.media.local_file_path, spec.media.media_id);
         let req = proto::SendMessageRequest {
             conversation_id: spec.conv_id.clone(),
             client_msg_id: spec.client_msg_id.clone(),
@@ -251,7 +240,7 @@ impl OutboxDispatcher {
             body_text: wire_body,
             media_id: spec.wire_media_id,
             reply_to_msg_id: spec.reply_to_msg_id.clone().unwrap_or_default(),
-            e2ee_ciphertext: wire_ciphertext,
+            e2ee_ciphertext: wire_ct,
         };
         let msg = build_optimistic_message(OptimisticMessageParams {
             conv_id: &spec.conv_id,
@@ -260,7 +249,7 @@ impl OutboxDispatcher {
             sender_id: spec.sender,
             msg_type: "MEDIA",
             body_text: spec.caption,
-            media_id: Some(display_media_id),
+            media_id: Some(display_id),
             reply_to_msg_id: spec.reply_to_msg_id,
             metadata_json,
             now_ms: spec.now_ms,
@@ -269,7 +258,7 @@ impl OutboxDispatcher {
             msg,
             PAYLOAD_TYPE_SEND_MEDIA,
             req.encode_to_vec(),
-            local_file_path,
+            local_path,
             spec.now_ms,
         )
         .await
@@ -283,9 +272,11 @@ impl OutboxDispatcher {
         local_file_path: Option<String>,
         now_ms: i64,
     ) -> Result<EnqueuedMessage, TransportError> {
-        let conv_id = msg.conversation_id.clone();
-        let client_msg_id = msg.client_msg_id.clone();
-        let timeline_epoch = msg.timeline_epoch;
+        let (conv_id, client_msg_id, timeline_epoch) = (
+            msg.conversation_id.clone(),
+            msg.client_msg_id.clone(),
+            msg.timeline_epoch,
+        );
         let current_uid = self.current_user_id_snapshot();
         let preview = encode_message_preview(&PreviewInput {
             msg_type: &msg.msg_type,
@@ -296,7 +287,6 @@ impl OutboxDispatcher {
             revoked: false,
             ..PreviewInput::default()
         });
-
         let local_rowid = self.storage.writer().insert_message(msg).await?;
         let outbox_id = self
             .storage
@@ -311,7 +301,6 @@ impl OutboxDispatcher {
                 created_at_ms: now_ms,
             })
             .await?;
-
         self.emit_event(SdkEvent::MessageUpserted {
             conversation_id: conv_id.clone(),
             client_msg_id: client_msg_id.clone(),
@@ -321,7 +310,6 @@ impl OutboxDispatcher {
         });
         self.update_conversation_on_outbound_send(&conv_id, preview, now_ms)
             .await?;
-
         Ok(EnqueuedMessage {
             local_rowid,
             outbox_id,
@@ -362,34 +350,11 @@ impl OutboxDispatcher {
         conversation_id: &str,
         plaintext: &str,
     ) -> Result<(String, Vec<u8>), TransportError> {
-        if let Some(ref encryptor) = self.e2ee_encryptor
-            && let Some(ciphertext) = encryptor
-                .encrypt_for_wire(conversation_id, plaintext)
-                .await?
+        if let Some(ref enc) = self.e2ee_encryptor
+            && let Some(ct) = enc.encrypt_for_wire(conversation_id, plaintext).await?
         {
-            return Ok((String::new(), ciphertext));
+            return Ok((String::new(), ct));
         }
         Ok((plaintext.to_owned(), Vec::new()))
-    }
-}
-
-fn build_optimistic_message(p: OptimisticMessageParams<'_>) -> NewMessageRecord {
-    NewMessageRecord {
-        server_msg_id: None,
-        client_msg_id: p.client_msg_id.to_owned(),
-        conversation_id: p.conv_id.to_owned(),
-        timeline_epoch: p.current_epoch,
-        seq_id: None,
-        seq_sub_order: 0,
-        sender_id: p.sender_id,
-        msg_type: p.msg_type.to_owned(),
-        body_text: p.body_text,
-        media_id: p.media_id,
-        reply_to_msg_id: p.reply_to_msg_id,
-        metadata_json: p.metadata_json,
-        send_status: SEND_STATUS_SENDING.to_owned(),
-        edited_at_ms: None,
-        revoked_at_ms: None,
-        created_at_ms: p.now_ms,
     }
 }

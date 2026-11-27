@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
+use prost::Message as _;
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tracing::{debug, warn};
 
@@ -17,15 +18,21 @@ use crate::transport::{BackoffConfig, CoreErrorCode, SdkEvent, TransportError, W
 
 use super::domain::{
     DispatchOutcome, OUTBOX_STATUS_FAILED_PERMANENT, OUTBOX_STATUS_PENDING, OutboxDrainReport,
-    SEND_STATUS_FAILED_RETRYABLE, compute_next_retry_at_ms, decode_outbox_payload,
-    group_items_per_room_fifo, is_permanent_outbox_error, is_send_payload_type,
-    map_permanent_message_status, needs_staged_media_upload,
+    SEND_STATUS_FAILED_RETRYABLE, SEND_STATUS_SENT, compute_next_retry_at_ms,
+    decode_outbox_payload, group_items_per_room_fifo, is_permanent_outbox_error,
+    is_send_payload_type, map_permanent_message_status, needs_staged_media_upload,
 };
 use super::media_upload_worker::PreparedMediaDispatch;
 
-/// Optional outbound E2EE encryption hook wired by `CoreRuntime` (`BLK-G3-P4-01`).
+/// Optional outbound E2EE encryption hook wired by `CoreRuntime` (`BLK-G3-P4-01`, Wave 5.3 `M3`).
 #[async_trait]
 pub trait OutboxE2eeEncryptor: Send + Sync + fmt::Debug {
+    /// Returns `true` when `conversation_id` has E2EE enabled.
+    async fn is_e2ee_enabled(&self, conversation_id: &str) -> bool {
+        let _ = conversation_id;
+        false
+    }
+
     async fn encrypt_for_wire(
         &self,
         conversation_id: &str,
@@ -108,6 +115,13 @@ impl OutboxDispatcher {
         self.current_user_id
             .as_ref()
             .and_then(|lock| lock.read().ok().and_then(|g| g.clone()))
+    }
+
+    pub(super) async fn is_conversation_e2ee(&self, conversation_id: &str) -> bool {
+        match self.e2ee_encryptor.as_ref() {
+            Some(enc) => enc.is_e2ee_enabled(conversation_id).await,
+            None => false,
+        }
     }
 
     /// Drains ready `PENDING` outbox entries in **per-room FIFO** order while enforcing
@@ -290,5 +304,97 @@ impl OutboxDispatcher {
                 "unexpected reply payload for outbox item",
             )),
         }
+    }
+
+    async fn apply_send_ack(
+        &self,
+        item: &OutboxItemRow,
+        ack: proto::SendMessageAck,
+        now_ms: i64,
+    ) -> Result<(), TransportError> {
+        let epoch = i64::from(ack.timeline_epoch);
+        let seq = i64::try_from(ack.seq_id).unwrap_or(i64::MAX);
+        let _ = self
+            .storage
+            .writer()
+            .ack_optimistic_message(
+                &ack.conversation_id,
+                &ack.client_msg_id,
+                &ack.server_msg_id,
+                epoch,
+                seq,
+            )
+            .await?;
+        let _ = self
+            .storage
+            .writer()
+            .delete_outbox_item(&item.client_msg_id)
+            .await?;
+        self.emit_event(SdkEvent::MessageUpserted {
+            conversation_id: ack.conversation_id.clone(),
+            client_msg_id: ack.client_msg_id,
+            server_msg_id: Some(ack.server_msg_id),
+            seq_id: Some(ack.seq_id),
+            send_status: SEND_STATUS_SENT.to_owned(),
+        });
+        self.update_conversation_on_send_ack(&ack.conversation_id, epoch, seq, now_ms)
+            .await
+    }
+
+    async fn apply_edit_ack(
+        &self,
+        item: &OutboxItemRow,
+        ack: proto::EditMessageAck,
+    ) -> Result<(), TransportError> {
+        let mut edited = false;
+        if let Ok(req) = proto::EditMessageRequest::decode(item.payload_blob.as_slice()) {
+            edited = self
+                .storage
+                .writer()
+                .edit_message(
+                    &ack.conversation_id,
+                    &ack.server_msg_id,
+                    Some(req.new_body_text),
+                    ack.edited_at_ms,
+                    None,
+                )
+                .await?;
+        }
+        let _ = self
+            .storage
+            .writer()
+            .delete_outbox_item(&item.client_msg_id)
+            .await?;
+        if edited {
+            self.refresh_conversation_preview_and_emit(&ack.conversation_id)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn apply_revoke_ack(
+        &self,
+        item: &OutboxItemRow,
+        ack: proto::RevokeMessageAck,
+    ) -> Result<(), TransportError> {
+        let revoked = self
+            .storage
+            .writer()
+            .revoke_message(&ack.conversation_id, &ack.server_msg_id, ack.revoked_at_ms)
+            .await?;
+        let _ = self
+            .storage
+            .writer()
+            .delete_outbox_item(&item.client_msg_id)
+            .await?;
+        self.emit_event(SdkEvent::MessageRevoked {
+            conversation_id: ack.conversation_id.clone(),
+            server_msg_id: ack.server_msg_id,
+        });
+        if revoked {
+            self.refresh_conversation_preview_and_emit(&ack.conversation_id)
+                .await?;
+        }
+        Ok(())
     }
 }

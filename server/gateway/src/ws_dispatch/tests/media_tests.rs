@@ -124,6 +124,33 @@ async fn send_media_populates_complete_media_metadata_on_live_fanout() {
     assert!(meta.has_thumbnail);
 }
 
+#[tokio::test]
+async fn send_e2ee_media_without_media_id_returns_invalid_input() {
+    // Arrange
+    let h = build_harness();
+    let (alice, _bob, conv_id) = setup_direct_room(&h).await;
+    let alice_sess = make_session(alice);
+    let payload = proto::WirePayload {
+        body: Some(wire_payload::Body::SendMessageRequest(
+            proto::SendMessageRequest {
+                conversation_id: conv_id.to_string(),
+                client_msg_id: Uuid::now_v7().to_string(),
+                msg_type: proto::MessageType::Media as i32,
+                body_text: String::new(),
+                media_id: String::new(),
+                e2ee_ciphertext: b"ciphertext-envelope".to_vec(),
+                ..proto::SendMessageRequest::default()
+            },
+        )),
+    };
+
+    // Act
+    let res = h.dispatcher.dispatch(&alice_sess, 26, payload).await;
+
+    // Assert
+    assert!(matches!(res, Err(AppError::InvalidInput { .. })));
+}
+
 fn media_send_payload(conv_id: Uuid, client_msg_id: Uuid, media_id: Uuid) -> proto::WirePayload {
     proto::WirePayload {
         body: Some(wire_payload::Body::SendMessageRequest(
@@ -166,6 +193,7 @@ async fn seed_media_object(
             expires_at: Some(now + chrono::Duration::days(14)),
             created_at: now,
             idempotency_key: None,
+            is_encrypted: false,
         })
         .await
         .unwrap();

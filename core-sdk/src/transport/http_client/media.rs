@@ -37,6 +37,7 @@ pub struct PresignMediaUploadRequest {
     pub thumbnail_size_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_sha256_hex: Option<String>,
+    pub is_encrypted: bool,
 }
 
 /// `POST /api/v1/media/presign-upload` response.
@@ -81,6 +82,8 @@ pub struct MediaDownloadUrlResponse {
     pub sha256_hex: Option<String>,
     #[serde(default)]
     pub thumbnail_sha256_hex: Option<String>,
+    #[serde(default)]
+    pub is_encrypted: bool,
 }
 
 impl HttpClient {

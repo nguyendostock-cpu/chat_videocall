@@ -196,6 +196,7 @@ async fn sec_g2_m01_upload_stream_accepts_128_kib_and_rejects_over_26_mib() {
             expires_at: None,
             created_at: Utc::now(),
             idempotency_key: None,
+            is_encrypted: false,
         })
         .await
         .unwrap();
@@ -231,8 +232,6 @@ async fn sec_g2_m01_upload_stream_accepts_128_kib_and_rejects_over_26_mib() {
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .body(Body::from(vec![0_u8; over_cap]))
         .unwrap();
-    assert_eq!(
-        app.oneshot(too_big_body).await.unwrap().status(),
-        StatusCode::PAYLOAD_TOO_LARGE
-    );
+    let resp = app.oneshot(too_big_body).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }

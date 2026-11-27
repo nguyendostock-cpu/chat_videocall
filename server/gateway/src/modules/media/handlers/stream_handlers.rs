@@ -7,14 +7,15 @@ use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use uuid::Uuid;
 
-use chat_common::config::MAX_ATTACHMENT_BYTES;
 use chat_common::error::AppError;
 
 use crate::middleware::auth_jwt::{AuthPrincipal, HttpError, RequestId};
 
-use super::super::domain::parse_content_sha256_header;
+use super::super::domain::{
+    max_main_payload_bytes, max_thumbnail_payload_bytes, parse_content_sha256_header,
+};
 use super::super::types::{
-    MAX_LOCAL_DISK_USAGE_PCT, MAX_THUMBNAIL_BYTES, MediaObjectRecord, StreamPartQuery,
+    MAX_LOCAL_DISK_USAGE_PCT, MediaObjectRecord, MediaUsageScope, StreamPartQuery,
 };
 use super::MediaState;
 use super::download_handlers::authorize_media_download;
@@ -87,12 +88,20 @@ pub async fn download_stream(
             .await
             .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
-    let (object_key, mime, file_name) = resolve_download_part(&record, query.part.as_deref())
-        .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
+    let (object_key, mime, file_name, allow_inline) =
+        resolve_download_part(&record, query.part.as_deref())
+            .map_err(|err| HttpError::with_request_id(err, req_id.0.clone()))?;
 
-    open_and_stream_local_file(local_fs, object_key, &headers, &mime, &file_name)
-        .await
-        .map_err(|err| HttpError::with_request_id(err, req_id.0))
+    open_and_stream_local_file(
+        local_fs,
+        object_key,
+        &headers,
+        &mime,
+        &file_name,
+        allow_inline,
+    )
+    .await
+    .map_err(|err| HttpError::with_request_id(err, req_id.0))
 }
 
 fn ensure_local_disk_capacity(state: &MediaState) -> Result<(), AppError> {
@@ -133,14 +142,16 @@ fn resolve_upload_part_target<'a>(
                 })?;
         Ok((
             thumb_key,
-            MAX_THUMBNAIL_BYTES,
+            max_thumbnail_payload_bytes(record.is_encrypted),
             record.thumbnail_sha256_hex.as_deref(),
         ))
     } else {
-        let declared = u64::try_from(record.declared_size_bytes).unwrap_or(MAX_ATTACHMENT_BYTES);
+        let scope = MediaUsageScope::from_db_str(&record.usage_scope)?;
+        let max_cap = max_main_payload_bytes(scope, record.is_encrypted);
+        let declared = u64::try_from(record.declared_size_bytes).unwrap_or(max_cap);
         Ok((
             record.object_key.as_str(),
-            declared.min(MAX_ATTACHMENT_BYTES),
+            declared.min(max_cap),
             record.sha256_hex.as_deref(),
         ))
     }
@@ -149,16 +160,32 @@ fn resolve_upload_part_target<'a>(
 fn resolve_download_part<'a>(
     record: &'a MediaObjectRecord,
     part: Option<&str>,
-) -> Result<(&'a str, String, String), AppError> {
+) -> Result<(&'a str, String, String, bool), AppError> {
     if part == Some("thumbnail") {
         let thumb_key = record
             .thumbnail_object_key
             .as_deref()
             .ok_or(AppError::NotFound)?;
+        if record.is_encrypted {
+            return Ok((
+                thumb_key,
+                "application/octet-stream".to_owned(),
+                "encrypted.bin".to_owned(),
+                false,
+            ));
+        }
         Ok((
             thumb_key,
             "image/jpeg".to_owned(),
             format!("thumb_{}", record.file_name),
+            true,
+        ))
+    } else if record.is_encrypted {
+        Ok((
+            record.object_key.as_str(),
+            "application/octet-stream".to_owned(),
+            "encrypted.bin".to_owned(),
+            false,
         ))
     } else {
         Ok((
@@ -168,6 +195,7 @@ fn resolve_download_part<'a>(
                 .clone()
                 .unwrap_or_else(|| "application/octet-stream".to_owned()),
             record.file_name.clone(),
+            true,
         ))
     }
 }

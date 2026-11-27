@@ -234,7 +234,7 @@ void main() {
       // Assert
       expect(find.text('Send original quality (uncompressed)'), findsOneWidget);
       expect(
-        find.text('E2EE room: binary files will be end-to-end encrypted in M3'),
+        find.text('E2EE room: files & thumbnails are end-to-end encrypted (ChaCha20-Poly1305)'),
         findsOneWidget,
       );
       expect(find.text('Could not load image'), findsOneWidget);

@@ -8,16 +8,17 @@ use chrono::{DateTime, Utc};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use chat_common::config::MAX_ATTACHMENT_BYTES;
 use chat_common::error::AppError;
 
 use crate::middleware::auth_jwt::{AuthPrincipal, HttpError, RequestId};
 use crate::middleware::rate_limit::RateLimitBucket;
 
-use super::super::domain::{validate_main_magic_bytes, validate_thumbnail_magic_bytes};
+use super::super::domain::{
+    max_main_payload_bytes, max_thumbnail_payload_bytes, validate_main_magic_bytes,
+    validate_thumbnail_magic_bytes,
+};
 use super::super::types::{
-    CompleteUploadResponse, MAGIC_BYTES_RANGE_END, MAX_AVATAR_BYTES, MAX_THUMBNAIL_BYTES,
-    MediaKindDto, MediaObjectRecord, MediaUsageScope,
+    CompleteUploadResponse, MAGIC_BYTES_RANGE_END, MediaKindDto, MediaObjectRecord, MediaUsageScope,
 };
 use super::MediaState;
 
@@ -118,11 +119,17 @@ async fn verify_main_object(
 ) -> Result<(String, u64), AppError> {
     let scope = MediaUsageScope::from_db_str(&record.usage_scope)?;
     let kind = MediaKindDto::from_db_str(&record.media_kind)?;
+    if record.is_encrypted && scope != MediaUsageScope::Message {
+        return Err(reject_and_delete_media_pair(
+            state,
+            record,
+            now,
+            "Encrypted media is only permitted for MESSAGE scope",
+        )
+        .await);
+    }
     let declared_u64 = u64::try_from(record.declared_size_bytes).unwrap_or(0);
-    let max_allowed = match scope {
-        MediaUsageScope::Message => MAX_ATTACHMENT_BYTES,
-        MediaUsageScope::Avatar => MAX_AVATAR_BYTES,
-    };
+    let max_allowed = max_main_payload_bytes(scope, record.is_encrypted);
 
     let main_head = state
         .storage_breaker
@@ -149,7 +156,24 @@ async fn verify_main_object(
         )
         .await);
     }
+    if record.is_encrypted {
+        return Ok((
+            "application/octet-stream".to_owned(),
+            head_info.content_length,
+        ));
+    }
 
+    let detected_mime = verify_main_magic_header(state, record, kind, scope, now).await?;
+    Ok((detected_mime, head_info.content_length))
+}
+
+async fn verify_main_magic_header(
+    state: &MediaState,
+    record: &MediaObjectRecord,
+    kind: MediaKindDto,
+    scope: MediaUsageScope,
+    now: DateTime<Utc>,
+) -> Result<String, AppError> {
     let main_header = state
         .storage_breaker
         .call(|| {
@@ -167,7 +191,7 @@ async fn verify_main_object(
         )
         .await);
     };
-    Ok((detected_mime, head_info.content_length))
+    Ok(detected_mime)
 }
 
 async fn verify_thumbnail_object(
@@ -176,6 +200,7 @@ async fn verify_thumbnail_object(
     thumb_key: &str,
     now: DateTime<Utc>,
 ) -> Result<(), AppError> {
+    let max_thumb = max_thumbnail_payload_bytes(record.is_encrypted);
     let thumb_head = state
         .storage_breaker
         .call(|| state.storage.head_object(thumb_key))
@@ -189,14 +214,17 @@ async fn verify_thumbnail_object(
         )
         .await);
     };
-    if t_info.content_length == 0 || t_info.content_length > MAX_THUMBNAIL_BYTES {
+    if t_info.content_length == 0 || t_info.content_length > max_thumb {
         return Err(reject_and_delete_media_pair(
             state,
             record,
             now,
-            "Uploaded thumbnail exceeds 512 KiB or is empty",
+            &format!("Uploaded thumbnail exceeds {max_thumb} bytes or is empty"),
         )
         .await);
+    }
+    if record.is_encrypted {
+        return Ok(());
     }
     let thumb_header = state
         .storage_breaker

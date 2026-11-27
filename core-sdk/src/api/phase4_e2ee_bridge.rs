@@ -16,6 +16,7 @@ use crate::e2ee::{
 };
 use crate::secrets::SecretStore;
 use crate::storage::LocalStorage;
+use crate::sync::outbox::e2ee_media_meta::reconstruct_e2ee_media_payload_json;
 use crate::sync::{InboundDecryptResult, InboundE2eeDecryptor, OutboxE2eeEncryptor};
 use crate::transport::{CoreErrorCode as TransportCode, HttpClient, TransportError};
 
@@ -162,10 +163,15 @@ impl CoreE2eeSyncBridge {
                 .reader()
                 .get_message_by_client_id(&item.conversation_id, &item.client_msg_id)
                 .await
-            && let Some(plain) = existing.body_text
+            && !metadata_has_e2ee_desync(&existing.metadata_json)
         {
+            let restored = reconstruct_e2ee_media_payload_json(
+                &existing.metadata_json,
+                existing.body_text.as_deref(),
+            )
+            .unwrap_or_else(|| existing.body_text.unwrap_or_default());
             return MessageDecryptOutcome::Decrypted(crate::e2ee::Redacted::new(
-                plain.into_bytes(),
+                restored.into_bytes(),
             ));
         }
 
@@ -249,6 +255,10 @@ impl CoreE2eeSyncBridge {
 
 #[async_trait]
 impl OutboxE2eeEncryptor for CoreE2eeSyncBridge {
+    async fn is_e2ee_enabled(&self, conversation_id: &str) -> bool {
+        self.is_conv_e2ee_enabled(conversation_id).await
+    }
+
     async fn encrypt_for_wire(
         &self,
         conversation_id: &str,
@@ -368,4 +378,11 @@ fn record_desync_id(phase4: &Phase4RuntimeState, conv_id: &str, msg_id: &str) {
             entry.desync_message_ids.insert(msg_id.to_owned());
         });
     }
+}
+
+fn metadata_has_e2ee_desync(raw_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw_json)
+        .ok()
+        .and_then(|v| v.get("e2ee_desync").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
 }

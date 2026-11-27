@@ -1,8 +1,9 @@
 //! Disk-streaming HTTP/2 media transfer (`<= 64 KiB` chunks), streaming SHA-256, 2-way Image Bomb
-//! Guard enforcement, 0-ms offline staging, `media_cache` tracking & LRU eviction.
+//! Guard enforcement, 0-ms offline staging, `CME1` E2EE upload/download, and `media_cache` LRU.
 
 mod cache;
 mod download;
+mod download_e2ee;
 pub mod origin_auth;
 mod stream_io;
 mod upload;
@@ -24,13 +25,16 @@ use crate::media::image_guard::{
     ImageGuardScope, MAX_MEDIA_FILE_BYTES, generate_safe_thumbnail_async, is_gif_file,
     is_raster_image_extension,
 };
-use crate::storage::{LocalStorage, MediaCacheRow};
-use crate::transport::{
-    CoreErrorCode, HttpClient, MediaTransferState, MediaUsageScope, SdkEvent, TransportError,
-};
+use crate::storage::LocalStorage;
+use crate::transport::{CoreErrorCode, HttpClient, MediaTransferState, SdkEvent, TransportError};
 
 use stream_io::{TransferCancelRegistry, sanitize_cache_filename, stream_copy_to_part};
 use validation::{assert_finalized_cache_path, build_contained_cache_path, validate_media_id};
+
+pub use upload_helpers::{
+    StageOutboundMediaParams, StagedMediaArtifact, UploadMediaParams, UploadStagedE2eeMediaParams,
+    UploadStagedMediaParams, UploadedE2eeMediaResult, UploadedMediaResult,
+};
 
 /// Maximum per-chunk streaming buffer size (`64 KiB` — prevents loading 25 MiB files into RAM).
 pub const STREAM_CHUNK_BYTES: usize = 65_536;
@@ -40,68 +44,6 @@ pub const MEDIA_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MEDIA_STREAM_TIMEOUT: Duration = Duration::from_secs(300);
 /// Server retention window (`14 days`) for message-scoped media (`STO-03`).
 pub const MESSAGE_MEDIA_TTL_MS: i64 = 14 * 86_400_000;
-
-/// Input descriptor for direct upload of a local file (e.g. avatar or immediate upload).
-#[derive(Debug, Clone)]
-pub struct UploadMediaParams {
-    pub usage_scope: MediaUsageScope,
-    pub conversation_id: Option<String>,
-    pub local_file_path: PathBuf,
-    pub media_kind: String,
-    pub generate_thumbnail: bool,
-    pub now_ms: i64,
-}
-
-/// Input descriptor for 0-ms offline-first staging of an outbound message attachment.
-#[derive(Debug, Clone)]
-pub struct StageOutboundMediaParams {
-    pub client_msg_id: String,
-    pub conversation_id: String,
-    pub local_file_path: PathBuf,
-    pub preserve_original_quality: bool,
-    pub now_ms: i64,
-}
-
-/// Sanitized & sandbox-staged media artifact ready for immediate local display and async upload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedMediaArtifact {
-    pub file_name: String,
-    pub media_kind: String,
-    pub mime_type: String,
-    pub staged_path: PathBuf,
-    pub thumbnail_path: Option<PathBuf>,
-    pub size_bytes: u64,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub sha256_hex: String,
-}
-
-/// Input descriptor for the outbox worker uploading a previously staged `SEND_MEDIA` file.
-#[derive(Debug, Clone)]
-pub struct UploadStagedMediaParams {
-    pub client_msg_id: String,
-    pub conversation_id: String,
-    pub staged_file_path: PathBuf,
-    pub file_name: String,
-    pub media_kind: String,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub thumbnail_path: Option<PathBuf>,
-    pub now_ms: i64,
-}
-
-/// Completed upload descriptor returned after `/complete` succeeds on the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UploadedMediaResult {
-    pub media_id: String,
-    pub detected_mime: String,
-    pub actual_size_bytes: u64,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub sha256_hex: String,
-    pub local_path: PathBuf,
-    pub thumbnail_path: Option<PathBuf>,
-}
 
 /// Computes lowercase hex SHA-256 and exact byte length by streaming a file in `<= 64 KiB` chunks.
 pub async fn compute_file_sha256_streaming(path: &Path) -> Result<(String, u64), TransportError> {
@@ -127,7 +69,7 @@ pub async fn compute_file_sha256_streaming(path: &Path) -> Result<(String, u64),
 }
 
 /// HTTP/2 disk-streaming media transfer service enforcing 2-way Image Bomb protection, EXIF
-/// sanitization, SHA-256 integrity verification, and local LRU cache management.
+/// sanitization, `CME1` E2EE streaming, SHA-256 verification, and local LRU cache management.
 #[derive(Clone)]
 pub struct MediaTransferService {
     pub(super) http: HttpClient,
@@ -208,7 +150,8 @@ impl MediaTransferService {
         } else {
             self.stage_non_image_artifact(&params, &raw_name).await?
         };
-        self.record_staged_temp_cache(&params, &artifact).await?;
+        let row = upload_helpers::build_staged_temp_cache_row(&params, &artifact);
+        self.storage.writer().upsert_media_cache(row).await?;
         Ok(artifact)
     }
 
@@ -295,7 +238,8 @@ impl MediaTransferService {
         })?;
         assert_finalized_cache_path(&self.cache_dir, &staged_path)?;
         let (sha256_hex, size_bytes) = compute_file_sha256_streaming(&staged_path).await?;
-        let (media_kind, mime_type) = infer_non_image_kind_and_mime(&params.local_file_path);
+        let (media_kind, mime_type) =
+            upload_helpers::infer_non_image_kind_and_mime(&params.local_file_path);
         Ok(StagedMediaArtifact {
             file_name: raw_name.to_owned(),
             media_kind: media_kind.to_owned(),
@@ -307,40 +251,6 @@ impl MediaTransferService {
             height: None,
             sha256_hex,
         })
-    }
-
-    async fn record_staged_temp_cache(
-        &self,
-        params: &StageOutboundMediaParams,
-        art: &StagedMediaArtifact,
-    ) -> Result<(), TransportError> {
-        self.storage
-            .writer()
-            .upsert_media_cache(MediaCacheRow {
-                media_id: params.client_msg_id.clone(),
-                conversation_id: Some(params.conversation_id.clone()),
-                file_name: art.file_name.clone(),
-                mime_type: art.mime_type.clone(),
-                size_bytes: i64::try_from(art.size_bytes).unwrap_or(i64::MAX),
-                width: art.width.map(i64::from),
-                height: art.height.map(i64::from),
-                local_path: Some(art.staged_path.to_string_lossy().into_owned()),
-                thumbnail_path: art
-                    .thumbnail_path
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned()),
-                download_status: "READY".to_owned(),
-                last_accessed_at_ms: params.now_ms,
-                media_kind: art.media_kind.clone(),
-                usage_scope: "MESSAGE".to_owned(),
-                origin_kind: "STAGED_OUTBOX".to_owned(),
-                expires_at_ms: None,
-                sha256_hex: Some(art.sha256_hex.clone()),
-                is_encrypted: false,
-                pinned: true,
-            })
-            .await?;
-        Ok(())
     }
 
     pub(super) async fn ensure_cache_dir(&self) -> Result<(), TransportError> {
@@ -366,26 +276,6 @@ impl MediaTransferService {
                 local_path,
             });
         }
-    }
-}
-
-fn infer_non_image_kind_and_mime(path: &Path) -> (&'static str, &'static str) {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("mp4") => ("VIDEO", "video/mp4"),
-        Some("mov") => ("VIDEO", "video/quicktime"),
-        Some("webm") => ("VIDEO", "video/webm"),
-        Some("mkv") => ("VIDEO", "video/x-matroska"),
-        Some("mp3") => ("AUDIO", "audio/mpeg"),
-        Some("ogg" | "opus") => ("AUDIO", "audio/ogg"),
-        Some("wav") => ("AUDIO", "audio/wav"),
-        Some("m4a") => ("AUDIO", "audio/mp4"),
-        Some("pdf") => ("FILE", "application/pdf"),
-        _ => ("FILE", "application/octet-stream"),
     }
 }
 

@@ -1,8 +1,10 @@
-//! Pure Functional Core for typed conversation preview encoding, anti-spoofing sanitization,
-//! and legacy orphan preview self-healing (`Sub-Wave 5.1A`, `message-preview-architecture.md` §4).
+//! Pure Functional Core for typed conversation preview encoding and anti-spoofing sanitization
+//! (`Sub-Wave 5.1A`, `message-preview-architecture.md` §4, Wave 5.3 `M3`).
 
 use serde_json::Value;
 use uuid::Uuid;
+
+pub use super::preview_backfill::heal_orphan_legacy_preview;
 
 /// Structured preview envelope prefix (`US` control char + `p1|`) never emitted for plain `TEXT`.
 pub const PREVIEW_SENTINEL: &str = "\u{001F}p1|";
@@ -10,6 +12,16 @@ pub const PREVIEW_SENTINEL: &str = "\u{001F}p1|";
 pub const MAX_PREVIEW_CHARS: usize = 120;
 /// Maximum Unicode scalar values preserved for the trailing free-text field in a structured token.
 pub const MAX_STRUCTURED_TAIL_CHARS: usize = 96;
+
+pub(super) const CALL_MEDIA_TABLE: &[(&str, &str)] = &[("audio", "audio"), ("video", "video")];
+pub(super) const CALL_OUTCOME_TABLE: &[(&str, &str)] = &[
+    ("completed", "completed"),
+    ("missed", "missed"),
+    ("canceled", "canceled"),
+    ("cancelled", "canceled"),
+    ("rejected", "rejected"),
+    ("declined", "rejected"),
+];
 
 /// Pure input describing the latest message candidate of a conversation.
 #[derive(Debug, Clone, Copy, Default)]
@@ -108,23 +120,6 @@ pub fn looks_like_raw_uuid(raw: &str) -> bool {
     !trimmed.is_empty() && Uuid::parse_str(trimmed).is_ok()
 }
 
-/// Heals an orphan legacy `last_message_preview` when a room has 0 rows in `messages` (`MED-W51-01`).
-#[must_use]
-pub fn heal_orphan_legacy_preview(raw: &str) -> Option<String> {
-    if raw.starts_with(PREVIEW_SENTINEL) {
-        return None;
-    }
-    let trimmed = raw.trim();
-    match trimmed {
-        "[Cuộc gọi]" => return Some(format!("{PREVIEW_SENTINEL}call|unk|unk|unk|0")),
-        "[Tệp đính kèm]" => return Some(format!("{PREVIEW_SENTINEL}media|file|")),
-        "[Thông báo nhóm]" => return Some(format!("{PREVIEW_SENTINEL}sys|other|")),
-        "Tin nhắn đã bị thu hồi" => return Some(format!("{PREVIEW_SENTINEL}revoked")),
-        _ => {}
-    }
-    heal_legacy_call_json(trimmed)
-}
-
 /// Extracts `system_event.target_user_id` from `metadata_json` if present and non-empty.
 #[must_use]
 pub fn extract_system_event_target_user_id(metadata_json: &str) -> Option<String> {
@@ -193,6 +188,9 @@ fn encode_call_event_preview(input: &PreviewInput<'_>) -> String {
 
 fn encode_media_preview(input: &PreviewInput<'_>) -> String {
     let root = input.metadata_json.and_then(parse_json_object);
+    if root.as_ref().is_some_and(|v| json_bool(v, "e2ee_desync")) {
+        return format!("{PREVIEW_SENTINEL}e2ee|desync");
+    }
     let media_obj = root.as_ref().and_then(|v| v.get("media"));
     let mime = media_obj
         .and_then(|m| json_str(m, "mime_type"))
@@ -247,71 +245,19 @@ fn encode_text_or_e2ee_preview(input: &PreviewInput<'_>) -> Option<String> {
         .then(|| format!("{PREVIEW_SENTINEL}e2ee|encrypted"))
 }
 
-fn heal_legacy_call_json(trimmed: &str) -> Option<String> {
-    let (media, mut outcome, raw_dur) =
-        if let Some(obj) = parse_json_object(trimmed).filter(|v| v.get("call_id").is_some()) {
-            (
-                json_str(&obj, "media_kind")
-                    .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, false)),
-                json_str(&obj, "outcome")
-                    .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, false)),
-                obj.get("duration_secs")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-            )
-        } else if is_truncated_legacy_call_json(trimmed) {
-            (
-                extract_json_str(trimmed, "media_kind")
-                    .map_or("unk", |s| match_call_token(s, CALL_MEDIA_TABLE, true)),
-                extract_json_str(trimmed, "outcome")
-                    .map_or("unk", |s| match_call_token(s, CALL_OUTCOME_TABLE, true)),
-                extract_json_u64(trimmed, "duration_secs").unwrap_or(0),
-            )
-        } else {
-            return None;
-        };
-    if outcome == "unk" && raw_dur > 0 {
-        outcome = "completed";
-    }
-    let dur = if outcome == "completed" { raw_dur } else { 0 };
-    Some(format!(
-        "{PREVIEW_SENTINEL}call|{media}|{outcome}|unk|{dur}"
-    ))
-}
-
-fn is_truncated_legacy_call_json(trimmed: &str) -> bool {
-    let Some(rest) = trimmed
-        .strip_prefix('{')
-        .map(str::trim_start)
-        .and_then(|s| {
-            s.strip_prefix("\"call_id\"")
-                .or_else(|| s.strip_prefix("'call_id'"))
-        })
-        .map(str::trim_start)
-    else {
-        return false;
-    };
-    rest.starts_with(':')
-        && (trimmed.ends_with('…')
-            || trimmed.ends_with("...")
-            || ["duration_secs", "ended_at_ms", "media_kind", "outcome"]
-                .iter()
-                .any(|k| trimmed.contains(k)))
-}
-
 fn sanitize_safe_label(raw: Option<&str>) -> Option<String> {
     let cleaned = sanitize_single_line(raw?, MAX_STRUCTURED_TAIL_CHARS);
     (!cleaned.is_empty() && !cleaned.starts_with('{') && !looks_like_raw_uuid(&cleaned))
         .then_some(cleaned)
 }
 
-fn parse_json_object(raw: &str) -> Option<Value> {
+pub(super) fn parse_json_object(raw: &str) -> Option<Value> {
     serde_json::from_str::<Value>(raw)
         .ok()
         .filter(Value::is_object)
 }
 
-fn json_str<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn json_str<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
     val.get(key)?
         .as_str()
         .map(str::trim)
@@ -333,17 +279,11 @@ fn resolve_call_direction(sender_id: Option<&str>, current_user_id: Option<&str>
     }
 }
 
-const CALL_MEDIA_TABLE: &[(&str, &str)] = &[("audio", "audio"), ("video", "video")];
-const CALL_OUTCOME_TABLE: &[(&str, &str)] = &[
-    ("completed", "completed"),
-    ("missed", "missed"),
-    ("canceled", "canceled"),
-    ("cancelled", "canceled"),
-    ("rejected", "rejected"),
-    ("declined", "rejected"),
-];
-
-fn match_call_token(raw: &str, table: &[(&str, &'static str)], prefix: bool) -> &'static str {
+pub(super) fn match_call_token(
+    raw: &str,
+    table: &[(&str, &'static str)],
+    prefix: bool,
+) -> &'static str {
     let trimmed = if prefix {
         raw.trim().trim_end_matches(['…', '.'])
     } else {
@@ -365,33 +305,6 @@ fn normalize_system_event_kind(raw: &str) -> &'static str {
         "ROLE_CHANGED" => "role_changed",
         _ => "other",
     }
-}
-
-fn find_json_field_value<'a>(haystack: &'a str, key: &str) -> Option<&'a str> {
-    for q in ['"', '\''] {
-        let pat = format!("{q}{key}{q}");
-        if let Some(after) = haystack
-            .find(&pat)
-            .and_then(|i| haystack.get(i + pat.len()..))
-            && let Some(val) = after.trim_start().strip_prefix(':')
-        {
-            return Some(val.trim_start());
-        }
-    }
-    None
-}
-
-fn extract_json_str<'a>(haystack: &'a str, key: &str) -> Option<&'a str> {
-    let rest = find_json_field_value(haystack, key)?;
-    let q = rest.chars().next().filter(|&c| c == '"' || c == '\'')?;
-    let inner = rest.get(q.len_utf8()..)?;
-    Some(inner.find(q).and_then(|e| inner.get(..e)).unwrap_or(inner))
-}
-
-fn extract_json_u64(haystack: &str, key: &str) -> Option<u64> {
-    let rest = find_json_field_value(haystack, key)?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse::<u64>().ok()
 }
 
 #[cfg(test)]

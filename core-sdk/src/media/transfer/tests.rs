@@ -706,3 +706,309 @@ async fn direct_upload_error_cleans_up_generated_thumbnail() {
         "failed upload must clean generated thumb"
     );
 }
+
+#[derive(Default)]
+struct E2eeMockState {
+    ct_buf: Vec<u8>,
+    cipher_sha: String,
+    thumb_sha: String,
+}
+
+async fn handle_e2ee_mock_req(
+    sock: &mut tokio::net::TcpStream,
+    addr: std::net::SocketAddr,
+    st: &mut E2eeMockState,
+) {
+    let (head, body) = read_http_head_and_body(sock).await;
+    let first_line = head.lines().next().unwrap_or("");
+    if first_line.starts_with("POST /api/v1/media/presign-upload ") {
+        let req: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(req["is_encrypted"], serde_json::json!(true));
+        assert_eq!(req["file_name"], serde_json::json!("encrypted.bin"));
+        assert!(req.get("width").is_none() && req.get("height").is_none());
+        st.cipher_sha = req["sha256_hex"].as_str().expect("sha").to_owned();
+        st.thumb_sha = req["thumbnail_sha256_hex"]
+            .as_str()
+            .expect("tsha")
+            .to_owned();
+        let resp = format!(
+            r#"{{"media_id":"m-e2ee-1","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://{addr}/api/v1/media/m-e2ee-1/up","required_headers":{{}},"thumbnail_upload_url":"http://{addr}/api/v1/media/m-e2ee-1/up-thumb","thumbnail_required_headers":{{}},"expires_at":"2026-12-20T00:00:00Z"}}"#
+        );
+        write_mock_http(sock, "201 Created", "application/json", resp.as_bytes()).await;
+        return;
+    }
+    if first_line.starts_with("PUT /api/v1/media/m-e2ee-1/up ") {
+        st.ct_buf = body;
+        write_mock_http(sock, "200 OK", "application/octet-stream", b"").await;
+        return;
+    }
+    if first_line.starts_with("PUT /api/v1/media/m-e2ee-1/up-thumb ") {
+        write_mock_http(sock, "200 OK", "application/octet-stream", b"").await;
+        return;
+    }
+    if first_line.starts_with("POST /api/v1/media/m-e2ee-1/complete ") {
+        let resp = format!(
+            r#"{{"media_id":"m-e2ee-1","detected_mime":"application/octet-stream","actual_size_bytes":{},"status":"READY","expires_at":"2026-12-20T00:00:00Z"}}"#,
+            st.ct_buf.len()
+        );
+        write_mock_http(sock, "200 OK", "application/json", resp.as_bytes()).await;
+        return;
+    }
+    if first_line.starts_with("GET /api/v1/media/m-e2ee-1/download-url ") {
+        let resp = format!(
+            r#"{{"download_url":"http://{addr}/api/v1/media/m-e2ee-1/dl","thumbnail_download_url":"http://{addr}/api/v1/media/m-e2ee-1/dl-thumb","detected_mime":"application/octet-stream","file_name":"encrypted.bin","actual_size_bytes":{},"expires_at":"2026-12-20T00:00:00Z","sha256_hex":"{}","thumbnail_sha256_hex":"{}","is_encrypted":true}}"#,
+            st.ct_buf.len(),
+            st.cipher_sha,
+            st.thumb_sha
+        );
+        write_mock_http(sock, "200 OK", "application/json", resp.as_bytes()).await;
+        return;
+    }
+    if first_line.starts_with("GET /api/v1/media/m-e2ee-1/dl ") {
+        write_mock_http(sock, "200 OK", "application/octet-stream", &st.ct_buf).await;
+    }
+}
+
+async fn serve_e2ee_round_trip_mock(listener: TcpListener, addr: std::net::SocketAddr) {
+    let mut st = E2eeMockState::default();
+    for _ in 0..6_usize {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        handle_e2ee_mock_req(&mut sock, addr, &mut st).await;
+    }
+}
+
+async fn write_mock_http(
+    sock: &mut tokio::net::TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+) {
+    let hdr = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    sock.write_all(hdr.as_bytes()).await.expect("hdr");
+    sock.write_all(body).await.expect("body");
+}
+
+fn assert_no_ext_leftover(dir: &std::path::Path, ext: &str) {
+    for entry in std::fs::read_dir(dir).expect("dir") {
+        let path = entry.expect("entry").path();
+        assert!(
+            !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(ext)),
+            "leftover .{ext} file: {path:?}"
+        );
+    }
+}
+
+async fn seed_e2ee_media_message_row(
+    storage: &LocalStorage,
+    media_id: &str,
+    client_msg_id: &str,
+    payload: &crate::sync::outbox::e2ee_media_meta::E2eeMediaCipherPayload,
+) {
+    use crate::storage::NewMessageRecord;
+    use crate::sync::outbox::e2ee_media_meta::build_bound_e2ee_media_metadata;
+
+    storage
+        .writer()
+        .insert_message(NewMessageRecord {
+            server_msg_id: Some(format!("srv-{media_id}")),
+            client_msg_id: client_msg_id.to_owned(),
+            conversation_id: "conv-m".to_owned(),
+            timeline_epoch: 1,
+            seq_id: Some(1),
+            seq_sub_order: 0,
+            sender_id: "u1".to_owned(),
+            msg_type: "MEDIA".to_owned(),
+            body_text: None,
+            media_id: Some(media_id.to_owned()),
+            reply_to_msg_id: None,
+            metadata_json: build_bound_e2ee_media_metadata(None, Some(media_id), payload),
+            send_status: "SENT".to_owned(),
+            edited_at_ms: None,
+            revoked_at_ms: None,
+            created_at_ms: TEST_NOW_MS,
+        })
+        .await
+        .expect("insert msg");
+}
+
+fn build_e2ee_payload_from_upload(
+    up: &super::UploadedE2eeMediaResult,
+    fk: &[u8; 32],
+    np: [u8; 8],
+    tk: &[u8; 32],
+    tn: [u8; 8],
+) -> crate::sync::outbox::e2ee_media_meta::E2eeMediaCipherPayload {
+    use crate::e2ee::aead::encode_b64;
+    use crate::sync::outbox::e2ee_media_meta::{
+        E2EE_MEDIA_PAYLOAD_VERSION, E2eeMediaCipherPayload,
+    };
+    E2eeMediaCipherPayload {
+        v: E2EE_MEDIA_PAYLOAD_VERSION,
+        caption: String::new(),
+        file_name: "holiday.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        plaintext_size_bytes: up.plaintext_size_bytes,
+        width: Some(640),
+        height: Some(480),
+        has_thumbnail: true,
+        file_key_b64: encode_b64(fk),
+        nonce_prefix_b64: encode_b64(&np),
+        plaintext_sha256: up.plaintext_sha256.clone(),
+        ciphertext_sha256: up.ciphertext_sha256.clone(),
+        thumb_key_b64: Some(encode_b64(tk)),
+        thumb_nonce_prefix_b64: Some(encode_b64(&tn)),
+        thumb_plaintext_sha256: up.thumb_plaintext_sha256.clone(),
+        thumb_ciphertext_sha256: up.thumb_ciphertext_sha256.clone(),
+    }
+}
+
+async fn upload_sample_e2ee_png(
+    svc: &MediaTransferService,
+    dir: &std::path::Path,
+    (fk, np): ([u8; 32], [u8; 8]),
+    (tk, tn): ([u8; 32], [u8; 8]),
+) -> (Vec<u8>, super::UploadedE2eeMediaResult) {
+    let (plain_png, plain_thumb) = (dir.join("p.png"), dir.join("t.png"));
+    write_synthetic_png_header(&plain_png, 640, 480);
+    write_synthetic_png_header(&plain_thumb, 128, 96);
+    let plain_bytes = tokio::fs::read(&plain_png).await.expect("read png");
+    let up = svc
+        .upload_staged_e2ee_media(super::UploadStagedE2eeMediaParams {
+            client_msg_id: "cli-e2ee-up-1".to_owned(),
+            conversation_id: "conv-m".to_owned(),
+            staged_file_path: plain_png,
+            file_name: "holiday.png".to_owned(),
+            media_kind: "IMAGE".to_owned(),
+            mime_type: "image/png".to_owned(),
+            width: Some(640),
+            height: Some(480),
+            thumbnail_path: Some(plain_thumb),
+            file_key: fk,
+            nonce_prefix: np,
+            thumb_key: Some(tk),
+            thumb_nonce_prefix: Some(tn),
+            now_ms: TEST_NOW_MS,
+        })
+        .await
+        .expect("e2ee upload");
+    (plain_bytes, up)
+}
+
+#[tokio::test]
+async fn e2ee_upload_download_and_redownload_after_lru_eviction_succeed_and_clean_temp_enc() {
+    use crate::media::e2ee_stream::generate_e2ee_media_key_and_nonce;
+
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("cache_e2ee");
+    let ((fk, np), (tk, tn)) = (
+        generate_e2ee_media_key_and_nonce().expect("keygen"),
+        generate_e2ee_media_key_and_nonce().expect("tkeygen"),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(serve_e2ee_round_trip_mock(listener, addr));
+    let storage = setup_storage(&dir).await;
+    let svc = make_transfer_service(addr, "media-e2ee-rt", storage.clone(), &cache_dir);
+
+    let (plain_bytes, up) = upload_sample_e2ee_png(&svc, dir.path(), (fk, np), (tk, tn)).await;
+    assert_no_ext_leftover(&cache_dir, "enc");
+    let cached = storage
+        .reader()
+        .get_media_cache_by_id("m-e2ee-1")
+        .await
+        .expect("q")
+        .expect("row");
+    assert!(
+        cached.is_encrypted && cached.file_name == "holiday.png" && cached.mime_type == "image/png"
+    );
+    assert_eq!(
+        cached.sha256_hex.as_deref(),
+        Some(up.plaintext_sha256.as_str())
+    );
+
+    let payload = build_e2ee_payload_from_upload(&up, &fk, np, &tk, tn);
+    seed_e2ee_media_message_row(&storage, "m-e2ee-1", "cli-e2ee-up-1", &payload).await;
+    tokio::fs::remove_file(&up.uploaded.local_path)
+        .await
+        .expect("evict");
+
+    let redl = svc
+        .download_media_file(Some("conv-m"), "m-e2ee-1", false, TEST_NOW_MS + 5_000)
+        .await
+        .expect("redownload");
+    srv.await.expect("srv");
+    assert_eq!(tokio::fs::read(&redl).await.expect("read"), plain_bytes);
+    assert!(
+        redl.file_name()
+            .expect("fn")
+            .to_string_lossy()
+            .ends_with("holiday.png")
+    );
+    assert_no_ext_leftover(&cache_dir, "part");
+}
+
+#[tokio::test]
+async fn e2ee_download_enforces_fail_closed_downgrade_and_missing_key_checks() {
+    use crate::e2ee::aead::encode_b64;
+    use crate::media::e2ee_stream::generate_e2ee_media_key_and_nonce;
+    use crate::sync::outbox::e2ee_media_meta::{
+        E2EE_MEDIA_PAYLOAD_VERSION, E2eeMediaCipherPayload,
+    };
+
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("cache_downgrade");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        for _ in 0..2_usize {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let (head, _) = read_http_head_and_body(&mut sock).await;
+            let is_enc = head.contains("/m-missing-key/");
+            let body = format!(
+                r#"{{"download_url":"http://{addr}/dl","detected_mime":"application/octet-stream","file_name":"encrypted.bin","actual_size_bytes":64,"is_encrypted":{is_enc}}}"#
+            );
+            write_mock_http(&mut sock, "200 OK", "application/json", body.as_bytes()).await;
+        }
+    });
+
+    let storage = setup_storage(&dir).await;
+    let (fk, np) = generate_e2ee_media_key_and_nonce().expect("keygen");
+    let payload = E2eeMediaCipherPayload {
+        v: E2EE_MEDIA_PAYLOAD_VERSION,
+        caption: String::new(),
+        file_name: "secret.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        plaintext_size_bytes: 128,
+        width: Some(32),
+        height: Some(32),
+        has_thumbnail: false,
+        file_key_b64: encode_b64(&fk),
+        nonce_prefix_b64: encode_b64(&np),
+        plaintext_sha256: "a".repeat(64),
+        ciphertext_sha256: "b".repeat(64),
+        thumb_key_b64: None,
+        thumb_nonce_prefix_b64: None,
+        thumb_plaintext_sha256: None,
+        thumb_ciphertext_sha256: None,
+    };
+    seed_e2ee_media_message_row(&storage, "m-downgrade", "cli-dg", &payload).await;
+    let svc = make_transfer_service(addr, "media-dg", storage, &cache_dir);
+    let dg = svc
+        .download_media_file(Some("conv-m"), "m-downgrade", false, TEST_NOW_MS)
+        .await
+        .expect_err("dg");
+    let mk = svc
+        .download_media_file(Some("conv-m"), "m-missing-key", false, TEST_NOW_MS)
+        .await
+        .expect_err("mk");
+    srv.await.expect("srv");
+    assert_eq!(
+        (dg.code(), mk.code()),
+        (CoreErrorCode::InvalidInput, CoreErrorCode::InvalidInput)
+    );
+}

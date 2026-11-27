@@ -4,6 +4,7 @@
 
 mod dispatcher;
 mod domain;
+pub(crate) mod e2ee_media_meta;
 mod enqueue;
 mod media_upload_worker;
 mod repo;

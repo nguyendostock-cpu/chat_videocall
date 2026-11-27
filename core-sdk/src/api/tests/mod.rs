@@ -6,5 +6,6 @@ mod local_chat_and_push;
 pub(super) mod mock_wire;
 mod validation;
 mod wave52_media_outbox_tests;
+mod wave53_e2ee_media_bridge_tests;
 
 pub(super) use fixtures::runtime_test_lock;

@@ -9,9 +9,31 @@ use chat_common::config::MAX_ATTACHMENT_BYTES;
 use chat_common::error::AppError;
 
 use super::types::{
-    MAX_AVATAR_BYTES, MAX_IMAGE_DIMENSION, MAX_THUMBNAIL_BYTES, MediaKindDto, MediaUsageScope,
-    PresignUploadRequest, ValidatedPresignMeta,
+    AEAD_MAX_OVERHEAD_BYTES, AEAD_THUMB_MAX_OVERHEAD_BYTES, MAX_AVATAR_BYTES, MAX_IMAGE_DIMENSION,
+    MAX_THUMBNAIL_BYTES, MediaKindDto, MediaUsageScope, PresignUploadRequest, ValidatedPresignMeta,
 };
+
+pub(super) use super::magic_bytes::{validate_main_magic_bytes, validate_thumbnail_magic_bytes};
+
+/// Returns the maximum permitted main object byte length for `(scope, is_encrypted)`.
+#[must_use]
+pub(crate) const fn max_main_payload_bytes(scope: MediaUsageScope, is_encrypted: bool) -> u64 {
+    match scope {
+        MediaUsageScope::Message if is_encrypted => MAX_ATTACHMENT_BYTES + AEAD_MAX_OVERHEAD_BYTES,
+        MediaUsageScope::Message => MAX_ATTACHMENT_BYTES,
+        MediaUsageScope::Avatar => MAX_AVATAR_BYTES,
+    }
+}
+
+/// Returns the maximum permitted thumbnail byte length for `is_encrypted`.
+#[must_use]
+pub(crate) const fn max_thumbnail_payload_bytes(is_encrypted: bool) -> u64 {
+    if is_encrypted {
+        MAX_THUMBNAIL_BYTES + AEAD_THUMB_MAX_OVERHEAD_BYTES
+    } else {
+        MAX_THUMBNAIL_BYTES
+    }
+}
 
 /// Generates canonical object keys: `msg/YYYY-MM-DD/<id>` vs `avatar/<owner>/<id>`.
 #[must_use]
@@ -33,49 +55,6 @@ pub fn build_media_object_keys(
     };
     let thumb = has_thumbnail.then(|| format!("{base}_thumb"));
     (base, thumb)
-}
-
-/// Validates main object Magic Bytes via `infer` and rejects spoofed HTML/SVG/executables.
-pub fn validate_main_magic_bytes(
-    media_kind: MediaKindDto,
-    usage_scope: MediaUsageScope,
-    header_bytes: &[u8],
-) -> Result<String, AppError> {
-    if contains_dangerous_magic_or_markup(header_bytes) {
-        return Err(AppError::InvalidInput {
-            message: "Rejected unsafe or spoofed file content".to_owned(),
-        });
-    }
-
-    let inferred = infer::get(header_bytes).map(|kind| kind.mime_type());
-    if inferred.is_some_and(is_forbidden_mime) {
-        return Err(AppError::InvalidInput {
-            message: "Rejected executable or active markup MIME type".to_owned(),
-        });
-    }
-
-    match media_kind {
-        MediaKindDto::Image => validate_image_mime(usage_scope, inferred),
-        MediaKindDto::Video => validate_video_mime(inferred),
-        MediaKindDto::Audio => validate_audio_mime(inferred),
-        MediaKindDto::File => Ok(validate_generic_file_mime(header_bytes, inferred)),
-    }
-}
-
-/// Strictly validates thumbnail Magic Bytes: ONLY `image/jpeg`, `image/png`, or `image/webp` (`HRK-G2-01`).
-pub fn validate_thumbnail_magic_bytes(header_bytes: &[u8]) -> Result<String, AppError> {
-    if contains_dangerous_magic_or_markup(header_bytes) {
-        return Err(AppError::InvalidInput {
-            message: "Thumbnail rejected: unsafe or spoofed content".to_owned(),
-        });
-    }
-    match infer::get(header_bytes).map(|k| k.mime_type()) {
-        Some(mime @ ("image/jpeg" | "image/png" | "image/webp")) => Ok(mime.to_owned()),
-        _ => Err(AppError::InvalidInput {
-            message: "Thumbnail Magic Bytes must be image/jpeg, image/png, or image/webp"
-                .to_owned(),
-        }),
-    }
 }
 
 /// Parses a single HTTP `Range: bytes=...` header into an inclusive `(start, end)` byte range.
@@ -139,6 +118,7 @@ pub(crate) fn validate_presign_input(
         req.has_thumbnail,
         req.thumbnail_size_bytes,
         req.thumbnail_sha256_hex.as_deref(),
+        req.is_encrypted,
     )?;
 
     let total_reserved_bytes = req
@@ -225,13 +205,19 @@ fn validate_scope_and_size(req: &PresignUploadRequest) -> Result<(), AppError> {
                     message: "conversation_id is required for MESSAGE uploads".to_owned(),
                 });
             }
-            if req.declared_size_bytes > MAX_ATTACHMENT_BYTES {
+            let max_bytes = max_main_payload_bytes(MediaUsageScope::Message, req.is_encrypted);
+            if req.declared_size_bytes > max_bytes {
                 return Err(AppError::PayloadTooLarge {
-                    message: format!("MESSAGE attachment exceeds {MAX_ATTACHMENT_BYTES} bytes"),
+                    message: format!("MESSAGE attachment exceeds {max_bytes} bytes"),
                 });
             }
         }
         MediaUsageScope::Avatar => {
+            if req.is_encrypted {
+                return Err(AppError::InvalidInput {
+                    message: "AVATAR uploads cannot set is_encrypted=true".to_owned(),
+                });
+            }
             if req.media_kind != MediaKindDto::Image {
                 return Err(AppError::InvalidInput {
                     message: "AVATAR uploads must use media_kind=IMAGE".to_owned(),
@@ -262,6 +248,7 @@ fn validate_thumbnail_input(
     has_thumbnail: bool,
     thumbnail_size_bytes: Option<u64>,
     thumbnail_sha256_hex: Option<&str>,
+    is_encrypted: bool,
 ) -> Result<(u64, Option<String>), AppError> {
     if !has_thumbnail {
         if thumbnail_size_bytes.is_some() {
@@ -286,108 +273,12 @@ fn validate_thumbnail_input(
             message: "thumbnail_size_bytes must be >= 1".to_owned(),
         });
     }
-    if size > MAX_THUMBNAIL_BYTES {
+    let max_thumb = max_thumbnail_payload_bytes(is_encrypted);
+    if size > max_thumb {
         return Err(AppError::PayloadTooLarge {
-            message: format!("thumbnail exceeds maximum {MAX_THUMBNAIL_BYTES} bytes"),
+            message: format!("thumbnail exceeds maximum {max_thumb} bytes"),
         });
     }
     let normalized_sha = thumbnail_sha256_hex.map(validate_sha256_hex).transpose()?;
     Ok((size, normalized_sha))
-}
-
-fn contains_dangerous_magic_or_markup(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return true;
-    }
-    let is_exec = bytes.starts_with(b"\x7fELF")
-        || bytes.starts_with(b"MZ")
-        || bytes.starts_with(b"\xfe\xed\xfa\xce")
-        || bytes.starts_with(b"\xfe\xed\xfa\xcf")
-        || bytes.starts_with(b"\xce\xfa\xed\xfe")
-        || bytes.starts_with(b"\xcf\xfa\xed\xfe")
-        || bytes.starts_with(b"\xca\xfe\xba\xbe")
-        || bytes.starts_with(b"\x00asm")
-        || bytes.starts_with(b"#!");
-    if is_exec {
-        return true;
-    }
-    let peek_len = bytes.len().min(512);
-    let prefix = bytes.get(..peek_len).unwrap_or(bytes);
-    let lower = String::from_utf8_lossy(prefix).to_ascii_lowercase();
-    let trimmed = lower.trim_start_matches([' ', '\t', '\r', '\n', '\u{feff}']);
-    trimmed.starts_with("<!doctype html")
-        || trimmed.starts_with("<html")
-        || trimmed.starts_with("<script")
-        || trimmed.starts_with("<svg")
-        || trimmed.contains("<svg")
-        || trimmed.contains("<script")
-}
-
-fn is_forbidden_mime(mime: &str) -> bool {
-    matches!(
-        mime,
-        "text/html"
-            | "image/svg+xml"
-            | "application/x-executable"
-            | "application/x-elf"
-            | "application/x-sharedlib"
-            | "application/x-mach-binary"
-            | "application/vnd.microsoft.portable-executable"
-            | "application/x-msdownload"
-            | "application/x-sh"
-            | "application/wasm"
-    )
-}
-
-fn validate_image_mime(
-    usage_scope: MediaUsageScope,
-    inferred: Option<&str>,
-) -> Result<String, AppError> {
-    let allowed = match (usage_scope, inferred) {
-        (MediaUsageScope::Avatar, Some("image/jpeg" | "image/png" | "image/webp"))
-        | (
-            MediaUsageScope::Message,
-            Some("image/jpeg" | "image/png" | "image/webp" | "image/gif"),
-        ) => inferred,
-        _ => None,
-    };
-    allowed
-        .map(str::to_owned)
-        .ok_or_else(|| AppError::InvalidInput {
-            message: "Image Magic Bytes do not match an allowed raster image format".to_owned(),
-        })
-}
-
-fn validate_video_mime(inferred: Option<&str>) -> Result<String, AppError> {
-    match inferred {
-        Some(mime @ ("video/mp4" | "video/webm" | "video/quicktime" | "video/x-matroska")) => {
-            Ok(mime.to_owned())
-        }
-        _ => Err(AppError::InvalidInput {
-            message: "Video Magic Bytes do not match an allowed video format".to_owned(),
-        }),
-    }
-}
-
-fn validate_audio_mime(inferred: Option<&str>) -> Result<String, AppError> {
-    match inferred {
-        Some(
-            mime @ ("audio/mpeg" | "audio/ogg" | "audio/opus" | "audio/x-wav" | "audio/wav"
-            | "audio/mp4" | "audio/m4a" | "audio/aac" | "audio/x-flac" | "audio/flac"
-            | "video/webm"),
-        ) => Ok(mime.to_owned()),
-        _ => Err(AppError::InvalidInput {
-            message: "Audio Magic Bytes do not match an allowed audio format".to_owned(),
-        }),
-    }
-}
-
-fn validate_generic_file_mime(header_bytes: &[u8], inferred: Option<&str>) -> String {
-    if let Some(mime) = inferred {
-        return mime.to_owned();
-    }
-    if std::str::from_utf8(header_bytes).is_ok() {
-        return "text/plain".to_owned();
-    }
-    "application/octet-stream".to_owned()
 }

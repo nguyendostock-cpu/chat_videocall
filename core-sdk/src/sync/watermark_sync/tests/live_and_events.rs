@@ -267,3 +267,122 @@ async fn update_room_sync_and_header_populates_preview_and_emits_conversation_up
     );
     assert!(saw_conv_upsert);
 }
+
+#[derive(Debug)]
+struct StaticMediaDecryptor;
+
+#[async_trait::async_trait]
+impl crate::sync::InboundE2eeDecryptor for StaticMediaDecryptor {
+    async fn decrypt_incoming(
+        &self,
+        item: &proto::MessageItem,
+    ) -> crate::sync::InboundDecryptResult {
+        if item.e2ee_ciphertext == b"desync" {
+            return crate::sync::InboundDecryptResult::Desync {
+                reason: "SenderKeyMissing".to_owned(),
+            };
+        }
+        crate::sync::InboundDecryptResult::Plaintext(
+            String::from_utf8(item.e2ee_ciphertext.clone()).expect("utf8"),
+        )
+    }
+}
+
+fn make_e2ee_media_proto_item(seq_id: u64, ct: Vec<u8>) -> proto::MessageItem {
+    let mut item = make_proto_msg("room-e2ee-sync", 1, seq_id, "");
+    item.msg_type = proto::MessageType::Media as i32;
+    item.media = Some(proto::MediaMetadata {
+        media_id: "srv-med-1".to_owned(),
+        file_name: "encrypted.bin".to_owned(),
+        mime_type: "application/octet-stream".to_owned(),
+        size_bytes: 4133,
+        width: 0,
+        height: 0,
+        has_thumbnail: true,
+    });
+    item.e2ee_ciphertext = ct;
+    item
+}
+
+fn sample_sync_e2ee_payload() -> crate::sync::outbox::e2ee_media_meta::E2eeMediaCipherPayload {
+    use crate::sync::outbox::e2ee_media_meta::{
+        E2EE_MEDIA_PAYLOAD_VERSION, E2eeMediaCipherPayload,
+    };
+    E2eeMediaCipherPayload {
+        v: E2EE_MEDIA_PAYLOAD_VERSION,
+        caption: "Ảnh bảo mật".to_owned(),
+        file_name: "sunset.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        plaintext_size_bytes: 4096,
+        width: Some(1280),
+        height: Some(720),
+        has_thumbnail: true,
+        file_key_b64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+        nonce_prefix_b64: "AAAAAAAAAAA=".to_owned(),
+        plaintext_sha256: "a".repeat(64),
+        ciphertext_sha256: "b".repeat(64),
+        thumb_key_b64: Some("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=".to_owned()),
+        thumb_nonce_prefix_b64: Some("BBBBBBBBBBB=".to_owned()),
+        thumb_plaintext_sha256: Some("c".repeat(64)),
+        thumb_ciphertext_sha256: Some("d".repeat(64)),
+    }
+}
+
+#[tokio::test]
+async fn watermark_sync_applies_e2ee_media_payload_and_desync_preview() {
+    use crate::sync::outbox::e2ee_media_meta::extract_local_e2ee_media_payload;
+
+    let (_dir, storage) = setup_storage();
+    seed_conv(&storage, "room-e2ee-sync", 1, 0).await;
+    let engine = WatermarkSyncEngine::new(storage.clone(), None)
+        .with_e2ee_decryptor(Arc::new(StaticMediaDecryptor));
+
+    let media_item = make_e2ee_media_proto_item(
+        1,
+        serde_json::to_vec(&sample_sync_e2ee_payload()).expect("json"),
+    );
+    let _ = engine
+        .apply_live_message(&media_item, 60_000)
+        .await
+        .expect("ok");
+
+    let row = storage
+        .reader()
+        .get_message_by_server_id("room-e2ee-sync", &media_item.server_msg_id)
+        .await
+        .expect("q")
+        .expect("row");
+    assert_eq!(row.body_text.as_deref(), Some("Ảnh bảo mật"));
+    let parsed = extract_local_e2ee_media_payload(&row.metadata_json).expect("e2ee_media");
+    assert_eq!(
+        (parsed.file_name.as_str(), parsed.mime_type.as_str()),
+        ("sunset.png", "image/png")
+    );
+    assert!(row.metadata_json.contains("\"e2ee\":true"));
+    let conv_ok = storage
+        .reader()
+        .get_conversation("room-e2ee-sync")
+        .await
+        .expect("q")
+        .expect("c");
+    assert_eq!(
+        conv_ok.last_message_preview.as_deref(),
+        Some("\u{001F}p1|media|image|Ảnh bảo mật")
+    );
+
+    let desync_item = make_e2ee_media_proto_item(2, b"desync".to_vec());
+    let _ = engine
+        .apply_live_message(&desync_item, 61_000)
+        .await
+        .expect("desync");
+    let conv_ds = storage
+        .reader()
+        .get_conversation("room-e2ee-sync")
+        .await
+        .expect("q")
+        .expect("c");
+    assert_eq!(
+        conv_ds.last_message_preview.as_deref(),
+        Some("\u{001F}p1|e2ee|desync")
+    );
+}

@@ -10,6 +10,7 @@ abstract final class L10nMediaMessages {
 
   static const String stagingOriginalQuality = 'media.staging.original_quality';
   static const String stagingE2eeM1Note = 'media.staging.e2ee_m1_note';
+  static const String stagingE2eeActiveNote = stagingE2eeM1Note;
   static const String stagingRemoveTooltip = 'media.staging.remove_tooltip';
   static const String stagingCaptionHint = 'media.staging.caption_hint';
   static const String stagingUploading = 'media.staging.uploading';
@@ -78,7 +79,7 @@ abstract final class L10nMediaMessages {
     pickerCapturePhoto: 'Chụp ảnh',
     pickerLimitNote: 'Tối đa 25 MB/tệp · Hạn mức 100 MB/ngày',
     stagingOriginalQuality: 'Gửi ảnh gốc (không nén)',
-    stagingE2eeM1Note: 'Phòng E2EE: tệp nhị phân sẽ mã hóa hoàn toàn từ M3',
+    stagingE2eeM1Note: 'Phòng E2EE: tệp & ảnh thu nhỏ được mã hóa đầu-cuối (ChaCha20-Poly1305)',
     stagingRemoveTooltip: 'Gỡ tệp đính kèm',
     stagingCaptionHint: 'Thêm chú thích...',
     stagingUploading: 'Đang tải tệp lên...',
@@ -140,7 +141,7 @@ abstract final class L10nMediaMessages {
     pickerCapturePhoto: 'Take Photo',
     pickerLimitNote: 'Max 25 MB/file · 100 MB/day quota',
     stagingOriginalQuality: 'Send original quality (uncompressed)',
-    stagingE2eeM1Note: 'E2EE room: binary files will be end-to-end encrypted in M3',
+    stagingE2eeM1Note: 'E2EE room: files & thumbnails are end-to-end encrypted (ChaCha20-Poly1305)',
     stagingRemoveTooltip: 'Remove attachment',
     stagingCaptionHint: 'Add a caption...',
     stagingUploading: 'Uploading attachment...',

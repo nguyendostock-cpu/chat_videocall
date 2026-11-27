@@ -47,6 +47,11 @@ where
     let proto_type =
         proto::MessageType::try_from(req.msg_type).unwrap_or(proto::MessageType::Unspecified);
     let msg_kind = MessageKind::from_proto(proto_type)?;
+    if msg_kind == MessageKind::Media && media_id.is_none() {
+        return Err(AppError::InvalidInput {
+            message: "media_id is required when msg_type is MEDIA".to_owned(),
+        });
+    }
 
     ensure_direct_room_not_blocked(deps, session.user_id, conversation_id).await?;
     let validated_media =

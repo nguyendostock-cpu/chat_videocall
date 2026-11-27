@@ -1,11 +1,14 @@
-//! Offline E2EE edit decryption, desync metadata reconciliation, and affected-conversation
-//! preview refresh helpers for [`WatermarkSyncEngine`] (`BLK-W51-03`, `HRK-W51-02`, `MED-W51A-01`).
+//! Offline E2EE edit decryption, E2EE media payload reconciliation, desync metadata tracking,
+//! and affected-conversation preview refresh helpers for [`WatermarkSyncEngine`].
 
 use std::collections::HashSet;
 
 use chat_proto::v1 as proto;
 use serde_json::{Map, Value};
 
+use crate::sync::outbox::e2ee_media_meta::{
+    E2eeMediaCipherPayload, build_bound_e2ee_media_metadata, parse_e2ee_media_cipher_payload,
+};
 use crate::transport::{SdkEvent, TransportError};
 
 use super::domain::should_apply_edit;
@@ -14,13 +17,14 @@ use super::{InboundDecryptResult, WatermarkSyncEngine};
 /// Outcome of resolving an offline `edited_messages` entry before applying it locally.
 pub(super) enum OfflineEditResolution {
     Plaintext(String),
+    MediaPayload(Box<E2eeMediaCipherPayload>),
     Desync,
     Skip,
 }
 
 /// Resolves the body outcome for an offline `edited_messages` entry, decrypting
-/// `edited.e2ee_ciphertext` when present so E2EE offline edits either persist new plaintext
-/// or mark `Desync` (clearing stale plaintext instead of leaking it).
+/// `edited.e2ee_ciphertext` when present so E2EE offline edits either persist new plaintext /
+/// `E2eeMediaCipherPayload` or mark `Desync`.
 pub(super) async fn resolve_offline_edit_body(
     engine: &WatermarkSyncEngine,
     edited: &proto::MessageItem,
@@ -28,10 +32,18 @@ pub(super) async fn resolve_offline_edit_body(
     if !edited.e2ee_ciphertext.is_empty() {
         if let Some(ref decryptor) = engine.e2ee_decryptor {
             return match decryptor.decrypt_incoming(edited).await {
-                InboundDecryptResult::Plaintext(plain) if !plain.is_empty() => {
-                    OfflineEditResolution::Plaintext(plain)
+                InboundDecryptResult::Plaintext(plain) => {
+                    if edited.msg_type == proto::MessageType::Media as i32
+                        && let Some(payload) = parse_e2ee_media_cipher_payload(&plain)
+                    {
+                        return OfflineEditResolution::MediaPayload(Box::new(payload));
+                    }
+                    if plain.is_empty() {
+                        OfflineEditResolution::Skip
+                    } else {
+                        OfflineEditResolution::Plaintext(plain)
+                    }
                 }
-                InboundDecryptResult::Plaintext(_) => OfflineEditResolution::Skip,
                 InboundDecryptResult::Desync { .. } => OfflineEditResolution::Desync,
             };
         }
@@ -45,7 +57,7 @@ pub(super) async fn resolve_offline_edit_body(
 }
 
 /// Applies a single offline `edited_messages` item, updating `body_text` and `metadata_json`
-/// (`e2ee_desync` cleared on plaintext recovery, or `body_text = NULL` + `e2ee_desync = true`
+/// (`e2ee_desync` cleared on plaintext/media recovery, or `body_text = NULL` + `e2ee_desync = true`
 /// on `Desync`) and emitting `SdkEvent::MessageUpserted`.
 pub(super) async fn apply_offline_edit_item(
     engine: &WatermarkSyncEngine,
@@ -61,6 +73,16 @@ pub(super) async fn apply_offline_edit_item(
                 Some(&text),
                 edited.edited_at_ms,
                 is_e2ee,
+            )
+            .await
+        }
+        OfflineEditResolution::MediaPayload(payload) => {
+            apply_e2ee_media_edit_to_local(
+                engine,
+                &edited.conversation_id,
+                &edited.server_msg_id,
+                &payload,
+                edited.edited_at_ms,
             )
             .await
         }
@@ -114,6 +136,50 @@ pub(super) async fn apply_edit_to_local(
             new_body_text.map(ToOwned::to_owned),
             edited_at_ms,
             new_metadata_json,
+        )
+        .await?;
+    if changed {
+        engine.emit_event(SdkEvent::MessageUpserted {
+            conversation_id: conversation_id.to_owned(),
+            client_msg_id: row.client_msg_id,
+            server_msg_id: Some(server_msg_id.to_owned()),
+            seq_id: row.seq_id.and_then(|s| u64::try_from(s).ok()),
+            send_status: row.send_status,
+        });
+    }
+    Ok(changed)
+}
+
+async fn apply_e2ee_media_edit_to_local(
+    engine: &WatermarkSyncEngine,
+    conversation_id: &str,
+    server_msg_id: &str,
+    payload: &E2eeMediaCipherPayload,
+    edited_at_ms: i64,
+) -> Result<bool, TransportError> {
+    let Some(row) = engine
+        .storage
+        .reader()
+        .get_message_by_server_id(conversation_id, server_msg_id)
+        .await?
+    else {
+        return Ok(false);
+    };
+    if !should_apply_edit(&row, edited_at_ms) {
+        return Ok(false);
+    }
+    let new_body = (!payload.caption.is_empty()).then(|| payload.caption.clone());
+    let new_meta =
+        build_bound_e2ee_media_metadata(Some(&row.metadata_json), row.media_id.as_deref(), payload);
+    let changed = engine
+        .storage
+        .writer()
+        .edit_message(
+            conversation_id,
+            server_msg_id,
+            new_body,
+            edited_at_ms,
+            Some(new_meta),
         )
         .await?;
     if changed {

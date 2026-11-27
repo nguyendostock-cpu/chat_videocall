@@ -409,6 +409,17 @@ fn plaintext_body_takes_precedence_over_stale_e2ee_desync_flag() {
         .as_deref(),
         Some("recovered plaintext")
     );
+    assert_eq!(
+        encode_message_preview(&PreviewInput {
+            msg_type: "MEDIA",
+            metadata_json: Some(
+                r#"{"e2ee":true,"e2ee_desync":true,"media":{"media_id":"m1","file_name":"encrypted.bin","mime_type":"application/octet-stream"}}"#
+            ),
+            ..PreviewInput::default()
+        })
+        .as_deref(),
+        Some("\u{001F}p1|e2ee|desync")
+    );
 }
 
 async fn seed_three_tier_rooms(storage: &LocalStorage) {

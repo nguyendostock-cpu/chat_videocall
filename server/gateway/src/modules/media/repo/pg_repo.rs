@@ -38,12 +38,12 @@ INSERT INTO media_objects (
     id, usage_scope, conversation_id, uploader_id, storage_backend,
     object_key, thumbnail_object_key, file_name, declared_size_bytes,
     sha256_hex, thumbnail_sha256_hex, media_kind, width, height, status, expires_at, created_at,
-    idempotency_key
+    idempotency_key, is_encrypted
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11, $12, $13, $14, 'UPLOADING', $15, $16,
-    $17
+    $17, $18
 )";
 
 const SQL_GET_MEDIA_OBJECT: &str = "\
@@ -51,7 +51,7 @@ SELECT id, usage_scope, conversation_id, uploader_id, storage_backend,
        object_key, thumbnail_object_key, file_name, declared_size_bytes,
        actual_size_bytes, detected_mime, sha256_hex, thumbnail_sha256_hex,
        media_kind, width, height, status, expires_at, created_at, completed_at,
-       idempotency_key
+       idempotency_key, is_encrypted
 FROM media_objects
 WHERE id = $1";
 
@@ -60,7 +60,7 @@ SELECT id, usage_scope, conversation_id, uploader_id, storage_backend,
        object_key, thumbnail_object_key, file_name, declared_size_bytes,
        actual_size_bytes, detected_mime, sha256_hex, thumbnail_sha256_hex,
        media_kind, width, height, status, expires_at, created_at, completed_at,
-       idempotency_key
+       idempotency_key, is_encrypted
 FROM media_objects
 WHERE uploader_id = $1 AND idempotency_key = $2";
 
@@ -171,6 +171,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(obj.expires_at)
             .bind(obj.created_at)
             .bind(obj.idempotency_key.as_deref())
+            .bind(obj.is_encrypted)
             .execute(&self.pool)
             .await
             .map_err(map_insert_media_error)?;

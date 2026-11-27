@@ -76,6 +76,7 @@ pub(super) async fn open_and_stream_local_file(
     headers: &HeaderMap,
     mime: &str,
     file_name: &str,
+    allow_inline: bool,
 ) -> Result<Response, AppError> {
     let path = local_fs.resolve_path(object_key)?;
     let file = match fs::File::open(&path).await {
@@ -85,7 +86,7 @@ pub(super) async fn open_and_stream_local_file(
         }
         Err(err) => return Err(AppError::Storage(Box::new(err))),
     };
-    build_local_file_stream_response(file, headers, mime, file_name).await
+    build_local_file_stream_response(file, headers, mime, file_name, allow_inline).await
 }
 
 async fn write_and_hash_stream(
@@ -140,6 +141,7 @@ async fn build_local_file_stream_response(
     headers: &HeaderMap,
     mime: &str,
     file_name: &str,
+    allow_inline: bool,
 ) -> Result<Response, AppError> {
     let total_len = file
         .metadata()
@@ -177,6 +179,7 @@ async fn build_local_file_stream_response(
         resp.headers_mut(),
         mime,
         file_name,
+        allow_inline,
         remaining,
         content_range.as_deref(),
     );
@@ -223,10 +226,11 @@ fn populate_stream_headers(
     hdrs: &mut HeaderMap,
     mime: &str,
     file_name: &str,
+    allow_inline: bool,
     remaining: u64,
     content_range: Option<&str>,
 ) {
-    let disposition = build_content_disposition(file_name, mime, true);
+    let disposition = build_content_disposition(file_name, mime, allow_inline);
     hdrs.insert(
         X_CONTENT_TYPE_OPTIONS.clone(),
         HeaderValue::from_static("nosniff"),

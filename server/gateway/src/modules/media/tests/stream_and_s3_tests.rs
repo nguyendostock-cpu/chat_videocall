@@ -163,6 +163,7 @@ async fn full_local_stream_upload_idempotent_complete_range_download_and_410_med
     assert_eq!(dl_st, StatusCode::OK);
     assert_eq!(dl_json["sha256_hex"], main_sha);
     assert_eq!(dl_json["thumbnail_sha256_hex"], thumb_sha);
+    assert_eq!(dl_json["is_encrypted"], false);
     assert_eq!(idor_st, StatusCode::FORBIDDEN);
     assert_eq!(range_st, StatusCode::PARTIAL_CONTENT);
     assert_eq!(nosniff.as_deref(), Some("nosniff"));
@@ -339,6 +340,7 @@ async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_n
             expires_at: Some(start + chrono::Duration::days(14)),
             created_at: start,
             idempotency_key: None,
+            is_encrypted: false,
         })
         .await?;
     s3.repo
@@ -363,6 +365,7 @@ async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_n
     assert_eq!(st, StatusCode::OK);
     assert_eq!(json["sha256_hex"], "e".repeat(64));
     assert!(json["thumbnail_sha256_hex"].is_null());
+    assert_eq!(json["is_encrypted"], false);
     assert!(url.contains("response-content-disposition="));
     assert!(url.contains("response-content-type="));
     assert!(url.contains("X-Amz-Signature="));

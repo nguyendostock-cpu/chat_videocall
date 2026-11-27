@@ -6,7 +6,7 @@ use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use prost::Message as _;
 
-use crate::storage::{MessageRow, OutboxItemRow};
+use crate::storage::{MessageRow, NewMessageRecord, OutboxItemRow};
 use crate::transport::{BackoffConfig, CoreErrorCode, ExponentialBackoff, TransportError};
 
 /// Maximum UTF-8 byte length of a single text message body (`api-design.md` §2.2).
@@ -325,4 +325,38 @@ pub(super) fn decode_outbox_payload(
         }
     };
     Ok(proto::WirePayload { body: Some(body) })
+}
+
+pub(super) struct OptimisticMessageParams<'a> {
+    pub(super) conv_id: &'a str,
+    pub(super) client_msg_id: &'a str,
+    pub(super) current_epoch: i64,
+    pub(super) sender_id: String,
+    pub(super) msg_type: &'a str,
+    pub(super) body_text: Option<String>,
+    pub(super) media_id: Option<String>,
+    pub(super) reply_to_msg_id: Option<String>,
+    pub(super) metadata_json: String,
+    pub(super) now_ms: i64,
+}
+
+pub(super) fn build_optimistic_message(p: OptimisticMessageParams<'_>) -> NewMessageRecord {
+    NewMessageRecord {
+        server_msg_id: None,
+        client_msg_id: p.client_msg_id.to_owned(),
+        conversation_id: p.conv_id.to_owned(),
+        timeline_epoch: p.current_epoch,
+        seq_id: None,
+        seq_sub_order: 0,
+        sender_id: p.sender_id,
+        msg_type: p.msg_type.to_owned(),
+        body_text: p.body_text,
+        media_id: p.media_id,
+        reply_to_msg_id: p.reply_to_msg_id,
+        metadata_json: p.metadata_json,
+        send_status: SEND_STATUS_SENDING.to_owned(),
+        edited_at_ms: None,
+        revoked_at_ms: None,
+        created_at_ms: p.now_ms,
+    }
 }

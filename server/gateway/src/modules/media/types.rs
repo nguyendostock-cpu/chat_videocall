@@ -16,6 +16,10 @@ use super::domain::validate_presign_input;
 pub const MAX_AVATAR_BYTES: u64 = 5_242_880;
 /// Maximum thumbnail size in bytes (512 KiB, `HRK-G2-01`).
 pub const MAX_THUMBNAIL_BYTES: u64 = 524_288;
+/// Maximum AEAD framing and tag overhead for encrypted main attachments (16 KiB, `HRK-W51-04`).
+pub const AEAD_MAX_OVERHEAD_BYTES: u64 = 16 * 1024;
+/// Maximum AEAD framing and tag overhead for encrypted thumbnails (1 KiB, `HRK-W51-04`).
+pub const AEAD_THUMB_MAX_OVERHEAD_BYTES: u64 = 1_024;
 /// Maximum allowed image width/height (anti Image Decompression Bomb).
 pub const MAX_IMAGE_DIMENSION: u32 = 8_192;
 /// Magic Bytes peek upper bound (`Range: bytes=0-8191`, `8 KiB`).
@@ -106,6 +110,8 @@ pub struct PresignUploadRequest {
     pub has_thumbnail: bool,
     pub thumbnail_size_bytes: Option<u64>,
     pub thumbnail_sha256_hex: Option<String>,
+    #[serde(default)]
+    pub is_encrypted: bool,
 }
 
 /// Response payload for `POST /api/v1/media/presign-upload`.
@@ -142,6 +148,7 @@ pub struct DownloadUrlResponse {
     pub expires_at: Option<DateTime<Utc>>,
     pub sha256_hex: Option<String>,
     pub thumbnail_sha256_hex: Option<String>,
+    pub is_encrypted: bool,
 }
 
 /// Optional stream part query (`?part=main` or `?part=thumbnail`) for `LocalFsStorage` endpoints.
@@ -174,6 +181,7 @@ pub struct MediaObjectRecord {
     pub created_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
     pub idempotency_key: Option<String>,
+    pub is_encrypted: bool,
 }
 
 impl MediaObjectRecord {
@@ -209,6 +217,7 @@ pub struct NewMediaObject {
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub idempotency_key: Option<String>,
+    pub is_encrypted: bool,
 }
 
 /// Validated presign upload metadata parsed at the HTTP boundary (`Parse, Don't Validate`).
