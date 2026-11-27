@@ -1,6 +1,6 @@
-# Hướng Dẫn Cài Đặt & Kiểm Thử Trên Thiết Bị Giả Lập (5 OS) — `v0.4.0 (Wave 5.1 — Typed Preview, 5-OS Native Media M1 & Storage Consent Gate S-Phase 1)`
+# Hướng Dẫn Cài Đặt & Kiểm Thử Trên Thiết Bị Giả Lập (5 OS) — `v0.4.0 (Wave 5.1 + 5.2 M2/S-Phase 2 + 5.3 M3 E2EE Media)`
 
-- **Phiên bản đóng gói**: `0.4.0` — **Wave 5.1 Stage 4** (chế độ **Local Emulator Test**, không yêu cầu chứng chỉ TLS công khai)
+- **Phiên bản đóng gói**: `0.4.0` — **Combined Wave 5.2 + 5.3 Stage 4** (chế độ **Local Emulator Test**, không yêu cầu chứng chỉ TLS công khai)
 - **Thư mục chứa gói cài đặt**: `dist/packages/` (không track trong Git)
 - **Script khởi động Backend cục bộ**: [start-emulator-backend.ps1](../../scripts/packaging/start-emulator-backend.ps1)
 
@@ -8,21 +8,21 @@
 
 ## 0. Danh Mục Gói Đã Đóng Gói & Kiểm Chứng Trên Host Windows
 
-Toàn bộ các gói dưới đây đã được biên dịch thực tế từ mã nguồn Wave 5.1 (`main @ af4bd19`) kèm native Rust `core-sdk` (`libcore_sdk.so` / `core_sdk.dll`), vượt qua kiểm định ngưỡng kích thước (`scripts/packaging/verify-package-budgets.sh` & `verify-package-budgets.ps1` `6/6 PASS`) và ghi nhận SHA-256 từ các tệp `SHA256SUMS.txt`:
+Toàn bộ các gói dưới đây đã được biên dịch thực tế từ mã nguồn Wave 5.3 (`main @ 8c978b2`, gộp trọn vẹn `M1` + `M2` + `S-Phase 2` + `M3`) kèm native Rust `core-sdk` (`libcore_sdk.so` / `core_sdk.dll`), vượt qua kiểm định ngưỡng kích thước (`scripts/packaging/verify-package-budgets.sh` & `verify-package-budgets.ps1` `6/6 PASS`) và ghi nhận SHA-256 từ các tệp `SHA256SUMS.txt`:
 
 | Nền tảng / Thành phần | Tệp tạo sẵn (`dist/packages/...`) | Dung lượng thực tế | Giới hạn | SHA-256 |
 | :--- | :--- | :---: | :---: | :--- |
-| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `31.05 MiB` (`32,553,434 B`) | `≤ 35 MiB` | `4db1effa58daeb8f28de9f19030a6893aefe2d58286320749057b200a110d5ee` |
-| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `27.58 MiB` (`28,917,246 B`) | `≤ 35 MiB` | `efde700c1c6512fb989c083864d404fdbc9d176ac57fefa253804d156ce9075e` |
-| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.66 MiB` (`23,761,642 B`) | `≤ 35 MiB` | `d88934d56c1ed344b64b75a9ca01440cabce1487eb3607bc6aa22a420cacac86` |
-| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.33 MiB` (`11,878,224 B`) | `≤ 45 MiB` | `5aa6f2d59968a5df2c52d8760e08fd5ac616b6745419ef6dbd712b8d35247624` |
-| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.31 MiB` (`16,053,010 B`) | — | `612298a4103e2edc17fac289b84bf8b03283d136a5309a3a0ccb7605f1a3931e` |
-| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `12.12 MiB` (`12,704,768 B`) | `≤ 45 MiB` | `005f6ee0119117153610162ba9e434d73ca8a7306776fb6a64fe3026389912a1` |
-| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `9f4578e3d2162eb49d254999fb246ea8f6ae92f8e7a5de2026f384100fe94b51` |
-| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.70 MiB` (`10,169,856 B`) | — | `67ae12c9caf731a3567b968c2d1f59788182fdc0780a4b0fc764ddb30c034191` |
-| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `14.46 MiB` (`15,157,800 B`) | — | `54a72273c59e012e5d67f7ab32fa37c9c8eb56ad0f638caee7d818508026a8a7` |
-| **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`994,848 B`) | — | `5998194d63227a4d79c1ff89032cea4c6bb2ccb20d38c186e82e6a0b7d1bc9f3` |
-| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `12.67 MiB` (`13,280,440 B`) | — | `e92e5e356845fd5eb4c7111b5775b24b0b1034f92500a027dd4251e3b2eebb80` |
+| **Android Emulator (`x86_64`)** | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` | `31.55 MiB` (`33,077,946 B`) | `≤ 35 MiB` | `47d2b82fe30688379bba93eff47698a3571e12958fb9a0d20850c19928be435e` |
+| **Android Thiết bị thật (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-arm64-v8a.apk` | `28.05 MiB` (`29,408,990 B`) | `≤ 35 MiB` | `54cb627755d92c97bf2ac9bb8daf092e77025723a772d06da7d1c0757b88e0ca` |
+| **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.89 MiB` (`24,004,313 B`) | `≤ 35 MiB` | `a8275162ae54b7ff3007ffe234b7b223a7c67d18ce599968734fadc6258bf279` |
+| **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.36 MiB` (`11,913,168 B`) | `≤ 45 MiB` | `7c108a0cde12347f982e09c5fd2c74a5b698b166710c658ebb8484b402e34f49` |
+| **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.36 MiB` (`16,105,978 B`) | — | `2c058d3bfed32f3ccf0775bf2b94538b171b060c844ee5f5fc74e54edb0d074a` |
+| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `11.83 MiB` (`12,409,856 B`) | `≤ 45 MiB` | `86d09d3b5f4961b2156fc85632952c27922f64ff47de64286fc985fd51f9f89d` |
+| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `72ab7a8e1183b59b71e0782685488c7adae52d6453e889e44595c5ff2aa0be0e` |
+| **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.99 MiB` (`10,473,984 B`) | — | `606959d69e5c28c64fa4f0197c36dda403f80c6bd0534767bea87c808324d007` |
+| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `14.09 MiB` (`14,776,200 B`) | — | `898673da0c54fac4277f548f25f6560b23b7d8dff7405f7aa0eac26b5632abb6` |
+| **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`995,120 B`) | — | `7204e551b22cb1af45ae1f2bb68c6ceec83c7a02d7a13983609fa28182b0b2eb` |
+| **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `13.06 MiB` (`13,692,728 B`) | — | `02d398c0fc35250df81a68e5f1ed47526b6d5392a5772af39155833ef1e0f63c` |
 
 > **Lưu ý về Windows Desktop & macOS / iOS**: Trên máy Windows hiện tại không cài sẵn Flutter Windows/CMake/Inno Setup/WiX hoặc Xcode/macOS, vì vậy Mục 4 và Mục 5 bên dưới cung cấp quy trình tự build và chạy giả lập đầy đủ cho 2 nền tảng này.
 
@@ -249,3 +249,15 @@ Sau khi bật `start-emulator-backend.ps1` và cài ứng dụng lên **ít nh�
   1. Xác nhận cấu hình mặc định là `ASK_BEFORE_FREE` (`500 MB`): khi bộ nhớ xuống thấp (hoặc kích kiểm tra áp lực dung lượng ở `/settings/storage-security`), banner 3 cấp hiển thị trên `AppThemeShell` cho cả Mobile `< 720px` & Desktop và **tuyệt đối không** tự động xóa ngầm tệp nào.
   2. Mở `StorageCleanupConsentDialog`: xác nhận mục ảnh/tệp hết hạn trên máy chủ (`>= 14 ngày`) mặc định **bỏ chọn**; chỉ khi tự tích vào mục này mới kích hoạt hộp thoại xác nhận lớp 2 cảnh báo mất vĩnh viễn, và sau khi giải phóng **100% tin nhắn chữ & FTS5** vẫn giữ nguyên.
   3. Đăng xuất `User A` và đăng nhập sang `User B` trên cùng thiết bị (kể cả trên Mobile): thư mục `media_staging/` của `User A` bị xóa sạch 100%, không trộn dữ liệu sang `User B`, và khi tắt/mở lại app thì phiên đăng nhập `User B` vẫn được giữ bền vững qua Keychain/Keystore.
+
+### 6.7. Bộ Kịch Bản Nghiệm Thu Thực Địa Wave 5.2 (`M2` + `S-Phase 2`) & Wave 5.3 (`M3` E2EE Streaming Media)
+- **6.7a — Offline `SEND_MEDIA` Outbox, EXIF/HD Scrub, Desktop DnD/Paste & Avatar (`Wave 5.2 M2`)**:
+  1. Tắt mạng tạm thời trên thiết bị gửi, chọn ảnh/tệp (tối đa `5` tệp trong khay soạn thảo) rồi bấm Gửi để xác nhận bubble hiển thị trạng thái chờ đồng bộ (`STAGED_OUTBOX`) và có thể hủy sạch mà không để lại bubble ma; bật mạng lại để `OutboxDispatcher` đẩy qua `Idempotency-Key` không trừ lặp quota.
+  2. Gửi ảnh JPEG dọc có tọa độ GPS/EXIF ở chế độ **Chuẩn** và **Gốc HD**: kiểm tra ảnh tải về không còn thông số GPS/EXIF nhưng ảnh Gốc HD vẫn giữ đúng chiều xoay (`0x0112`).
+  3. Trên Desktop (Windows/Linux/macOS), kéo-thả tệp hoặc dán ảnh clipboard (`Ctrl+V`) vào khung chat, và đổi avatar cá nhân/nhóm (`<= 5 MiB`).
+- **6.7b — Dashboard Quản Lý Dung Lượng & Tự Động Dọn Idle (`Wave 5.2 S-Phase 2`)**:
+  1. Mở `/settings/storage-management`: kiểm tra biểu đồ breakdown 6 nhóm (`< 14 ngày` vs `>= 14 ngày`), ngưỡng cảnh báo `250 MB`–`2 GB`, tùy chọn opt-in `AUTO_CLEAN_RECOVERABLE_UNDER_14D`, và nút **"Dọn phòng..."** giữ cổng đồng thuận 2 lớp.
+- **6.7c — Truyền Tải Tệp Mã Hóa Đầu Cuối `CME1` (`Wave 5.3 M3`)**:
+  1. Trong hội thoại đã bật E2EE: xác nhận `ComposerAttachmentTray` hiển thị huy hiệu ổ khóa **`ChaCha20-Poly1305`** (VI/EN); gửi ảnh/tệp (`<= 25 MiB`) kèm thumbnail và đối chiếu trên MinIO/Postgres rằng server chỉ ghi nhận `file_name = "encrypted.bin"`, `width/height = NULL`, `is_encrypted = TRUE`.
+  2. Dọn cache `< 14 ngày` trên máy nhận trong `/settings/storage-management`, sau đó mở lại ảnh/tệp trong khung chat và ngăn **Ảnh & Tệp**: thiết bị tự tải lại bản mã hóa từ MinIO và giải mã mượt từ khóa `e2ee_media` lưu cục bộ trong SQLCipher mà không cần hỏi lại người gửi.
+  3. Khi một bản tin media rơi vào trạng thái `E2EE_DESYNC`, xác nhận khung chat hiện thẻ cảnh báo desync an toàn, ngăn **Ảnh & Tệp** loại bỏ mục đó và không rò rỉ tên `"encrypted.bin"`.
