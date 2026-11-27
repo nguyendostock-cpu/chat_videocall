@@ -70,6 +70,16 @@ impl SqliteWriterHandle {
             .await
     }
 
+    /// Deletes a single `media_cache` row by `media_id` (e.g. failed staging or cancelled upload).
+    pub async fn delete_media_cache_entry(
+        &self,
+        media_id: impl Into<String>,
+    ) -> Result<bool, StorageError> {
+        let media_id = media_id.into();
+        self.call(|reply| WriteCommand::DeleteMediaCacheEntry { media_id, reply })
+            .await
+    }
+
     /// Runs `PRAGMA wal_checkpoint(PASSIVE)` on the writer connection.
     pub async fn checkpoint_passive(&self) -> Result<WalCheckpointStats, StorageError> {
         self.call(|reply| WriteCommand::CheckpointPassive { reply })

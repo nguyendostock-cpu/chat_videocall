@@ -9,6 +9,7 @@ import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/entities/storage/storage_backup_gateway.dart';
 import 'package:chat_client/entities/storage/storage_management_gateway.dart';
 import 'package:chat_client/entities/transport/telemetry_transport_gateway.dart';
+import 'package:chat_client/features/storage/sqlite_auto_idle_scheduler.dart';
 import 'package:chat_client/shared/sdk/mobile_secret_token_vault.dart';
 import 'package:chat_client/shared/sdk/platform_storage_paths.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
@@ -154,6 +155,7 @@ Future<Widget> bootstrapWidget({BootstrapOptions options = const BootstrapOption
       storageBackupGatewayProvider.overrideWithValue(storageGateway),
       storageManagementGatewayProvider.overrideWithValue(storageManagementGateway),
       telemetryTransportGatewayProvider.overrideWithValue(telemetryGateway),
+      sqliteAutoIdleStorageDirProvider.overrideWithValue(paths.dbDirPath),
       connectivityStreamProvider.overrideWith(
         (ref) => options.connectivityStream ?? Connectivity().onConnectivityChanged,
       ),

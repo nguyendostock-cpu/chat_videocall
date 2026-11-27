@@ -137,6 +137,10 @@ class _MessageBubbleCardState extends State<MessageBubbleCard> {
     final msg = widget.message;
     final isRevoked = msg.revokedAtMs != null;
     final mediaId = msg.mediaId ?? msg.media?.mediaId;
+    final hasMedia = (mediaId != null && mediaId.isNotEmpty) || msg.media != null;
+    final isPendingSend = widget.isMine && msg.seqId == null && msg.sendStatus == 'SENDING';
+    final transferId =
+        (msg.mediaId != null && msg.mediaId!.isNotEmpty) ? msg.mediaId! : msg.clientMsgId;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final semantic = AppSemanticColors.of(context);
@@ -199,7 +203,7 @@ class _MessageBubbleCardState extends State<MessageBubbleCard> {
                   ),
                 )
               else ...<Widget>[
-                if (mediaId != null)
+                if (hasMedia)
                   MessageMediaAttachmentCard(
                     message: msg,
                     isMine: widget.isMine,
@@ -210,6 +214,8 @@ class _MessageBubbleCardState extends State<MessageBubbleCard> {
                     thumbnailPath: widget.thumbnailPath,
                     transferProgress: widget.mediaProgress,
                     isMediaFailed: widget.isMediaFailed,
+                    isPendingSend: isPendingSend,
+                    transferId: transferId,
                     onCancelTransfer: widget.onCancelMediaTransfer,
                     onRequestThumbnail: widget.onRequestThumbnail,
                   ),
@@ -286,7 +292,8 @@ class _MessageMetaRow extends StatelessWidget {
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
     final isFailed = message.sendStatus.startsWith('FAILED');
-    final isRetryableFailure = message.sendStatus == 'FAILED';
+    final isRetryableFailure =
+        message.sendStatus == 'FAILED_RETRYABLE' || message.sendStatus == 'FAILED';
     final isSending = message.sendStatus == 'SENDING';
     final isSent = message.sendStatus == 'SENT';
     final clockTime = formatMessageClockTime(message.createdAtMs);

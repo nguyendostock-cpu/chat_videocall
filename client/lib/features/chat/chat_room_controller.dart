@@ -20,6 +20,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
 
   final ChatRoomArgs args;
   final Set<String> _inFlightThumbnails = <String>{};
+  final Set<String> _cancelledTransferIds = <String>{};
 
   @override
   ChatRoomState build() {
@@ -70,8 +71,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         clearError: true,
       );
     } on Object catch (error) {
-      if (!ref.mounted) return;
-      state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      if (ref.mounted) state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
     }
   }
 
@@ -84,8 +84,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         clearError: true,
       );
     } on Object catch (error) {
-      if (!ref.mounted) return;
-      state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      if (ref.mounted) state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
     }
   }
 
@@ -105,8 +104,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         clearError: true,
       );
     } on Object catch (error) {
-      if (!ref.mounted) return;
-      state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      if (ref.mounted) state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
     }
   }
 
@@ -122,8 +120,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         clearError: true,
       );
     } on Object catch (error) {
-      if (!ref.mounted) return;
-      state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
+      if (ref.mounted) state = state.copyWith(errorMessage: resolveCoreErrorMessage(error));
     }
   }
 
@@ -165,6 +162,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
   }
 
   Future<String?> downloadMedia(String mediaId) async {
+    _cancelledTransferIds.remove(mediaId);
     if (state.failedMediaIds.contains(mediaId)) {
       state = state.copyWith(failedMediaIds: Set<String>.of(state.failedMediaIds)..remove(mediaId));
     }
@@ -210,6 +208,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
   }
 
   Future<bool> cancelMediaTransfer(String mediaId) async {
+    _cancelledTransferIds.add(mediaId);
     var canceled = false;
     final extendedSdk = ref.read(chatMediaExtendedSdkProvider);
     if (extendedSdk != null) {
@@ -219,8 +218,21 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         canceled = false;
       }
     }
+    if (!canceled) _cancelledTransferIds.remove(mediaId);
     if (!ref.mounted) return canceled;
-    if (state.mediaProgress.containsKey(mediaId)) {
+    if (canceled) {
+      final idsToClear = <String>{mediaId};
+      for (final msg in state.messages) {
+        if (msg.seqId == null && (msg.clientMsgId == mediaId || msg.mediaId == mediaId)) {
+          if (msg.clientMsgId != null && msg.clientMsgId!.isNotEmpty) {
+            idsToClear.add(msg.clientMsgId!);
+          }
+          if (msg.mediaId != null && msg.mediaId!.isNotEmpty) idsToClear.add(msg.mediaId!);
+        }
+      }
+      _cancelledTransferIds.addAll(idsToClear);
+      state = state.withoutCancelledTransfer(idsToClear, mediaId);
+    } else if (state.mediaProgress.containsKey(mediaId)) {
       state = state.copyWith(
         mediaProgress: Map<String, MediaTransferProgressEvent>.of(state.mediaProgress)
           ..remove(mediaId),
@@ -329,6 +341,10 @@ class ChatRoomController extends Notifier<ChatRoomState> {
   }
 
   void _updateMediaProgress(MediaTransferProgressEvent event) {
+    if (event.state == MediaTransferStateDto.failed &&
+        _cancelledTransferIds.contains(event.mediaId)) {
+      return;
+    }
     final nextProgress = Map<String, MediaTransferProgressEvent>.of(state.mediaProgress)
       ..[event.mediaId] = event;
     final nextPaths = Map<String, String>.of(state.downloadedMediaPaths);

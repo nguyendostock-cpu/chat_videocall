@@ -18,6 +18,7 @@ struct InMemoryMediaInner {
     members: HashMap<(Uuid, Uuid), String>,
     quotas: HashMap<(Uuid, NaiveDate), u64>,
     objects: HashMap<Uuid, MediaObjectRecord>,
+    idempotency_index: HashMap<(Uuid, String), Uuid>,
     fail_next_insert: bool,
 }
 
@@ -133,6 +134,15 @@ impl MediaRepository for InMemoryMediaRepository {
                 "simulated DB 5xx failure",
             ))));
         }
+        if let Some(ref key) = obj.idempotency_key {
+            let idx_key = (obj.uploader_id, key.clone());
+            if guard.idempotency_index.contains_key(&idx_key) {
+                return Err(AppError::Conflict {
+                    message: "duplicate media idempotency key".to_owned(),
+                });
+            }
+            guard.idempotency_index.insert(idx_key, obj.id);
+        }
         guard.objects.insert(obj.id, record_from_new_object(obj));
         Ok(())
     }
@@ -142,6 +152,21 @@ impl MediaRepository for InMemoryMediaRepository {
         media_id: Uuid,
     ) -> Result<Option<MediaObjectRecord>, AppError> {
         Ok(self.inner.lock().await.objects.get(&media_id).cloned())
+    }
+
+    async fn find_by_idempotency_key(
+        &self,
+        uploader_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<Option<MediaObjectRecord>, AppError> {
+        let guard = self.inner.lock().await;
+        let Some(media_id) = guard
+            .idempotency_index
+            .get(&(uploader_id, idempotency_key.to_owned()))
+        else {
+            return Ok(None);
+        };
+        Ok(guard.objects.get(media_id).cloned())
     }
 
     async fn mark_ready(
@@ -190,5 +215,6 @@ fn record_from_new_object(obj: &NewMediaObject) -> MediaObjectRecord {
         expires_at: obj.expires_at,
         created_at: obj.created_at,
         completed_at: None,
+        idempotency_key: obj.idempotency_key.clone(),
     }
 }

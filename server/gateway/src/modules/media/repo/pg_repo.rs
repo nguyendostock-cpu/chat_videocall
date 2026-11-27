@@ -37,20 +37,32 @@ const SQL_INSERT_MEDIA_OBJECT: &str = "\
 INSERT INTO media_objects (
     id, usage_scope, conversation_id, uploader_id, storage_backend,
     object_key, thumbnail_object_key, file_name, declared_size_bytes,
-    sha256_hex, thumbnail_sha256_hex, media_kind, width, height, status, expires_at, created_at
+    sha256_hex, thumbnail_sha256_hex, media_kind, width, height, status, expires_at, created_at,
+    idempotency_key
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, 'UPLOADING', $15, $16
+    $10, $11, $12, $13, $14, 'UPLOADING', $15, $16,
+    $17
 )";
 
 const SQL_GET_MEDIA_OBJECT: &str = "\
 SELECT id, usage_scope, conversation_id, uploader_id, storage_backend,
        object_key, thumbnail_object_key, file_name, declared_size_bytes,
        actual_size_bytes, detected_mime, sha256_hex, thumbnail_sha256_hex,
-       media_kind, width, height, status, expires_at, created_at, completed_at
+       media_kind, width, height, status, expires_at, created_at, completed_at,
+       idempotency_key
 FROM media_objects
 WHERE id = $1";
+
+const SQL_FIND_MEDIA_BY_IDEMPOTENCY_KEY: &str = "\
+SELECT id, usage_scope, conversation_id, uploader_id, storage_backend,
+       object_key, thumbnail_object_key, file_name, declared_size_bytes,
+       actual_size_bytes, detected_mime, sha256_hex, thumbnail_sha256_hex,
+       media_kind, width, height, status, expires_at, created_at, completed_at,
+       idempotency_key
+FROM media_objects
+WHERE uploader_id = $1 AND idempotency_key = $2";
 
 const SQL_MARK_MEDIA_READY: &str = "\
 UPDATE media_objects
@@ -158,9 +170,10 @@ impl MediaRepository for PgMediaRepository {
             .bind(height_i32)
             .bind(obj.expires_at)
             .bind(obj.created_at)
+            .bind(obj.idempotency_key.as_deref())
             .execute(&self.pool)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(map_insert_media_error)?;
         Ok(())
     }
 
@@ -170,6 +183,19 @@ impl MediaRepository for PgMediaRepository {
     ) -> Result<Option<MediaObjectRecord>, AppError> {
         sqlx::query_as::<_, MediaObjectRecord>(SQL_GET_MEDIA_OBJECT)
             .bind(media_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sqlx_error)
+    }
+
+    async fn find_by_idempotency_key(
+        &self,
+        uploader_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<Option<MediaObjectRecord>, AppError> {
+        sqlx::query_as::<_, MediaObjectRecord>(SQL_FIND_MEDIA_BY_IDEMPOTENCY_KEY)
+            .bind(uploader_id)
+            .bind(idempotency_key)
             .fetch_optional(&self.pool)
             .await
             .map_err(map_sqlx_error)
@@ -205,4 +231,15 @@ impl MediaRepository for PgMediaRepository {
             .map_err(map_sqlx_error)?;
         Ok(())
     }
+}
+
+fn map_insert_media_error(err: sqlx::Error) -> AppError {
+    if let sqlx::Error::Database(ref db_err) = err
+        && db_err.code().as_deref() == Some("23505")
+    {
+        return AppError::Conflict {
+            message: "duplicate media idempotency key".to_owned(),
+        };
+    }
+    map_sqlx_error(err)
 }

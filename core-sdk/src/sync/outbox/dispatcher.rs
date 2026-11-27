@@ -8,7 +8,7 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tracing::{debug, warn};
 
 use crate::media::MediaTransferService;
@@ -42,6 +42,7 @@ pub struct OutboxDispatcher {
     pub(super) e2ee_encryptor: Option<Arc<dyn OutboxE2eeEncryptor>>,
     pub(super) media_service: Option<MediaTransferService>,
     current_user_id: Option<Arc<RwLock<Option<String>>>>,
+    drain_lock: Arc<AsyncMutex<()>>,
 }
 
 impl fmt::Debug for OutboxDispatcher {
@@ -59,7 +60,7 @@ impl fmt::Debug for OutboxDispatcher {
 impl OutboxDispatcher {
     /// Creates a new Outbox dispatcher over `storage`.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         storage: LocalStorage,
         backoff_config: BackoffConfig,
         event_tx: Option<mpsc::Sender<SdkEvent>>,
@@ -71,6 +72,7 @@ impl OutboxDispatcher {
             e2ee_encryptor: None,
             media_service: None,
             current_user_id: None,
+            drain_lock: Arc::new(AsyncMutex::new(())),
         }
     }
 
@@ -116,6 +118,7 @@ impl OutboxDispatcher {
         now_ms: i64,
         max_items: u32,
     ) -> Result<OutboxDrainReport, TransportError> {
+        let _drain_guard = self.drain_lock.lock().await;
         let ready = self
             .storage
             .reader()

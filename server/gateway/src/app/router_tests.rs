@@ -177,7 +177,6 @@ async fn sec_g2_m01_upload_stream_accepts_128_kib_and_rejects_over_26_mib() {
 
     let media_id = Uuid::now_v7();
     let payload_128_kib = vec![0xAB_u8; 128 * 1024];
-    let payload_sha256_hex = hex::encode(Sha256::digest(&payload_128_kib));
     media_repo
         .insert_media_object(&NewMediaObject {
             id: media_id,
@@ -189,13 +188,14 @@ async fn sec_g2_m01_upload_stream_accepts_128_kib_and_rejects_over_26_mib() {
             thumbnail_object_key: None,
             file_name: "clip.png".to_owned(),
             declared_size_bytes: payload_128_kib.len() as u64,
-            sha256_hex: payload_sha256_hex,
+            sha256_hex: hex::encode(Sha256::digest(&payload_128_kib)),
             thumbnail_sha256_hex: None,
             media_kind: MediaKindDto::Image,
             width: Some(512),
             height: Some(512),
             expires_at: None,
             created_at: Utc::now(),
+            idempotency_key: None,
         })
         .await
         .unwrap();

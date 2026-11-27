@@ -8,6 +8,7 @@ import 'package:chat_client/features/contacts/contacts_controller.dart';
 import 'package:chat_client/features/safety/safety_controller.dart';
 import 'package:chat_client/features/settings/permission_health_controller.dart';
 import 'package:chat_client/pages/contacts/edit_profile_dialog.dart';
+import 'package:chat_client/shared/platform/media_picker_bridge.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
@@ -56,13 +57,22 @@ class _ContactsPageState extends ConsumerState<ContactsPage> {
   }
 
   Future<void> _showEditProfileDialog(UserProfileDto profile) async {
+    final bridge = ref.read(mediaPickerBridgeProvider);
     final res = await showDialog<({String? displayName, String? avatarPath})>(
       context: context,
       builder: (_) => EditProfileDialog(initialDisplayName: profile.displayName),
     );
-    if (res == null || !mounted) return;
-    final notifier = ref.read(myProfileProvider.notifier);
-    await notifier.updateProfile(displayName: res.displayName, avatarFilePath: res.avatarPath);
+    if (res == null) return;
+    final avatarPath = res.avatarPath;
+    try {
+      if (!mounted) return;
+      final notifier = ref.read(myProfileProvider.notifier);
+      await notifier.updateProfile(displayName: res.displayName, avatarFilePath: avatarPath);
+    } finally {
+      if (avatarPath != null && avatarPath.isNotEmpty) {
+        unawaited(bridge.cleanupStagingFile(avatarPath));
+      }
+    }
   }
 
   void _pushCallIfNeeded(String targetPath) {

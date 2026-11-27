@@ -30,7 +30,7 @@ ON CONFLICT(conversation_id, client_msg_id) DO UPDATE SET
     seq_id = COALESCE(excluded.seq_id, messages.seq_id),
     body_text = excluded.body_text,
     metadata_json = excluded.metadata_json,
-    send_status = excluded.send_status,
+    send_status = CASE WHEN messages.seq_id IS NOT NULL THEN messages.send_status ELSE excluded.send_status END,
     edited_at_ms = excluded.edited_at_ms,
     revoked_at_ms = excluded.revoked_at_ms
 ";
@@ -281,28 +281,18 @@ pub(super) fn delete_outbox_item(
 
 pub(super) fn bind_uploaded_media_to_outbox(
     conn: &mut Connection,
-    conversation_id: &str,
-    client_msg_id: &str,
-    media_id: &str,
-    metadata_json: &str,
-    payload_blob: &[u8],
+    cid: &str,
+    cli: &str,
+    mid: &str,
+    meta: &str,
+    blob: &[u8],
 ) -> Result<bool, StorageError> {
     exec_immediate(conn, |tx| {
-        let outbox_changed = tx.execute(
-            SQL_BIND_OUTBOX_MEDIA_PAYLOAD,
-            params![payload_blob, client_msg_id, conversation_id],
-        )?;
-        if outbox_changed == 0 {
+        if tx.execute(SQL_BIND_OUTBOX_MEDIA_PAYLOAD, params![blob, cli, cid])? == 0 {
             return Ok(false);
         }
-        let _ = tx.execute(
-            SQL_BIND_MESSAGE_MEDIA,
-            params![media_id, metadata_json, conversation_id, client_msg_id],
-        )?;
-        let _ = tx.execute(
-            SQL_DELETE_TEMP_MEDIA_CACHE,
-            params![client_msg_id, media_id],
-        )?;
+        let _ = tx.execute(SQL_BIND_MESSAGE_MEDIA, params![mid, meta, cid, cli])?;
+        let _ = tx.execute(SQL_DELETE_TEMP_MEDIA_CACHE, params![cli, mid])?;
         Ok(true)
     })
 }

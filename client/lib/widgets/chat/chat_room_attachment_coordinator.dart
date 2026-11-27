@@ -6,7 +6,8 @@ import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/platform/media_picker_bridge.dart';
-import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/sdk/sdk_media_extensions.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
@@ -134,35 +135,33 @@ Future<void> handleComposerClipboardPaste({
   );
 }
 
-/// Sends a batch of 1..5 staged attachments sequentially, attaching [rawCaption] to the first item,
-/// cleaning up each sent staging file, and returning unsent drafts + whether caption was consumed.
-Future<({List<ComposerAttachmentDraft> remaining, bool captionConsumed})>
-    dispatchAttachmentBatchSend({
-  required List<ComposerAttachmentDraft> drafts,
-  required Future<bool> Function(String, {String? caption, bool preserveOriginalQuality}) send,
-  required MediaPickerBridge bridge,
-  required String rawCaption,
+/// Sends a single [draft] directly to [conversationId] via [extendedSdk] or [coreSdk].
+Future<bool> sendMediaAttachmentToConversation({
+  required String conversationId,
+  required ComposerAttachmentDraft draft,
+  required ChatMediaExtendedSdk? extendedSdk,
+  required ChatCoreSdk coreSdk,
+  String? caption,
 }) async {
-  final remaining = List<ComposerAttachmentDraft>.of(drafts);
-  var captionConsumed = false;
-  var index = 0;
-  while (remaining.isNotEmpty) {
-    final current = remaining.first;
-    final sent = await current.dispatchSend(
-      send: send,
-      bridge: bridge,
-      rawCaption: index == 0 ? rawCaption : '',
-    );
-    if (!sent) {
-      break;
+  try {
+    if (extendedSdk != null) {
+      await extendedSdk.sendMediaFileWithOptions(
+        conversationId: conversationId,
+        localFilePath: draft.file.path,
+        caption: caption,
+        preserveOriginalQuality: draft.preserveOriginalQuality,
+      );
+    } else {
+      await coreSdk.sendMediaFile(
+        conversationId: conversationId,
+        localFilePath: draft.file.path,
+        caption: caption,
+      );
     }
-    if (index == 0) {
-      captionConsumed = true;
-    }
-    remaining.removeAt(0);
-    index++;
+    return true;
+  } on Object {
+    return false;
   }
-  return (remaining: remaining, captionConsumed: captionConsumed);
 }
 
 /// Downloads (if not cached) and opens a media message from ChatRoom, Desktop Inspector,

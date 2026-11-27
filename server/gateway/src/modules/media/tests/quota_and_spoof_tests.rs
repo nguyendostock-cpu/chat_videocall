@@ -13,7 +13,7 @@ use chat_common::storage::ObjectStorage as _;
 use super::super::{MediaRepository as _, MediaUsageScope, build_media_object_keys};
 use super::fixtures::{
     TestResult, VALID_JPEG_BYTES, VALID_PNG_BYTES, build_local_harness, issue_token,
-    presign_image_with_thumb, send_authed,
+    presign_image_with_thumb, send_authed, send_authed_with_headers,
 };
 
 #[test]
@@ -314,5 +314,304 @@ async fn presign_persists_normalized_thumbnail_sha256_hex() -> TestResult {
         stored.thumbnail_sha256_hex.as_deref(),
         Some(upper_thumb_sha.to_ascii_lowercase().as_str())
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn presign_idempotency_key_repeats_5_times_same_media_id_and_single_quota_deduction()
+-> TestResult {
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let today = harness.clock.now_utc().date_naive();
+    let key = "media-upload-idem-key-001";
+    let (main_len, thumb_len) = (2_048_u64, 256_u64);
+    let body = json!({
+        "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo.png",
+        "declared_size_bytes": main_len, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+        "width": 640, "height": 480, "has_thumbnail": true,
+        "thumbnail_size_bytes": thumb_len, "thumbnail_sha256_hex": "b".repeat(64)
+    });
+
+    // Act: repeat 5 times with same Idempotency-Key
+    let mut first_media_id = String::new();
+    for attempt in 0..5_usize {
+        let (st, resp) = send_authed_with_headers(
+            &harness.app,
+            Method::POST,
+            "/api/v1/media/presign-upload",
+            &token,
+            &[("Idempotency-Key", key)],
+            Some(body.clone()),
+        )
+        .await?;
+        let media_id = resp["media_id"]
+            .as_str()
+            .ok_or_else(|| "missing media_id".to_owned())?
+            .to_owned();
+        if attempt == 0 {
+            assert_eq!(st, StatusCode::CREATED);
+            first_media_id = media_id;
+        } else {
+            assert_eq!(st, StatusCode::OK);
+            assert_eq!(media_id, first_media_id);
+        }
+        assert!(resp["upload_url"].as_str().is_some());
+        assert!(resp["thumbnail_upload_url"].as_str().is_some());
+    }
+
+    // Assert: quota deducted strictly 1x
+    assert_eq!(
+        harness.repo.quota_used(user_id, today).await,
+        main_len + thumb_len
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn presign_idempotency_key_handles_concurrent_race_with_single_quota_deduction() -> TestResult
+{
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let today = harness.clock.now_utc().date_naive();
+    let body = json!({
+        "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "race.png",
+        "declared_size_bytes": 4_096, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+        "has_thumbnail": false
+    });
+
+    // Act: 8 parallel requests with identical Idempotency-Key
+    let mut handles = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let (app, tok, payload) = (harness.app.clone(), token.clone(), body.clone());
+        handles.push(tokio::spawn(async move {
+            send_authed_with_headers(
+                &app,
+                Method::POST,
+                "/api/v1/media/presign-upload",
+                &tok,
+                &[("Idempotency-Key", "media-upload-race-key-002")],
+                Some(payload),
+            )
+            .await
+            .ok()
+            .map(|(st, json)| (st, json["media_id"].as_str().map(str::to_owned)))
+        }));
+    }
+
+    // Assert: 1x CREATED + 7x OK, identical media_id, strictly 1x quota
+    let (mut created, mut ok) = (0_usize, 0_usize);
+    let mut expected_id: Option<String> = None;
+    for handle in handles {
+        let (st, media_id) = handle
+            .await?
+            .ok_or_else(|| "concurrent presign failed".to_owned())?;
+        let media_id = media_id.ok_or_else(|| "missing media_id".to_owned())?;
+        created += usize::from(st == StatusCode::CREATED);
+        ok += usize::from(st == StatusCode::OK);
+        if let Some(ref first) = expected_id {
+            assert_eq!(&media_id, first);
+        } else {
+            expected_id = Some(media_id);
+        }
+    }
+    assert_eq!((created, ok), (1, 7));
+    assert_eq!(harness.repo.quota_used(user_id, today).await, 4_096);
+    Ok(())
+}
+
+#[tokio::test]
+async fn presign_idempotency_key_mismatch_returns_409_without_extra_quota() -> TestResult {
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let today = harness.clock.now_utc().date_naive();
+    let key = "media-idem-conflict-001";
+    let base_body = json!({
+        "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "doc.png",
+        "declared_size_bytes": 1_024, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+        "has_thumbnail": false
+    });
+    let (st_first, _) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        &[("Idempotency-Key", key)],
+        Some(base_body.clone()),
+    )
+    .await?;
+    assert_eq!(st_first, StatusCode::CREATED);
+
+    // Act: mutate sha256_hex and declared_size_bytes under same Idempotency-Key
+    let mut diff_hash = base_body.clone();
+    diff_hash["sha256_hex"] = json!("f".repeat(64));
+    let (st_hash, json_hash) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        &[("Idempotency-Key", key)],
+        Some(diff_hash),
+    )
+    .await?;
+    let mut diff_size = base_body;
+    diff_size["declared_size_bytes"] = json!(2_048);
+    let (st_size, json_size) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        &[("Idempotency-Key", key)],
+        Some(diff_size),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(st_hash, StatusCode::CONFLICT);
+    assert_eq!(json_hash["error_code"], ErrorCode::Conflict.as_str());
+    assert_eq!(st_size, StatusCode::CONFLICT);
+    assert_eq!(json_size["error_code"], ErrorCode::Conflict.as_str());
+    assert_eq!(harness.repo.quota_used(user_id, today).await, 1_024);
+    Ok(())
+}
+
+async fn presign_with_key(
+    app: &axum::Router,
+    token: &str,
+    key: &str,
+    body: serde_json::Value,
+) -> Result<(StatusCode, serde_json::Value), Box<dyn std::error::Error>> {
+    send_authed_with_headers(
+        app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        token,
+        &[("Idempotency-Key", key)],
+        Some(body),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn presign_idempotency_key_replays_ready_and_returns_410_on_revoked_or_expired() -> TestResult
+{
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let key = "media-idem-lifecycle-001";
+    let body = json!({
+        "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "doc.png",
+        "declared_size_bytes": 1_024, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+        "has_thumbnail": false
+    });
+    let (_, created) = presign_with_key(&harness.app, &token, key, body.clone()).await?;
+    let media_id = Uuid::parse_str(
+        created["media_id"]
+            .as_str()
+            .ok_or_else(|| "missing media_id".to_owned())?,
+    )?;
+
+    // Act 1: READY replays 200 OK
+    harness
+        .repo
+        .mark_ready(media_id, "image/png", 1_024, harness.clock.now_utc())
+        .await?;
+    let (st_ready, json_ready) = presign_with_key(&harness.app, &token, key, body.clone()).await?;
+    assert_eq!(st_ready, StatusCode::OK);
+    assert_eq!(json_ready["media_id"], created["media_id"]);
+
+    // Act 2: REVOKED, EXPIRED, and expires_at <= now all return 410 GONE (MEDIA_EXPIRED)
+    for status in ["REVOKED", "EXPIRED"] {
+        harness.repo.set_status(media_id, status).await;
+        let (st, json) = presign_with_key(&harness.app, &token, key, body.clone()).await?;
+        assert_eq!(st, StatusCode::GONE);
+        assert_eq!(json["error_code"], ErrorCode::MediaExpired.as_str());
+    }
+    harness.repo.set_status(media_id, "UPLOADING").await;
+    harness.clock.advance_secs(15 * 24 * 3600);
+    let fresh_token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let (st_ttl, json_ttl) = presign_with_key(&harness.app, &fresh_token, key, body).await?;
+    assert_eq!(st_ttl, StatusCode::GONE);
+    assert_eq!(json_ttl["error_code"], ErrorCode::MediaExpired.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn presign_rejects_invalid_idempotency_key_headers_with_400() -> TestResult {
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let today = harness.clock.now_utc().date_naive();
+    let body = json!({
+        "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo.png",
+        "declared_size_bytes": 512, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+        "has_thumbnail": false
+    });
+
+    // Act 1: > 128 chars, whitespace, and non-ASCII bytes -> 400 INVALID_INPUT
+    let too_long = "k".repeat(129);
+    let (st_long, json_long) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        &[("Idempotency-Key", too_long.as_str())],
+        Some(body.clone()),
+    )
+    .await?;
+    let (st_space, json_space) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        &[("Idempotency-Key", "bad key with space")],
+        Some(body.clone()),
+    )
+    .await?;
+    let non_ascii_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/media/presign-upload")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(
+            "Idempotency-Key",
+            header::HeaderValue::from_bytes(b"key-\xC3\xA9")?,
+        )
+        .body(Body::from(body.to_string()))?;
+    let non_ascii_resp = harness.app.clone().oneshot(non_ascii_req).await?;
+    let st_non_ascii = non_ascii_resp.status();
+
+    // Act 2: exact 128 printable ASCII chars succeeds with 201 CREATED
+    let exact_128 = "k".repeat(128);
+    let (st_ok, _) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        &[("Idempotency-Key", exact_128.as_str())],
+        Some(body),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(st_long, StatusCode::BAD_REQUEST);
+    assert_eq!(json_long["error_code"], ErrorCode::InvalidInput.as_str());
+    assert_eq!(st_space, StatusCode::BAD_REQUEST);
+    assert_eq!(json_space["error_code"], ErrorCode::InvalidInput.as_str());
+    assert_eq!(st_non_ascii, StatusCode::BAD_REQUEST);
+    assert_eq!(st_ok, StatusCode::CREATED);
+    assert_eq!(harness.repo.quota_used(user_id, today).await, 512);
     Ok(())
 }

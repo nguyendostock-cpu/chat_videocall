@@ -338,6 +338,7 @@ async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_n
             height: None,
             expires_at: Some(start + chrono::Duration::days(14)),
             created_at: start,
+            idempotency_key: None,
         })
         .await?;
     s3.repo

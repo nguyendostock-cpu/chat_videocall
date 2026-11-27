@@ -6,21 +6,21 @@ use tracing::{debug, warn};
 
 use crate::storage::StorageError;
 
-use super::commands::{WriteBatchConfig, WriteCommand};
-use super::{conversations_sql, maintenance_ops, messages_sql};
+use super::commands::{WriteBatchConfig, WriteCommand as Cmd};
+use super::{conversations_sql as csql, maintenance_ops as mops, messages_sql as msql};
 
 pub(super) fn writer_thread_loop(
     mut conn: Connection,
-    mut rx: mpsc::Receiver<WriteCommand>,
+    mut rx: mpsc::Receiver<Cmd>,
     config: WriteBatchConfig,
 ) {
     let chunk_size = config.normalized_chunk_size();
-    let auto_checkpoint_threshold = config.auto_checkpoint_writes.max(1);
-    let mut writes_since_checkpoint: usize = 0;
+    let auto_cp_threshold = config.auto_checkpoint_writes.max(1);
+    let mut writes_since_cp: usize = 0;
 
     while let Some(cmd) = rx.blocking_recv() {
-        if let WriteCommand::Shutdown { reply } = cmd {
-            let res = maintenance_ops::exec_wal_checkpoint(&conn, "PASSIVE").map(|_| ());
+        if let Cmd::Shutdown { reply } = cmd {
+            let res = mops::exec_wal_checkpoint(&conn, "PASSIVE").map(|_| ());
             drop(conn);
             let _ = reply.send(res);
             return;
@@ -31,34 +31,30 @@ pub(super) fn writer_thread_loop(
             cmd,
             chunk_size,
             &mut written_rows,
-            &mut writes_since_checkpoint,
+            &mut writes_since_cp,
         );
         if stop {
             break;
         }
-        writes_since_checkpoint = writes_since_checkpoint.saturating_add(written_rows);
-        if writes_since_checkpoint >= auto_checkpoint_threshold {
+        writes_since_cp = writes_since_cp.saturating_add(written_rows);
+        if writes_since_cp >= auto_cp_threshold {
             run_auto_passive_checkpoint(&conn);
-            writes_since_checkpoint = 0;
+            writes_since_cp = 0;
         }
     }
 }
 
 fn run_auto_passive_checkpoint(conn: &Connection) {
-    match maintenance_ops::exec_wal_checkpoint(conn, "PASSIVE") {
-        Ok(stats) => log_auto_checkpoint_ok(&stats),
+    match mops::exec_wal_checkpoint(conn, "PASSIVE") {
+        Ok(stats) => debug!(
+            target: "core_sdk::storage::writer",
+            busy = stats.busy,
+            log_pages = stats.log_pages,
+            checkpointed_pages = stats.checkpointed_pages,
+            "auto wal_checkpoint(PASSIVE) completed"
+        ),
         Err(err) => log_auto_checkpoint_err(&err),
     }
-}
-
-fn log_auto_checkpoint_ok(stats: &crate::storage::WalCheckpointStats) {
-    debug!(
-        target: "core_sdk::storage::writer",
-        busy = stats.busy,
-        log_pages = stats.log_pages,
-        checkpointed_pages = stats.checkpointed_pages,
-        "auto wal_checkpoint(PASSIVE) completed"
-    );
 }
 
 fn log_auto_checkpoint_err(err: &StorageError) {
@@ -82,317 +78,252 @@ fn reply_one<T>(
 
 fn handle_write_command(
     conn: &mut Connection,
-    cmd: WriteCommand,
+    cmd: Cmd,
     chunk_size: usize,
-    written_rows: &mut usize,
-    writes_since_checkpoint: &mut usize,
+    written: &mut usize,
+    writes_since_cp: &mut usize,
 ) -> bool {
     match cmd {
-        WriteCommand::CheckpointPassive { reply } => {
-            let res = maintenance_ops::exec_wal_checkpoint(conn, "PASSIVE");
+        Cmd::CheckpointPassive { reply } => {
+            let res = mops::exec_wal_checkpoint(conn, "PASSIVE");
             if res.is_ok() {
-                *writes_since_checkpoint = 0;
+                *writes_since_cp = 0;
             }
             let _ = reply.send(res);
             false
         }
-        WriteCommand::RunIdleMaintenance {
+        Cmd::RunIdleMaintenance {
             vacuum_pages,
             reply,
         } => {
-            let res = maintenance_ops::exec_idle_maintenance(conn, vacuum_pages);
+            let res = mops::exec_idle_maintenance(conn, vacuum_pages);
             if res.is_ok() {
-                *writes_since_checkpoint = 0;
+                *writes_since_cp = 0;
             }
             let _ = reply.send(res);
             false
         }
-        WriteCommand::RunIncrementalVacuumStep {
+        Cmd::RunIncrementalVacuumStep {
             pages,
             run_checkpoint,
             reply,
         } => {
-            let res = maintenance_ops::exec_incremental_vacuum_step(conn, pages, run_checkpoint);
+            let res = mops::exec_incremental_vacuum_step(conn, pages, run_checkpoint);
             if res.is_ok() && run_checkpoint {
-                *writes_since_checkpoint = 0;
+                *writes_since_cp = 0;
             }
             let _ = reply.send(res);
             false
         }
-        WriteCommand::Shutdown { reply } => {
-            let _ = reply.send(maintenance_ops::exec_wal_checkpoint(conn, "PASSIVE").map(|_| ()));
+        Cmd::Shutdown { reply } => {
+            let _ = reply.send(mops::exec_wal_checkpoint(conn, "PASSIVE").map(|_| ()));
             true
         }
         other => {
-            dispatch_meta_and_conv(conn, other, chunk_size, written_rows);
+            dispatch_meta_and_conv(conn, other, chunk_size, written);
             false
         }
     }
 }
 
-fn dispatch_meta_and_conv(
-    conn: &mut Connection,
-    cmd: WriteCommand,
-    chunk_size: usize,
-    written: &mut usize,
-) {
+fn dispatch_meta_and_conv(conn: &mut Connection, cmd: Cmd, chunk: usize, written: &mut usize) {
     match cmd {
-        WriteCommand::SetLocalMeta { key, value, reply } => {
-            reply_one(
-                conversations_sql::set_local_meta(conn, &key, &value),
-                reply,
-                written,
-            );
+        Cmd::SetLocalMeta { key, value, reply } => {
+            reply_one(csql::set_local_meta(conn, &key, &value), reply, written);
         }
-        WriteCommand::DeleteLocalMeta { key, reply } => {
-            reply_one(
-                conversations_sql::delete_local_meta(conn, &key),
-                reply,
-                written,
-            );
+        Cmd::DeleteLocalMeta { key, reply } => {
+            reply_one(csql::delete_local_meta(conn, &key), reply, written);
         }
-        WriteCommand::UpsertUserCache { user, reply } => {
-            reply_one(
-                conversations_sql::upsert_user_cache(conn, &user),
-                reply,
-                written,
-            );
+        Cmd::UpsertUserCache { user, reply } => {
+            reply_one(csql::upsert_user_cache(conn, &user), reply, written);
         }
-        WriteCommand::UpsertConversation { conv, reply } => {
-            reply_one(
-                conversations_sql::upsert_conversation(conn, &conv),
-                reply,
-                written,
-            );
+        Cmd::UpsertConversation { conv, reply } => {
+            reply_one(csql::upsert_conversation(conn, &conv), reply, written);
         }
-        WriteCommand::DeleteConversation {
-            conversation_id,
+        Cmd::DeleteConversation {
+            conversation_id: c,
             reply,
-        } => {
+        } => reply_one(csql::delete_conversation(conn, &c), reply, written),
+        Cmd::UpsertConversationMember { member, reply } => {
             reply_one(
-                conversations_sql::delete_conversation(conn, &conversation_id),
+                csql::upsert_conversation_member(conn, &member),
                 reply,
                 written,
             );
         }
-        other => dispatch_member_and_sync(conn, other, chunk_size, written),
+        Cmd::RemoveConversationMember {
+            conversation_id: c,
+            user_id: u,
+            reply,
+        } => reply_one(
+            csql::remove_conversation_member(conn, &c, &u),
+            reply,
+            written,
+        ),
+        Cmd::UpsertSyncState { state, reply } => {
+            reply_one(csql::upsert_sync_state(conn, &state), reply, written);
+        }
+        other => dispatch_message_command(conn, other, chunk, written),
     }
 }
 
-fn dispatch_member_and_sync(
-    conn: &mut Connection,
-    cmd: WriteCommand,
-    chunk_size: usize,
-    written: &mut usize,
-) {
+fn dispatch_message_command(conn: &mut Connection, cmd: Cmd, chunk: usize, written: &mut usize) {
     match cmd {
-        WriteCommand::UpsertConversationMember { member, reply } => {
-            reply_one(
-                conversations_sql::upsert_conversation_member(conn, &member),
-                reply,
-                written,
-            );
+        Cmd::InsertMessage { msg, reply } => {
+            reply_one(msql::insert_message(conn, &msg), reply, written);
         }
-        WriteCommand::RemoveConversationMember {
-            conversation_id,
-            user_id,
-            reply,
-        } => {
-            reply_one(
-                conversations_sql::remove_conversation_member(conn, &conversation_id, &user_id),
-                reply,
-                written,
-            );
-        }
-        WriteCommand::UpsertSyncState { state, reply } => {
-            reply_one(
-                conversations_sql::upsert_sync_state(conn, &state),
-                reply,
-                written,
-            );
-        }
-        other => dispatch_message_command(conn, other, chunk_size, written),
-    }
-}
-
-fn dispatch_message_command(
-    conn: &mut Connection,
-    cmd: WriteCommand,
-    chunk_size: usize,
-    written: &mut usize,
-) {
-    match cmd {
-        WriteCommand::InsertMessage { msg, reply } => {
-            reply_one(messages_sql::insert_message(conn, &msg), reply, written);
-        }
-        WriteCommand::UpsertMessagesBatch { messages, reply } => {
-            let res = messages_sql::exec_messages_batch(conn, &messages, chunk_size);
+        Cmd::UpsertMessagesBatch { messages, reply } => {
+            let res = msql::exec_messages_batch(conn, &messages, chunk);
             if let Ok(count) = res {
                 *written = count;
             }
             let _ = reply.send(res);
         }
-        WriteCommand::AckOptimisticMessage {
+        Cmd::AckOptimisticMessage {
             conversation_id: c,
             client_msg_id: cli,
             server_msg_id: srv,
             timeline_epoch: ep,
             seq_id: seq,
             reply,
-        } => {
-            reply_one(
-                messages_sql::ack_optimistic_message(conn, &c, &cli, &srv, ep, seq),
-                reply,
-                written,
-            );
-        }
-        WriteCommand::EditMessage {
+        } => reply_one(
+            msql::ack_optimistic_message(conn, &c, &cli, &srv, ep, seq),
+            reply,
+            written,
+        ),
+        Cmd::EditMessage {
             conversation_id: c,
             server_msg_id: srv,
             new_body_text: body,
             edited_at_ms: ts,
             new_metadata_json: meta,
             reply,
-        } => {
-            let r =
-                messages_sql::edit_message(conn, &c, &srv, body.as_deref(), ts, meta.as_deref());
-            reply_one(r, reply, written);
-        }
-        WriteCommand::RevokeMessage {
+        } => reply_one(
+            msql::edit_message(conn, &c, &srv, body.as_deref(), ts, meta.as_deref()),
+            reply,
+            written,
+        ),
+        Cmd::RevokeMessage {
             conversation_id: c,
             server_msg_id: srv,
             revoked_at_ms: ts,
             reply,
-        } => {
-            reply_one(
-                messages_sql::revoke_message(conn, &c, &srv, ts),
-                reply,
-                written,
-            );
-        }
-        other => dispatch_outbox_command(conn, other, written),
+        } => reply_one(msql::revoke_message(conn, &c, &srv, ts), reply, written),
+        other => dispatch_outbox_and_cache(conn, other, written),
     }
 }
 
-fn dispatch_outbox_command(conn: &mut Connection, cmd: WriteCommand, written: &mut usize) {
+fn dispatch_outbox_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usize) {
     match cmd {
-        WriteCommand::InsertTimelineMarker { marker, reply } => {
-            let res = messages_sql::insert_timeline_marker(conn, &marker);
+        Cmd::InsertTimelineMarker { marker, reply } => {
+            let res = msql::insert_timeline_marker(conn, &marker);
             if matches!(res, Ok(true)) {
                 *written = 1;
             }
             let _ = reply.send(res);
         }
-        WriteCommand::EnqueueOutbox { item, reply } => {
-            reply_one(messages_sql::enqueue_outbox(conn, &item), reply, written);
+        Cmd::EnqueueOutbox { item, reply } => {
+            reply_one(msql::enqueue_outbox(conn, &item), reply, written);
         }
-        WriteCommand::UpdateOutboxState {
+        Cmd::UpdateOutboxState {
             client_msg_id: cli,
             status: st,
             attempt_count: cnt,
             next_retry_at_ms: next,
             last_error_code: err,
             reply,
-        } => {
-            let r = messages_sql::update_outbox_state(conn, &cli, &st, cnt, next, err.as_deref());
-            reply_one(r, reply, written);
-        }
-        WriteCommand::DeleteOutboxItem {
-            client_msg_id,
+        } => reply_one(
+            msql::update_outbox_state(conn, &cli, &st, cnt, next, err.as_deref()),
             reply,
-        } => {
-            reply_one(
-                messages_sql::delete_outbox_item(conn, &client_msg_id),
-                reply,
-                written,
-            );
-        }
-        WriteCommand::BindUploadedMediaToOutbox {
+            written,
+        ),
+        Cmd::DeleteOutboxItem {
+            client_msg_id: cli,
+            reply,
+        } => reply_one(msql::delete_outbox_item(conn, &cli), reply, written),
+        Cmd::BindUploadedMediaToOutbox {
             conversation_id: c,
             client_msg_id: cli,
             media_id: mid,
             metadata_json: meta,
             payload_blob: blob,
             reply,
-        } => {
-            let r = messages_sql::bind_uploaded_media_to_outbox(conn, &c, &cli, &mid, &meta, &blob);
-            reply_one(r, reply, written);
-        }
+        } => reply_one(
+            msql::bind_uploaded_media_to_outbox(conn, &c, &cli, &mid, &meta, &blob),
+            reply,
+            written,
+        ),
         other => dispatch_cancel_and_cache(conn, other, written),
     }
 }
 
-fn dispatch_cancel_and_cache(conn: &mut Connection, cmd: WriteCommand, written: &mut usize) {
+fn dispatch_cancel_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usize) {
     match cmd {
-        WriteCommand::CancelPendingOutboxMessage {
+        Cmd::CancelPendingOutboxMessage {
+            client_msg_id: cli,
+            current_user_id: uid,
+            payload_type_filter: flt,
+            reply,
+        } => reply_one(
+            msql::cancel_pending_outbox_message(conn, &cli, uid.as_deref(), flt.as_deref()),
+            reply,
+            written,
+        ),
+        Cmd::CancelPendingOutboxMessageSync {
             client_msg_id: cli,
             current_user_id: uid,
             payload_type_filter: flt,
             reply,
         } => {
-            let r = messages_sql::cancel_pending_outbox_message(
-                conn,
-                &cli,
-                uid.as_deref(),
-                flt.as_deref(),
-            );
-            reply_one(r, reply, written);
-        }
-        WriteCommand::CancelPendingOutboxMessageSync {
-            client_msg_id: cli,
-            current_user_id: uid,
-            payload_type_filter: flt,
-            reply,
-        } => {
-            let res = messages_sql::cancel_pending_outbox_message(
-                conn,
-                &cli,
-                uid.as_deref(),
-                flt.as_deref(),
-            );
+            let res =
+                msql::cancel_pending_outbox_message(conn, &cli, uid.as_deref(), flt.as_deref());
             if res.is_ok() {
                 *written = 1;
             }
             let _ = reply.send(res);
         }
-        other => dispatch_cache_and_preview(conn, other, written),
-    }
-}
-
-fn dispatch_cache_and_preview(conn: &mut Connection, cmd: WriteCommand, written: &mut usize) {
-    match cmd {
-        WriteCommand::UpsertMediaCache { media, reply } => {
+        Cmd::UpsertMediaCache { media, reply } => {
+            reply_one(csql::upsert_media_cache(conn, &media), reply, written);
+        }
+        Cmd::EvictMediaCacheEntries { media_ids, reply } => {
+            let res = csql::evict_media_cache_entries(conn, &media_ids);
+            if let Ok(count) = res {
+                *written = count;
+            }
+            let _ = reply.send(res);
+        }
+        Cmd::DeleteMediaCacheEntry { media_id, reply } => {
             reply_one(
-                conversations_sql::upsert_media_cache(conn, &media),
+                csql::delete_media_cache_entry(conn, &media_id),
                 reply,
                 written,
             );
         }
-        WriteCommand::EvictMediaCacheEntries { media_ids, reply } => {
-            let res = conversations_sql::evict_media_cache_entries(conn, &media_ids);
-            if let Ok(count) = res {
-                *written = count;
-            }
-            let _ = reply.send(res);
-        }
-        WriteCommand::HealLegacyConversationPreviews {
+        other => dispatch_preview_command(conn, other, written),
+    }
+}
+
+fn dispatch_preview_command(conn: &mut Connection, cmd: Cmd, written: &mut usize) {
+    match cmd {
+        Cmd::HealLegacyConversationPreviews {
             current_user_id: uid,
             reply,
         } => {
-            let res = maintenance_ops::exec_heal_legacy_previews(conn, uid.as_deref());
+            let res = mops::exec_heal_legacy_previews(conn, uid.as_deref());
             if let Ok(count) = res {
                 *written = count;
             }
             let _ = reply.send(res);
         }
-        WriteCommand::RefreshConversationPreview {
+        Cmd::RefreshConversationPreview {
             conversation_id: c,
             current_user_id: uid,
             reply,
-        } => {
-            let r = maintenance_ops::exec_refresh_conversation_preview(conn, &c, uid.as_deref());
-            reply_one(r, reply, written);
-        }
+        } => reply_one(
+            mops::exec_refresh_conversation_preview(conn, &c, uid.as_deref()),
+            reply,
+            written,
+        ),
         _ => {}
     }
 }

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/platform/media_picker_bridge.dart';
+import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/sdk_media_extensions.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
@@ -43,8 +45,10 @@ class _ChatRoomDropPasteHostState extends ConsumerState<ChatRoomDropPasteHost> {
   StreamSubscription<DesktopDropEvent>? _dropSub;
   MediaPickerBridge? _subscribedBridge;
   List<ComposerAttachmentDraft> _drafts = const <ComposerAttachmentDraft>[];
+  final Set<ComposerAttachmentDraft> _inFlightDrafts = Set<ComposerAttachmentDraft>.identity();
   bool _isSendingMedia = false;
   bool _isDraggingOver = false;
+  int _sendEpoch = 0;
 
   @override
   void initState() {
@@ -62,7 +66,10 @@ class _ChatRoomDropPasteHostState extends ConsumerState<ChatRoomDropPasteHost> {
   void didUpdateWidget(covariant ChatRoomDropPasteHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversationId != widget.conversationId) {
+      _sendEpoch++;
       _clearAllDrafts();
+      _isSendingMedia = false;
+      _messageController.clear();
     }
     if ((!widget.enabled || _isSendingMedia) && _isDraggingOver) {
       setState(() => _isDraggingOver = false);
@@ -74,7 +81,9 @@ class _ChatRoomDropPasteHostState extends ConsumerState<ChatRoomDropPasteHost> {
     unawaited(_dropSub?.cancel());
     final bridge = _subscribedBridge ?? MediaPickerBridge();
     for (final draft in _drafts) {
-      draft.cleanupStagingIfNeeded(bridge);
+      if (!_inFlightDrafts.contains(draft)) {
+        draft.cleanupStagingIfNeeded(bridge);
+      }
     }
     _messageController.dispose();
     super.dispose();
@@ -109,7 +118,9 @@ class _ChatRoomDropPasteHostState extends ConsumerState<ChatRoomDropPasteHost> {
     if (mounted) setState(() {});
     final bridge = ref.read(mediaPickerBridgeProvider);
     for (final draft in prev) {
-      draft.cleanupStagingIfNeeded(bridge);
+      if (!_inFlightDrafts.contains(draft)) {
+        draft.cleanupStagingIfNeeded(bridge);
+      }
     }
   }
 
@@ -163,26 +174,52 @@ class _ChatRoomDropPasteHostState extends ConsumerState<ChatRoomDropPasteHost> {
       return;
     }
     if (_isSendingMedia || !_drafts.every((d) => d.canSend)) return;
+    final originConversationId = widget.conversationId;
+    final bridge = ref.read(mediaPickerBridgeProvider);
+    final extendedSdk = ref.read(chatMediaExtendedSdkProvider);
+    final coreSdk = ref.read(chatCoreSdkProvider);
+    final trimmed = text.trim();
+    final firstCaption = trimmed.isEmpty ? null : trimmed;
     final batch = List<ComposerAttachmentDraft>.of(_drafts);
+    final sendEpoch = _sendEpoch;
+    _inFlightDrafts.addAll(batch);
     setState(() => _isSendingMedia = true);
-    var remaining = batch;
-    var captionConsumed = false;
+    var sentCount = 0;
     try {
-      final outcome = await dispatchAttachmentBatchSend(
-        drafts: batch,
-        send: widget.onSendMedia,
-        bridge: ref.read(mediaPickerBridgeProvider),
-        rawCaption: text,
-      );
-      remaining = outcome.remaining;
-      captionConsumed = outcome.captionConsumed;
+      for (var i = 0; i < batch.length; i++) {
+        final draft = batch[i];
+        final itemCaption = i == 0 ? firstCaption : null;
+        final sent = (mounted && widget.conversationId == originConversationId)
+            ? await widget.onSendMedia(
+                draft.file.path,
+                caption: itemCaption,
+                preserveOriginalQuality: draft.preserveOriginalQuality,
+              )
+            : await sendMediaAttachmentToConversation(
+                conversationId: originConversationId,
+                draft: draft,
+                extendedSdk: extendedSdk,
+                coreSdk: coreSdk,
+                caption: itemCaption,
+              );
+        if (!sent) break;
+        sentCount++;
+        _inFlightDrafts.remove(draft);
+        draft.cleanupStagingIfNeeded(bridge);
+      }
     } finally {
-      if (mounted) {
+      final remaining = batch.sublist(sentCount);
+      _inFlightDrafts.removeAll(remaining);
+      if (mounted && widget.conversationId == originConversationId && _sendEpoch == sendEpoch) {
         setState(() {
           _isSendingMedia = false;
           _drafts = remaining;
-          if (captionConsumed) _messageController.clear();
+          if (sentCount > 0 || remaining.isEmpty) _messageController.clear();
         });
+      } else {
+        for (final draft in remaining) {
+          draft.cleanupStagingIfNeeded(bridge);
+        }
       }
     }
   }

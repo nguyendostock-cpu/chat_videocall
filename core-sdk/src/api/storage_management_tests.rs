@@ -24,7 +24,7 @@ use super::dto::{ClientPlatform, CoreEvent, CoreInitConfig};
 use super::dto_auth::LoginInput;
 use super::dto_storage::{StorageAlertLevelDto, StorageCleanupPlanDto, StoragePolicyDto};
 use super::error::CoreErrorCode;
-use super::media::cancel_media_transfer;
+use super::media::{cancel_media_transfer, send_media_file_with_options};
 use super::phase4_backup::{
     export_encrypted_backup, import_encrypted_backup, lan_transfer_start_receiver,
 };
@@ -626,6 +626,104 @@ async fn invalid_staging_dir_path_is_rejected_by_inspect_and_cleanup() {
         cancel_media_transfer("../evil".to_owned()).expect_err("cancel must reject traversal id");
     assert_eq!(cancel_err.code, CoreErrorCode::InvalidInput);
 
+    shutdown_runtime().await.expect("shutdown");
+}
+
+async fn assert_pinned_breakdown_and_cleanup_protect(staged_path: &Path, thumb_path: &Path) {
+    let bd = inspect_storage_breakdown(Some(100 * 1024 * 1024), None)
+        .await
+        .expect("breakdown");
+    assert!(bd.images_bytes > 0 && bd.thumbnails_bytes > 0);
+    assert_eq!(
+        (bd.recoverable_under_14d_bytes, bd.local_only_over_14d_bytes),
+        (0, 0)
+    );
+    assert_eq!(bd.per_conversation.len(), 1);
+    assert_eq!(
+        (
+            bd.per_conversation[0].recoverable_under_14d_bytes,
+            bd.per_conversation[0].local_only_over_14d_bytes,
+            bd.per_conversation[0].item_count
+        ),
+        (0, 0, 1)
+    );
+    assert!(bd.per_conversation[0].total_bytes > 0);
+
+    let cleaned = execute_storage_cleanup(StorageCleanupPlanDto {
+        clean_orphans_and_temp: true,
+        clean_recoverable_media_under_14d: true,
+        clean_local_only_media_over_14d: true,
+        explicit_permanent_loss_ack: true,
+        optimize_sqlite_in_place: false,
+        conversation_id_filter: None,
+        staging_dir_path: None,
+    })
+    .await
+    .expect("cleanup");
+    assert_eq!(
+        (
+            cleaned.freed_orphans_bytes,
+            cleaned.freed_recoverable_media_bytes,
+            cleaned.freed_local_only_media_bytes,
+            cleaned.evicted_entries
+        ),
+        (0, 0, 0, 0)
+    );
+    assert!(staged_path.exists() && thumb_path.exists());
+}
+
+#[tokio::test]
+async fn pinned_staged_outbox_media_is_protected_and_oversized_caption_rejects_before_staging() {
+    let _lock = runtime_test_lock().lock().await;
+    let dir = tempdir().expect("tempdir");
+    init_storage_test_runtime(dir.path(), "http://127.0.0.1:9").await;
+    seed_conv_and_text("c-pin", "Pinned Room", "seed").await;
+
+    let src_img = dir.path().join("staged_photo.png");
+    let img = image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_fn(64, 64, |_, _| {
+        image::Rgb([80, 120, 200])
+    });
+    img.save(&src_img).expect("save png");
+
+    let cap_err = send_media_file_with_options(
+        "c-pin".to_owned(),
+        src_img.to_string_lossy().into_owned(),
+        Some("a".repeat(16_385)),
+        false,
+    )
+    .await
+    .expect_err("caption > 16384 must fail");
+    assert_eq!(cap_err.code, CoreErrorCode::PayloadTooLarge);
+    let cache_dir = dir.path().join("media_cache");
+    assert!(!cache_dir.exists() || fs::read_dir(&cache_dir).expect("dir").next().is_none());
+
+    let msg = send_media_file_with_options(
+        "c-pin".to_owned(),
+        src_img.to_string_lossy().into_owned(),
+        Some("pending offline".to_owned()),
+        false,
+    )
+    .await
+    .expect("stage offline media");
+    let cli_id = msg.client_msg_id.expect("client_msg_id");
+    let row = get_runtime()
+        .expect("rt")
+        .storage()
+        .reader()
+        .get_media_cache_by_id(&cli_id)
+        .await
+        .expect("q")
+        .expect("staged cache row");
+    assert!(row.pinned);
+    assert_eq!(
+        (row.origin_kind.as_str(), row.expires_at_ms),
+        ("STAGED_OUTBOX", None)
+    );
+    let staged_path = PathBuf::from(row.local_path.expect("local_path"));
+    let thumb_path = PathBuf::from(row.thumbnail_path.expect("thumb_path"));
+    assert!(staged_path.exists() && thumb_path.exists());
+
+    assert_pinned_breakdown_and_cleanup_protect(&staged_path, &thumb_path).await;
     shutdown_runtime().await.expect("shutdown");
 }
 

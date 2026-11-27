@@ -667,3 +667,380 @@ async fn outbox_staged_media_uploads_once_binds_media_id_and_retries_ws_without_
         (Some("srv-media-77"), SEND_STATUS_SENT)
     );
 }
+
+async fn read_mock_http_req(sock: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt as _;
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0_u8; 4096];
+    let mut body_start = None;
+    let mut content_len = 0_usize;
+    loop {
+        let n = sock.read(&mut tmp).await.expect("read");
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if body_start.is_none()
+            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            let head = String::from_utf8_lossy(&buf[..pos]).into_owned();
+            content_len = head
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            body_start = Some(pos + 4);
+        }
+        if let Some(start) = body_start
+            && buf.len() >= start + content_len
+        {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf[..body_start.unwrap_or(buf.len())]).into_owned()
+}
+
+fn make_test_media_svc(
+    addr: std::net::SocketAddr,
+    name: &str,
+    storage: LocalStorage,
+    cache_dir: std::path::PathBuf,
+) -> crate::media::MediaTransferService {
+    use crate::media::MediaTransferService;
+    use crate::secrets::{KeyringSecretStore, SecretString};
+    use crate::transport::{HttpClient, HttpClientConfig};
+
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback(name));
+    let http =
+        HttpClient::new(&HttpClientConfig::new(format!("http://{addr}")), secrets).expect("http");
+    http.set_session_credentials(Some(SecretString::new("jwt-t")), Some("dev-t".to_owned()));
+    MediaTransferService::new(http, storage, cache_dir, None).expect("ms")
+}
+
+async fn write_http_resp(sock: &mut tokio::net::TcpStream, status: &str, body: &str) {
+    use tokio::io::AsyncWriteExt as _;
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    sock.write_all(resp.as_bytes()).await.expect("write resp");
+}
+
+async fn serve_batch_five_uploads(
+    listener: tokio::net::TcpListener,
+    addr: std::net::SocketAddr,
+    presign_hits: Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::Ordering;
+    let mut next_id = 0_usize;
+    for _ in 0..15_usize {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let head = read_mock_http_req(&mut sock).await;
+        if head.starts_with("POST /api/v1/media/presign-upload ") {
+            next_id += 1;
+            presign_hits.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let mid = format!("srv-batch-{next_id}");
+            let body = format!(
+                r#"{{"media_id":"{mid}","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://{addr}/api/v1/media/{mid}/stream","required_headers":{{}},"expires_at":"2026-12-01T00:00:00Z"}}"#
+            );
+            write_http_resp(&mut sock, "201 Created", &body).await;
+        } else if head.starts_with("PUT /api/v1/media/") {
+            write_http_resp(&mut sock, "200 OK", "").await;
+        } else if head.starts_with("POST /api/v1/media/") {
+            let mid = head
+                .split_whitespace()
+                .nth(1)
+                .and_then(|p| p.strip_prefix("/api/v1/media/"))
+                .and_then(|p| p.strip_suffix("/complete"))
+                .expect("mid");
+            let body = format!(
+                r#"{{"media_id":"{mid}","detected_mime":"application/pdf","actual_size_bytes":16,"status":"READY"}}"#
+            );
+            write_http_resp(&mut sock, "200 OK", &body).await;
+        }
+    }
+}
+
+async fn stage_and_enqueue_pdf_item(
+    dir: &std::path::Path,
+    media_svc: &crate::media::MediaTransferService,
+    dispatcher: &OutboxDispatcher,
+    cid: &str,
+    payload: &[u8],
+    now_ms: i64,
+) -> crate::media::StagedMediaArtifact {
+    use super::StagedOutboundMedia;
+    use crate::media::StageOutboundMediaParams;
+
+    let src = dir.join(format!("{cid}.pdf"));
+    tokio::fs::write(&src, payload).await.expect("pdf");
+    let staged = media_svc
+        .stage_outbound_media(StageOutboundMediaParams {
+            client_msg_id: cid.to_owned(),
+            conversation_id: "room-a".to_owned(),
+            local_file_path: src,
+            preserve_original_quality: false,
+            now_ms,
+        })
+        .await
+        .expect("stage");
+    let _ = dispatcher
+        .enqueue_staged_media_message(
+            "room-a",
+            "u1",
+            StagedOutboundMedia {
+                client_msg_id: cid.to_owned(),
+                file_name: staged.file_name.clone(),
+                mime_type: staged.mime_type.clone(),
+                size_bytes: staged.size_bytes,
+                width: 0,
+                height: 0,
+                has_thumbnail: false,
+                staged_file_path: staged.staged_path.to_string_lossy().into_owned(),
+            },
+            None,
+            None,
+            now_ms,
+        )
+        .await
+        .expect("enqueue");
+    staged
+}
+
+async fn assert_monotonic_send_status(storage: &LocalStorage, msg: &crate::storage::MessageRow) {
+    let mut stale = seed_sent_text_record(
+        "room-a",
+        msg.server_msg_id.as_deref().unwrap_or("srv"),
+        &msg.client_msg_id,
+        msg.timeline_epoch,
+        msg.seq_id.expect("seq"),
+        "",
+        msg.created_at_ms,
+    );
+    stale.send_status = SEND_STATUS_FAILED_NO_PERMISSION.to_owned();
+    let _ = storage
+        .writer()
+        .upsert_messages_batch(vec![stale])
+        .await
+        .expect("upsert stale");
+    let reloaded = storage
+        .reader()
+        .get_message_by_client_id("room-a", &msg.client_msg_id)
+        .await
+        .expect("reload")
+        .expect("present");
+    assert_eq!(reloaded.send_status, SEND_STATUS_SENT);
+}
+
+#[tokio::test]
+async fn concurrent_five_item_drain_uploads_once_with_zero_failures_and_monotonic_send_status() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    let (dir, storage) = setup_storage().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let presign_hits = Arc::new(AtomicUsize::new(0));
+    let srv = tokio::spawn(serve_batch_five_uploads(
+        listener,
+        addr,
+        Arc::clone(&presign_hits),
+    ));
+
+    let media_svc = make_test_media_svc(addr, "batch-5", storage.clone(), dir.path().join("cache"));
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None)
+        .with_media_service(media_svc.clone());
+    for i in 1..=5_i64 {
+        let _ = stage_and_enqueue_pdf_item(
+            dir.path(),
+            &media_svc,
+            &dispatcher,
+            &format!("cli-batch-{i}"),
+            format!("%PDF-1.7 item-{i:02}").as_bytes(),
+            10_000 + i,
+        )
+        .await;
+    }
+
+    let transport = Arc::new(MockOutboxTransport::default());
+    let mut handles = Vec::new();
+    for _ in 0..5_usize {
+        let (d, t) = (dispatcher.clone(), Arc::clone(&transport));
+        handles.push(tokio::spawn(async move {
+            d.drain_ready(t.as_ref(), 20_000, 20).await.expect("drain")
+        }));
+    }
+    let (mut sent, mut perm) = (0_usize, 0_usize);
+    for h in handles {
+        let r = h.await.expect("join");
+        sent += r.sent_count;
+        perm += r.permanent_failed_count;
+    }
+    srv.await.expect("srv");
+    assert_eq!((sent, perm, presign_hits.load(Ordering::SeqCst)), (5, 0, 5));
+
+    let committed = storage
+        .reader()
+        .get_messages_page("room-a", None, PageDirection::Older, 10)
+        .await
+        .expect("page");
+    assert_eq!(committed.len(), 5);
+    assert!(committed.iter().all(|m| m.send_status == SEND_STATUS_SENT));
+    assert_monotonic_send_status(&storage, &committed[0]).await;
+}
+
+async fn serve_crash_window_b_mock(listener: tokio::net::TcpListener, addr: std::net::SocketAddr) {
+    let mut put_calls = 0_usize;
+    for _ in 0..6_usize {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let head = read_mock_http_req(&mut sock).await;
+        if head.starts_with("POST /api/v1/media/presign-upload ") {
+            let body = format!(
+                r#"{{"media_id":"srv-crash-b","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://{addr}/api/v1/media/srv-crash-b/stream","required_headers":{{}},"expires_at":"2026-12-01T00:00:00Z"}}"#
+            );
+            write_http_resp(&mut sock, "200 OK", &body).await;
+        } else if head.starts_with("PUT /api/v1/media/srv-crash-b/stream ") {
+            put_calls += 1;
+            let status = if put_calls == 1 {
+                "200 OK"
+            } else {
+                "409 Conflict"
+            };
+            write_http_resp(&mut sock, status, "").await;
+        } else if head.starts_with("POST /api/v1/media/srv-crash-b/complete ") {
+            let body = r#"{"media_id":"srv-crash-b","detected_mime":"application/pdf","actual_size_bytes":22,"status":"READY"}"#;
+            write_http_resp(&mut sock, "200 OK", body).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn crash_window_b_preserves_staged_file_recovers_on_409_put_and_deletes_after_bind() {
+    use crate::media::UploadStagedMediaParams;
+
+    let (dir, storage) = setup_storage().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(serve_crash_window_b_mock(listener, addr));
+
+    let media_svc = make_test_media_svc(addr, "crash-b", storage.clone(), dir.path().join("cache"));
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None)
+        .with_media_service(media_svc.clone());
+    let staged = stage_and_enqueue_pdf_item(
+        dir.path(),
+        &media_svc,
+        &dispatcher,
+        "cli-crash-b",
+        b"%PDF-1.7 crash-windowb",
+        10_000,
+    )
+    .await;
+
+    let first_up = media_svc
+        .upload_staged_media(UploadStagedMediaParams {
+            client_msg_id: "cli-crash-b".to_owned(),
+            conversation_id: "room-a".to_owned(),
+            staged_file_path: staged.staged_path.clone(),
+            file_name: staged.file_name.clone(),
+            media_kind: "FILE".to_owned(),
+            width: None,
+            height: None,
+            thumbnail_path: None,
+            now_ms: 10_100,
+        })
+        .await
+        .expect("run 1 upload");
+    assert!(staged.staged_path.exists());
+
+    let transport = Arc::new(MockOutboxTransport::default());
+    let report = dispatcher
+        .drain_ready(transport.as_ref(), 10_500, 10)
+        .await
+        .expect("restart drain");
+    srv.await.expect("srv");
+
+    assert_eq!((report.sent_count, report.permanent_failed_count), (1, 0));
+    assert!(!staged.staged_path.exists());
+    assert!(first_up.local_path.exists());
+}
+
+async fn serve_late_cancel_mock(
+    listener: tokio::net::TcpListener,
+    addr: std::net::SocketAddr,
+    storage: LocalStorage,
+) {
+    for _ in 0..3_usize {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let head = read_mock_http_req(&mut sock).await;
+        if head.starts_with("POST /api/v1/media/presign-upload ") {
+            let body = format!(
+                r#"{{"media_id":"srv-late-cancel","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://{addr}/api/v1/media/srv-late-cancel/stream","required_headers":{{}},"expires_at":"2026-12-01T00:00:00Z"}}"#
+            );
+            write_http_resp(&mut sock, "200 OK", &body).await;
+        } else if head.starts_with("PUT /api/v1/media/srv-late-cancel/stream ") {
+            write_http_resp(&mut sock, "200 OK", "").await;
+        } else if head.starts_with("POST /api/v1/media/srv-late-cancel/complete ") {
+            let _ = storage
+                .writer()
+                .cancel_pending_outbox_message(
+                    "cli-late-cancel",
+                    Some("u1".to_owned()),
+                    Some("SEND_MEDIA".to_owned()),
+                )
+                .await
+                .expect("cancel during complete");
+            let body = r#"{"media_id":"srv-late-cancel","detected_mime":"application/pdf","actual_size_bytes":20,"status":"READY"}"#;
+            write_http_resp(&mut sock, "200 OK", body).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn late_cancel_during_complete_cleans_up_uploaded_files_and_media_cache_row() {
+    let (dir, storage) = setup_storage().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(serve_late_cancel_mock(listener, addr, storage.clone()));
+
+    let cache_dir = dir.path().join("cache");
+    let media_svc = make_test_media_svc(addr, "late-cancel", storage.clone(), cache_dir.clone());
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None)
+        .with_media_service(media_svc.clone());
+    let _ = stage_and_enqueue_pdf_item(
+        dir.path(),
+        &media_svc,
+        &dispatcher,
+        "cli-late-cancel",
+        b"%PDF-1.7 late-cancel",
+        10_000,
+    )
+    .await;
+
+    let transport = Arc::new(MockOutboxTransport::default());
+    let report = dispatcher
+        .drain_ready(transport.as_ref(), 10_500, 10)
+        .await
+        .expect("drain");
+    srv.await.expect("srv");
+
+    assert_eq!((report.sent_count, report.permanent_failed_count), (0, 0));
+    assert!(
+        storage
+            .reader()
+            .get_media_cache_by_id("srv-late-cancel")
+            .await
+            .expect("q")
+            .is_none()
+    );
+    let remaining: Vec<_> = std::fs::read_dir(&cache_dir).expect("dir").collect();
+    assert!(remaining.is_empty());
+}

@@ -177,7 +177,12 @@ class _StorageCleanupConsentDialogState extends State<StorageCleanupConsentDialo
               _tp(
                 _S.perRoomFilterLabel,
                 'room',
-                safeConversationTitle(title: room?.title ?? fid, isGroup: false),
+                safeConversationTitle(
+                  title: room?.title ?? fid,
+                  isGroup: false,
+                  fallbackIfEmpty:
+                      widget.locale == L10nKeys.localeEn ? 'Conversation' : 'Cuộc trò chuyện',
+                ),
               ),
               style: theme.textTheme.labelMedium?.copyWith(color: colors.primary),
             ),

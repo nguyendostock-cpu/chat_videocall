@@ -6,6 +6,7 @@ mod download;
 pub mod origin_auth;
 mod stream_io;
 mod upload;
+mod upload_helpers;
 pub mod validation;
 
 use std::fmt;
@@ -195,10 +196,11 @@ impl MediaTransferService {
         params: StageOutboundMediaParams,
     ) -> Result<StagedMediaArtifact, TransportError> {
         validate_media_id(&params.client_msg_id)?;
-        upload::validate_file_size_limit(&params.local_file_path, MAX_MEDIA_FILE_BYTES).await?;
+        upload_helpers::validate_file_size_limit(&params.local_file_path, MAX_MEDIA_FILE_BYTES)
+            .await?;
         self.ensure_cache_dir().await?;
 
-        let raw_name = upload::extract_file_name(&params.local_file_path);
+        let raw_name = upload_helpers::extract_file_name(&params.local_file_path);
         let is_image = is_raster_image_extension(&params.local_file_path)
             || is_gif_file(&params.local_file_path);
         let artifact = if is_image {
@@ -226,7 +228,7 @@ impl MediaTransferService {
             params.preserve_original_quality,
         )
         .await?;
-        let final_name = upload::replace_extension(raw_name, &san.extension);
+        let final_name = upload_helpers::replace_extension(raw_name, &san.extension);
         let staged_path = build_contained_cache_path(
             &self.cache_dir,
             &format!(
@@ -293,8 +295,7 @@ impl MediaTransferService {
         })?;
         assert_finalized_cache_path(&self.cache_dir, &staged_path)?;
         let (sha256_hex, size_bytes) = compute_file_sha256_streaming(&staged_path).await?;
-        let (media_kind, mime_type) =
-            upload::infer_non_image_kind_and_mime(&params.local_file_path);
+        let (media_kind, mime_type) = infer_non_image_kind_and_mime(&params.local_file_path);
         Ok(StagedMediaArtifact {
             file_name: raw_name.to_owned(),
             media_kind: media_kind.to_owned(),
@@ -332,11 +333,11 @@ impl MediaTransferService {
                 last_accessed_at_ms: params.now_ms,
                 media_kind: art.media_kind.clone(),
                 usage_scope: "MESSAGE".to_owned(),
-                origin_kind: "UPLOADED".to_owned(),
-                expires_at_ms: Some(params.now_ms.saturating_add(MESSAGE_MEDIA_TTL_MS)),
+                origin_kind: "STAGED_OUTBOX".to_owned(),
+                expires_at_ms: None,
                 sha256_hex: Some(art.sha256_hex.clone()),
                 is_encrypted: false,
-                pinned: false,
+                pinned: true,
             })
             .await?;
         Ok(())
@@ -365,6 +366,26 @@ impl MediaTransferService {
                 local_path,
             });
         }
+    }
+}
+
+fn infer_non_image_kind_and_mime(path: &Path) -> (&'static str, &'static str) {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("mp4") => ("VIDEO", "video/mp4"),
+        Some("mov") => ("VIDEO", "video/quicktime"),
+        Some("webm") => ("VIDEO", "video/webm"),
+        Some("mkv") => ("VIDEO", "video/x-matroska"),
+        Some("mp3") => ("AUDIO", "audio/mpeg"),
+        Some("ogg" | "opus") => ("AUDIO", "audio/ogg"),
+        Some("wav") => ("AUDIO", "audio/wav"),
+        Some("m4a") => ("AUDIO", "audio/mp4"),
+        Some("pdf") => ("FILE", "application/pdf"),
+        _ => ("FILE", "application/octet-stream"),
     }
 }
 

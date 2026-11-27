@@ -236,22 +236,26 @@ impl MediaUsageAccumulator {
         self.add_by_kind(row, main_bytes);
         self.thumbnails_bytes = self.thumbnails_bytes.saturating_add(thumb_bytes);
 
-        let recoverable = is_recoverable_under_14d(row, now_ms);
-        if recoverable {
-            self.recoverable_under_14d_bytes =
-                self.recoverable_under_14d_bytes.saturating_add(row_total);
-        } else {
-            self.local_only_over_14d_bytes =
-                self.local_only_over_14d_bytes.saturating_add(row_total);
+        let recoverable = !row.pinned && is_recoverable_under_14d(row, now_ms);
+        if !row.pinned {
+            if recoverable {
+                self.recoverable_under_14d_bytes =
+                    self.recoverable_under_14d_bytes.saturating_add(row_total);
+            } else {
+                self.local_only_over_14d_bytes =
+                    self.local_only_over_14d_bytes.saturating_add(row_total);
+            }
         }
 
         if let Some(ref conv_id) = row.conversation_id {
             let entry = self.per_conv.entry(conv_id.clone()).or_insert((0, 0, 0, 0));
             entry.0 = entry.0.saturating_add(row_total);
-            if recoverable {
-                entry.1 = entry.1.saturating_add(row_total);
-            } else {
-                entry.2 = entry.2.saturating_add(row_total);
+            if !row.pinned {
+                if recoverable {
+                    entry.1 = entry.1.saturating_add(row_total);
+                } else {
+                    entry.2 = entry.2.saturating_add(row_total);
+                }
             }
             entry.3 = entry.3.saturating_add(1);
         }

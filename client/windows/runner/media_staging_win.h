@@ -24,12 +24,6 @@ flutter::EncodableValue BuildPayload(const std::wstring& wide_path,
                                      bool is_staging);
 bool CleanupStagingFile(const std::wstring& candidate);
 bool StreamCopyFile(const std::wstring& src, const std::wstring& dst);
-bool WriteDibToBmpFile(const void* dib_ptr,
-                       size_t dib_size,
-                       const std::wstring& dest_path,
-                       int64_t max_bytes,
-                       int64_t* out_written,
-                       bool* out_too_large);
 
 }  // namespace media_staging_win
 

@@ -9,7 +9,7 @@ use prost::Message as _;
 use rusqlite::{OptionalExtension as _, params};
 
 use crate::media::{UploadStagedMediaParams, UploadedMediaResult};
-use crate::storage::OutboxItemRow;
+use crate::storage::{OutboxItemRow, safe_remove_sandboxed_file};
 use crate::transport::{CoreErrorCode, SdkEvent, TransportError};
 
 use super::dispatcher::OutboxDispatcher;
@@ -23,6 +23,12 @@ const SQL_OUTBOX_ITEM_EXISTS: &str = "SELECT 1 FROM outbox_queue WHERE client_ms
 pub(super) enum PreparedMediaDispatch {
     Ready(Box<proto::WirePayload>),
     Cancelled,
+}
+
+struct StagedCleanupPaths {
+    cache_dir: PathBuf,
+    staged_file_path: PathBuf,
+    staged_thumb_path: Option<PathBuf>,
 }
 
 impl OutboxDispatcher {
@@ -53,6 +59,11 @@ impl OutboxDispatcher {
         let upload_params = self
             .build_staged_upload_params(item, PathBuf::from(local_path_str), now_ms)
             .await?;
+        let cleanup = StagedCleanupPaths {
+            cache_dir: media_svc.cache_dir().to_path_buf(),
+            staged_file_path: upload_params.staged_file_path.clone(),
+            staged_thumb_path: upload_params.thumbnail_path.clone(),
+        };
         let file_name = upload_params.file_name.clone();
         let uploaded = match media_svc.upload_staged_media(upload_params).await {
             Ok(res) => res,
@@ -65,7 +76,7 @@ impl OutboxDispatcher {
             Err(err) => return Err(err),
         };
         req.media_id.clone_from(&uploaded.media_id);
-        self.bind_completed_media(item, req, &uploaded, file_name)
+        self.bind_completed_media(item, req, &uploaded, file_name, &cleanup)
             .await
     }
 
@@ -75,6 +86,7 @@ impl OutboxDispatcher {
         req: proto::SendMessageRequest,
         uploaded: &UploadedMediaResult,
         file_name: String,
+        cleanup: &StagedCleanupPaths,
     ) -> Result<PreparedMediaDispatch, TransportError> {
         let is_e2ee = self
             .find_message_by_conv_and_client_id(&item.conversation_id, &item.client_msg_id)
@@ -105,8 +117,10 @@ impl OutboxDispatcher {
             )
             .await?;
         if !bound {
+            self.cleanup_late_cancelled_upload(uploaded, cleanup).await;
             return Ok(PreparedMediaDispatch::Cancelled);
         }
+        cleanup_post_bind_staged_files(uploaded, cleanup);
         self.emit_event(SdkEvent::MessageUpserted {
             conversation_id: item.conversation_id.clone(),
             client_msg_id: item.client_msg_id.clone(),
@@ -117,6 +131,28 @@ impl OutboxDispatcher {
         Ok(PreparedMediaDispatch::Ready(Box::new(proto::WirePayload {
             body: Some(wire_payload::Body::SendMessageRequest(req)),
         })))
+    }
+
+    async fn cleanup_late_cancelled_upload(
+        &self,
+        uploaded: &UploadedMediaResult,
+        cleanup: &StagedCleanupPaths,
+    ) {
+        let _ = safe_remove_sandboxed_file(&cleanup.cache_dir, &uploaded.local_path);
+        if let Some(ref thumb) = uploaded.thumbnail_path {
+            let _ = safe_remove_sandboxed_file(&cleanup.cache_dir, thumb);
+        }
+        let _ = safe_remove_sandboxed_file(&cleanup.cache_dir, &cleanup.staged_file_path);
+        if let Some(ref st_thumb) = cleanup.staged_thumb_path
+            && uploaded.thumbnail_path.as_ref() != Some(st_thumb)
+        {
+            let _ = safe_remove_sandboxed_file(&cleanup.cache_dir, st_thumb);
+        }
+        let _ = self
+            .storage
+            .writer()
+            .delete_media_cache_entry(&uploaded.media_id)
+            .await;
     }
 
     async fn build_staged_upload_params(
@@ -287,6 +323,17 @@ impl OutboxDispatcher {
                 .await?;
         }
         Ok(())
+    }
+}
+
+fn cleanup_post_bind_staged_files(uploaded: &UploadedMediaResult, cleanup: &StagedCleanupPaths) {
+    if cleanup.staged_file_path != uploaded.local_path {
+        let _ = safe_remove_sandboxed_file(&cleanup.cache_dir, &cleanup.staged_file_path);
+    }
+    if let Some(ref st_thumb) = cleanup.staged_thumb_path
+        && uploaded.thumbnail_path.as_ref() != Some(st_thumb)
+    {
+        let _ = safe_remove_sandboxed_file(&cleanup.cache_dir, st_thumb);
     }
 }
 

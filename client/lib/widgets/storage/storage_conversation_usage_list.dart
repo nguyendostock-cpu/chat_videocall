@@ -66,6 +66,7 @@ class StorageConversationUsageList extends StatelessWidget {
                     if (i > 0) const Divider(height: AppSpacing.md),
                     _RoomRow(
                       item: conversations[i],
+                      locale: locale,
                       cleanLabel: _t(L10nStorageMessages.perRoomCleanAction),
                       metaText: _tp(L10nStorageMessages.perRoomItemMeta, <String, String>{
                         'count': '${conversations[i].itemCount}',
@@ -88,6 +89,7 @@ class StorageConversationUsageList extends StatelessWidget {
 class _RoomRow extends StatelessWidget {
   const _RoomRow({
     required this.item,
+    required this.locale,
     required this.cleanLabel,
     required this.metaText,
     required this.minTarget,
@@ -95,6 +97,7 @@ class _RoomRow extends StatelessWidget {
   });
 
   final ConversationStorageUsage item;
+  final String locale;
   final String cleanLabel;
   final String metaText;
   final double minTarget;
@@ -104,7 +107,11 @@ class _RoomRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final cleanTitle = safeConversationTitle(title: item.title, isGroup: false);
+    final cleanTitle = safeConversationTitle(
+      title: item.title,
+      isGroup: false,
+      fallbackIfEmpty: locale == L10nKeys.localeEn ? 'Conversation' : 'Cuộc trò chuyện',
+    );
 
     return Row(
       children: <Widget>[

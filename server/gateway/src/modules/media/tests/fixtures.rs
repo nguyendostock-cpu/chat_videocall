@@ -164,10 +164,24 @@ pub(super) async fn send_authed(
     jwt: &str,
     body: Option<Value>,
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    send_authed_with_headers(app, method, uri, jwt, &[], body).await
+}
+
+pub(super) async fn send_authed_with_headers(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    jwt: &str,
+    extra_headers: &[(&str, &str)],
+    body: Option<Value>,
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
         .header(header::AUTHORIZATION, format!("Bearer {jwt}"));
+    for (name, val) in extra_headers {
+        builder = builder.header(*name, *val);
+    }
     let payload = match body {
         Some(v) => {
             builder = builder.header(header::CONTENT_TYPE, "application/json");

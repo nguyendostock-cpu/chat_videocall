@@ -325,9 +325,9 @@ void main() {
         verify(() => sdk.downloadMediaThumbnail('m-1')).called(1);
         expect(canceled, isTrue);
         final state = container.read(chatRoomProvider(args));
-        expect(state.thumbnailPaths['m-1'], '/cache/thumb_m1.jpg');
+        expect(state.thumbnailPaths.containsKey('m-1'), isFalse);
         expect(state.mediaProgress.containsKey('m-1'), isFalse);
-        expect(state.messages.length, 1);
+        expect(state.messages, isEmpty);
       },
     );
   });

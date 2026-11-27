@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "dib_png_encoder_win.h"
 #include "media_staging_win.h"
 #include "platform_storage_channel.h"
 
@@ -25,7 +26,6 @@ class ComInitGuard {
   }
   ~ComInitGuard() { if (should_uninit_) CoUninitialize(); }
   bool ok() const { return usable_; }
-
  private:
   bool should_uninit_ = false;
   bool usable_ = false;
@@ -69,21 +69,15 @@ std::wstring ExtractDialogResultPath(IFileDialog* dialog) {
   return out;
 }
 
-bool QueryDroppedRegularFile(const std::wstring& path, int64_t* out_size) {
-  if (path.empty() || path.find(L'\0') != std::wstring::npos) return false;
-  if (path.size() >= 2 && ((path[0] == L'\\' && path[1] == L'\\') ||
-                           (path[0] == L'/' && path[1] == L'/'))) return false;
-  if (path.size() > 2 && path.find(L':', 2) != std::wstring::npos) return false;
-  WIN32_FILE_ATTRIBUTE_DATA data{};
-  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return false;
-  if ((data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
-    return false;
-  }
-  ULARGE_INTEGER sz{};
-  sz.LowPart = data.nFileSizeLow;
-  sz.HighPart = data.nFileSizeHigh;
-  *out_size = static_cast<int64_t>(sz.QuadPart);
-  return true;
+std::wstring ResolveExplorerExePath() {
+  const UINT needed = GetSystemWindowsDirectoryW(nullptr, 0);
+  if (needed == 0) return L"";
+  std::wstring dir(needed, L'\0');
+  const UINT written = GetSystemWindowsDirectoryW(dir.data(), needed);
+  if (written == 0 || written >= needed) return L"";
+  dir.resize(written);
+  while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
+  return dir.empty() ? L"" : (dir + L"\\explorer.exe");
 }
 
 std::vector<std::wstring> ExtractHdropPaths(HDROP hdrop) {
@@ -113,12 +107,9 @@ class MediaPickerChannel::OleDropTarget final : public IDropTarget {
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
     if (!ppv) return E_POINTER;
     if (riid == IID_IUnknown || riid == IID_IDropTarget) {
-      *ppv = static_cast<IDropTarget*>(this);
-      AddRef();
-      return S_OK;
+      *ppv = static_cast<IDropTarget*>(this); AddRef(); return S_OK;
     }
-    *ppv = nullptr;
-    return E_NOINTERFACE;
+    *ppv = nullptr; return E_NOINTERFACE;
   }
   ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_count_; }
   ULONG STDMETHODCALLTYPE Release() override {
@@ -139,8 +130,7 @@ class MediaPickerChannel::OleDropTarget final : public IDropTarget {
   }
   HRESULT STDMETHODCALLTYPE DragLeave() override {
     if (has_files_ && owner_) owner_->NotifyDragExited();
-    has_files_ = false;
-    return S_OK;
+    has_files_ = false; return S_OK;
   }
   HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL, DWORD* fx) override {
     if (owner_) owner_->NotifyDragExited();
@@ -158,7 +148,6 @@ class MediaPickerChannel::OleDropTarget final : public IDropTarget {
     }
     return S_OK;
   }
-
  private:
   std::atomic<ULONG> ref_count_{1};
   MediaPickerChannel* owner_ = nullptr;
@@ -225,7 +214,7 @@ void MediaPickerChannel::DispatchDroppedPaths(const std::vector<std::wstring>& p
   flutter::EncodableList items;
   for (const auto& path : paths) {
     int64_t size_bytes = 0;
-    if (!QueryDroppedRegularFile(path, &size_bytes)) continue;
+    if (!media_staging_win::QueryRegularFileSize(path, &size_bytes)) continue;
     items.push_back(media_staging_win::BuildPayload(
         path, media_staging_win::GuessMimeFromPath(path), size_bytes, false));
   }
@@ -272,8 +261,10 @@ void MediaPickerChannel::HandleActionsMethod(
       HINSTANCE res = ShellExecuteW(hwnd_, L"open", canon.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
       result->Success(flutter::EncodableValue(reinterpret_cast<INT_PTR>(res) > 32));
     } else {
+      const std::wstring explorer = ResolveExplorerExePath();
+      if (explorer.empty()) { result->Success(flutter::EncodableValue(false)); return; }
       const std::wstring params = L"/select,\"" + canon + L"\"";
-      HINSTANCE res = ShellExecuteW(hwnd_, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+      HINSTANCE res = ShellExecuteW(hwnd_, L"open", explorer.c_str(), params.c_str(), nullptr, SW_SHOWNORMAL);
       result->Success(flutter::EncodableValue(reinterpret_cast<INT_PTR>(res) > 32));
     }
   } else if (m == "saveAsFile") {
@@ -299,8 +290,8 @@ void MediaPickerChannel::HandleOpenDialog(
   }
   const COMDLG_FILTERSPEC visual_spec[] = {
       allow_video
-          ? COMDLG_FILTERSPEC{L"Images & Videos", L"*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.mp4;*.webm;*.mov"}
-          : COMDLG_FILTERSPEC{L"Images", L"*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp"},
+          ? COMDLG_FILTERSPEC{L"Images & Videos", L"*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.webm;*.mov"}
+          : COMDLG_FILTERSPEC{L"Images", L"*.png;*.jpg;*.jpeg;*.webp;*.gif"},
   };
   const COMDLG_FILTERSPEC doc_spec[] = {{L"All Files", L"*.*"}};
   dialog->SetFileTypes(1, visual_only ? visual_spec : doc_spec);
@@ -333,11 +324,8 @@ void MediaPickerChannel::HandleReadClipboardImage(
       int64_t size_bytes = 0;
       if (!media_staging_win::IsImageExtension(paths[0]) ||
           !media_staging_win::QueryRegularFileSize(paths[0], &size_bytes)) { result->Success(); return; }
-      if (size_bytes > max_bytes) {
-        result->Error("PAYLOAD_TOO_LARGE", "Clipboard image exceeds maxBytes limit"); return;
-      }
-      result->Success(media_staging_win::BuildPayload(
-          paths[0], media_staging_win::GuessMimeFromPath(paths[0]), size_bytes, false));
+      if (size_bytes > max_bytes) { result->Error("PAYLOAD_TOO_LARGE", "Clipboard image exceeds maxBytes limit"); return; }
+      result->Success(media_staging_win::BuildPayload(paths[0], media_staging_win::GuessMimeFromPath(paths[0]), size_bytes, false));
       return;
     }
   }
@@ -346,16 +334,16 @@ void MediaPickerChannel::HandleReadClipboardImage(
     const void* dib_ptr = hmem ? GlobalLock(hmem) : nullptr;
     const size_t dib_size = hmem ? GlobalSize(hmem) : 0;
     const std::wstring staging = PlatformStorageChannel::ResolveMediaStagingDirWide();
-    const std::wstring dest = staging + L"\\clipboard_" + std::to_wstring(GetTickCount64()) + L".bmp";
+    const std::wstring dest = staging + L"\\clipboard_" + std::to_wstring(GetTickCount64()) + L".png";
     int64_t written = 0;
     bool too_large = false;
     const bool ok = !staging.empty() &&
-                    media_staging_win::WriteDibToBmpFile(dib_ptr, dib_size, dest, max_bytes, &written, &too_large);
+                    media_staging_win::WriteDibToPngFile(dib_ptr, dib_size, dest, max_bytes, &written, &too_large);
     if (dib_ptr) GlobalUnlock(hmem);
     CloseClipboard();
     if (too_large) { result->Error("PAYLOAD_TOO_LARGE", "Clipboard image exceeds maxBytes limit"); return; }
     if (!ok) { result->Success(); return; }
-    result->Success(media_staging_win::BuildPayload(dest, "image/bmp", written, true));
+    result->Success(media_staging_win::BuildPayload(dest, "image/png", written, true));
     return;
   }
   CloseClipboard();
@@ -374,8 +362,7 @@ void MediaPickerChannel::HandleSaveAsFile(
   ComInitGuard com;
   if (!com.ok()) { result->Error("UNAVAILABLE", "COM initialization failed"); return; }
   IFileSaveDialog* dialog = nullptr;
-  if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
-                              IID_PPV_ARGS(&dialog))) || !dialog) {
+  if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))) || !dialog) {
     result->Error("UNAVAILABLE", "Unable to create save dialog"); return;
   }
   DWORD opts = 0;
@@ -390,8 +377,6 @@ void MediaPickerChannel::HandleSaveAsFile(
   const std::wstring dest = ExtractDialogResultPath(dialog);
   dialog->Release();
   if (dest.empty()) { result->Success(); return; }
-  if (!media_staging_win::StreamCopyFile(canon_source, dest)) {
-    result->Error("SAVE_FAILED", "Unable to write destination file"); return;
-  }
+  if (!media_staging_win::StreamCopyFile(canon_source, dest)) { result->Error("SAVE_FAILED", "Unable to write destination file"); return; }
   result->Success(flutter::EncodableValue(media_staging_win::WideToUtf8(dest)));
 }

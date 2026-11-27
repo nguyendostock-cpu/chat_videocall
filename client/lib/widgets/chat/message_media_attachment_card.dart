@@ -33,6 +33,8 @@ class MessageMediaAttachmentCard extends StatelessWidget {
     this.thumbnailPath,
     this.transferProgress,
     this.isMediaFailed = false,
+    this.isPendingSend = false,
+    this.transferId,
     this.onCancelTransfer,
     this.onRequestThumbnail,
     super.key,
@@ -47,6 +49,8 @@ class MessageMediaAttachmentCard extends StatelessWidget {
   final String? thumbnailPath;
   final MediaTransferProgressEvent? transferProgress;
   final bool isMediaFailed;
+  final bool isPendingSend;
+  final String? transferId;
   final VoidCallback? onCancelTransfer;
   final VoidCallback? onRequestThumbnail;
 
@@ -115,6 +119,8 @@ class MessageMediaAttachmentCard extends StatelessWidget {
         media: media,
         isExpired: isMediaExpired,
         isFailed: isMediaFailed,
+        isPendingSend: isPendingSend,
+        transferId: transferId,
         localImagePath: localFilePath ?? thumbnailPath,
         transferProgress: transferProgress,
         onTap: onTap,
@@ -127,6 +133,7 @@ class MessageMediaAttachmentCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final locale = resolveAppLocale(context);
     final isTransferring = transferProgress?.state == MediaTransferStateDto.inProgress;
+    final showCancel = isTransferring || (isPendingSend && onCancelTransfer != null);
     final isDownloaded = localFilePath != null && localFilePath!.isNotEmpty && !isMediaExpired;
     final label = isMediaExpired
         ? L10nKeys.resolve(L10nKeys.errorMediaExpired, locale: locale)
@@ -194,7 +201,7 @@ class MessageMediaAttachmentCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    if (isTransferring && onCancelTransfer != null) ...<Widget>[
+                    if (showCancel && onCancelTransfer != null) ...<Widget>[
                       const SizedBox(width: AppSpacing.xs),
                       IconButton(
                         tooltip: L10nMediaMessages.resolve(

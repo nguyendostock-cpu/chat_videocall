@@ -165,6 +165,7 @@ async fn seed_media_object(
             height: Some(720),
             expires_at: Some(now + chrono::Duration::days(14)),
             created_at: now,
+            idempotency_key: None,
         })
         .await
         .unwrap();

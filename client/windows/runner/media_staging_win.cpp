@@ -1,9 +1,7 @@
 #include "media_staging_win.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cwctype>
 #include <limits>
 #include <unordered_set>
@@ -16,7 +14,6 @@ namespace media_staging_win {
 namespace {
 
 constexpr DWORD kCopyChunkBytes = 64 * 1024;
-constexpr int32_t kMaxImageDimensionPx = 8192;
 constexpr int kMaxPathSegments = 128;
 
 std::wstring LowerWide(std::wstring value) {
@@ -195,7 +192,6 @@ std::string GuessMimeFromPath(const std::wstring& path) {
   if (ext == L".png") return "image/png";
   if (ext == L".webp") return "image/webp";
   if (ext == L".gif") return "image/gif";
-  if (ext == L".bmp") return "image/bmp";
   if (ext == L".mp4") return "video/mp4";
   if (ext == L".webm") return "video/webm";
   if (ext == L".mov") return "video/quicktime";
@@ -219,12 +215,36 @@ bool IsSafeForSystemOpen(const std::wstring& path) {
 }
 
 bool QueryRegularFileSize(const std::wstring& path, int64_t* out_size) {
+  if (!out_size || path.empty() || path.find(L'\0') != std::wstring::npos) return false;
+  if (IsUncOrDevicePath(path) || HasEmbeddedAdsColon(path)) return false;
+
+  const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+  if (needed == 0) return false;
+  std::wstring full_path(needed, L'\0');
+  const DWORD written = GetFullPathNameW(path.c_str(), needed, full_path.data(), nullptr);
+  if (written == 0 || written >= needed) return false;
+  full_path.resize(written);
+  if (IsUncOrDevicePath(full_path) || HasEmbeddedAdsColon(full_path)) return false;
+
   WIN32_FILE_ATTRIBUTE_DATA data{};
-  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return false;
-  if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
+  if (!GetFileAttributesExW(full_path.c_str(), GetFileExInfoStandard, &data)) return false;
+  if ((data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+    return false;
+  }
+
+  const std::wstring canon = NormalizeCanonicalExact(full_path);
+  if (canon.empty() || IsUncOrDevicePath(canon) || HasEmbeddedAdsColon(canon)) return false;
+
+  WIN32_FILE_ATTRIBUTE_DATA canon_data{};
+  if (!GetFileAttributesExW(canon.c_str(), GetFileExInfoStandard, &canon_data)) return false;
+  if ((canon_data.dwFileAttributes &
+       (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+    return false;
+  }
   ULARGE_INTEGER sz{};
-  sz.LowPart = data.nFileSizeLow;
-  sz.HighPart = data.nFileSizeHigh;
+  sz.LowPart = canon_data.nFileSizeLow;
+  sz.HighPart = canon_data.nFileSizeHigh;
+  if (sz.QuadPart > static_cast<ULONGLONG>((std::numeric_limits<int64_t>::max)())) return false;
   *out_size = static_cast<int64_t>(sz.QuadPart);
   return true;
 }
@@ -280,68 +300,6 @@ bool StreamCopyFile(const std::wstring& src, const std::wstring& dst) {
   CloseHandle(out);
   CloseHandle(in);
   return ok;
-}
-
-bool WriteDibToBmpFile(const void* dib_ptr, size_t dib_size,
-                       const std::wstring& dest_path, int64_t max_bytes,
-                       int64_t* out_written, bool* out_too_large) {
-  *out_too_large = false;
-  if (!dib_ptr || !out_written || dib_size < sizeof(BITMAPINFOHEADER)) return false;
-  if (max_bytes < static_cast<int64_t>(sizeof(BITMAPFILEHEADER))) {
-    *out_too_large = true;
-    return false;
-  }
-  const auto* hdr = reinterpret_cast<const BITMAPINFOHEADER*>(dib_ptr);
-  if (hdr->biSize < sizeof(BITMAPINFOHEADER) || hdr->biSize > dib_size) return false;
-  if (hdr->biWidth <= 0 || hdr->biWidth > kMaxImageDimensionPx) return false;
-  const int32_t raw_height = static_cast<int32_t>(hdr->biHeight);
-  if (raw_height == std::numeric_limits<int32_t>::min()) return false;
-  const int32_t abs_height = std::abs(raw_height);
-  if (abs_height <= 0 || abs_height > kMaxImageDimensionPx) return false;
-
-  const size_t remaining_after_hdr = dib_size - static_cast<size_t>(hdr->biSize);
-  uint64_t color_bytes64 = 0;
-  if (hdr->biClrUsed > 0) {
-    if (hdr->biClrUsed > remaining_after_hdr / sizeof(RGBQUAD)) return false;
-    color_bytes64 = static_cast<uint64_t>(hdr->biClrUsed) * sizeof(RGBQUAD);
-  } else if (hdr->biBitCount > 0 && hdr->biBitCount <= 8) {
-    color_bytes64 = (uint64_t{1} << hdr->biBitCount) * sizeof(RGBQUAD);
-  } else if (hdr->biCompression == BI_BITFIELDS && hdr->biSize == sizeof(BITMAPINFOHEADER)) {
-    color_bytes64 = uint64_t{3} * sizeof(DWORD);
-  }
-  if (uint64_t{hdr->biSize} + color_bytes64 > static_cast<uint64_t>(dib_size)) return false;
-
-  const uint64_t max_dib_allowed =
-      static_cast<uint64_t>(max_bytes) - static_cast<uint64_t>(sizeof(BITMAPFILEHEADER));
-  if (dib_size > 0x7FFFFFFFU || static_cast<uint64_t>(dib_size) > max_dib_allowed) {
-    *out_too_large = true;
-    return false;
-  }
-  const uint64_t total64 =
-      static_cast<uint64_t>(sizeof(BITMAPFILEHEADER)) + static_cast<uint64_t>(dib_size);
-  const uint64_t off_bits64 =
-      static_cast<uint64_t>(sizeof(BITMAPFILEHEADER)) + uint64_t{hdr->biSize} + color_bytes64;
-  if (total64 > 0x7FFFFFFFU || off_bits64 > total64) return false;
-
-  BITMAPFILEHEADER file_hdr{};
-  file_hdr.bfType = 0x4D42;
-  file_hdr.bfSize = static_cast<DWORD>(total64);
-  file_hdr.bfOffBits = static_cast<DWORD>(off_bits64);
-  HANDLE out = CreateFileW(dest_path.c_str(), GENERIC_WRITE, 0, nullptr,
-                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (out == INVALID_HANDLE_VALUE) return false;
-  DWORD w1 = 0, w2 = 0;
-  const bool ok = WriteFile(out, &file_hdr, sizeof(file_hdr), &w1, nullptr) == TRUE &&
-                  w1 == sizeof(file_hdr) &&
-                  WriteFile(out, dib_ptr, static_cast<DWORD>(dib_size), &w2, nullptr) == TRUE &&
-                  w2 == dib_size;
-  CloseHandle(out);
-  if (!ok) {
-    DeleteFileW(dest_path.c_str());
-    return false;
-  }
-  *out_written = static_cast<int64_t>(total64);
-  return true;
 }
 
 }  // namespace media_staging_win

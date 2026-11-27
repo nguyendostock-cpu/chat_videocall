@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/pages/chat/chat_room_page.dart';
 import 'package:chat_client/pages/contacts/edit_profile_dialog.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
@@ -579,6 +580,340 @@ void main() {
         expect(bridge.lastAllowVideo, isFalse);
         expect(dialogResult?.title, 'Core Team');
         expect(dialogResult?.avatarPath, '/tmp/group_logo.jpg');
+      },
+    );
+  });
+
+  group('Wave 5.2 Round 1 Fixes: Cancel Ghost Bubble, FAILED_RETRYABLE, Room-Switch Batch', () {
+    late _MockExtendedMediaSdk sdk;
+    late StreamController<CoreEvent> events;
+
+    setUp(() {
+      sdk = _MockExtendedMediaSdk();
+      events = StreamController<CoreEvent>.broadcast();
+      when(() => sdk.events).thenAnswer((_) => events.stream);
+      when(
+        () => sdk.markConversationRead(
+          conversationId: any(named: 'conversationId'),
+          seqId: any(named: 'seqId'),
+        ),
+      ).thenAnswer((_) async {});
+    });
+
+    tearDown(() async {
+      await events.close();
+    });
+
+    testWidgets(
+      'cancels both inProgress and offline SENDING media bubbles with 0 ghost bubbles and 0 fake errors',
+      (tester) async {
+        const msgInProgress = MessageDto(
+          localRowId: 1,
+          clientMsgId: 'c-prog',
+          conversationId: 'c-cancel',
+          senderId: 'u-me',
+          msgType: MessageTypeDto.media,
+          mediaId: 'c-prog',
+          media: MediaMetadataDto(
+            mediaId: 'c-prog',
+            fileName: 'prog.png',
+            mimeType: 'image/png',
+            sizeBytes: 2048,
+          ),
+          sendStatus: 'SENDING',
+          createdAtMs: 1000,
+        );
+        const msgOffline = MessageDto(
+          localRowId: 2,
+          clientMsgId: 'c-off',
+          conversationId: 'c-cancel',
+          senderId: 'u-me',
+          msgType: MessageTypeDto.media,
+          mediaId: '',
+          media: MediaMetadataDto(
+            mediaId: '',
+            fileName: 'offline.png',
+            mimeType: 'image/png',
+            sizeBytes: 4096,
+          ),
+          sendStatus: 'SENDING',
+          createdAtMs: 2000,
+        );
+
+        when(
+          () => sdk.getMessagesPage(
+            conversationId: 'c-cancel',
+            direction: any(named: 'direction'),
+            limit: any(named: 'limit'),
+            anchorRowId: any(named: 'anchorRowId'),
+          ),
+        ).thenAnswer((_) async => const <MessageDto>[msgInProgress, msgOffline]);
+        when(() => sdk.cancelMediaTransfer('c-prog')).thenAnswer((_) async {
+          events.add(
+            const MediaTransferProgressEvent(
+              mediaId: 'c-prog',
+              transferredBytes: 0,
+              totalBytes: 2048,
+              state: MediaTransferStateDto.failed,
+            ),
+          );
+          return true;
+        });
+        when(() => sdk.cancelMediaTransfer('c-off')).thenAnswer((_) async => true);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: <Override>[
+              chatCoreSdkProvider.overrideWithValue(sdk),
+              initialAuthSessionProvider.overrideWithValue(
+                const AuthSessionDto(
+                  user: UserProfileDto(id: 'u-me', username: 'me', displayName: 'Me'),
+                  deviceId: 'd1',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: _withViLocale(const ChatRoomPage(conversationId: 'c-cancel')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        events.add(
+          const MediaTransferProgressEvent(
+            mediaId: 'c-prog',
+            transferredBytes: 1024,
+            totalBytes: 2048,
+            state: MediaTransferStateDto.inProgress,
+          ),
+        );
+        await tester.pump();
+
+        final cancelTooltip = L10nMediaMessages.resolve(L10nMediaMessages.bubbleCancelTransfer);
+        expect(find.byTooltip(cancelTooltip), findsNWidgets(2));
+
+        // Cancel inProgress bubble + emit late failed event -> 0 ghost bubble, 0 error
+        await tester.tap(find.byTooltip(cancelTooltip).first);
+        await tester.pumpAndSettle();
+        events.add(
+          const MediaTransferProgressEvent(
+            mediaId: 'c-prog',
+            transferredBytes: 0,
+            totalBytes: 2048,
+            state: MediaTransferStateDto.failed,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        verify(() => sdk.cancelMediaTransfer('c-prog')).called(1);
+        expect(find.byTooltip(cancelTooltip), findsOneWidget);
+        expect(find.text('Gửi thất bại'), findsNothing);
+        expect(
+          find.text(L10nMediaMessages.resolve(L10nMediaMessages.bubbleDownloadFailed)),
+          findsNothing,
+        );
+
+        // Cancel offline SENDING bubble (no inProgress event) -> 0 ghost bubbles remain
+        await tester.tap(find.byTooltip(cancelTooltip).first);
+        await tester.pumpAndSettle();
+        verify(() => sdk.cancelMediaTransfer('c-off')).called(1);
+        expect(find.byTooltip(cancelTooltip), findsNothing);
+        expect(find.text('Gửi thất bại'), findsNothing);
+      },
+    );
+
+    testWidgets('shows Retry button ("Thử lại") when sendStatus is FAILED_RETRYABLE', (
+      tester,
+    ) async {
+      const failedMsg = MessageDto(
+        localRowId: 5,
+        clientMsgId: 'c-retry-1',
+        conversationId: 'c-retry',
+        senderId: 'u-me',
+        msgType: MessageTypeDto.media,
+        mediaId: 'c-retry-1',
+        media: MediaMetadataDto(
+          mediaId: 'c-retry-1',
+          fileName: 'pic.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+        ),
+        sendStatus: 'FAILED_RETRYABLE',
+        createdAtMs: 3000,
+      );
+      when(
+        () => sdk.getMessagesPage(
+          conversationId: 'c-retry',
+          direction: any(named: 'direction'),
+          limit: any(named: 'limit'),
+          anchorRowId: any(named: 'anchorRowId'),
+        ),
+      ).thenAnswer((_) async => const <MessageDto>[failedMsg]);
+      when(() => sdk.retryOutboxMessage('c-retry-1')).thenAnswer((_) async {});
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            chatCoreSdkProvider.overrideWithValue(sdk),
+            initialAuthSessionProvider.overrideWithValue(
+              const AuthSessionDto(
+                user: UserProfileDto(id: 'u-me', username: 'me', displayName: 'Me'),
+                deviceId: 'd1',
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: _withViLocale(const ChatRoomPage(conversationId: 'c-retry')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Gửi thất bại'), findsOneWidget);
+      final retryBtn = find.widgetWithText(TextButton, 'Thử lại');
+      expect(retryBtn, findsOneWidget);
+
+      await tester.tap(retryBtn);
+      await tester.pumpAndSettle();
+      verify(() => sdk.retryOutboxMessage('c-retry-1')).called(1);
+    });
+
+    testWidgets(
+      'switching rooms mid-batch of 5 images completes remaining sends to origin room without leaking staging or polluting new room',
+      (tester) async {
+        final bridge = _FakeM2MediaPickerBridge();
+        final firstSendGate = Completer<MessageDto>();
+        final sentByRoom = <String, List<(String, String?)>>{};
+        var rowCounter = 100;
+
+        when(
+          () => sdk.getMessagesPage(
+            conversationId: any(named: 'conversationId'),
+            direction: any(named: 'direction'),
+            limit: any(named: 'limit'),
+            anchorRowId: any(named: 'anchorRowId'),
+          ),
+        ).thenAnswer((_) async => const <MessageDto>[]);
+        when(
+          () => sdk.sendMediaFileWithOptions(
+            conversationId: any(named: 'conversationId'),
+            localFilePath: any(named: 'localFilePath'),
+            caption: any(named: 'caption'),
+            preserveOriginalQuality: any(named: 'preserveOriginalQuality'),
+          ),
+        ).thenAnswer((invocation) async {
+          final convId = invocation.namedArguments[#conversationId] as String;
+          final path = invocation.namedArguments[#localFilePath] as String;
+          final caption = invocation.namedArguments[#caption] as String?;
+          sentByRoom.putIfAbsent(convId, () => <(String, String?)>[]).add((path, caption));
+          if (path == '/staging/batch_0.png') {
+            return firstSendGate.future;
+          }
+          return MessageDto(
+            localRowId: rowCounter++,
+            conversationId: convId,
+            senderId: 'u-me',
+            msgType: MessageTypeDto.media,
+            mediaId: 'm-$rowCounter',
+            sendStatus: 'SENDING',
+            createdAtMs: 5000 + rowCounter,
+          );
+        });
+
+        late StateSetter switchRoomState;
+        var activeRoomId = 'room-a';
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: <Override>[
+              chatCoreSdkProvider.overrideWithValue(sdk),
+              mediaPickerBridgeProvider.overrideWithValue(bridge),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: _withViLocale(
+                StatefulBuilder(
+                  builder: (context, setState) {
+                    switchRoomState = setState;
+                    return ChatRoomPage(conversationId: activeRoomId);
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final fiveFiles = List<PickedMediaFile>.generate(
+          5,
+          (i) => PickedMediaFile(
+            path: '/staging/batch_$i.png',
+            fileName: 'batch_$i.png',
+            mimeType: 'image/png',
+            sizeBytes: 1024 * (i + 1),
+            isStaging: true,
+          ),
+        );
+        bridge
+            .emitDrop(DesktopDropEvent(type: DesktopDropEventType.filesDropped, files: fiveFiles));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'Caption A');
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.send));
+        await tester.pump();
+
+        // While batch_0 is in-flight, staging files for batch_1..4 must NOT be deleted
+        expect(bridge.cleanedPaths, isEmpty);
+
+        // Switch to room-b before batch_0 completes
+        switchRoomState(() => activeRoomId = 'room-b');
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.byType(ComposerAttachmentTray), findsNothing);
+        expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, isEmpty);
+        expect(bridge.cleanedPaths, isEmpty);
+
+        // Complete batch_0 -> remaining batch_1..4 must still finish sending to room-a
+        firstSendGate.complete(
+          const MessageDto(
+            localRowId: 99,
+            conversationId: 'room-a',
+            senderId: 'u-me',
+            msgType: MessageTypeDto.media,
+            mediaId: 'm-99',
+            sendStatus: 'SENDING',
+            createdAtMs: 4999,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(sentByRoom['room-b'], isNull);
+        expect(
+          sentByRoom['room-a'],
+          <(String, String?)>[
+            ('/staging/batch_0.png', 'Caption A'),
+            ('/staging/batch_1.png', null),
+            ('/staging/batch_2.png', null),
+            ('/staging/batch_3.png', null),
+            ('/staging/batch_4.png', null),
+          ],
+        );
+        expect(
+          bridge.cleanedPaths,
+          containsAll(<String>[
+            '/staging/batch_0.png',
+            '/staging/batch_1.png',
+            '/staging/batch_2.png',
+            '/staging/batch_3.png',
+            '/staging/batch_4.png',
+          ]),
+        );
+        expect(find.byType(ComposerAttachmentTray), findsNothing);
+        expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, isEmpty);
       },
     );
   });

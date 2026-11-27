@@ -173,6 +173,7 @@ pub struct MediaObjectRecord {
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
+    pub idempotency_key: Option<String>,
 }
 
 impl MediaObjectRecord {
@@ -207,6 +208,7 @@ pub struct NewMediaObject {
     pub height: Option<u32>,
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    pub idempotency_key: Option<String>,
 }
 
 /// Validated presign upload metadata parsed at the HTTP boundary (`Parse, Don't Validate`).

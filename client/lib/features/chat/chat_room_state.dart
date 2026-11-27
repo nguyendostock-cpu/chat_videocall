@@ -79,4 +79,29 @@ class ChatRoomState {
       failedMediaIds: failedMediaIds ?? this.failedMediaIds,
     );
   }
+
+  /// Returns a copy with any unconfirmed (`seqId == null`) pending message matching [primaryId]
+  /// and all associated transfer/cache tracking entries for [idsToClear] removed.
+  ChatRoomState withoutCancelledTransfer(Set<String> idsToClear, String primaryId) {
+    final nextMessages = messages
+        .where(
+          (msg) =>
+              !(msg.seqId == null && (msg.clientMsgId == primaryId || msg.mediaId == primaryId)),
+        )
+        .toList();
+    final nextProgress = Map<String, MediaTransferProgressEvent>.of(mediaProgress)
+      ..removeWhere((key, _) => idsToClear.contains(key));
+    final nextDownloaded = Map<String, String>.of(downloadedMediaPaths)
+      ..removeWhere((key, _) => idsToClear.contains(key));
+    final nextThumbs = Map<String, String>.of(thumbnailPaths)
+      ..removeWhere((key, _) => idsToClear.contains(key));
+    final nextFailed = Set<String>.of(failedMediaIds)..removeAll(idsToClear);
+    return copyWith(
+      messages: nextMessages,
+      mediaProgress: nextProgress,
+      downloadedMediaPaths: nextDownloaded,
+      thumbnailPaths: nextThumbs,
+      failedMediaIds: nextFailed,
+    );
+  }
 }

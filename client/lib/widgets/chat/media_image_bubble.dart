@@ -24,6 +24,8 @@ class MediaImageBubble extends StatefulWidget {
     required this.onTap,
     this.localImagePath,
     this.transferProgress,
+    this.isPendingSend = false,
+    this.transferId,
     this.onCancelTransfer,
     this.onRequestThumbnail,
     super.key,
@@ -34,6 +36,8 @@ class MediaImageBubble extends StatefulWidget {
   final bool isFailed;
   final String? localImagePath;
   final MediaTransferProgressEvent? transferProgress;
+  final bool isPendingSend;
+  final String? transferId;
   final VoidCallback onTap;
   final VoidCallback? onCancelTransfer;
   final VoidCallback? onRequestThumbnail;
@@ -63,6 +67,8 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
     if (_thumbnailRequested ||
         widget.isExpired ||
         widget.isFailed ||
+        widget.isPendingSend ||
+        widget.media.mediaId.isEmpty ||
         widget.localImagePath != null ||
         isBusy ||
         widget.onRequestThumbnail == null) {
@@ -121,16 +127,21 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
     }
     final localPath = widget.localImagePath;
     if (localPath != null && localPath.isNotEmpty) {
-      return Material(
-        color: colors.surfaceContainerHighest,
-        child: InkWell(
-          onTap: widget.onTap,
-          child: Image.file(
-            File(localPath),
-            fit: BoxFit.cover,
-            cacheWidth: cacheWidth,
-            gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => _buildPlaceholder(context, colors, locale),
+      return _wrapPendingCancel(
+        context,
+        semantic,
+        locale,
+        Material(
+          color: colors.surfaceContainerHighest,
+          child: InkWell(
+            onTap: widget.onTap,
+            child: Image.file(
+              File(localPath),
+              fit: BoxFit.cover,
+              cacheWidth: cacheWidth,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => _buildPlaceholder(context, colors, locale),
+            ),
           ),
         ),
       );
@@ -146,7 +157,48 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
         onTap: widget.onRequestThumbnail ?? widget.onTap,
       );
     }
-    return _buildPlaceholder(context, colors, locale);
+    return _wrapPendingCancel(
+      context,
+      semantic,
+      locale,
+      _buildPlaceholder(context, colors, locale),
+    );
+  }
+
+  Widget _wrapPendingCancel(
+    BuildContext context,
+    AppSemanticColors semantic,
+    String locale,
+    Widget child,
+  ) {
+    if (!widget.isPendingSend || widget.onCancelTransfer == null) {
+      return child;
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        child,
+        Positioned(
+          top: 6,
+          right: 6,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: semantic.callTileScrim, shape: BoxShape.circle),
+            child: IconButton(
+              tooltip: L10nMediaMessages.resolve(
+                L10nMediaMessages.bubbleCancelTransfer,
+                locale: locale,
+              ),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              onPressed: widget.onCancelTransfer,
+              color: semantic.onCallScrim,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildTransferOverlay(

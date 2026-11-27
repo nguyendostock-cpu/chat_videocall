@@ -13,10 +13,10 @@ use uuid::Uuid;
 use crate::media::transfer::validation::validate_media_id;
 use crate::media::{StageOutboundMediaParams, StagedMediaArtifact};
 use crate::storage::safe_remove_sandboxed_file;
-use crate::sync::{PAYLOAD_TYPE_SEND_MEDIA, StagedOutboundMedia};
+use crate::sync::{MAX_TEXT_MESSAGE_BYTES, PAYLOAD_TYPE_SEND_MEDIA, StagedOutboundMedia};
 
 use super::dto_chat::{MediaMetadataDto, MessageDto, MessageTypeDto};
-use super::error::CoreError;
+use super::error::{CoreError, CoreErrorCode};
 use super::runtime::{CoreRuntime, get_runtime};
 
 const SQL_FIND_MEDIA_CONV_IN_CACHE: &str =
@@ -47,6 +47,11 @@ pub async fn send_media_file_with_options(
     if conv_id.trim().is_empty() || local_file_path.trim().is_empty() {
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
+    if let Some(ref cap) = caption
+        && cap.len() > MAX_TEXT_MESSAGE_BYTES
+    {
+        return Err(CoreError::from_code(CoreErrorCode::PayloadTooLarge));
+    }
     let rt = get_runtime()?;
     let now_ms = Utc::now().timestamp_millis();
     let client_msg_id = Uuid::now_v7().to_string();
@@ -72,7 +77,7 @@ pub async fn send_media_file_with_options(
         has_thumbnail: staged.thumbnail_path.is_some(),
         staged_file_path: staged.staged_path.to_string_lossy().into_owned(),
     };
-    let enqueued = rt
+    let enqueued = match rt
         .outbox()
         .enqueue_staged_media_message(
             &conv_id,
@@ -82,7 +87,14 @@ pub async fn send_media_file_with_options(
             None,
             now_ms,
         )
-        .await?;
+        .await
+    {
+        Ok(enq) => enq,
+        Err(err) => {
+            cleanup_failed_staged_enqueue(&rt, &client_msg_id, &staged).await;
+            return Err(err.into());
+        }
+    };
     rt.spawn_outbox_drain();
     Ok(build_staged_media_message_dto(
         conv_id, sender_id, caption, staged, enqueued,
@@ -185,6 +197,23 @@ async fn resolve_media_conversation_id(
         })
         .await?;
     Ok(conv_id)
+}
+
+async fn cleanup_failed_staged_enqueue(
+    rt: &CoreRuntime,
+    client_msg_id: &str,
+    staged: &StagedMediaArtifact,
+) {
+    let cache_dir = rt.media().cache_dir();
+    let _ = safe_remove_sandboxed_file(cache_dir, &staged.staged_path);
+    if let Some(ref thumb) = staged.thumbnail_path {
+        let _ = safe_remove_sandboxed_file(cache_dir, thumb);
+    }
+    let _ = rt
+        .storage()
+        .writer()
+        .delete_media_cache_entry(client_msg_id)
+        .await;
 }
 
 fn build_staged_media_message_dto(

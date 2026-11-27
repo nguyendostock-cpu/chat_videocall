@@ -283,7 +283,9 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
     if (nonBubble != null) return nonBubble;
 
     final isMine = widget.currentUserId != null && msg.senderId == widget.currentUserId;
-    final mediaId = msg.mediaId ?? msg.media?.mediaId;
+    final rawMediaId = msg.mediaId ?? msg.media?.mediaId;
+    final mediaId = (rawMediaId != null && rawMediaId.isNotEmpty) ? rawMediaId : null;
+    final transferId = mediaId ?? msg.clientMsgId;
     final senderName = widget.isGroup && !isMine ? _resolveMemberDisplayName(msg.senderId) : null;
     final card = MessageBubbleCard(
       message: msg,
@@ -300,12 +302,15 @@ class _MessageBubbleListState extends State<MessageBubbleList> {
       onOpenMedia: widget.onOpenMedia,
       onReportMessage: widget.onReportMessage,
       onCopyMessage: widget.onCopyMessage,
-      mediaProgress: mediaId != null ? widget.mediaProgress[mediaId] : null,
-      localMediaPath: mediaId != null ? widget.downloadedMediaPaths[mediaId] : null,
-      thumbnailPath: mediaId != null ? widget.thumbnailPaths[mediaId] : null,
-      isMediaFailed: mediaId != null && widget.failedMediaIds.contains(mediaId),
-      onCancelMediaTransfer: mediaId != null && widget.onCancelMediaTransfer != null
-          ? () => widget.onCancelMediaTransfer!(mediaId)
+      mediaProgress: transferId != null
+          ? (widget.mediaProgress[transferId] ??
+              (msg.clientMsgId != null ? widget.mediaProgress[msg.clientMsgId!] : null))
+          : null,
+      localMediaPath: transferId != null ? widget.downloadedMediaPaths[transferId] : null,
+      thumbnailPath: transferId != null ? widget.thumbnailPaths[transferId] : null,
+      isMediaFailed: transferId != null && widget.failedMediaIds.contains(transferId),
+      onCancelMediaTransfer: transferId != null && widget.onCancelMediaTransfer != null
+          ? () => widget.onCancelMediaTransfer!(transferId)
           : null,
       onRequestThumbnail: mediaId != null && widget.onRequestThumbnail != null
           ? () => widget.onRequestThumbnail!(mediaId)

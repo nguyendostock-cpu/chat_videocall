@@ -51,6 +51,13 @@ pub trait MediaRepository: Send + Sync + fmt::Debug {
     async fn get_media_object(&self, media_id: Uuid)
     -> Result<Option<MediaObjectRecord>, AppError>;
 
+    /// Fetches a `media_objects` row by `(uploader_id, idempotency_key)` (`MAJ-W52-04`).
+    async fn find_by_idempotency_key(
+        &self,
+        uploader_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<Option<MediaObjectRecord>, AppError>;
+
     /// Transitions a `media_objects` row to `status = 'READY'`.
     async fn mark_ready(
         &self,

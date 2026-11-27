@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:chat_client/app/app_lifecycle_observer.dart';
 import 'package:chat_client/entities/call/call_entities.dart';
@@ -340,6 +341,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(StorageManagementPage), findsOneWidget);
     });
+
+    testWidgets(
+        'renders StorageManagementPage in English with 0 Vietnamese text under Locale("en")',
+        (tester) async {
+      final viPattern = RegExp(r'[\u00C0-\u024F\u1E00-\u1EFF]');
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            storageBackupGatewayProvider.overrideWithValue(backupGateway),
+            storageManagementGatewayProvider.overrideWithValue(managementGateway),
+            nativeAvailableDiskBytesProbeProvider.overrideWithValue(
+              ({String? path}) async => 180 * 1024 * 1024,
+            ),
+            mediaStagingDirPathResolverProvider.overrideWithValue(() async => '/tmp/staging'),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            theme: AppTheme.light(),
+            home: const StorageManagementPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(L10nKeys.resolve(L10nStorageMessages.dashboardTitle, locale: L10nKeys.localeEn)),
+        findsOneWidget,
+      );
+      expect(find.text('Conversation'), findsOneWidget);
+      for (final t in tester.widgetList<Text>(find.byType(Text))) {
+        final value = t.data ?? '';
+        expect(viPattern.hasMatch(value), isFalse, reason: 'Unexpected VI in EN UI: "$value"');
+      }
+
+      // Open consent dialog under EN and verify zero stuck Vietnamese strings
+      final roomBtn = find.byKey(const Key('storage_clean_room_room-uuid'));
+      await tester.ensureVisible(roomBtn);
+      await tester.tap(roomBtn);
+      await tester.pumpAndSettle();
+      for (final t in tester.widgetList<Text>(find.byType(Text))) {
+        final value = t.data ?? '';
+        expect(viPattern.hasMatch(value), isFalse, reason: 'Unexpected VI in EN dialog: "$value"');
+      }
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('SqliteAutoIdleScheduler & AppLifecycleObserver (6h Cooldown, Call Pause, Clean Dispose)',
@@ -469,5 +515,62 @@ void main() {
         verifyNever(sdk.runIdleMaintenance);
       },
     );
+
+    test('persists >= 6h cooldown timestamp across ProviderContainer restarts', () async {
+      final tempDir = Directory.systemTemp.createTempSync('auto_idle_persist_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final sdk = _MockChatCoreSdk();
+      var now = DateTime.utc(2026, 11, 27, 8);
+      when(sdk.runIdleMaintenance).thenAnswer(
+        (_) async => const MaintenanceReportDto(reclaimedBytes: 4096, walCheckpointed: true),
+      );
+
+      // Process 1 runs idle maintenance and writes .chat_sqlite_auto_idle_ms
+      final c1 = ProviderContainer(
+        overrides: <Override>[
+          chatCoreSdkProvider.overrideWithValue(sdk),
+          sqliteAutoIdleClockProvider.overrideWithValue(() => now),
+          sqliteAutoIdleDelayProvider.overrideWithValue(const Duration(milliseconds: 15)),
+          sqliteAutoIdleStorageDirProvider.overrideWithValue(tempDir.path),
+        ],
+      );
+      final sub1 = c1.listen(sqliteAutoIdleSchedulerProvider, (_, __) {});
+      c1.read(sqliteAutoIdleSchedulerProvider.notifier).onLifecycleChanged(
+            AppLifecyclePhase.background,
+          );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      verify(sdk.runIdleMaintenance).called(1);
+      sub1.close();
+      c1.dispose();
+
+      // Process 2 (3h later, < 6h) must honor persisted timestamp and NOT schedule/run
+      now = now.add(const Duration(hours: 3));
+      final c2 = ProviderContainer(
+        overrides: <Override>[
+          chatCoreSdkProvider.overrideWithValue(sdk),
+          sqliteAutoIdleClockProvider.overrideWithValue(() => now),
+          sqliteAutoIdleDelayProvider.overrideWithValue(const Duration(milliseconds: 15)),
+          sqliteAutoIdleStorageDirProvider.overrideWithValue(tempDir.path),
+        ],
+      );
+      addTearDown(c2.dispose);
+      final sub2 = c2.listen(sqliteAutoIdleSchedulerProvider, (_, __) {});
+      addTearDown(sub2.close);
+      final scheduler2 = c2.read(sqliteAutoIdleSchedulerProvider.notifier);
+      scheduler2.onLifecycleChanged(AppLifecyclePhase.background);
+      expect(c2.read(sqliteAutoIdleSchedulerProvider).hasPendingTimer, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      verifyNoMoreInteractions(sdk);
+
+      // Advance past >= 6h total -> schedules and runs again
+      now = now.add(const Duration(hours: 3, minutes: 1));
+      scheduler2.onLifecycleChanged(AppLifecyclePhase.foreground);
+      scheduler2.onLifecycleChanged(AppLifecyclePhase.background);
+      expect(c2.read(sqliteAutoIdleSchedulerProvider).hasPendingTimer, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      verify(sdk.runIdleMaintenance).called(1);
+    });
   });
 }

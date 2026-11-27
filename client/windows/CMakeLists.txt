@@ -37,6 +37,7 @@ set(CHAT_WINDOWS_RUNNER_SOURCES
   "runner/main.cpp"
   "runner/flutter_window.cpp"
   "runner/desktop_call_bridge.cpp"
+  "runner/dib_png_encoder_win.cpp"
   "runner/gpu_texture_pool.cpp"
   "runner/media_picker_channel.cpp"
   "runner/media_staging_win.cpp"
@@ -72,6 +73,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/flutter/CMakeLists.txt")
     user32
     gdi32
     comdlg32
+    windowscodecs
     windowsapp
   )
   add_dependencies(${BINARY_NAME} flutter_assemble)

@@ -11,6 +11,7 @@ import 'package:chat_client/features/chat/group_details_controller.dart';
 import 'package:chat_client/features/e2ee/e2ee_controller.dart';
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/platform/media_picker_bridge.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
@@ -55,15 +56,24 @@ class GroupDetailsPage extends ConsumerWidget {
     WidgetRef ref,
     String currentTitle,
   ) async {
+    final bridge = ref.read(mediaPickerBridgeProvider);
     final result = await showDialog<({String? title, String? avatarPath})>(
       context: context,
       builder: (_) => UpdateGroupDialog(initialTitle: currentTitle),
     );
-    if (result == null || !context.mounted) return;
-    await ref.read(groupDetailsProvider(conversationId).notifier).updateGroup(
-          title: result.title,
-          avatarFilePath: result.avatarPath,
-        );
+    if (result == null) return;
+    final avatarPath = result.avatarPath;
+    try {
+      if (!context.mounted) return;
+      await ref.read(groupDetailsProvider(conversationId).notifier).updateGroup(
+            title: result.title,
+            avatarFilePath: avatarPath,
+          );
+    } finally {
+      if (avatarPath != null && avatarPath.isNotEmpty) {
+        unawaited(bridge.cleanupStagingFile(avatarPath));
+      }
+    }
   }
 
   Future<void> _showAddMembersDialog(

@@ -27,6 +27,7 @@ namespace {
 
 constexpr int64_t kDefaultMaxBytes = 25LL * 1024LL * 1024LL;
 constexpr size_t kCopyChunkBytes = 64 * 1024;
+constexpr int kMaxImageDimensionPx = 8192;
 
 class DialogActiveGuard {
  public:
@@ -139,6 +140,13 @@ FlMethodResponse* handle_read_clipboard_image(int64_t max_bytes) {
   if (!pixbuf) {
     g_autoptr(FlValue) null_val = fl_value_new_null();
     return FL_METHOD_RESPONSE(fl_method_success_response_new(null_val));
+  }
+  const int width = gdk_pixbuf_get_width(pixbuf);
+  const int height = gdk_pixbuf_get_height(pixbuf);
+  if (width <= 0 || width > kMaxImageDimensionPx ||
+      height <= 0 || height > kMaxImageDimensionPx) {
+    g_object_unref(pixbuf);
+    return err_resp("INVALID_IMAGE", "Clipboard image dimensions exceed 8192px limit");
   }
   g_autofree gchar* staging_dir = linux_platform_storage_ensure_staging_dir();
   const std::string name = "clipboard_" + std::to_string(g_get_real_time()) + ".png";

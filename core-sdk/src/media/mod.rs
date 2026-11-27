@@ -1,6 +1,8 @@
 //! Media pipeline: 2-way Image Bomb guard, EXIF/Orientation sanitizer, and HTTP/2 disk-streaming transfer.
 
+mod container_strip;
 pub mod exif_sanitize;
+mod gif_strip;
 pub mod image_guard;
 pub mod transfer;
 

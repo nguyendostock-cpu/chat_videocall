@@ -577,3 +577,132 @@ async fn avatar_upload_rejects_gif_and_oversized_5mib_before_http() {
         .expect_err("GIF avatar must be rejected");
     assert_eq!(err.code(), CoreErrorCode::InvalidInput);
 }
+
+async fn serve_slow_cancel_upload(
+    listener: TcpListener,
+    addr: std::net::SocketAddr,
+    put_started: tokio::sync::oneshot::Sender<()>,
+) {
+    let mut started = Some(put_started);
+    for _ in 0..3_usize {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            break;
+        };
+        let mut tmp = [0_u8; 4096];
+        let n = sock.read(&mut tmp).await.unwrap_or(0);
+        let head = String::from_utf8_lossy(&tmp[..n]).into_owned();
+        if head.starts_with("POST /api/v1/media/presign-upload ") {
+            let body = format!(
+                r#"{{"media_id":"m-cancel","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://{addr}/api/v1/media/m-cancel/stream","required_headers":{{}},"expires_at":"2026-12-01T00:00:00Z"}}"#
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        } else if head.starts_with("PUT /api/v1/media/m-cancel/stream ") {
+            if let Some(tx) = started.take() {
+                let _ = tx.send(());
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancelled_put_emits_zero_failed_events() {
+    use crate::transport::{MediaTransferState, SdkEvent};
+
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("cache_cancel");
+    let big_file = dir.path().join("big.bin");
+    tokio::fs::write(&big_file, vec![0x5A_u8; 256 * 1024])
+        .await
+        .expect("write big");
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let srv = tokio::spawn(serve_slow_cancel_upload(listener, addr, tx));
+
+    let storage = setup_storage(&dir).await;
+    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::channel(32);
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback("media-cancel-ev"));
+    let http =
+        HttpClient::new(&HttpClientConfig::new(format!("http://{addr}")), secrets).expect("http");
+    http.set_session_credentials(Some(SecretString::new("jwt-c")), Some("dev-c".to_owned()));
+    let svc = MediaTransferService::new(http, storage, &cache_dir, Some(ev_tx)).expect("svc");
+    let svc_cancel = svc.clone();
+    let cancel_task = tokio::spawn(async move {
+        let _ = rx.await;
+        assert!(svc_cancel.cancel_transfer("cli-cancel-1"));
+    });
+
+    let err = svc
+        .upload_staged_media(super::UploadStagedMediaParams {
+            client_msg_id: "cli-cancel-1".to_owned(),
+            conversation_id: "conv-m".to_owned(),
+            staged_file_path: big_file,
+            file_name: "big.bin".to_owned(),
+            media_kind: "FILE".to_owned(),
+            width: None,
+            height: None,
+            thumbnail_path: None,
+            now_ms: TEST_NOW_MS,
+        })
+        .await
+        .expect_err("cancelled upload must error");
+    cancel_task.await.expect("cancel task");
+    drop(srv);
+    assert_eq!(err.code(), CoreErrorCode::Conflict);
+    while let Ok(ev) = ev_rx.try_recv() {
+        assert!(!matches!(
+            ev,
+            SdkEvent::MediaTransferProgress {
+                state: MediaTransferState::Failed,
+                ..
+            }
+        ));
+    }
+}
+
+#[tokio::test]
+async fn direct_upload_error_cleans_up_generated_thumbnail() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("cache_thumb_err");
+    let img_src = dir.path().join("sample.png");
+    let img = image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_fn(64, 64, |_, _| {
+        image::Rgb([10, 200, 50])
+    });
+    img.save(&img_src).expect("save png");
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let _ = read_http_head_and_body(&mut sock).await;
+        let _ = sock
+            .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+    });
+    let storage = setup_storage(&dir).await;
+    let svc = make_transfer_service(addr, "media-thumb-clean", storage, &cache_dir);
+    let up_err = svc
+        .upload_media_file(UploadMediaParams {
+            usage_scope: MediaUsageScope::Message,
+            conversation_id: Some("conv-m".to_owned()),
+            local_file_path: img_src,
+            media_kind: "IMAGE".to_owned(),
+            generate_thumbnail: true,
+            now_ms: TEST_NOW_MS,
+        })
+        .await
+        .expect_err("500 must fail");
+    srv.await.expect("srv");
+    assert_eq!(up_err.code(), CoreErrorCode::Internal);
+    let leftover: Vec<_> = std::fs::read_dir(&cache_dir).expect("dir").collect();
+    assert!(
+        leftover.is_empty(),
+        "failed upload must clean generated thumb"
+    );
+}

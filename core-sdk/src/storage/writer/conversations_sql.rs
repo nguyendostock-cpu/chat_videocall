@@ -110,6 +110,18 @@ SET local_path = NULL,
 WHERE media_id = ?1
 ";
 
+const SQL_DELETE_MEDIA_CACHE_ENTRY: &str = "DELETE FROM media_cache WHERE media_id = ?1";
+
+pub(super) fn delete_media_cache_entry(
+    conn: &mut Connection,
+    media_id: &str,
+) -> Result<bool, StorageError> {
+    exec_immediate(conn, |tx| {
+        let changed = tx.execute(SQL_DELETE_MEDIA_CACHE_ENTRY, params![media_id])?;
+        Ok(changed > 0)
+    })
+}
+
 pub(super) fn evict_media_cache_entries(
     conn: &mut Connection,
     media_ids: &[String],
