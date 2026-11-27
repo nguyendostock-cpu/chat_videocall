@@ -60,6 +60,7 @@ function Wait-DockerContainerHealthy {
     }
 }
 
+if (-not $env:CLUSTER_SHARED_SECRET) { $env:CLUSTER_SHARED_SECRET = New-RandomHex32 }
 $env:MINIO_HOST_BIND = $BindHost
 
 $pgRunning = (& docker ps --filter 'name=^/chat-videocall-postgres-1$' --format '{{.Names}}' 2>$null)
@@ -77,7 +78,7 @@ if (-not $pgRunning -and $minioNeedsRecreate) {
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to start postgres/minio from '$ComposeFile'."
     }
-    & docker compose -f $ComposeFile up minio-init
+    & docker compose -f $ComposeFile up --no-deps --exit-code-from minio-init minio-init
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to initialize MinIO bucket via '$ComposeFile'."
     }
@@ -94,7 +95,7 @@ if (-not $pgRunning -and $minioNeedsRecreate) {
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to start/recreate minio from '$ComposeFile'."
     }
-    & docker compose -f $ComposeFile up minio-init
+    & docker compose -f $ComposeFile up --no-deps --exit-code-from minio-init minio-init
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to initialize MinIO bucket via '$ComposeFile'."
     }

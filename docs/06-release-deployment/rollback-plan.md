@@ -1,9 +1,9 @@
 # Kế Hoạch Rollback & Cứu Hộ Dữ Liệu (`rollback-plan.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0`..`0.3.0` → **`0.4.0` (GĐ4 — Cụm `gateway-1`/`gateway-2`, QUIC `8444/udp`, Geo-SFU, `wal-archive-s3.sh` & AEAD Backup `chat-admin-cli`)**
+- **Phiên bản áp dụng**: `0.1.0`..`0.3.0` → **`0.4.0` (GĐ4 + Wave 5–5.3 — Cụm `gateway-1`/`gateway-2`, QUIC `8444/udp`, Geo-SFU, `CME1` E2EE Media (`000005`..`000006`), `wal-archive-s3.sh` & AEAD Backup `chat-admin-cli`)**
 - **Mục tiêu khôi phục**: **`RPO ≤ 15 phút`** (khi bật `wal-archive-s3.sh` + base dump) / `RPO ≤ 24 giờ` (base dump độc lập) | **`RTO ≤ 30 phút`**
-- **Cập nhật lần cuối**: 2026-11-24
+- **Cập nhật lần cuối**: 2026-11-27
 
 ---
 
@@ -28,7 +28,7 @@
 
 ## 2. Quy Trình Rolling Rollback Cụm (`gateway-1` → `gateway-2`, `Availability ≥ 99.9%`)
 
-Áp dụng khi lỗi nằm ở binary/image mới nhưng lược đồ PostgreSQL (tuân thủ *Expand-and-Contract* `000004`) vẫn tương thích ngược:
+Áp dụng khi lỗi nằm ở binary/image mới nhưng lược đồ PostgreSQL (tuân thủ *Expand-and-Contract* `000004`..`000006`, các migration `000005` & `000006` đều kèm sẵn khối `-- ROLLBACK` an toàn nếu cần hạ lược đồ media) vẫn tương thích ngược:
 
 1. **Rút & Hạ phiên bản `gateway-1` trước (giữ `gateway-2` phục vụ lưu lượng)**:
    ```bash

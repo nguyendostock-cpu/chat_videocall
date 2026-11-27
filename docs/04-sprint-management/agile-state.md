@@ -4,7 +4,7 @@
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: `2026-11-27`
 - **Chặng hiện tại**: `HOÀN TẤT WAVE 5.3 (M3) & ĐÓNG GÓI STAGE 4 5-OS (M2 + M3) — SẴN SÀNG NGHIỆM THU THỰC ĐỊA (main cục bộ, chưa push origin/main)`
-- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · `0` tiến trình `chat-gateway` chạy nền · Cây mã nguồn sạch (`0` vi phạm policy, `0` diff tệp khóa vs `f29d536`)
+- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · Backend giả lập cục bộ `chat-gateway.exe` đang chạy (`0.0.0.0:8080`, PG18 `:15432` migrations `000001..000006`, MinIO `0.0.0.0:9000`) · `0` vi phạm policy, `0` diff tệp khóa vs `f29d536`
 - **Lưu trữ lịch sử GĐ1–Wave 5**: [agile-state-archive-phase1-to-wave5.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/archive/agile-state-archive-phase1-to-wave5.md)
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
@@ -38,12 +38,13 @@
   - Flutter (`chat-flutter-sdk:local`): `dart format` (`296` files, `0` changed), `flutter analyze --fatal-infos --fatal-warnings` **No issues found!**, `flutter test` **`274/274` passed**.
   - **Thẩm định Độc lập Stage 3 Vòng 2**: QA (`qa-wave53`, [wave-5-3-qa-report.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/test-reports/wave-5-3-qa-report.md)) **`[PASS - ĐẠT DoD]`** (`14/14` đóng); AppSec (`sec-wave53`, [wave-5-3-security-audit.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/security-audits/wave-5-3-security-audit.md)) **`[SECURITY PASS - AN TOÀN LÊN PRODUCTION]`** (`0` C/H/M/L mở, `1` Info `SEC-W53-I01`); Critic (`critic-wave53`, [wave-5-3-critique.md](file:///D:/Project/Idea/chat_videocall/docs/05-quality-assurance/critique-reviews/wave-5-3-critique.md)) **`[APPROVED FOR GATE]`** (`6/6` Critic + `100%` QA/AppSec đóng).
   - **Thu hoạch tri thức (`agile-retro-harvester`)**: Nạp `2` bản ghi `VERIFIED_GATE_3` vào `AgentBrain` (`asset-wave53-cme1-streaming-e2ee-media-guard`, `pit-wave53-e2ee-ratchet-replay-and-desync-mapper`; `redacted_count=0`, `delta=0`).
+  - **Vá S3 SigV4 Live (`server/common/src/storage/s3_sigv4.rs`) & E2E Smoke (`chat-common` `44/44`, `chat-gateway` `206/206`)**: Ký thật `HashedPayload` (`x-amz-content-sha256`) cho presigned `PUT`, vượt qua kiểm thử thực địa với MinIO (`pgsty/silo` — reject byte giả mạo `400`, `PUT` chuẩn `200`, roundtrip khớp `100%`), cập nhật `start-emulator-backend.ps1` và đồng bộ `release-plan.md` / `deployment-checklist.md` / `rollback-plan.md` (`000001..000006`).
 
-## 4. Artifact Đóng Gói Stage 4 Mới Nhất (Gộp 5-OS `v0.4.0` Cho `M2 + M3`, `main @ 8c978b2`, `6/6 PASS`)
+## 4. Artifact Đóng Gói Stage 4 Mới Nhất (Gộp 5-OS `v0.4.0` Cho `M2 + M3`, `6/6 PASS`)
 
 | Thành phần (`dist/packages/...`) | Dung lượng | Giới hạn | SHA-256 |
 | :--- | :---: | :---: | :--- |
 | `android/ChatVideoCall-0.4.0-android-x86_64-emulator.apk` / `arm64` / `.aab` | `31.55` / `28.05` / `22.89 MiB` | `≤ 35 MiB` | `47d2b82f...` / `54cb6277...` / `a8275162...` |
 | `linux/chat-videocall_0.4.0_amd64.deb` / `.tar.gz` | `11.36` / `15.36 MiB` | `≤ 45 MiB` | `7c108a0c...` / `2c058d3b...` |
-| `server/windows-x64/{chat-gateway,chat-admin-cli}.exe` / `core_sdk.dll` | `11.83` / `0.62` / `9.99 MiB` | `≤ 45 MiB` | `86d09d3b...` / `72ab7a8e...` / `606959d6...` |
-| `server/linux-x64/{chat-gateway,chat-admin-cli}` / `libcore_sdk.so` | `14.09` / `0.95` / `13.06 MiB` | — | `898673da...` / `7204e551...` / `02d398c0...` |
+| `server/windows-x64/{chat-gateway,chat-admin-cli}.exe` / `core_sdk.dll` | `11.50` / `0.62` / `9.99 MiB` | `≤ 45 MiB` | `851a9673...` / `e5f10796...` / `606959d6...` |
+| `server/linux-x64/{chat-gateway,chat-admin-cli}` / `libcore_sdk.so` | `14.12` / `0.95` / `13.06 MiB` | — | `fb43bd95...` / `7f5e2c5f...` / `02d398c0...` |

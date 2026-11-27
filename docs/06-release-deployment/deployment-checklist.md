@@ -1,9 +1,9 @@
 # Danh Sách Kiểm Tra Triển Khai Production & Store Compliance (`deployment-checklist.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản áp dụng**: `0.1.0`..`0.3.0` → **`0.4.0` (GĐ4 — 5-OS Packaging, Encrypted VFS, E2EE/SFrame/iOS NSE Spool, Cụm `100k+`, QUIC `8444/udp`, `wal-archive-s3.sh`, `SEC-G2-L01..L03`)**
+- **Phiên bản áp dụng**: `0.1.0`..`0.3.0` → **`0.4.0` (GĐ4 + Wave 5–5.3 — 5-OS Packaging, Encrypted VFS, E2EE/SFrame/`CME1` Streaming Media `M1`–`M3`, Storage Consent/Dashboard `S-Phase 1–2`, Cụm `100k+`, QUIC `8444/udp`, `wal-archive-s3.sh`)**
 - **Hạ tầng đích**: VPS 2 GB / 4 GB (Single-Node) hoặc **Cụm Stateless Gateway `100k+`** (`gateway-1`, `gateway-2`, PG18 + Read Replicas + WAL S3 `RPO ≤ 15m`, S3/R2, Nginx `1.30.7+`, `coturn`)
-- **Cập nhật lần cuối**: 2026-11-24
+- **Cập nhật lần cuối**: 2026-11-27
 
 ---
 
@@ -61,8 +61,8 @@
    docker compose -f deploy/docker-compose.yml --profile cluster config -q
    docker compose -f deploy/docker-compose.yml up -d postgres minio minio-init nginx
    ```
-2. **Chạy Migration PostgreSQL 18 (`000001`..`000004`)**:
-   - Đảm bảo `20261124000004_phase4_e2ee_telemetry_and_sharding.sql` chạy sạch (Expand-and-Contract, `0` downtime) và xác nhận `e2ee_identity_keys`, `telemetry_client_events`, `media_regions` tồn tại.
+2. **Chạy Migration PostgreSQL 18 (`000001`..`000006`)**:
+   - Đảm bảo toàn bộ `000001`..`000006` chạy sạch (`Expand-and-Contract`, `0` downtime): `20261124000004_phase4_e2ee_telemetry_and_sharding.sql`, `20261127000005_wave52_media_thumbnail_sha256.sql` (`thumbnail_sha256_hex`, `idempotency_key`), `20261127000006_wave53_media_is_encrypted.sql` (`is_encrypted`, `chk_media_objects_encrypted_scope`, `chk_media_objects_size <= 26_230_784`), và xác nhận `e2ee_identity_keys`, `telemetry_client_events`, `media_regions` tồn tại.
 3. **Rolling Update Từng Node (`gateway-1` → `gateway-2`)**:
    - Gửi `SIGTERM` tới `gateway-1` → xác nhận `/readyz` trả `503`, `SERVER_DRAINING` jitter `1–15s` đẩy client sang `gateway-2`, hoàn tất drain rồi cập nhật image/binary `gateway-1`.
    - Chờ `gateway-1` `/readyz` trả `200 OK` và `ClusterBroker` kết nối đủ peer, sau đó lặp lại cho `gateway-2`.

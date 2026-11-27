@@ -1,10 +1,10 @@
 # Kế Hoạch Phát Hành Đa Nền Tảng & Cụm Production (`release-plan.md`)
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (5 OS)
-- **Phiên bản phát hành**: `0.1.0` (GĐ1) → `0.2.0` (GĐ2) → `0.3.0` (GĐ3) → **`0.4.0` (GĐ4 — 5-OS Packaging, Encrypted SQLite VFS, E2EE/SFrame/iOS NSE Spool, Cụm `100k+`, `wal-archive-s3.sh`, `quinn` QUIC & Đóng `SEC-G2-L01..L03` + `CLOSE_PRODUCER`)**
-- **Tổng quy mô hoàn thiện**: **45/45 Stories / 258 SP** (GĐ1 `103` + GĐ2 `62` + GĐ3 `40` + GĐ4 `53 SP`)
+- **Phiên bản phát hành**: `0.1.0` (GĐ1) → `0.2.0` (GĐ2) → `0.3.0` (GĐ3) → **`0.4.0` (GĐ4 + Wave 5–5.3 — 5-OS Packaging, Encrypted SQLite VFS, E2EE/SFrame/CME1 Streaming Media (`M1`–`M3`), Storage Consent/Dashboard (`S-Phase 1–2`), Cụm `100k+`, `wal-archive-s3.sh`, `quinn` QUIC)**
+- **Tổng quy mô hoàn thiện**: **45/45 Stories / 258 SP** (GĐ1 `103` + GĐ2 `62` + GĐ3 `40` + GĐ4 `53 SP`) + Wave 5–5.3 (`5.1A`, `M1`–`M3`, `S-Phase 1–2`)
 - **Hạ tầng đích**: 1 VPS 2 GB (GĐ1–GĐ2 `≤ 1,400 MB`) → 1 VPS 4 GB (GĐ3 SFU `≤ 3,000 MB`) → **Cụm Stateless Gateway Nodes `100k+` (`2+` nodes, `ClusterBroker` TCP Pub/Sub, `ShardRouter` + Read Replicas, Geo-SFU/TURN `≤ 30s` failover, QUIC `8444/udp`)**
-- **Cập nhật lần cuối**: 2026-11-24
+- **Cập nhật lần cuối**: 2026-11-27
 
 ---
 
@@ -53,10 +53,13 @@ Mọi gói phát hành được xây dựng tự động qua `.github/workflows/
 
 ---
 
-## 4. Kế Hoạch Migration PostgreSQL 18 (`000001`..`000004`) & Sao Lưu `RPO ≤ 15m`
+## 4. Kế Hoạch Migration PostgreSQL 18 (`000001`..`000006`) & Sao Lưu `RPO ≤ 15m`
 
-### 4.1. Migration Giai Đoạn 4 (`20261124000004_phase4_e2ee_telemetry_and_sharding.sql`)
-- Tuân thủ **Expand-and-Contract** (`0` table lock / `0` downtime): bổ sung bảng E2EE (`e2ee_identity_keys`, `e2ee_signed_prekeys`, `e2ee_one_time_prekeys`, `e2ee_sender_key_distributions`, `conversation_e2ee_state`), Remote Telemetry Zero-PII (`telemetry_client_events` phân vùng theo tháng, TTL `30..90` ngày), và siêu dữ liệu Sharding / `media_regions`.
+### 4.1. Migration Giai Đoạn 4 & Wave 5.2–5.3 (`000004`..`000006`)
+- Tuân thủ **Expand-and-Contract** (`0` table lock / `0` downtime):
+  - `20261124000004_phase4_e2ee_telemetry_and_sharding.sql`: bổ sung bảng E2EE (`e2ee_identity_keys`, `e2ee_signed_prekeys`, `e2ee_one_time_prekeys`, `e2ee_sender_key_distributions`, `conversation_e2ee_state`), Remote Telemetry Zero-PII (`telemetry_client_events` phân vùng theo tháng, TTL `30..90` ngày), và siêu dữ liệu Sharding / `media_regions`.
+  - `20261127000005_wave52_media_thumbnail_sha256.sql` (`Wave 5.2 M2`): thêm `thumbnail_sha256_hex`, `idempotency_key` và chỉ mục duy nhất `uq_media_objects_uploader_idempotency` chống trừ lặp quota (kèm khối `-- ROLLBACK`).
+  - `20261127000006_wave53_media_is_encrypted.sql` (`Wave 5.3 M3`): thêm cột `is_encrypted BOOLEAN NOT NULL DEFAULT FALSE`, ràng buộc `chk_media_objects_encrypted_scope` (cấm `AVATAR` dùng `is_encrypted`), và mở rộng `chk_media_objects_size` lên `26_230_784 B` khi `is_encrypted = TRUE` (kèm khối `-- ROLLBACK`).
 - Giữ nguyên ràng buộc PG18 `PGDATA=/var/lib/postgresql/18/docker` với volume mount `/var/lib/postgresql`.
 
 ### 4.2. WAL Archiving `RPO ≤ 15m` & AEAD Backup (`0` OpenSSL, `SEC-G2-L03`)

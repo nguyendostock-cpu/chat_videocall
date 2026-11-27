@@ -9,6 +9,7 @@ use crate::error::AppError;
 
 mod local_fs;
 mod s3;
+mod s3_sigv4;
 
 pub use local_fs::LocalFsStorage;
 pub use s3::{S3PresignedStorage, S3StorageConfig};

@@ -329,3 +329,97 @@ async fn local_fs_storage_roundtrip_and_path_traversal_defense() {
     assert!(after_delete.is_none());
     assert!(matches!(traversal, Err(AppError::InvalidInput { .. })));
 }
+
+#[test]
+fn s3_sigv4_real_sha256_signs_payload_digest_distinct_from_unsigned() {
+    use chrono::TimeZone as _;
+    use rusty_s3::{Bucket, Credentials, UrlStyle};
+
+    let bucket = Bucket::new(
+        "http://192.168.100.22:9000".parse().expect("url"),
+        UrlStyle::Path,
+        "chat-media",
+        "us-east-1",
+    )
+    .expect("bucket");
+    let creds = Credentials::new("minioadmin", "CHANGE_ME_MINIO_SECRET");
+    let fixed_now = chrono::Utc
+        .with_ymd_and_hms(2026, 11, 27, 12, 0, 0)
+        .single()
+        .expect("timestamp");
+    let real_sha = "89a7e6eabbc4c9477277ec9b246c6417dc352e69418bf3ef4d75e9c19bbbedd6";
+
+    let signed_url = super::s3_sigv4::presign_put_url(
+        &bucket,
+        &creds,
+        "msg/2026-11-27/obj-1",
+        10,
+        real_sha,
+        300,
+        fixed_now,
+    )
+    .expect("sign real sha256");
+    let unsigned_url = super::s3_sigv4::presign_put_url(
+        &bucket,
+        &creds,
+        "msg/2026-11-27/obj-1",
+        10,
+        "UNSIGNED-PAYLOAD",
+        300,
+        fixed_now,
+    )
+    .expect("sign unsigned");
+
+    assert_ne!(signed_url, unsigned_url);
+    assert!(signed_url.contains("X-Amz-Date=20261127T120000Z"));
+    assert!(
+        signed_url.contains("X-Amz-SignedHeaders=content-length%3Bhost%3Bx-amz-content-sha256")
+    );
+}
+
+#[test]
+fn s3_sigv4_unsigned_payload_matches_rusty_s3_canonical_vector() {
+    use chrono::TimeZone as _;
+    use rusty_s3::{Bucket, Credentials, UrlStyle};
+
+    let bucket = Bucket::new(
+        "http://192.168.100.22:9000".parse().expect("url"),
+        UrlStyle::Path,
+        "chat-media",
+        "us-east-1",
+    )
+    .expect("bucket");
+    let creds = Credentials::new("minioadmin", "CHANGE_ME_MINIO_SECRET");
+    let rusty_now = rusty_s3::signing::sign(
+        &"1970-01-01T00:00:00Z".parse().expect("ts"),
+        rusty_s3::Method::Put,
+        bucket.object_url("msg/2026-11-27/obj-1"),
+        creds.key(),
+        creds.secret(),
+        None,
+        bucket.region(),
+        300,
+        std::iter::empty(),
+        [
+            ("content-length", "10"),
+            ("x-amz-content-sha256", "UNSIGNED-PAYLOAD"),
+        ]
+        .into_iter(),
+    );
+    let fixed_epoch = chrono::Utc
+        .with_ymd_and_hms(1970, 1, 1, 0, 0, 0)
+        .single()
+        .expect("epoch");
+    let ours_epoch_unsigned = super::s3_sigv4::presign_put_url(
+        &bucket,
+        &creds,
+        "msg/2026-11-27/obj-1",
+        10,
+        "UNSIGNED-PAYLOAD",
+        300,
+        fixed_epoch,
+    )
+    .expect("sign epoch unsigned");
+
+    assert_eq!(ours_epoch_unsigned, rusty_now.as_str());
+}

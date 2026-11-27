@@ -4,8 +4,9 @@ use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::Utc;
 use reqwest::header::RANGE;
-use rusty_s3::actions::{DeleteObject, GetObject, HeadObject, PutObject, S3Action as _};
+use rusty_s3::actions::{DeleteObject, GetObject, HeadObject, S3Action as _};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use url::Url;
 
@@ -141,26 +142,23 @@ impl ObjectStorage for S3PresignedStorage {
         validate_object_key(&req.object_key)?;
         let content_sha256 = resolve_content_sha256(&req.sha256_hex)?;
         let content_length = req.content_length.to_string();
-        let mut action = PutObject::new(
+        let ttl_secs = req.expires_in_secs.clamp(60, 900);
+        let url = super::s3_sigv4::presign_put_url(
             self.signing_bucket(),
-            Some(&self.credentials),
+            &self.credentials,
             &req.object_key,
-        );
-        action
-            .headers_mut()
-            .insert("content-length", &content_length);
-        action
-            .headers_mut()
-            .insert("x-amz-content-sha256", &content_sha256);
-        let ttl = Duration::from_secs(req.expires_in_secs.clamp(60, 900));
-        let signed_url = action.sign(ttl);
+            req.content_length,
+            &content_sha256,
+            ttl_secs,
+            Utc::now(),
+        )?;
         Ok(PresignedUpload {
-            url: signed_url.to_string(),
+            url,
             required_headers: vec![
                 ("Content-Length".to_owned(), content_length),
                 ("x-amz-content-sha256".to_owned(), content_sha256),
             ],
-            expires_in_secs: ttl.as_secs(),
+            expires_in_secs: ttl_secs,
         })
     }
 

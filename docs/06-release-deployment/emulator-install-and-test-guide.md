@@ -17,11 +17,11 @@ Toàn bộ các gói dưới đây đã được biên dịch thực tế từ m
 | **Android Play Bundle (`arm64-v8a`)** | `android/ChatVideoCall-0.4.0-android-release.aab` | `22.89 MiB` (`24,004,313 B`) | `≤ 35 MiB` | `a8275162ae54b7ff3007ffe234b7b223a7c67d18ce599968734fadc6258bf279` |
 | **Linux Desktop (`.deb`, `amd64`)** | `linux/chat-videocall_0.4.0_amd64.deb` | `11.36 MiB` (`11,913,168 B`) | `≤ 45 MiB` | `7c108a0cde12347f982e09c5fd2c74a5b698b166710c658ebb8484b402e34f49` |
 | **Linux Desktop Portable (`.tar.gz`)** | `linux/ChatVideoCall-0.4.0-linux-x64-portable.tar.gz` | `15.36 MiB` (`16,105,978 B`) | — | `2c058d3bfed32f3ccf0775bf2b94538b171b060c844ee5f5fc74e54edb0d074a` |
-| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `11.83 MiB` (`12,409,856 B`) | `≤ 45 MiB` | `86d09d3b5f4961b2156fc85632952c27922f64ff47de64286fc985fd51f9f89d` |
-| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `72ab7a8e1183b59b71e0782685488c7adae52d6453e889e44595c5ff2aa0be0e` |
+| **Backend Server (Windows x64)** | `server/windows-x64/chat-gateway.exe` | `11.50 MiB` (`12,056,576 B`) | `≤ 45 MiB` | `851a9673a6fdf3dc1b473e5112a25660ec9b63b267162e23ac98bbcdf0a234c0` |
+| **Admin CLI (Windows x64)** | `server/windows-x64/chat-admin-cli.exe` | `0.62 MiB` (`652,800 B`) | `≤ 45 MiB` | `e5f10796c601ec6c599c1a46c95fd40ce52c884deb0fa8680deee7b2e0e20b3e` |
 | **Core SDK DLL (Windows x64)** | `server/windows-x64/core_sdk.dll` | `9.99 MiB` (`10,473,984 B`) | — | `606959d69e5c28c64fa4f0197c36dda403f80c6bd0534767bea87c808324d007` |
-| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `14.09 MiB` (`14,776,200 B`) | — | `898673da0c54fac4277f548f25f6560b23b7d8dff7405f7aa0eac26b5632abb6` |
-| **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`995,120 B`) | — | `7204e551b22cb1af45ae1f2bb68c6ceec83c7a02d7a13983609fa28182b0b2eb` |
+| **Backend Server (Linux x64)** | `server/linux-x64/chat-gateway` | `14.12 MiB` (`14,806,376 B`) | — | `fb43bd9569edd54aaef5b1a664f1302c67ac177ed2a29795584e4a9e6e2ef29d` |
+| **Admin CLI (Linux x64)** | `server/linux-x64/chat-admin-cli` | `0.95 MiB` (`994,648 B`) | — | `7f5e2c5fe3c2695d6664a4770e815c7fa383af3b13a2eb863a0e2eeac84b9486` |
 | **Core SDK `.so` (Linux x64)** | `server/linux-x64/libcore_sdk.so` | `13.06 MiB` (`13,692,728 B`) | — | `02d398c0fc35250df81a68e5f1ed47526b6d5392a5772af39155833ef1e0f63c` |
 
 > **Lưu ý về Windows Desktop & macOS / iOS**: Trên máy Windows hiện tại không cài sẵn Flutter Windows/CMake/Inno Setup/WiX hoặc Xcode/macOS, vì vậy Mục 4 và Mục 5 bên dưới cung cấp quy trình tự build và chạy giả lập đầy đủ cho 2 nền tảng này.
