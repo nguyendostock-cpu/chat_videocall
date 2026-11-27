@@ -7,7 +7,9 @@ use tracing::{debug, warn};
 use crate::storage::StorageError;
 
 use super::commands::{WriteBatchConfig, WriteCommand as Cmd};
-use super::{conversations_sql as csql, maintenance_ops as mops, messages_sql as msql};
+use super::{
+    conversations_sql as csql, maintenance_ops as mops, messages_sql as msql, outbox_sql as osql,
+};
 
 pub(super) fn writer_thread_loop(
     mut conn: Connection,
@@ -223,7 +225,7 @@ fn dispatch_outbox_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usiz
             let _ = reply.send(res);
         }
         Cmd::EnqueueOutbox { item, reply } => {
-            reply_one(msql::enqueue_outbox(conn, &item), reply, written);
+            reply_one(osql::enqueue_outbox(conn, &item), reply, written);
         }
         Cmd::UpdateOutboxState {
             client_msg_id: cli,
@@ -233,14 +235,14 @@ fn dispatch_outbox_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usiz
             last_error_code: err,
             reply,
         } => reply_one(
-            msql::update_outbox_state(conn, &cli, &st, cnt, next, err.as_deref()),
+            osql::update_outbox_state(conn, &cli, &st, cnt, next, err.as_deref()),
             reply,
             written,
         ),
         Cmd::DeleteOutboxItem {
             client_msg_id: cli,
             reply,
-        } => reply_one(msql::delete_outbox_item(conn, &cli), reply, written),
+        } => reply_one(osql::delete_outbox_item(conn, &cli), reply, written),
         Cmd::BindUploadedMediaToOutbox {
             conversation_id: c,
             client_msg_id: cli,
@@ -249,7 +251,7 @@ fn dispatch_outbox_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usiz
             payload_blob: blob,
             reply,
         } => reply_one(
-            msql::bind_uploaded_media_to_outbox(conn, &c, &cli, &mid, &meta, &blob),
+            osql::bind_uploaded_media_to_outbox(conn, &c, &cli, &mid, &meta, &blob),
             reply,
             written,
         ),
@@ -265,7 +267,7 @@ fn dispatch_cancel_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usiz
             payload_type_filter: flt,
             reply,
         } => reply_one(
-            msql::cancel_pending_outbox_message(conn, &cli, uid.as_deref(), flt.as_deref()),
+            osql::cancel_pending_outbox_message(conn, &cli, uid.as_deref(), flt.as_deref()),
             reply,
             written,
         ),
@@ -276,7 +278,7 @@ fn dispatch_cancel_and_cache(conn: &mut Connection, cmd: Cmd, written: &mut usiz
             reply,
         } => {
             let res =
-                msql::cancel_pending_outbox_message(conn, &cli, uid.as_deref(), flt.as_deref());
+                osql::cancel_pending_outbox_message(conn, &cli, uid.as_deref(), flt.as_deref());
             if res.is_ok() {
                 *written = 1;
             }

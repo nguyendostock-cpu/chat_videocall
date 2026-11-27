@@ -47,11 +47,71 @@ pub fn validate_thumbnail_magic_bytes(header_bytes: &[u8]) -> Result<String, App
     }
 }
 
-fn contains_dangerous_magic_or_markup(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
+const MARKUP_SNIFF_LIMIT: usize = 8_192;
+
+const DANGEROUS_MARKUP_TOKENS: &[&str] = &[
+    "<script",
+    "<svg",
+    "<html",
+    "<!doctype",
+    "<?xml",
+    "<head",
+    "<body",
+    "<iframe",
+    "<object",
+    "<embed",
+    "<meta",
+    "<img",
+    "<math",
+    "javascript:",
+];
+
+pub(crate) fn contains_dangerous_magic_or_markup(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || is_executable_magic(bytes) {
         return true;
     }
-    let is_exec = bytes.starts_with(b"\x7fELF")
+    let sample = bytes
+        .get(..bytes.len().min(MARKUP_SNIFF_LIMIT))
+        .unwrap_or(bytes);
+
+    if let Some(le_bytes) = sample.strip_prefix(&[0xFF, 0xFE]) {
+        if contains_dangerous_markup_in_text(&decode_utf16_ascii(le_bytes, true))
+            || contains_dangerous_markup_in_text(&normalize_ascii_lowercase(le_bytes))
+        {
+            return true;
+        }
+        return false;
+    }
+    if let Some(be_bytes) = sample.strip_prefix(&[0xFE, 0xFF]) {
+        if contains_dangerous_markup_in_text(&decode_utf16_ascii(be_bytes, false))
+            || contains_dangerous_markup_in_text(&normalize_ascii_lowercase(be_bytes))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    if contains_dangerous_markup_in_text(&normalize_ascii_lowercase(sample)) {
+        return true;
+    }
+    if sample.contains(&0) {
+        if contains_dangerous_markup_in_text(&decode_utf16_ascii(sample, true))
+            || contains_dangerous_markup_in_text(&decode_utf16_ascii(sample, false))
+        {
+            return true;
+        }
+        if let Some(odd_tail) = sample.get(1..)
+            && (contains_dangerous_markup_in_text(&decode_utf16_ascii(odd_tail, true))
+                || contains_dangerous_markup_in_text(&decode_utf16_ascii(odd_tail, false)))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_executable_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x7fELF")
         || bytes.starts_with(b"MZ")
         || bytes.starts_with(b"\xfe\xed\xfa\xce")
         || bytes.starts_with(b"\xfe\xed\xfa\xcf")
@@ -59,20 +119,73 @@ fn contains_dangerous_magic_or_markup(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"\xcf\xfa\xed\xfe")
         || bytes.starts_with(b"\xca\xfe\xba\xbe")
         || bytes.starts_with(b"\x00asm")
-        || bytes.starts_with(b"#!");
-    if is_exec {
+        || bytes.starts_with(b"#!")
+}
+
+fn normalize_ascii_lowercase(bytes: &[u8]) -> String {
+    let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let mut out = String::with_capacity(stripped.len());
+    for &b in stripped {
+        if b.is_ascii() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        } else {
+            out.push('\u{fffd}');
+        }
+    }
+    out
+}
+
+fn decode_utf16_ascii(bytes: &[u8], little_endian: bool) -> String {
+    let mut out = String::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let [b0, b1] = *pair else {
+            continue;
+        };
+        let (ascii_byte, zero_byte) = if little_endian { (b0, b1) } else { (b1, b0) };
+        if zero_byte == 0 && ascii_byte.is_ascii() && ascii_byte != 0 {
+            out.push(char::from(ascii_byte.to_ascii_lowercase()));
+        } else {
+            out.push('\u{fffd}');
+        }
+    }
+    out
+}
+
+fn contains_dangerous_markup_in_text(text: &str) -> bool {
+    let trimmed = text.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{feff}');
+    if trimmed.starts_with("#!") {
         return true;
     }
-    let peek_len = bytes.len().min(512);
-    let prefix = bytes.get(..peek_len).unwrap_or(bytes);
-    let lower = String::from_utf8_lossy(prefix).to_ascii_lowercase();
-    let trimmed = lower.trim_start_matches([' ', '\t', '\r', '\n', '\u{feff}']);
-    trimmed.starts_with("<!doctype html")
-        || trimmed.starts_with("<html")
-        || trimmed.starts_with("<script")
-        || trimmed.starts_with("<svg")
-        || trimmed.contains("<svg")
-        || trimmed.contains("<script")
+    let stripped = strip_leading_comments_and_prologs(trimmed);
+    DANGEROUS_MARKUP_TOKENS
+        .iter()
+        .any(|token| trimmed.contains(token) || stripped.contains(token))
+}
+
+fn strip_leading_comments_and_prologs(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{feff}');
+        if let Some(rest) = s.strip_prefix("<!--")
+            && let Some((_, tail)) = rest.split_once("-->")
+        {
+            s = tail;
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix("<?xml")
+            && let Some((_, tail)) = rest.split_once("?>")
+        {
+            s = tail;
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix("<!doctype")
+            && let Some((_, tail)) = rest.split_once('>')
+        {
+            s = tail;
+            continue;
+        }
+        break;
+    }
+    s
 }
 
 fn is_forbidden_mime(mime: &str) -> bool {

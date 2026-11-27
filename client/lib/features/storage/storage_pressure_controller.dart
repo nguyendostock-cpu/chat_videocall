@@ -5,6 +5,7 @@ import 'package:chat_client/entities/storage/storage_backup_gateway.dart';
 import 'package:chat_client/entities/storage/storage_management_entities.dart';
 import 'package:chat_client/entities/storage/storage_management_gateway.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/media_cache_state.dart';
 import 'package:chat_client/shared/sdk/platform_storage_paths.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -132,6 +133,13 @@ class StoragePressureController extends Notifier<StorageHealthState> {
       final result =
           await ref.read(storageManagementGatewayProvider).executeStorageCleanup(effective);
       if (!ref.mounted) return null;
+      if (plan.cleanRecoverableMediaUnder14d ||
+          plan.cleanLocalOnlyMediaOver14d ||
+          result.freedRecoverableMediaBytes > 0 ||
+          result.freedLocalOnlyMediaBytes > 0 ||
+          result.evictedEntries > 0) {
+        ref.read(mediaCacheEpochProvider.notifier).bump();
+      }
       state = state.copyWith(
         isClearing: false,
         lastFreedBytes: result.totalFreedBytes,
@@ -222,6 +230,7 @@ class StoragePressureController extends Notifier<StorageHealthState> {
     try {
       final updated = await ref.read(storageBackupGatewayProvider).evictMediaCacheLru();
       if (!ref.mounted) return false;
+      ref.read(mediaCacheEpochProvider.notifier).bump();
       state = _cleanHealth(updated, state.dismissedInfoUntilMs);
       return true;
     } on Object catch (error) {

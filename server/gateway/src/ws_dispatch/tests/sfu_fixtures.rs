@@ -20,6 +20,7 @@ use crate::modules::blocks::InMemoryBlocksRepository;
 use crate::modules::conversations::{
     ConversationsRepository as _, InMemoryConversationsRepository,
 };
+use crate::modules::e2ee::InMemoryE2eeRepository;
 use crate::modules::media::InMemoryMediaRepository;
 use crate::push::{BlockCheckPort, InMemoryPushRepository, PushDispatcher, PushTargetLookup};
 use crate::signaling::{
@@ -48,6 +49,7 @@ pub(super) async fn build_sfu_dispatch_harness()
     let tombstones = Arc::new(InMemoryTombstoneStore::new());
     let fanout_store = Arc::new(InMemoryGroupFanoutStore::new());
     let media = Arc::new(InMemoryMediaRepository::new());
+    let e2ee = Arc::new(InMemoryE2eeRepository::new());
     let rate_limiter = Arc::new(RateLimitState::new());
     let seq_allocator = Arc::new(SeqAllocator::new(
         MockSeqStore::default(),
@@ -76,6 +78,7 @@ pub(super) async fn build_sfu_dispatch_harness()
         &broker,
         &conversations,
         &media,
+        &e2ee,
         &blocks,
         rate_limiter,
         seq_allocator,

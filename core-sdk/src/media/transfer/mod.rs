@@ -4,10 +4,14 @@
 mod cache;
 mod download;
 mod download_e2ee;
+mod download_e2ee_helpers;
 pub mod origin_auth;
+mod stream_control;
 mod stream_io;
 mod upload;
+mod upload_e2ee;
 mod upload_helpers;
+mod upload_types;
 pub mod validation;
 
 use std::fmt;
@@ -28,10 +32,11 @@ use crate::media::image_guard::{
 use crate::storage::LocalStorage;
 use crate::transport::{CoreErrorCode, HttpClient, MediaTransferState, SdkEvent, TransportError};
 
-use stream_io::{TransferCancelRegistry, sanitize_cache_filename, stream_copy_to_part};
+use stream_control::TransferCancelRegistry;
+use stream_io::{sanitize_cache_filename, stream_copy_to_part};
 use validation::{assert_finalized_cache_path, build_contained_cache_path, validate_media_id};
 
-pub use upload_helpers::{
+pub use upload_types::{
     StageOutboundMediaParams, StagedMediaArtifact, UploadMediaParams, UploadStagedE2eeMediaParams,
     UploadStagedMediaParams, UploadedE2eeMediaResult, UploadedMediaResult,
 };
@@ -279,5 +284,7 @@ impl MediaTransferService {
     }
 }
 
+#[cfg(test)]
+mod e2ee_remediation_tests;
 #[cfg(test)]
 mod tests;

@@ -10,7 +10,8 @@ use chat_common::error::AppError;
 
 use super::types::{
     AEAD_MAX_OVERHEAD_BYTES, AEAD_THUMB_MAX_OVERHEAD_BYTES, MAX_AVATAR_BYTES, MAX_IMAGE_DIMENSION,
-    MAX_THUMBNAIL_BYTES, MediaKindDto, MediaUsageScope, PresignUploadRequest, ValidatedPresignMeta,
+    MAX_THUMBNAIL_BYTES, MediaKindDto, MediaObjectRecord, MediaUsageScope, PresignUploadRequest,
+    ValidatedPresignMeta,
 };
 
 pub(super) use super::magic_bytes::{validate_main_magic_bytes, validate_thumbnail_magic_bytes};
@@ -111,6 +112,11 @@ pub(crate) fn validate_presign_input(
             message: "file_name must be 1..=255 characters".to_owned(),
         });
     }
+    let file_name = if req.is_encrypted {
+        "encrypted.bin".to_owned()
+    } else {
+        clean_name
+    };
     let sha256_hex = validate_sha256_hex(&req.sha256_hex)?;
     validate_scope_and_size(req)?;
     validate_image_dimensions(req.width, req.height)?;
@@ -128,11 +134,29 @@ pub(crate) fn validate_presign_input(
             message: "total media size overflow".to_owned(),
         })?;
     Ok(ValidatedPresignMeta {
-        file_name: clean_name,
+        file_name,
         sha256_hex,
         thumbnail_sha256_hex,
         total_reserved_bytes,
     })
+}
+
+/// Checks whether a replayed presign request matches the existing row's idempotency fingerprint.
+#[must_use]
+pub(crate) fn matches_idempotency_fingerprint(
+    existing: &MediaObjectRecord,
+    body: &PresignUploadRequest,
+    meta: &ValidatedPresignMeta,
+) -> bool {
+    existing.usage_scope == body.usage_scope.as_db_str()
+        && existing.conversation_id == body.conversation_id
+        && i64::try_from(body.declared_size_bytes).ok() == Some(existing.declared_size_bytes)
+        && existing.sha256_hex.as_deref().map(str::trim) == Some(meta.sha256_hex.as_str())
+        && existing.thumbnail_sha256_hex.as_deref().map(str::trim)
+            == meta.thumbnail_sha256_hex.as_deref()
+        && existing.media_kind == body.media_kind.as_db_str()
+        && existing.thumbnail_object_key.is_some() == body.has_thumbnail
+        && existing.is_encrypted == body.is_encrypted
 }
 
 /// Parses optional `x-amz-content-sha256`; returns `Ok(None)` when absent or `UNSIGNED-PAYLOAD`.

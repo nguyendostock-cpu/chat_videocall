@@ -24,6 +24,7 @@ use crate::modules::blocks::InMemoryBlocksRepository;
 use crate::modules::conversations::{
     ConversationsRepository as _, InMemoryConversationsRepository,
 };
+use crate::modules::e2ee::{E2eeRepository, InMemoryE2eeRepository};
 use crate::modules::media::InMemoryMediaRepository;
 use crate::push::{BlockCheckPort, InMemoryPushRepository, PushDispatcher, PushTargetLookup};
 use crate::signaling::{
@@ -45,6 +46,7 @@ pub(super) struct TestHarness {
     pub(super) hub: Arc<WsHub>,
     pub(super) conversations: Arc<InMemoryConversationsRepository>,
     pub(super) media: Arc<InMemoryMediaRepository>,
+    pub(super) e2ee: Arc<InMemoryE2eeRepository>,
     pub(super) blocks: Arc<InMemoryBlocksRepository>,
     pub(super) tombstones: Arc<InMemoryTombstoneStore>,
     pub(super) fanout_store: Arc<InMemoryGroupFanoutStore>,
@@ -65,6 +67,7 @@ pub(super) fn build_harness() -> TestHarness {
     let tombstones = Arc::new(InMemoryTombstoneStore::new());
     let fanout_store = Arc::new(InMemoryGroupFanoutStore::new());
     let media = Arc::new(InMemoryMediaRepository::new());
+    let e2ee = Arc::new(InMemoryE2eeRepository::new());
     let rate_limiter = Arc::new(RateLimitState::new());
     let seq_allocator = Arc::new(SeqAllocator::new(
         MockSeqStore::default(),
@@ -83,6 +86,7 @@ pub(super) fn build_harness() -> TestHarness {
         &broker,
         &conversations,
         &media,
+        &e2ee,
         &blocks,
         rate_limiter,
         seq_allocator,
@@ -96,6 +100,7 @@ pub(super) fn build_harness() -> TestHarness {
         hub,
         conversations,
         media,
+        e2ee,
         blocks,
         tombstones,
         fanout_store,
@@ -109,6 +114,7 @@ pub(super) fn build_dispatcher(
     broker: &Arc<InProcessBroker>,
     conversations: &Arc<InMemoryConversationsRepository>,
     media: &Arc<InMemoryMediaRepository>,
+    e2ee: &Arc<InMemoryE2eeRepository>,
     blocks: &Arc<InMemoryBlocksRepository>,
     rate_limiter: Arc<RateLimitState>,
     seq_allocator: Arc<SeqAllocator<MockSeqStore>>,
@@ -149,7 +155,7 @@ pub(super) fn build_dispatcher(
             50,
         )),
         call_signaling,
-        e2ee: None,
+        e2ee: Some(Arc::clone(e2ee) as Arc<dyn E2eeRepository>),
         clock: clock_dyn,
     })
 }

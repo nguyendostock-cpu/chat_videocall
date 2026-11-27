@@ -41,21 +41,17 @@ where
 {
     validate_e2ee_message_constraints(true, &req.body_text, &req.e2ee_ciphertext)?;
 
-    let conversation_id = parse_uuid(&req.conversation_id, "conversation_id")?;
-    let client_msg_id = parse_uuid(&req.client_msg_id, "client_msg_id")?;
-    let media_id = parse_optional_uuid(&req.media_id, "media_id")?;
-    let proto_type =
-        proto::MessageType::try_from(req.msg_type).unwrap_or(proto::MessageType::Unspecified);
-    let msg_kind = MessageKind::from_proto(proto_type)?;
-    if msg_kind == MessageKind::Media && media_id.is_none() {
-        return Err(AppError::InvalidInput {
-            message: "media_id is required when msg_type is MEDIA".to_owned(),
-        });
-    }
+    let (conversation_id, client_msg_id, media_id, msg_kind) = parse_e2ee_send_request(&req)?;
 
     ensure_direct_room_not_blocked(deps, session.user_id, conversation_id).await?;
     let validated_media =
         validate_message_media(deps, session.user_id, conversation_id, media_id).await?;
+    if validated_media.as_ref().is_some_and(|r| !r.is_encrypted) {
+        return Err(AppError::InvalidInput {
+            message: "E2EE media message requires an encrypted media object (is_encrypted=true)"
+                .to_owned(),
+        });
+    }
 
     let e2ee_repo = deps.e2ee.as_ref().ok_or(AppError::ExternalUnavailable {
         service: "e2ee_repository",
@@ -128,6 +124,28 @@ fn build_e2ee_message_item(
         e2ee_ciphertext: req.e2ee_ciphertext,
         system_event: None,
     }
+}
+
+fn parse_e2ee_send_request(
+    req: &proto::SendMessageRequest,
+) -> Result<(Uuid, Uuid, Option<Uuid>, MessageKind), AppError> {
+    let conversation_id = parse_uuid(&req.conversation_id, "conversation_id")?;
+    let client_msg_id = parse_uuid(&req.client_msg_id, "client_msg_id")?;
+    let media_id = parse_optional_uuid(&req.media_id, "media_id")?;
+    let proto_type =
+        proto::MessageType::try_from(req.msg_type).unwrap_or(proto::MessageType::Unspecified);
+    let msg_kind = MessageKind::from_proto(proto_type)?;
+    if msg_kind == MessageKind::Media && media_id.is_none() {
+        return Err(AppError::InvalidInput {
+            message: "media_id is required when msg_type is MEDIA".to_owned(),
+        });
+    }
+    if msg_kind != MessageKind::Media && media_id.is_some() {
+        return Err(AppError::InvalidInput {
+            message: "media_id is only allowed when msg_type is MEDIA".to_owned(),
+        });
+    }
+    Ok((conversation_id, client_msg_id, media_id, msg_kind))
 }
 
 fn parse_uuid(raw: &str, field: &str) -> Result<Uuid, AppError> {

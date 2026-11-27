@@ -9,6 +9,18 @@ import 'package:flutter/material.dart';
 
 export 'package:chat_client/widgets/chat/group_inspector_media_section.dart';
 
+/// Looks up [userId] inside [members], returning `null` when absent.
+ConversationMemberDto? findConversationMember(
+  List<ConversationMemberDto> members,
+  String? userId,
+) {
+  if (userId == null) return null;
+  for (final member in members) {
+    if (member.userId == userId) return member;
+  }
+  return null;
+}
+
 /// Top summary header differentiating 1-1 Direct chats vs Group rooms with quick actions.
 class GroupInspectorHeaderSection extends StatelessWidget {
   const GroupInspectorHeaderSection({

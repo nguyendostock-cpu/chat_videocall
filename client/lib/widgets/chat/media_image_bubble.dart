@@ -58,7 +58,10 @@ class _MediaImageBubbleState extends State<MediaImageBubble> {
   @override
   void didUpdateWidget(covariant MediaImageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.media.mediaId != widget.media.mediaId) _thumbnailRequested = false;
+    if (oldWidget.media.mediaId != widget.media.mediaId ||
+        (oldWidget.localImagePath != null && widget.localImagePath == null)) {
+      _thumbnailRequested = false;
+    }
     _maybeRequestThumbnail();
   }
 

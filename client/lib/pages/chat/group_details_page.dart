@@ -40,17 +40,6 @@ class GroupDetailsPage extends ConsumerWidget {
   final String conversationId;
   final bool embeddedMode;
 
-  ConversationMemberDto? _findMember(
-    List<ConversationMemberDto> members,
-    String? userId,
-  ) {
-    if (userId == null) return null;
-    for (final member in members) {
-      if (member.userId == userId) return member;
-    }
-    return null;
-  }
-
   Future<void> _showUpdateTitleDialog(
     BuildContext context,
     WidgetRef ref,
@@ -135,7 +124,7 @@ class GroupDetailsPage extends ConsumerWidget {
     ConversationDetailDto detail,
     String currentUserId,
   ) async {
-    final me = _findMember(detail.members, currentUserId);
+    final me = findConversationMember(detail.members, currentUserId);
     final others = detail.members.where((m) => m.userId != currentUserId).toList();
     final safeTitle = safeConversationTitle(title: detail.summary.title, isGroup: true);
     String? successorId;
@@ -164,24 +153,6 @@ class GroupDetailsPage extends ConsumerWidget {
     if (!context.mounted) return;
     if (GoRouter.maybeOf(context) != null) {
       context.go(AppRoutes.home);
-    }
-  }
-
-  Future<void> _handleMemberAction(
-    WidgetRef ref,
-    String userId,
-    String action,
-  ) async {
-    final notifier = ref.read(groupDetailsProvider(conversationId).notifier);
-    switch (action) {
-      case 'remove':
-        await notifier.removeMember(userId);
-      case 'admin':
-        await notifier.updateMemberRole(userId, MemberRoleDto.admin);
-      case 'member':
-        await notifier.updateMemberRole(userId, MemberRoleDto.member);
-      case 'owner':
-        await notifier.updateMemberRole(userId, MemberRoleDto.owner);
     }
   }
 
@@ -234,7 +205,7 @@ class GroupDetailsPage extends ConsumerWidget {
     String? currentUserId,
     bool isOffline,
   ) {
-    final me = _findMember(detail.members, currentUserId);
+    final me = findConversationMember(detail.members, currentUserId);
     final canManage = me?.role == MemberRoleDto.owner || me?.role == MemberRoleDto.admin;
     final canToggleE2ee = (!detail.summary.isGroup || canManage) && !isOffline;
     final isOwner = me?.role == MemberRoleDto.owner;
@@ -244,7 +215,10 @@ class GroupDetailsPage extends ConsumerWidget {
     final hasRouter = GoRouter.maybeOf(context) != null;
     final roomArgs = ChatRoomArgs(conversationId: conversationId);
     final roomMessages = ref.watch(chatRoomProvider(roomArgs).select((s) => s.messages));
-    final mediaItems = filterActiveMediaMessages(roomMessages);
+    final mediaItems = filterActiveMediaMessages(
+      roomMessages,
+      desyncMessageIds: e2eeState.desyncMessageIds,
+    );
 
     return AdaptiveScrollbar(
       builder: (context, scrollController) => Center(
@@ -350,13 +324,18 @@ class GroupDetailsPage extends ConsumerWidget {
                   canManage: canManage,
                   isOwner: isOwner,
                   isOffline: isOffline,
-                  onMemberAction: (userId, action) =>
-                      unawaited(_handleMemberAction(ref, userId, action)),
+                  onMemberAction: (userId, action) => unawaited(
+                    ref.read(groupDetailsProvider(conversationId).notifier).applyMemberAction(
+                          userId,
+                          action,
+                        ),
+                  ),
                 ),
               ],
               const SizedBox(height: AppSpacing.xl),
               GroupInspectorMediaSection(
                 mediaItems: mediaItems,
+                desyncMessageIds: e2eeState.desyncMessageIds,
                 onTapMedia: (item) => unawaited(
                   openConversationMediaItem(
                     context: context,

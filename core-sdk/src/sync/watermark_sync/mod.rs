@@ -8,6 +8,7 @@ mod delta;
 mod domain;
 mod edit_decrypt;
 mod header;
+mod inbound_e2ee;
 mod live_events;
 mod repo;
 
@@ -40,7 +41,15 @@ pub enum InboundDecryptResult {
 /// Optional inbound E2EE decryption hook wired by `CoreRuntime` (defaults to no-op in unit tests).
 #[async_trait]
 pub trait InboundE2eeDecryptor: Send + Sync + fmt::Debug {
+    /// Returns `true` when `conversation_id` has E2EE enabled locally (`SEC-W53-H01`).
+    async fn is_conversation_e2ee_enabled(&self, _conversation_id: &str) -> bool {
+        false
+    }
+
     async fn decrypt_incoming(&self, item: &proto::MessageItem) -> InboundDecryptResult;
+
+    /// Records a desynced message ID in runtime state (e.g., plaintext rejected in E2EE room).
+    fn mark_desync(&self, _conversation_id: &str, _msg_id: &str) {}
 }
 
 /// Client-side Batched Watermark Sync Engine (`US-011`, `US-013`, `US-014`).

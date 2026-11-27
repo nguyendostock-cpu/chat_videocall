@@ -17,10 +17,12 @@ use crate::transport::{
 };
 
 use super::MediaTransferService;
+use super::download_e2ee_helpers::{
+    build_plain_cache_row, select_download_url, select_expected_sha256,
+};
 use super::stream_io::{sanitize_cache_filename, stream_get_to_disk};
 use super::validation::{
-    assert_finalized_cache_path, build_contained_cache_path, resolve_usage_scope_and_expiry,
-    validate_media_id,
+    assert_finalized_cache_path, build_contained_cache_path, validate_media_id,
 };
 
 impl MediaTransferService {
@@ -64,6 +66,7 @@ impl MediaTransferService {
         let (part, final_path, max_bytes) = self
             .prepare_download_paths(media_id, &info.file_name, is_thumbnail)
             .await?;
+        let emit_progress = !is_thumbnail;
         let (bytes, sha) = self
             .download_and_verify_sha256(
                 media_id,
@@ -72,6 +75,7 @@ impl MediaTransferService {
                 info.actual_size_bytes,
                 max_bytes,
                 expected_sha,
+                emit_progress,
             )
             .await?;
         let dims = self
@@ -101,13 +105,15 @@ impl MediaTransferService {
             now_ms,
         );
         self.storage.writer().upsert_media_cache(row).await?;
-        self.emit_progress(
-            media_id,
-            bytes,
-            bytes,
-            MediaTransferState::Completed,
-            Some(final_str),
-        );
+        if emit_progress {
+            self.emit_progress(
+                media_id,
+                bytes,
+                bytes,
+                MediaTransferState::Completed,
+                Some(final_str),
+            );
+        }
         Ok(final_path)
     }
 
@@ -141,13 +147,15 @@ impl MediaTransferService {
         let size = u64::try_from(row.size_bytes.max(0)).unwrap_or(0);
         row.last_accessed_at_ms = row.last_accessed_at_ms.max(now_ms);
         self.storage.writer().upsert_media_cache(row).await?;
-        self.emit_progress(
-            media_id,
-            size,
-            size,
-            MediaTransferState::Completed,
-            Some(owned),
-        );
+        if !is_thumbnail {
+            self.emit_progress(
+                media_id,
+                size,
+                size,
+                MediaTransferState::Completed,
+                Some(owned),
+            );
+        }
         Ok(Some(path))
     }
 
@@ -168,6 +176,7 @@ impl MediaTransferService {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn download_and_verify_sha256(
         &self,
         media_id: &str,
@@ -176,6 +185,7 @@ impl MediaTransferService {
         expected_total: u64,
         max_bytes: u64,
         expected_sha256: Option<&str>,
+        emit_progress: bool,
     ) -> Result<(u64, String), TransportError> {
         let (cancel_rx, _guard) = self.cancel_registry.register(media_id);
         let res = stream_get_to_disk(
@@ -186,12 +196,13 @@ impl MediaTransferService {
             expected_total,
             max_bytes,
             cancel_rx,
+            emit_progress,
         )
         .await;
         let (written, actual_sha) = match res {
             Ok(pair) => pair,
             Err(err) => {
-                self.cleanup_failed_part(media_id, part_path, expected_total)
+                self.cleanup_failed_part(media_id, part_path, expected_total, emit_progress)
                     .await;
                 return Err(err);
             }
@@ -200,7 +211,7 @@ impl MediaTransferService {
             && !actual_sha.eq_ignore_ascii_case(expected)
         {
             warn!(target: "core_sdk::media::transfer", media_id, "sha256 mismatch; deleting part");
-            self.cleanup_failed_part(media_id, part_path, expected_total)
+            self.cleanup_failed_part(media_id, part_path, expected_total, emit_progress)
                 .await;
             return Err(TransportError::new(
                 CoreErrorCode::InvalidInput,
@@ -215,15 +226,18 @@ impl MediaTransferService {
         media_id: &str,
         part_path: &Path,
         expected_total: u64,
+        emit_progress: bool,
     ) {
         let _ = fs::remove_file(part_path).await;
-        self.emit_progress(
-            media_id,
-            0,
-            expected_total,
-            MediaTransferState::Failed,
-            None,
-        );
+        if emit_progress {
+            self.emit_progress(
+                media_id,
+                0,
+                expected_total,
+                MediaTransferState::Failed,
+                None,
+            );
+        }
     }
 
     async fn prepare_download_paths(
@@ -276,7 +290,7 @@ impl MediaTransferService {
             Ok(dims) => Ok((Some(i64::from(dims.width)), Some(i64::from(dims.height)))),
             Err(err) => {
                 warn!(target: "core_sdk::media::transfer", media_id, is_thumbnail, "image bomb rejected");
-                self.cleanup_failed_part(media_id, part_path, expected_total)
+                self.cleanup_failed_part(media_id, part_path, expected_total, !is_thumbnail)
                     .await;
                 Err(err)
             }
@@ -301,87 +315,5 @@ impl MediaTransferService {
             })
             .await?;
         Ok(())
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_plain_cache_row(
-    conversation_id: Option<&str>,
-    media_id: &str,
-    info: &MediaDownloadUrlResponse,
-    is_thumbnail: bool,
-    downloaded_bytes: u64,
-    verified_dims: (Option<i64>, Option<i64>),
-    sha256_hex: String,
-    final_path_str: &str,
-    now_ms: i64,
-) -> MediaCacheRow {
-    let (usage_scope, expires_at_ms) =
-        resolve_usage_scope_and_expiry(info.expires_at.as_deref(), conversation_id, now_ms);
-    let (width, height) = if is_thumbnail {
-        (None, None)
-    } else {
-        verified_dims
-    };
-    let tracked = if is_thumbnail {
-        info.actual_size_bytes.max(downloaded_bytes)
-    } else {
-        downloaded_bytes
-    };
-    MediaCacheRow {
-        media_id: media_id.to_owned(),
-        conversation_id: conversation_id.map(str::to_owned),
-        file_name: info.file_name.clone(),
-        mime_type: info.detected_mime.clone(),
-        size_bytes: i64::try_from(tracked).unwrap_or(i64::MAX),
-        width,
-        height,
-        local_path: (!is_thumbnail).then(|| final_path_str.to_owned()),
-        thumbnail_path: is_thumbnail.then(|| final_path_str.to_owned()),
-        download_status: "READY".to_owned(),
-        last_accessed_at_ms: now_ms,
-        media_kind: infer_media_kind_from_mime(&info.detected_mime).to_owned(),
-        usage_scope,
-        expires_at_ms,
-        sha256_hex: (!is_thumbnail).then_some(sha256_hex),
-        ..MediaCacheRow::default()
-    }
-}
-
-pub(super) fn select_download_url(
-    info: &MediaDownloadUrlResponse,
-    is_thumbnail: bool,
-) -> Result<&str, TransportError> {
-    if is_thumbnail {
-        info.thumbnail_download_url.as_deref().ok_or_else(|| {
-            TransportError::new(CoreErrorCode::NotFound, "thumbnail_download_url absent")
-        })
-    } else {
-        Ok(&info.download_url)
-    }
-}
-
-pub(super) fn select_expected_sha256(
-    info: &MediaDownloadUrlResponse,
-    is_thumbnail: bool,
-) -> Option<&str> {
-    let raw = if is_thumbnail {
-        info.thumbnail_sha256_hex.as_deref()
-    } else {
-        info.sha256_hex.as_deref()
-    };
-    raw.map(str::trim).filter(|s| !s.is_empty())
-}
-
-pub(super) fn infer_media_kind_from_mime(mime: &str) -> &'static str {
-    let lower = mime.to_ascii_lowercase();
-    if lower.starts_with("image/") {
-        "IMAGE"
-    } else if lower.starts_with("video/") {
-        "VIDEO"
-    } else if lower.starts_with("audio/") {
-        "AUDIO"
-    } else {
-        "FILE"
     }
 }

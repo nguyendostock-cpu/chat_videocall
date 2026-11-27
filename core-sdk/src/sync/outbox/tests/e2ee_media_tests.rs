@@ -380,10 +380,100 @@ async fn e2ee_staged_media_crash_window_b_retry_produces_bit_identical_ciphertex
     assert_eq!(post.send_status, SEND_STATUS_SENT);
     let stored = extract_local_e2ee_media_payload(&post.metadata_json).expect("stored");
     assert_eq!(
-        (stored.ciphertext_sha256, stored.plaintext_sha256),
         (
-            wire_payload.ciphertext_sha256,
-            wire_payload.plaintext_sha256
+            stored.ciphertext_sha256.as_str(),
+            stored.plaintext_sha256.as_str()
+        ),
+        (
+            wire_payload.ciphertext_sha256.as_str(),
+            wire_payload.plaintext_sha256.as_str()
         )
     );
+}
+
+#[test]
+fn e2ee_media_meta_types_redact_secrets_in_debug_and_zeroize() {
+    use zeroize::Zeroize as _;
+
+    use super::{
+        E2eeMediaCipherPayload, decode_staged_e2ee_media_keys, generate_staged_e2ee_media_keys,
+    };
+
+    let mut staged = generate_staged_e2ee_media_keys(true).expect("keys");
+    let raw_key_b64 = staged.file_key_b64.clone();
+    let dbg_staged = format!("{staged:?}");
+    assert!(dbg_staged.contains("[REDACTED]"));
+    assert!(!dbg_staged.contains(&raw_key_b64));
+
+    let mut decoded = decode_staged_e2ee_media_keys(&staged).expect("dec");
+    let dbg_decoded = format!("{decoded:?}");
+    assert!(dbg_decoded.contains("[REDACTED]"));
+    decoded.zeroize();
+    assert_eq!(decoded.file_key, [0; 32]);
+    assert_eq!(decoded.nonce_prefix, [0; 8]);
+
+    let mut payload = E2eeMediaCipherPayload {
+        v: E2EE_MEDIA_PAYLOAD_VERSION,
+        caption: "super-secret-caption".to_owned(),
+        file_name: "doc.pdf".to_owned(),
+        mime_type: "application/pdf".to_owned(),
+        plaintext_size_bytes: 42,
+        width: None,
+        height: None,
+        has_thumbnail: false,
+        file_key_b64: raw_key_b64.clone(),
+        nonce_prefix_b64: staged.nonce_prefix_b64.clone(),
+        plaintext_sha256: "a".repeat(64),
+        ciphertext_sha256: "b".repeat(64),
+        thumb_key_b64: None,
+        thumb_nonce_prefix_b64: None,
+        thumb_plaintext_sha256: None,
+        thumb_ciphertext_sha256: None,
+    };
+    let dbg_payload = format!("{payload:?}");
+    assert!(dbg_payload.contains("[REDACTED]"));
+    assert!(!dbg_payload.contains("super-secret-caption"));
+    assert!(!dbg_payload.contains(&raw_key_b64));
+    payload.zeroize();
+    assert!(payload.caption.is_empty());
+    assert!(payload.file_key_b64.is_empty());
+    staged.zeroize();
+    assert!(staged.file_key_b64.is_empty());
+}
+
+#[tokio::test]
+async fn cancelled_upload_invalid_input_when_outbox_absent_returns_cancelled() {
+    let dir = tempdir().expect("tempdir");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (storage, media_svc, dispatcher, _bridge) = setup_e2ee_outbox_env(addr, dir.path()).await;
+    stage_and_enqueue_e2ee_pdf(dir.path(), &media_svc, &dispatcher).await;
+
+    let item = storage
+        .reader()
+        .get_ready_outbox_items(20_000, 10)
+        .await
+        .expect("q")
+        .pop()
+        .expect("item");
+    let payload = super::super::domain::decode_outbox_payload(&item).expect("decode");
+
+    // Simulate concurrent cancel: remove staged file + delete outbox row before upload opens file
+    if let Some(ref p) = item.local_file_path {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+    let _ = storage
+        .writer()
+        .delete_outbox_item(&item.client_msg_id)
+        .await
+        .expect("del outbox");
+
+    let res = dispatcher
+        .prepare_staged_media_for_ws(&item, payload, 20_000)
+        .await
+        .expect("cancelled upload InvalidInput must not error");
+    assert!(matches!(
+        res,
+        super::super::media_upload_worker::PreparedMediaDispatch::Cancelled
+    ));
 }

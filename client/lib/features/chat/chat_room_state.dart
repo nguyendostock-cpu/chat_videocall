@@ -1,5 +1,8 @@
+import 'package:chat_client/shared/sdk/media_cache_state.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
+import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_events.dart';
+import 'package:chat_client/shared/sdk/sdk_types.dart';
 
 /// Route arguments identifying a chat room timeline and optional anchored search hit.
 class ChatRoomArgs {
@@ -103,5 +106,88 @@ class ChatRoomState {
       thumbnailPaths: nextThumbs,
       failedMediaIds: nextFailed,
     );
+  }
+
+  /// Clears all cached local media and thumbnail paths after storage cleanup eviction.
+  ChatRoomState withoutCachedMediaPaths() {
+    return copyWith(
+      downloadedMediaPaths: const <String, String>{},
+      thumbnailPaths: const <String, String>{},
+    );
+  }
+
+  /// Evicts stale local full-media and/or thumbnail cache paths for [mediaId].
+  ChatRoomState withEvictedMediaPath(
+    String mediaId, {
+    bool removeFull = false,
+    bool removeThumb = false,
+  }) {
+    final nextDownloaded = removeFull && downloadedMediaPaths.containsKey(mediaId)
+        ? (Map<String, String>.of(downloadedMediaPaths)..remove(mediaId))
+        : downloadedMediaPaths;
+    final nextThumbs = removeThumb && thumbnailPaths.containsKey(mediaId)
+        ? (Map<String, String>.of(thumbnailPaths)..remove(mediaId))
+        : thumbnailPaths;
+    return copyWith(downloadedMediaPaths: nextDownloaded, thumbnailPaths: nextThumbs);
+  }
+
+  /// Applies a [MediaTransferProgressEvent], guarding `downloadedMediaPaths` against thumbnails.
+  ChatRoomState withMediaProgressEvent(MediaTransferProgressEvent event) {
+    final nextProgress = Map<String, MediaTransferProgressEvent>.of(mediaProgress)
+      ..[event.mediaId] = event;
+    final nextPaths = Map<String, String>.of(downloadedMediaPaths);
+    final nextFailed = Set<String>.of(failedMediaIds);
+    if (event.state == MediaTransferStateDto.failed) {
+      nextFailed.add(event.mediaId);
+    } else {
+      nextFailed.remove(event.mediaId);
+      final localPath = event.localPath;
+      if (event.state == MediaTransferStateDto.completed &&
+          localPath != null &&
+          localPath.isNotEmpty &&
+          !isThumbnailCachePath(localPath)) {
+        nextPaths[event.mediaId] = localPath;
+      }
+    }
+    return copyWith(
+      mediaProgress: nextProgress,
+      downloadedMediaPaths: nextPaths,
+      failedMediaIds: nextFailed,
+    );
+  }
+
+  /// Records a media error or expiration for [mediaId].
+  ChatRoomState withMediaError(String mediaId, Object error, {required bool surfaceError}) {
+    final isExpired = error is CoreError && error.code == CoreErrorCode.mediaExpired;
+    final nextExpired =
+        isExpired ? (Set<String>.of(mediaExpiredIds)..add(mediaId)) : mediaExpiredIds;
+    final nextFailed = Set<String>.of(failedMediaIds);
+    if (isExpired) {
+      nextFailed.remove(mediaId);
+    } else {
+      nextFailed.add(mediaId);
+    }
+    return copyWith(
+      mediaExpiredIds: nextExpired,
+      failedMediaIds: nextFailed,
+      errorMessage: surfaceError ? resolveCoreErrorMessage(error) : null,
+    );
+  }
+
+  /// Appends a synthetic [TimelineMarkerKind] separator unless already present at the tail.
+  ChatRoomState withTimelineMarker(TimelineMarkerKind kind, String conversationId) {
+    final last = messages.isNotEmpty ? messages.last : null;
+    if (last?.markerKind == kind) return this;
+    final nextRowId = messages.isEmpty ? -1 : messages.last.localRowId - 1000000;
+    final markerMsg = MessageDto(
+      localRowId: nextRowId,
+      conversationId: conversationId,
+      senderId: 'system',
+      seqSubOrder: 1,
+      sendStatus: 'SENT',
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      markerKind: kind,
+    );
+    return copyWith(messages: <MessageDto>[...messages, markerMsg]);
   }
 }

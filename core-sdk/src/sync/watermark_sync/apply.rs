@@ -1,25 +1,26 @@
-//! Response & live event application for [`WatermarkSyncEngine`] (removals, tombstones,
-//! edits, live pushes, message batch upsert, and conversation system events).
+//! Response & live event application for [`WatermarkSyncEngine`] (removals, room deltas,
+//! tombstones, edits, live pushes, message batch upsert, and conversation system events).
 
 use std::collections::HashSet;
 
 use chat_proto::v1 as proto;
 
 use crate::storage::{NewMessageRecord, SyncStateRow};
-use crate::sync::outbox::e2ee_media_meta::{
-    build_bound_e2ee_media_metadata, parse_e2ee_media_cipher_payload,
-};
 use crate::transport::{SdkEvent, TransportError, WsTransport};
 
+use super::WatermarkSyncEngine;
 use super::domain::{
     LiveMessageAdvance, META_LAST_EDIT_CURSOR_MS, META_LAST_TOMBSTONE_ID, SyncSummary,
     convert_proto_message, plan_live_message_advance,
 };
 use super::edit_decrypt::{
-    apply_edit_to_local, apply_offline_edit_item, refresh_affected_rooms_outside_statuses,
+    apply_edit_to_local, apply_offline_edit_item, refresh_affected_rooms,
     refresh_conversation_preview_and_emit,
 };
-use super::{InboundDecryptResult, WatermarkSyncEngine};
+use super::inbound_e2ee::{
+    apply_inbound_e2ee_outcome, lookup_existing_message, mark_plaintext_rejected_desync,
+    try_reuse_existing_e2ee,
+};
 
 pub(super) struct PersistMessagesOutcome {
     pub(super) persisted: usize,
@@ -29,6 +30,9 @@ pub(super) struct PersistMessagesOutcome {
 
 impl WatermarkSyncEngine {
     /// Applies a `SyncWatermarksResponse` into `SQLite` and fetches any required `DeltaBatch` pages.
+    ///
+    /// Room status deltas run BEFORE `apply_offline_edits` (and `apply_tombstones`) so newly synced
+    /// messages exist locally before offline edits/revocations are reconciled (`BLK-W53-01`).
     pub async fn apply_sync_response<T: WsTransport>(
         &self,
         transport: &T,
@@ -39,16 +43,15 @@ impl WatermarkSyncEngine {
             discovered_conversation_ids: response.discovered_conversation_ids,
             ..SyncSummary::default()
         };
-
-        let status_conv_ids: HashSet<String> = response
-            .statuses
-            .iter()
-            .map(|s| s.conversation_id.clone())
-            .collect();
         let mut affected_conv_ids: HashSet<String> = HashSet::new();
 
         self.apply_removed_conversations(response.removed_conversation_ids, &mut summary)
             .await?;
+        for status in response.statuses {
+            self.process_room_status(transport, status, now_ms, &mut summary)
+                .await?;
+            summary.rooms_synced = summary.rooms_synced.saturating_add(1);
+        }
         self.apply_tombstones(
             &response.tombstones,
             response.server_tombstone_id,
@@ -64,13 +67,7 @@ impl WatermarkSyncEngine {
         )
         .await?;
 
-        for status in response.statuses {
-            self.process_room_status(transport, status, now_ms, &mut summary)
-                .await?;
-            summary.rooms_synced = summary.rooms_synced.saturating_add(1);
-        }
-
-        refresh_affected_rooms_outside_statuses(self, &affected_conv_ids, &status_conv_ids).await?;
+        refresh_affected_rooms(self, &affected_conv_ids).await?;
         Ok(summary)
     }
 
@@ -201,18 +198,24 @@ impl WatermarkSyncEngine {
             .lookup_existing_client_ids_by_server_id(conversation_id, items)
             .await?;
         let any_existing_server_id = !existing_client_ids.is_empty();
+        let is_room_e2ee = match self.e2ee_decryptor.as_ref() {
+            Some(d) => d.is_conversation_e2ee_enabled(conversation_id).await,
+            None => false,
+        };
         let mut records = Vec::with_capacity(items.len());
         let mut system_events = Vec::new();
         let mut upserted_events = Vec::new();
 
         for item in items {
-            let (mut record, event) = convert_proto_message(item, &existing_client_ids);
-            if !item.e2ee_ciphertext.is_empty()
-                && item.revoked_at_ms == 0
-                && let Some(ref decryptor) = self.e2ee_decryptor
-            {
-                apply_inbound_e2ee_outcome(&mut record, decryptor.decrypt_incoming(item).await);
-            }
+            let (mut record, mut event) = convert_proto_message(item, &existing_client_ids);
+            self.reconcile_inbound_e2ee(
+                conversation_id,
+                item,
+                is_room_e2ee,
+                &mut record,
+                &mut event,
+            )
+            .await?;
             records.push(record);
             upserted_events.push(event);
             if let Some(ref sys_evt) = item.system_event {
@@ -234,6 +237,43 @@ impl WatermarkSyncEngine {
             last_record,
             any_existing_server_id,
         })
+    }
+
+    async fn reconcile_inbound_e2ee(
+        &self,
+        conversation_id: &str,
+        item: &proto::MessageItem,
+        is_room_e2ee: bool,
+        record: &mut NewMessageRecord,
+        event: &mut SdkEvent,
+    ) -> Result<(), TransportError> {
+        if item.revoked_at_ms != 0 {
+            return Ok(());
+        }
+        if !item.e2ee_ciphertext.is_empty() {
+            let existing = lookup_existing_message(&self.storage, conversation_id, item).await?;
+            if let Some(ref ex) = existing
+                && try_reuse_existing_e2ee(record, item, ex)
+            {
+                return Ok(());
+            }
+            if let Some(ref decryptor) = self.e2ee_decryptor {
+                apply_inbound_e2ee_outcome(record, event, decryptor.decrypt_incoming(item).await);
+            }
+            return Ok(());
+        }
+        if is_room_e2ee && matches!(record.msg_type.as_str(), "TEXT" | "MEDIA") {
+            mark_plaintext_rejected_desync(record, event);
+            if let Some(ref decryptor) = self.e2ee_decryptor {
+                let msg_id = if item.server_msg_id.is_empty() {
+                    record.client_msg_id.as_str()
+                } else {
+                    item.server_msg_id.as_str()
+                };
+                decryptor.mark_desync(conversation_id, msg_id);
+            }
+        }
+        Ok(())
     }
 
     async fn apply_removed_conversations(
@@ -316,37 +356,5 @@ impl WatermarkSyncEngine {
                 .await?;
         }
         Ok(())
-    }
-}
-
-fn apply_inbound_e2ee_outcome(
-    record: &mut crate::storage::NewMessageRecord,
-    outcome: InboundDecryptResult,
-) {
-    match outcome {
-        InboundDecryptResult::Plaintext(plain) => {
-            if record.msg_type == "MEDIA"
-                && let Some(payload) = parse_e2ee_media_cipher_payload(&plain)
-            {
-                record.body_text = (!payload.caption.is_empty()).then_some(payload.caption.clone());
-                record.metadata_json = build_bound_e2ee_media_metadata(
-                    Some(&record.metadata_json),
-                    record.media_id.as_deref(),
-                    &payload,
-                );
-            } else {
-                record.body_text = (!plain.is_empty()).then_some(plain);
-            }
-        }
-        InboundDecryptResult::Desync { .. } => {
-            record.body_text = None;
-            let mut map = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
-                &record.metadata_json,
-            )
-            .unwrap_or_default();
-            map.insert("e2ee".to_owned(), serde_json::Value::Bool(true));
-            map.insert("e2ee_desync".to_owned(), serde_json::Value::Bool(true));
-            record.metadata_json = serde_json::Value::Object(map).to_string();
-        }
     }
 }

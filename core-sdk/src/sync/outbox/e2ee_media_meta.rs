@@ -1,8 +1,12 @@
 //! Shared `E2eeMediaCipherPayload` (`v: 1`) codec, deterministic pre-upload key persistence
-//! (Crash Window `(b)` safety), local `metadata_json` assembly, and sender-echo reconstruction.
+//! (Crash Window `(b)` safety), local `metadata_json` assembly, sender-echo reconstruction,
+//! manual `Zeroize` + `Drop`, and redacted `fmt::Debug` (`SEC-W53-M02`).
+
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::e2ee::aead::{decode_b64_fixed, encode_b64};
 use crate::media::e2ee_stream::{
@@ -15,7 +19,7 @@ use super::domain::OutboundMediaMeta;
 pub(crate) const E2EE_MEDIA_PAYLOAD_VERSION: u32 = 1;
 
 /// Wire JSON payload encrypted inside `e2ee_ciphertext` for E2EE `MEDIA` messages (`v == 1`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct E2eeMediaCipherPayload {
     pub(crate) v: u32,
     #[serde(default)]
@@ -43,8 +47,43 @@ pub(crate) struct E2eeMediaCipherPayload {
     pub(crate) thumb_ciphertext_sha256: Option<String>,
 }
 
+impl Zeroize for E2eeMediaCipherPayload {
+    fn zeroize(&mut self) {
+        self.caption.zeroize();
+        self.file_key_b64.zeroize();
+        self.nonce_prefix_b64.zeroize();
+        self.thumb_key_b64.zeroize();
+        self.thumb_nonce_prefix_b64.zeroize();
+    }
+}
+
+impl Drop for E2eeMediaCipherPayload {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl fmt::Debug for E2eeMediaCipherPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("E2eeMediaCipherPayload")
+            .field("v", &self.v)
+            .field("caption", &"[REDACTED]")
+            .field("file_name", &self.file_name)
+            .field("mime_type", &self.mime_type)
+            .field("plaintext_size_bytes", &self.plaintext_size_bytes)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("has_thumbnail", &self.has_thumbnail)
+            .field("file_key_b64", &"[REDACTED]")
+            .field("nonce_prefix_b64", &"[REDACTED]")
+            .field("thumb_key_b64", &"[REDACTED]")
+            .field("thumb_nonce_prefix_b64", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Pre-upload keys persisted at enqueue so Crash Window `(b)` retries are bit-identical.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(clippy::struct_field_names)]
 pub(crate) struct StagedE2eeMediaKeys {
     pub(crate) file_key_b64: String,
@@ -55,8 +94,34 @@ pub(crate) struct StagedE2eeMediaKeys {
     pub(crate) thumb_nonce_prefix_b64: Option<String>,
 }
 
+impl Zeroize for StagedE2eeMediaKeys {
+    fn zeroize(&mut self) {
+        self.file_key_b64.zeroize();
+        self.nonce_prefix_b64.zeroize();
+        self.thumb_key_b64.zeroize();
+        self.thumb_nonce_prefix_b64.zeroize();
+    }
+}
+
+impl Drop for StagedE2eeMediaKeys {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl fmt::Debug for StagedE2eeMediaKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StagedE2eeMediaKeys")
+            .field("file_key_b64", &"[REDACTED]")
+            .field("nonce_prefix_b64", &"[REDACTED]")
+            .field("thumb_key_b64", &"[REDACTED]")
+            .field("thumb_nonce_prefix_b64", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// Decoded binary key material for `CME1` encryption or decryption.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DecodedE2eeMediaKeys {
     pub(crate) file_key: [u8; CME1_KEY_LEN],
     pub(crate) nonce_prefix: [u8; CME1_NONCE_PREFIX_LEN],
@@ -64,19 +129,50 @@ pub(crate) struct DecodedE2eeMediaKeys {
     pub(crate) thumb_nonce_prefix: Option<[u8; CME1_NONCE_PREFIX_LEN]>,
 }
 
+impl Zeroize for DecodedE2eeMediaKeys {
+    fn zeroize(&mut self) {
+        self.file_key.zeroize();
+        self.nonce_prefix.zeroize();
+        self.thumb_key.zeroize();
+        self.thumb_nonce_prefix.zeroize();
+    }
+}
+
+impl Drop for DecodedE2eeMediaKeys {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl fmt::Debug for DecodedE2eeMediaKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DecodedE2eeMediaKeys")
+            .field("file_key", &"[REDACTED]")
+            .field("nonce_prefix", &"[REDACTED]")
+            .field("thumb_key", &"[REDACTED]")
+            .field("thumb_nonce_prefix", &"[REDACTED]")
+            .finish()
+    }
+}
+
 pub(crate) fn generate_staged_e2ee_media_keys(
     has_thumbnail: bool,
 ) -> Result<StagedE2eeMediaKeys, TransportError> {
-    let (fk, np) = generate_e2ee_media_key_and_nonce()?;
+    let (main_key, main_nonce) = generate_e2ee_media_key_and_nonce()?;
+    let (main_key, main_nonce) = (Zeroizing::new(main_key), Zeroizing::new(main_nonce));
     let (tk, tn) = if has_thumbnail {
-        let (k, n) = generate_e2ee_media_key_and_nonce()?;
-        (Some(encode_b64(&k)), Some(encode_b64(&n)))
+        let (thumb_key, thumb_nonce) = generate_e2ee_media_key_and_nonce()?;
+        let (thumb_key, thumb_nonce) = (Zeroizing::new(thumb_key), Zeroizing::new(thumb_nonce));
+        (
+            Some(encode_b64(&*thumb_key)),
+            Some(encode_b64(&*thumb_nonce)),
+        )
     } else {
         (None, None)
     };
     Ok(StagedE2eeMediaKeys {
-        file_key_b64: encode_b64(&fk),
-        nonce_prefix_b64: encode_b64(&np),
+        file_key_b64: encode_b64(&*main_key),
+        nonce_prefix_b64: encode_b64(&*main_nonce),
         thumb_key_b64: tk,
         thumb_nonce_prefix_b64: tn,
     })

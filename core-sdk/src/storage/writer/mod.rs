@@ -5,6 +5,7 @@ mod commands;
 mod conversations_sql;
 mod maintenance_ops;
 mod messages_sql;
+mod outbox_sql;
 mod worker;
 
 use std::fmt;

@@ -88,10 +88,14 @@ fn ready_response_from_record(record: &MediaObjectRecord) -> CompleteUploadRespo
     CompleteUploadResponse {
         media_id: record.id,
         status: "READY".to_owned(),
-        detected_mime: record
-            .detected_mime
-            .clone()
-            .unwrap_or_else(|| "application/octet-stream".to_owned()),
+        detected_mime: if record.is_encrypted {
+            "application/octet-stream".to_owned()
+        } else {
+            record
+                .detected_mime
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".to_owned())
+        },
         actual_size_bytes: record
             .actual_size_bytes
             .and_then(|v| u64::try_from(v).ok())

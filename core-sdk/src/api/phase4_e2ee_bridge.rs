@@ -1,30 +1,25 @@
 //! `OutboxE2eeEncryptor` + `InboundE2eeDecryptor` bridge connecting `Phase4RuntimeState`,
 //! `GroupSenderKeyStore`, `DoubleRatchetSession`, and `IdentityTrustStore` into `OutboxDispatcher`
-//! and `WatermarkSyncEngine` (`BLK-G3-P4-01`, `US-033`).
+//! and `WatermarkSyncEngine` (`BLK-G3-P4-01`, `US-033`, `BLK-W53-01`, `SEC-W53-H01`).
 
 use std::fmt;
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use chat_proto::v1 as proto;
-use chrono::Utc;
 
-use crate::e2ee::crypto::decode_b64_fixed;
-use crate::e2ee::{
-    DesyncReason, DoubleRatchetSession, E2eeCipherEnvelope, E2eeCipherScheme,
-    MessageDecryptOutcome, RatchetSessionMeta, x3dh_respond,
-};
+use crate::e2ee::{E2eeCipherEnvelope, E2eeCipherScheme};
 use crate::secrets::SecretStore;
-use crate::storage::LocalStorage;
+use crate::storage::{LocalStorage, MessageRow};
 use crate::sync::outbox::e2ee_media_meta::reconstruct_e2ee_media_payload_json;
 use crate::sync::{InboundDecryptResult, InboundE2eeDecryptor, OutboxE2eeEncryptor};
 use crate::transport::{CoreErrorCode as TransportCode, HttpClient, TransportError};
 
-use super::phase4_e2ee_ops::decode_and_verify_device_bundle;
-use super::phase4_e2ee_pipeline::{
-    ensure_persisted_e2ee_keys, fetch_and_import_pending_sender_keys,
-    observe_peer_bundle_key_change, persist_loaded_device_keys, push_sender_key_distribution,
+use super::phase4_e2ee_bridge_helpers::{
+    clear_desync_id, decrypt_ratchet_envelope, decrypt_sender_key_envelope,
+    metadata_has_e2ee_desync, observe_sender_trust, record_desync_id,
 };
+use super::phase4_e2ee_pipeline::{ensure_persisted_e2ee_keys, push_sender_key_distribution};
 use super::phase4_state::Phase4RuntimeState;
 
 /// Non-cyclic runtime bridge shared by `OutboxDispatcher` and `WatermarkSyncEngine`.
@@ -102,154 +97,57 @@ impl CoreE2eeSyncBridge {
         false
     }
 
-    async fn observe_sender_trust(&self, item: &proto::MessageItem, envelope: &E2eeCipherEnvelope) {
-        if let Some(ref x3dh) = envelope.x3dh
-            && let (Ok(sign_pub), Ok(dh_pub)) = (
-                decode_b64_fixed::<32>(&x3dh.initiator_id_sign_pub_b64),
-                decode_b64_fixed::<32>(&x3dh.initiator_id_dh_pub_b64),
-            )
-        {
-            let now_ms = Utc::now().timestamp_millis();
-            let kc = self
-                .phase4
-                .with_trust_store(|trust| {
-                    Ok(trust.observe_peer_identity(
-                        &item.sender_id,
-                        &envelope.sender_device_id,
-                        sign_pub,
-                        dh_pub,
-                        now_ms,
-                    ))
-                })
-                .ok()
-                .flatten();
-            if let Some(event) = kc {
-                self.phase4
-                    .record_conv_key_change(&item.conversation_id, event);
-            }
-            return;
-        }
-        if self.http.current_access_token().is_some()
-            && let Ok(resp) = self
-                .http
-                .fetch_user_prekey_bundle(&item.sender_id, Some(&envelope.sender_device_id))
-                .await
-        {
-            for dev in &resp.devices {
-                if let Ok(bundle) = decode_and_verify_device_bundle(dev) {
-                    observe_peer_bundle_key_change(
-                        &self.phase4,
-                        &item.conversation_id,
-                        &item.sender_id,
-                        &bundle,
-                    );
-                }
-            }
-        }
-    }
-
-    async fn decrypt_sender_key_envelope(
+    async fn try_recover_from_local_db(
         &self,
         item: &proto::MessageItem,
-        envelope: &E2eeCipherEnvelope,
         local_uid: &str,
-        device_id: &str,
-    ) -> MessageDecryptOutcome {
-        if item.sender_id == local_uid
-            && envelope.sender_device_id == device_id
-            && !item.client_msg_id.is_empty()
-            && let Ok(Some(existing)) = self
+    ) -> Option<String> {
+        let existing = self.lookup_local_message(item).await?;
+        if existing.revoked_at_ms.is_some() || metadata_has_e2ee_desync(&existing.metadata_json) {
+            return None;
+        }
+        if item.edited_at_ms.max(0) > existing.edited_at_ms.unwrap_or(0).max(0) {
+            return None;
+        }
+        if item.msg_type == proto::MessageType::Media as i32
+            && let Some(restored) = reconstruct_e2ee_media_payload_json(
+                &existing.metadata_json,
+                existing.body_text.as_deref(),
+            )
+        {
+            return Some(restored);
+        }
+        if let Some(body) = existing.body_text
+            && !body.is_empty()
+        {
+            return Some(body);
+        }
+        if item.sender_id == local_uid {
+            return Some(String::new());
+        }
+        None
+    }
+
+    async fn lookup_local_message(&self, item: &proto::MessageItem) -> Option<MessageRow> {
+        if !item.server_msg_id.is_empty()
+            && let Ok(Some(row)) = self
+                .storage
+                .reader()
+                .get_message_by_server_id(&item.conversation_id, &item.server_msg_id)
+                .await
+        {
+            return Some(row);
+        }
+        if !item.client_msg_id.is_empty()
+            && let Ok(Some(row)) = self
                 .storage
                 .reader()
                 .get_message_by_client_id(&item.conversation_id, &item.client_msg_id)
                 .await
-            && !metadata_has_e2ee_desync(&existing.metadata_json)
         {
-            let restored = reconstruct_e2ee_media_payload_json(
-                &existing.metadata_json,
-                existing.body_text.as_deref(),
-            )
-            .unwrap_or_else(|| existing.body_text.unwrap_or_default());
-            return MessageDecryptOutcome::Decrypted(crate::e2ee::Redacted::new(
-                restored.into_bytes(),
-            ));
+            return Some(row);
         }
-
-        let first = self.phase4.with_sender_keys(|sk| {
-            Ok(sk.decrypt_group_message(&item.conversation_id, &item.sender_id, envelope))
-        });
-        let Ok(outcome) = first else {
-            return MessageDecryptOutcome::Desync(crate::e2ee::DecryptionDesync::rekey_required(
-                &item.conversation_id,
-                &item.sender_id,
-                &envelope.sender_device_id,
-                DesyncReason::SessionMissing,
-            ));
-        };
-
-        if matches!(
-            outcome,
-            MessageDecryptOutcome::Desync(ref d) if d.reason == DesyncReason::SenderKeyMissing
-        ) {
-            let fetched = fetch_and_import_pending_sender_keys(
-                &self.phase4,
-                &self.http,
-                self.secret_store.as_ref(),
-                &item.conversation_id,
-                local_uid,
-            )
-            .await;
-            if fetched > 0
-                && let Ok(retried) = self.phase4.with_sender_keys(|sk| {
-                    Ok(sk.decrypt_group_message(&item.conversation_id, &item.sender_id, envelope))
-                })
-            {
-                return retried;
-            }
-        }
-        outcome
-    }
-
-    fn decrypt_ratchet_envelope(
-        &self,
-        item: &proto::MessageItem,
-        envelope: &E2eeCipherEnvelope,
-        local_uid: &str,
-    ) -> MessageDecryptOutcome {
-        let key = (
-            item.conversation_id.clone(),
-            item.sender_id.clone(),
-            envelope.sender_device_id.clone(),
-        );
-        if envelope.scheme == E2eeCipherScheme::X3dhPreKey
-            && let Some(ref x3dh_wire) = envelope.x3dh
-        {
-            let built = self.phase4.with_device_keys(|local_keys| {
-                let x3dh_out = x3dh_respond(local_keys, x3dh_wire, envelope.opk_id)?;
-                let meta = RatchetSessionMeta {
-                    session_id: format!("dr:{}:{}:{}", key.0, key.1, key.2),
-                    conversation_id: key.0.clone(),
-                    local_device_id: local_keys.device_id().to_owned(),
-                    peer_user_id: key.1.clone(),
-                    peer_device_id: key.2.clone(),
-                };
-                let mut session = DoubleRatchetSession::init_responder(meta, x3dh_out);
-                let res = session.decrypt(envelope);
-                Ok((session, res))
-            });
-            if let Ok((session, res)) = built {
-                if envelope.opk_id.is_some() {
-                    let _ = persist_loaded_device_keys(
-                        &self.phase4,
-                        self.secret_store.as_ref(),
-                        local_uid,
-                    );
-                }
-                self.phase4.store_dr_session(key, session);
-                return res;
-            }
-        }
-        self.phase4.decrypt_with_dr_session(&key, envelope)
+        None
     }
 }
 
@@ -316,20 +214,33 @@ impl OutboxE2eeEncryptor for CoreE2eeSyncBridge {
 
 #[async_trait]
 impl InboundE2eeDecryptor for CoreE2eeSyncBridge {
+    async fn is_conversation_e2ee_enabled(&self, conversation_id: &str) -> bool {
+        self.is_conv_e2ee_enabled(conversation_id).await
+    }
+
+    fn mark_desync(&self, conversation_id: &str, msg_id: &str) {
+        record_desync_id(&self.phase4, conversation_id, msg_id);
+    }
+
     async fn decrypt_incoming(&self, item: &proto::MessageItem) -> InboundDecryptResult {
         let (local_uid, device_id) = self.identity_pair();
-        let _ = ensure_persisted_e2ee_keys(
-            &self.phase4,
-            self.secret_store.as_ref(),
-            &local_uid,
-            &device_id,
-        );
         let msg_id = if item.server_msg_id.is_empty() {
             item.client_msg_id.clone()
         } else {
             item.server_msg_id.clone()
         };
 
+        if let Some(recovered) = self.try_recover_from_local_db(item, &local_uid).await {
+            clear_desync_id(&self.phase4, &item.conversation_id, &msg_id);
+            return InboundDecryptResult::Plaintext(recovered);
+        }
+
+        let _ = ensure_persisted_e2ee_keys(
+            &self.phase4,
+            self.secret_store.as_ref(),
+            &local_uid,
+            &device_id,
+        );
         let Ok(envelope) = E2eeCipherEnvelope::decode_bytes(&item.e2ee_ciphertext) else {
             record_desync_id(&self.phase4, &item.conversation_id, &msg_id);
             return InboundDecryptResult::Desync {
@@ -337,52 +248,65 @@ impl InboundE2eeDecryptor for CoreE2eeSyncBridge {
             };
         };
 
-        self.observe_sender_trust(item, &envelope).await;
+        observe_sender_trust(&self.phase4, &self.http, item, &envelope).await;
+        let outcome = self.decrypt_envelope(item, &envelope, &local_uid).await;
+        self.finalize_decrypt_outcome(item, &envelope, &msg_id, outcome)
+    }
+}
 
-        let outcome = match envelope.scheme {
+impl CoreE2eeSyncBridge {
+    async fn decrypt_envelope(
+        &self,
+        item: &proto::MessageItem,
+        envelope: &E2eeCipherEnvelope,
+        local_uid: &str,
+    ) -> crate::e2ee::MessageDecryptOutcome {
+        match envelope.scheme {
             E2eeCipherScheme::SenderKey => {
-                self.decrypt_sender_key_envelope(item, &envelope, &local_uid, &device_id)
-                    .await
+                decrypt_sender_key_envelope(
+                    &self.phase4,
+                    &self.http,
+                    self.secret_store.as_ref(),
+                    item,
+                    envelope,
+                    local_uid,
+                )
+                .await
             }
             E2eeCipherScheme::X3dhPreKey | E2eeCipherScheme::DoubleRatchet => {
-                self.decrypt_ratchet_envelope(item, &envelope, &local_uid)
+                decrypt_ratchet_envelope(
+                    &self.phase4,
+                    self.secret_store.as_ref(),
+                    item,
+                    envelope,
+                    local_uid,
+                )
             }
-        };
+        }
+    }
 
+    fn finalize_decrypt_outcome(
+        &self,
+        item: &proto::MessageItem,
+        envelope: &E2eeCipherEnvelope,
+        msg_id: &str,
+        outcome: crate::e2ee::MessageDecryptOutcome,
+    ) -> InboundDecryptResult {
         match outcome.into_utf8_text(
             &item.conversation_id,
             &item.sender_id,
             &envelope.sender_device_id,
         ) {
             Ok(redacted) => {
-                let _ = self
-                    .phase4
-                    .update_conv_e2ee(&item.conversation_id, |entry| {
-                        entry.desync_message_ids.remove(&msg_id);
-                    });
+                clear_desync_id(&self.phase4, &item.conversation_id, msg_id);
                 InboundDecryptResult::Plaintext(redacted.expose().clone())
             }
             Err(desync) => {
-                record_desync_id(&self.phase4, &item.conversation_id, &msg_id);
+                record_desync_id(&self.phase4, &item.conversation_id, msg_id);
                 InboundDecryptResult::Desync {
                     reason: format!("{:?}", desync.reason),
                 }
             }
         }
     }
-}
-
-fn record_desync_id(phase4: &Phase4RuntimeState, conv_id: &str, msg_id: &str) {
-    if !msg_id.is_empty() {
-        let _ = phase4.update_conv_e2ee(conv_id, |entry| {
-            entry.desync_message_ids.insert(msg_id.to_owned());
-        });
-    }
-}
-
-fn metadata_has_e2ee_desync(raw_json: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(raw_json)
-        .ok()
-        .and_then(|v| v.get("e2ee_desync").and_then(serde_json::Value::as_bool))
-        .unwrap_or(false)
 }

@@ -44,6 +44,8 @@ mod phase4_disk_probe;
 /// flutter_rust_bridge:ignore
 mod phase4_e2ee_bridge;
 /// flutter_rust_bridge:ignore
+mod phase4_e2ee_bridge_helpers;
+/// flutter_rust_bridge:ignore
 mod phase4_e2ee_ops;
 /// flutter_rust_bridge:ignore
 mod phase4_e2ee_pipeline;

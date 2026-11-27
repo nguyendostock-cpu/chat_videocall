@@ -2,11 +2,12 @@
 //! Safety Number lookup, `local_meta` hydration, fail-closed iOS NSE spool key lookup,
 //! and sandboxed spool path validation (`SEC-G4-H01`, `SEC-G4-M01`).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::Utc;
-
+use rusqlite::params;
 use zeroize::Zeroize as _;
 
 use crate::e2ee::crypto::decode_b64_fixed;
@@ -21,6 +22,17 @@ use super::phase4_state::KEY_IOS_NSE_SPOOL_HEX;
 use super::runtime::CoreRuntime;
 
 const SPOOL_SUBDIR_NAME: &str = "ios_nse_spool";
+
+const SQL_LIST_PERSISTED_DESYNC_IDS: &str = r"
+SELECT COALESCE(NULLIF(server_msg_id, ''), client_msg_id)
+FROM messages
+WHERE conversation_id = ?1
+  AND revoked_at_ms IS NULL
+  AND (
+      send_status = 'E2EE_DESYNC'
+      OR COALESCE(json_extract(metadata_json, '$.e2ee_desync'), 0) = 1
+  )
+";
 
 pub(super) async fn hydrate_conv_e2ee_meta(rt: &CoreRuntime, conv_id: &str) {
     let meta_key = format!("e2ee_conv:{conv_id}");
@@ -79,7 +91,10 @@ pub(super) async fn build_conversation_status(
         });
     }
 
-    let desync_message_ids: Vec<String> = state.desync_message_ids.into_iter().collect();
+    let mut desync_set: BTreeSet<String> = state.desync_message_ids.into_iter().collect();
+    let persisted_desyncs = load_persisted_desync_ids(rt, conv_id).await;
+    desync_set.extend(persisted_desyncs);
+    let desync_message_ids: Vec<String> = desync_set.into_iter().collect();
     Ok(ConversationE2eeStatusDto {
         conversation_id: conv_id.to_owned(),
         e2ee_enabled: state.e2ee_enabled,
@@ -91,6 +106,25 @@ pub(super) async fn build_conversation_status(
         active_key_changes,
         desync_message_ids,
     })
+}
+
+async fn load_persisted_desync_ids(rt: &CoreRuntime, conv_id: &str) -> Vec<String> {
+    let cid = conv_id.to_owned();
+    rt.storage()
+        .reader()
+        .execute(move |conn| {
+            let mut stmt = conn.prepare_cached(SQL_LIST_PERSISTED_DESYNC_IDS)?;
+            let mut ids = Vec::new();
+            for row in stmt.query_map(params![cid], |r| r.get::<_, String>(0))? {
+                let id = row?;
+                if !id.trim().is_empty() {
+                    ids.push(id);
+                }
+            }
+            Ok(ids)
+        })
+        .await
+        .unwrap_or_default()
 }
 
 pub(super) async fn resolve_peer_safety_number(

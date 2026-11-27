@@ -1,12 +1,9 @@
-//! Disk-streaming HTTP/2 PUT/GET I/O (`<= 64 KiB` chunks), streaming `Sha256` digest verification,
-//! throttled progress reporting (`>= 128 KiB` or `>= 100 ms`), and `watch`-based transfer
-//! cancellation (`ATT-04`, `ATT-08`, `ATT-11`, Wave 5.2 `M2`).
+//! Disk-streaming HTTP/2 PUT/GET I/O (`<= 64 KiB` chunks) and streaming `Sha256` digest
+//! verification (`ATT-04`, `ATT-08`, `ATT-11`, Wave 5.2 `M2`, Wave 5.3 `M3`).
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
@@ -19,85 +16,8 @@ use tokio::sync::watch;
 use crate::transport::{CoreErrorCode, MediaTransferState, TransportError};
 
 use super::origin_auth::maybe_gateway_bearer_header;
+use super::stream_control::ProgressThrottle;
 use super::{MediaTransferService, STREAM_CHUNK_BYTES};
-
-pub(super) const PROGRESS_MIN_DELTA_BYTES: u64 = 128 * 1024;
-pub(super) const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(100);
-
-/// Thread-safe cancellation registry backed purely by `tokio::sync::watch` (`0` extra crates).
-#[derive(Debug, Default, Clone)]
-pub(super) struct TransferCancelRegistry {
-    tokens: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
-}
-
-impl TransferCancelRegistry {
-    pub(super) fn register(&self, id: &str) -> (watch::Receiver<bool>, TransferCancelGuard) {
-        let (tx, rx) = watch::channel(false);
-        if let Ok(mut guard) = self.tokens.lock() {
-            guard.insert(id.to_owned(), tx);
-        }
-        (
-            rx,
-            TransferCancelGuard {
-                registry: self.clone(),
-                transfer_id: id.to_owned(),
-            },
-        )
-    }
-
-    pub(super) fn cancel(&self, id: &str) -> bool {
-        let Ok(guard) = self.tokens.lock() else {
-            return false;
-        };
-        guard.get(id).is_some_and(|tx| {
-            let _ = tx.send(true);
-            true
-        })
-    }
-
-    fn unregister(&self, id: &str) {
-        if let Ok(mut guard) = self.tokens.lock() {
-            guard.remove(id);
-        }
-    }
-}
-
-pub(super) struct TransferCancelGuard {
-    registry: TransferCancelRegistry,
-    transfer_id: String,
-}
-
-impl Drop for TransferCancelGuard {
-    fn drop(&mut self) {
-        self.registry.unregister(&self.transfer_id);
-    }
-}
-
-struct ProgressThrottle {
-    last_bytes: u64,
-    last_emit: Instant,
-}
-
-impl ProgressThrottle {
-    fn new() -> Self {
-        Self {
-            last_bytes: 0,
-            last_emit: Instant::now(),
-        }
-    }
-
-    fn should_emit(&mut self, transferred: u64, total: u64) -> bool {
-        let now = Instant::now();
-        let hit = (total > 0 && transferred >= total)
-            || transferred.saturating_sub(self.last_bytes) >= PROGRESS_MIN_DELTA_BYTES
-            || now.duration_since(self.last_emit) >= PROGRESS_MIN_INTERVAL;
-        if hit {
-            self.last_bytes = transferred;
-            self.last_emit = now;
-        }
-        hit
-    }
-}
 
 struct PutStreamState {
     file: File,
@@ -201,6 +121,7 @@ async fn read_next_put_chunk(
 
 /// Streams HTTP GET body directly to `dest_part_path` in `<= 64 KiB` chunks while computing
 /// incremental `Sha256`, returning `(bytes_written, lowercase_sha256_hex)`.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn stream_get_to_disk(
     svc: &MediaTransferService,
     media_id: &str,
@@ -209,6 +130,7 @@ pub(super) async fn stream_get_to_disk(
     expected_total: u64,
     max_bytes: u64,
     cancel_rx: watch::Receiver<bool>,
+    emit_progress: bool,
 ) -> Result<(u64, String), TransportError> {
     if *cancel_rx.borrow() {
         return Err(cancelled_error("download"));
@@ -240,7 +162,7 @@ pub(super) async fn stream_get_to_disk(
         )
         .await?;
         let total = expected_total.max(written);
-        if throttle.should_emit(written, total) {
+        if emit_progress && throttle.should_emit(written, total) {
             svc.emit_progress(
                 media_id,
                 written,

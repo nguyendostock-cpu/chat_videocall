@@ -79,19 +79,34 @@ pub(super) fn build_media_metadata(record: &MediaObjectRecord) -> proto::MediaMe
     let raw_size = record
         .actual_size_bytes
         .unwrap_or(record.declared_size_bytes);
+    let (file_name, mime_type, width, height) = if record.is_encrypted {
+        (
+            "encrypted.bin".to_owned(),
+            "application/octet-stream".to_owned(),
+            0,
+            0,
+        )
+    } else {
+        (
+            record.file_name.clone(),
+            record.detected_mime.clone().unwrap_or_default(),
+            record
+                .width
+                .and_then(|w| u32::try_from(w).ok())
+                .unwrap_or(0),
+            record
+                .height
+                .and_then(|h| u32::try_from(h).ok())
+                .unwrap_or(0),
+        )
+    };
     proto::MediaMetadata {
         media_id: record.id.to_string(),
-        file_name: record.file_name.clone(),
-        mime_type: record.detected_mime.clone().unwrap_or_default(),
+        file_name,
+        mime_type,
         size_bytes: u64::try_from(raw_size).unwrap_or(0),
-        width: record
-            .width
-            .and_then(|w| u32::try_from(w).ok())
-            .unwrap_or(0),
-        height: record
-            .height
-            .and_then(|h| u32::try_from(h).ok())
-            .unwrap_or(0),
+        width,
+        height,
         has_thumbnail: record.thumbnail_object_key.is_some(),
     }
 }

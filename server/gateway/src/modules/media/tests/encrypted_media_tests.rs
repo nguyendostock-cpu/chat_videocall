@@ -521,6 +521,88 @@ async fn s3_download_url_for_encrypted_media_forces_attachment_encrypted_bin_on_
     Ok(())
 }
 
+#[tokio::test]
+async fn encrypted_presign_still_rejects_empty_or_oversized_file_name() -> TestResult {
+    let harness = build_local_harness()?;
+    let (uploader, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, uploader, "MEMBER").await;
+    let jwt = issue_token(&harness.jwt, &harness.clock, uploader)?;
+    let sha = "e".repeat(64);
+
+    for bad_name in ["   ".to_owned(), "x".repeat(256)] {
+        let (st, body) = send_authed(
+            &harness.app,
+            Method::POST,
+            "/api/v1/media/presign-upload",
+            &jwt,
+            Some(json!({
+                "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": bad_name,
+                "declared_size_bytes": 1_024, "media_kind": "IMAGE", "sha256_hex": sha,
+                "has_thumbnail": false, "is_encrypted": true
+            })),
+        )
+        .await?;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error_code"], ErrorCode::InvalidInput.as_str());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn encrypted_presign_scrubs_filename_and_dimensions_while_keeping_idempotent_retry()
+-> TestResult {
+    let harness = build_local_harness()?;
+    let (uploader, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, uploader, "MEMBER").await;
+    let jwt = issue_token(&harness.jwt, &harness.clock, uploader)?;
+    let today = harness.clock.now_utc().date_naive();
+    let key = "media-idem-sec-w53-l01";
+    let payload = json!({
+        "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "passport-secret.png",
+        "declared_size_bytes": 2_048, "media_kind": "IMAGE", "sha256_hex": "e".repeat(64),
+        "width": 1920, "height": 1080, "has_thumbnail": false, "is_encrypted": true
+    });
+
+    let (st_1, json_1) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &jwt,
+        &[("Idempotency-Key", key)],
+        Some(payload.clone()),
+    )
+    .await?;
+    let media_id = Uuid::parse_str(
+        json_1["media_id"]
+            .as_str()
+            .ok_or_else(|| "missing media_id".to_owned())?,
+    )?;
+    let stored = harness
+        .repo
+        .get_media_object(media_id)
+        .await?
+        .ok_or_else(|| "missing stored media".to_owned())?;
+    let (st_retry, json_retry) = send_authed_with_headers(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &jwt,
+        &[("Idempotency-Key", key)],
+        Some(payload),
+    )
+    .await?;
+
+    assert_eq!(st_1, StatusCode::CREATED);
+    assert_eq!(stored.file_name, "encrypted.bin");
+    assert_eq!(stored.width, None);
+    assert_eq!(stored.height, None);
+    assert!(stored.is_encrypted);
+    assert_eq!(st_retry, StatusCode::OK);
+    assert_eq!(json_retry["media_id"], json_1["media_id"]);
+    assert_eq!(harness.repo.quota_used(uploader, today).await, 2_048);
+    Ok(())
+}
+
 type S3HarnessTuple = (
     Router,
     AuthJwtState,

@@ -9,12 +9,37 @@ import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/message_media_attachment_card.dart';
 import 'package:flutter/material.dart';
 
+/// Returns `true` when [msg] is an active, non-revoked, non-desynced media attachment.
+bool isActiveMediaMessage(
+  MessageDto msg, {
+  Set<String> desyncMessageIds = const <String>{},
+}) {
+  final effectiveMediaId = msg.mediaId ?? msg.media?.mediaId;
+  if (effectiveMediaId == null || effectiveMediaId.isEmpty) return false;
+  if (msg.revokedAtMs != null) return false;
+  if (msg.sendStatus == 'E2EE_DESYNC' || msg.sendStatus == 'DECRYPTION_DESYNC') {
+    return false;
+  }
+  if (desyncMessageIds.isNotEmpty) {
+    if (msg.serverMsgId != null && desyncMessageIds.contains(msg.serverMsgId)) return false;
+    if (msg.clientMsgId != null && desyncMessageIds.contains(msg.clientMsgId)) return false;
+    if (desyncMessageIds.contains('${msg.localRowId}')) return false;
+  }
+  return true;
+}
+
 /// Recent media and file list rendered inside `GroupInspectorPanel` and `GroupDetailsPage`
 /// with 5 MIME icons and tap callback, never leaking raw UUIDs or filesystem paths.
 class GroupInspectorMediaSection extends StatelessWidget {
-  const GroupInspectorMediaSection({required this.mediaItems, this.onTapMedia, super.key});
+  const GroupInspectorMediaSection({
+    required this.mediaItems,
+    this.desyncMessageIds = const <String>{},
+    this.onTapMedia,
+    super.key,
+  });
 
   final List<MessageDto> mediaItems;
+  final Set<String> desyncMessageIds;
   final ValueChanged<MessageDto>? onTapMedia;
 
   String _safeFileLabel(MessageDto item, String locale) {
@@ -51,6 +76,9 @@ class GroupInspectorMediaSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final locale = resolveAppLocale(context);
+    final visibleItems = mediaItems
+        .where((m) => isActiveMediaMessage(m, desyncMessageIds: desyncMessageIds))
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -59,7 +87,7 @@ class GroupInspectorMediaSection extends StatelessWidget {
           title: L10nMediaMessages.resolve(L10nMediaMessages.inspectorSectionTitle, locale: locale),
         ),
         const SizedBox(height: AppSpacing.xs),
-        if (mediaItems.isEmpty)
+        if (visibleItems.isEmpty)
           AppEmptyState(
             compact: true,
             icon: Icons.photo_library_outlined,
@@ -71,9 +99,9 @@ class GroupInspectorMediaSection extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: <Widget>[
-                for (var i = 0; i < mediaItems.take(8).length; i++) ...<Widget>[
+                for (var i = 0; i < visibleItems.take(8).length; i++) ...<Widget>[
                   if (i > 0) const Divider(height: 1),
-                  _buildMediaTile(colors, mediaItems[i], locale),
+                  _buildMediaTile(colors, visibleItems[i], locale),
                 ],
               ],
             ),

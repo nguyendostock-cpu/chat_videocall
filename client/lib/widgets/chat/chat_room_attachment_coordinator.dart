@@ -6,6 +6,7 @@ import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:chat_client/shared/platform/media_picker_bridge.dart';
+import 'package:chat_client/shared/sdk/media_cache_state.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
 import 'package:chat_client/shared/sdk/sdk_media_extensions.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
@@ -14,6 +15,7 @@ import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/chat/composer_attachment_tray.dart';
+import 'package:chat_client/widgets/chat/group_inspector_media_section.dart';
 import 'package:chat_client/widgets/chat/media_lightbox_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -57,10 +59,13 @@ Future<PickedMediaFile?> pickAttachmentCandidate({
       : PickedMediaFile.fromLocalPath(rawPath.trim());
 }
 
-/// Filters active (non-revoked) media messages from a conversation timeline.
-List<MessageDto> filterActiveMediaMessages(List<MessageDto> messages) {
+/// Filters active (non-revoked, non-desynced) media messages from a conversation timeline.
+List<MessageDto> filterActiveMediaMessages(
+  List<MessageDto> messages, {
+  Set<String> desyncMessageIds = const <String>{},
+}) {
   return messages
-      .where((m) => (m.mediaId ?? m.media?.mediaId) != null && m.revokedAtMs == null)
+      .where((m) => isActiveMediaMessage(m, desyncMessageIds: desyncMessageIds))
       .toList();
 }
 
@@ -175,7 +180,8 @@ Future<void> openConversationMediaItem({
   final mediaId = message.mediaId ?? message.media?.mediaId;
   if (mediaId == null) return;
   final room = ref.read(chatRoomProvider(roomArgs));
-  final cached = room.downloadedMediaPaths[mediaId];
+  final rawCached = room.downloadedMediaPaths[mediaId];
+  final cached = (rawCached != null && !isEvictedLocalMediaPath(rawCached)) ? rawCached : null;
   final localPath =
       cached ?? await ref.read(chatRoomProvider(roomArgs).notifier).downloadMedia(mediaId);
   if (!context.mounted) return;

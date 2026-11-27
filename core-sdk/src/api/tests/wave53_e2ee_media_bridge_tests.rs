@@ -210,3 +210,153 @@ async fn e2ee_bridge_handles_empty_body_own_echo_without_false_desync() {
         InboundDecryptResult::Plaintext(String::new())
     );
 }
+
+#[tokio::test]
+async fn e2ee_bridge_recovers_local_decrypted_row_across_different_device_and_scheme() {
+    let (_dir, storage, bridge) = setup_bridge_env().await;
+    insert_local_echo_row(
+        &storage,
+        "cli-peer-rec",
+        "TEXT",
+        Some("Decrypted earlier"),
+        None,
+        r#"{"e2ee":true}"#.to_owned(),
+    )
+    .await;
+
+    // Even malformed / unknown-device / different-scheme ciphertext recovers from valid local DB!
+    let item = proto::MessageItem {
+        server_msg_id: "srv-peer-rec".to_owned(),
+        client_msg_id: "cli-peer-rec".to_owned(),
+        conversation_id: "conv-echo".to_owned(),
+        timeline_epoch: 1,
+        seq_id: 3,
+        sender_id: "u-other-peer".to_owned(),
+        msg_type: proto::MessageType::Text as i32,
+        e2ee_ciphertext: b"not-even-sender-key-scheme".to_vec(),
+        ..proto::MessageItem::default()
+    };
+    assert_eq!(
+        bridge.decrypt_incoming(&item).await,
+        InboundDecryptResult::Plaintext("Decrypted earlier".to_owned())
+    );
+    assert!(bridge.is_conversation_e2ee_enabled("conv-echo").await);
+}
+
+#[test]
+fn map_message_row_maps_e2ee_desync_and_clears_body_and_media_unless_revoked() {
+    use crate::api::mappers::map_message_row;
+    use crate::storage::MessageRow;
+
+    let base = MessageRow {
+        local_rowid: 1,
+        server_msg_id: Some("srv-d1".to_owned()),
+        client_msg_id: "cli-d1".to_owned(),
+        conversation_id: "conv-1".to_owned(),
+        timeline_epoch: 1,
+        seq_id: Some(1),
+        seq_sub_order: 0,
+        sender_id: "u1".to_owned(),
+        msg_type: "MEDIA".to_owned(),
+        body_text: Some("stale".to_owned()),
+        media_id: Some("m-1".to_owned()),
+        reply_to_msg_id: None,
+        metadata_json: r#"{"e2ee":true,"e2ee_desync":true,"media":{"media_id":"m-1","file_name":"a.png","mime_type":"image/png","size_bytes":10,"width":1,"height":1,"has_thumbnail":false}}"#.to_owned(),
+        send_status: "SENT".to_owned(),
+        edited_at_ms: None,
+        revoked_at_ms: None,
+        created_at_ms: 100,
+    };
+    let mapped = map_message_row(base.clone());
+    assert_eq!(mapped.send_status, "E2EE_DESYNC");
+    assert_eq!(mapped.body_text, None);
+    assert_eq!(mapped.media_id, None);
+    assert!(mapped.media.is_none());
+
+    let mut revoked = base;
+    revoked.revoked_at_ms = Some(200);
+    let mapped_revoked = map_message_row(revoked);
+    assert_eq!(mapped_revoked.send_status, "SENT");
+    assert_eq!(mapped_revoked.revoked_at_ms, Some(200));
+}
+
+async fn seed_persisted_desync_room(conv_id: &str, srv_id: &str) {
+    use crate::api::runtime::get_runtime;
+
+    let rt = get_runtime().expect("rt");
+    rt.storage()
+        .writer()
+        .upsert_conversation(ConversationRow {
+            id: conv_id.to_owned(),
+            conv_type: "DIRECT".to_owned(),
+            title: Some("DS".to_owned()),
+            avatar_media_id: None,
+            my_role: "OWNER".to_owned(),
+            current_epoch: 1,
+            server_head_seq: 1,
+            last_read_seq_id: 0,
+            unread_count: 1,
+            muted_until_ms: None,
+            last_message_preview: None,
+            last_message_at_ms: Some(1_000),
+            updated_at_ms: 1_000,
+        })
+        .await
+        .expect("conv");
+    rt.storage()
+        .writer()
+        .set_local_meta(format!("e2ee_conv:{conv_id}"), "1:0:1")
+        .await
+        .expect("meta");
+    rt.storage()
+        .writer()
+        .insert_message(NewMessageRecord {
+            server_msg_id: Some(srv_id.to_owned()),
+            client_msg_id: format!("cli-{srv_id}"),
+            conversation_id: conv_id.to_owned(),
+            timeline_epoch: 1,
+            seq_id: Some(1),
+            seq_sub_order: 0,
+            sender_id: "u-peer".to_owned(),
+            msg_type: "TEXT".to_owned(),
+            body_text: None,
+            media_id: None,
+            reply_to_msg_id: None,
+            metadata_json: r#"{"e2ee":true,"e2ee_desync":true}"#.to_owned(),
+            send_status: "SENT".to_owned(),
+            edited_at_ms: None,
+            revoked_at_ms: None,
+            created_at_ms: 1_000,
+        })
+        .await
+        .expect("insert");
+}
+
+#[tokio::test]
+async fn conversation_e2ee_status_loads_persisted_desync_ids_after_sdk_restart() {
+    use super::fixtures::runtime_test_lock;
+    use crate::api::phase4_e2ee::e2ee_get_conversation_status;
+    use crate::api::system::{init_core_sdk, shutdown_core_sdk};
+
+    let _guard = runtime_test_lock().lock().await;
+    let dir = tempdir().expect("tempdir");
+    let cfg = sample_config(&dir, ClientPlatform::Windows);
+
+    init_core_sdk(cfg.clone()).await.expect("init 1");
+    seed_persisted_desync_room("conv-restart-ds", "srv-persisted-ds-1").await;
+    shutdown_core_sdk().await.expect("shutdown 1");
+
+    // Reopen SDK with fresh in-memory Phase4RuntimeState
+    init_core_sdk(cfg).await.expect("init 2");
+    let status = e2ee_get_conversation_status("conv-restart-ds".to_owned())
+        .await
+        .expect("status");
+    assert!(status.e2ee_enabled);
+    assert!(status.has_desynced_sessions);
+    assert!(
+        status
+            .desync_message_ids
+            .contains(&"srv-persisted-ds-1".to_owned())
+    );
+    shutdown_core_sdk().await.expect("shutdown 2");
+}

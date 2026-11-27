@@ -17,7 +17,10 @@ use chat_common::storage::{DEFAULT_PRESIGN_TTL_SECS, PresignedUploadRequest, Sto
 use crate::middleware::auth_jwt::{AuthPrincipal, HttpError, RequestId};
 use crate::middleware::rate_limit::RateLimitBucket;
 
-use super::super::domain::{build_local_stream_url, build_media_object_keys, headers_to_map};
+use super::super::domain::{
+    build_local_stream_url, build_media_object_keys, headers_to_map,
+    matches_idempotency_fingerprint,
+};
 use super::super::types::{
     MediaObjectRecord, MediaUsageScope, NewMediaObject, PresignUploadRequest,
     PresignUploadResponse, ValidatedPresignMeta,
@@ -227,22 +230,6 @@ async fn replay_existing_presign(
     .await
 }
 
-fn matches_idempotency_fingerprint(
-    existing: &MediaObjectRecord,
-    body: &PresignUploadRequest,
-    meta: &ValidatedPresignMeta,
-) -> bool {
-    existing.usage_scope == body.usage_scope.as_db_str()
-        && existing.conversation_id == body.conversation_id
-        && i64::try_from(body.declared_size_bytes).ok() == Some(existing.declared_size_bytes)
-        && existing.sha256_hex.as_deref().map(str::trim) == Some(meta.sha256_hex.as_str())
-        && existing.thumbnail_sha256_hex.as_deref().map(str::trim)
-            == meta.thumbnail_sha256_hex.as_deref()
-        && existing.media_kind == body.media_kind.as_db_str()
-        && existing.thumbnail_object_key.is_some() == body.has_thumbnail
-        && existing.is_encrypted == body.is_encrypted
-}
-
 async fn build_presigned_upload_response(
     ctx: &PresignCtx<'_>,
     media_id: Uuid,
@@ -318,8 +305,10 @@ async fn persist_uploading_media_object(
             sha256_hex: ctx.meta.sha256_hex.clone(),
             thumbnail_sha256_hex: ctx.meta.thumbnail_sha256_hex.clone(),
             media_kind: ctx.body.media_kind,
-            width: ctx.body.width,
-            height: ctx.body.height,
+            width: (!ctx.body.is_encrypted).then_some(ctx.body.width).flatten(),
+            height: (!ctx.body.is_encrypted)
+                .then_some(ctx.body.height)
+                .flatten(),
             expires_at,
             created_at: ctx.now,
             idempotency_key: ctx.idempotency_key.map(str::to_owned),

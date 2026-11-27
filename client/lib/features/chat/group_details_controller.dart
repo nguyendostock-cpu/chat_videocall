@@ -85,6 +85,19 @@ class GroupDetailsController extends AsyncNotifier<ConversationDetailDto> {
     await refresh();
   }
 
+  Future<void> applyMemberAction(String userId, String action) async {
+    switch (action) {
+      case 'remove':
+        await removeMember(userId);
+      case 'admin':
+        await updateMemberRole(userId, MemberRoleDto.admin);
+      case 'member':
+        await updateMemberRole(userId, MemberRoleDto.member);
+      case 'owner':
+        await updateMemberRole(userId, MemberRoleDto.owner);
+    }
+  }
+
   Future<InviteDto> createGroupInvite({int expiresInHours = 24}) {
     return ref.read(chatCoreSdkProvider).createInvite(
           inviteType: InviteTypeDto.groupJoin,

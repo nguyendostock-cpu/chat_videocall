@@ -2,5 +2,6 @@
 
 mod encrypted_media_tests;
 mod fixtures;
+mod magic_bytes_tests;
 mod quota_and_spoof_tests;
 mod stream_and_s3_tests;

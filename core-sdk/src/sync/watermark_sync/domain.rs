@@ -175,11 +175,14 @@ pub(super) fn convert_proto_message(
     } else {
         Some(item.body_text.clone())
     };
-    let media_id = item
-        .media
-        .as_ref()
-        .map(|m| m.media_id.clone())
-        .filter(|id| !id.is_empty());
+    let media_id = if revoked_at.is_some() {
+        None
+    } else {
+        item.media
+            .as_ref()
+            .map(|m| m.media_id.clone())
+            .filter(|id| !id.is_empty())
+    };
     let server_msg_id = (!item.server_msg_id.is_empty()).then(|| item.server_msg_id.clone());
 
     let record = NewMessageRecord {

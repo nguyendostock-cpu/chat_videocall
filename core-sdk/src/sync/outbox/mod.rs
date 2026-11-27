@@ -2,10 +2,12 @@
 //! Offline-First `SEND_MEDIA` upload worker, and Permanent Error Isolation (`WP-07`, `US-009`,
 //! `US-016`, `BLK-G2-03`, Wave 5.2 `M2`).
 
+mod ack;
 mod dispatcher;
 mod domain;
 pub(crate) mod e2ee_media_meta;
 mod enqueue;
+mod media_upload_e2ee;
 mod media_upload_worker;
 mod repo;
 

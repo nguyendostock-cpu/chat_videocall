@@ -87,3 +87,39 @@ fn nse_spool_rejects_tampered_and_wrong_key_files_without_deleting_them() {
     assert!(!good_path.exists());
     assert!(tampered_path.exists());
 }
+
+#[test]
+fn nse_spool_binds_e2ee_media_payload_instead_of_raw_json_body() {
+    use crate::sync::outbox::e2ee_media_meta::{
+        E2EE_MEDIA_PAYLOAD_VERSION, E2eeMediaCipherPayload, extract_local_e2ee_media_payload,
+    };
+
+    let payload = E2eeMediaCipherPayload {
+        v: E2EE_MEDIA_PAYLOAD_VERSION,
+        caption: "Ảnh NSE bảo mật".to_owned(),
+        file_name: "nse_photo.jpg".to_owned(),
+        mime_type: "image/jpeg".to_owned(),
+        plaintext_size_bytes: 8_192,
+        width: Some(1280),
+        height: Some(720),
+        has_thumbnail: true,
+        file_key_b64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+        nonce_prefix_b64: "AAAAAAAAAAA=".to_owned(),
+        plaintext_sha256: "a".repeat(64),
+        ciphertext_sha256: "b".repeat(64),
+        thumb_key_b64: Some("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=".to_owned()),
+        thumb_nonce_prefix_b64: Some("BBBBBBBBBBB=".to_owned()),
+        thumb_plaintext_sha256: Some("c".repeat(64)),
+        thumb_ciphertext_sha256: Some("d".repeat(64)),
+    };
+    let mut entry = sample_entry(42, 9_000, &serde_json::to_string(&payload).expect("json"));
+    entry.msg_type = "MEDIA".to_owned();
+
+    let rec = entry.to_new_message_record();
+    assert_eq!(rec.msg_type, "MEDIA");
+    assert_eq!(rec.body_text.as_deref(), Some("Ảnh NSE bảo mật"));
+    let parsed = extract_local_e2ee_media_payload(&rec.metadata_json).expect("bound e2ee_media");
+    assert_eq!(parsed.file_name, "nse_photo.jpg");
+    assert_eq!(parsed.file_key_b64, payload.file_key_b64);
+    assert!(rec.metadata_json.contains("\"media\":{"));
+}

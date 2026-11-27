@@ -4,6 +4,7 @@ import 'package:chat_client/entities/message/message_timeline.dart';
 import 'package:chat_client/entities/storage/storage_backup_gateway.dart';
 import 'package:chat_client/features/chat/chat_room_state.dart';
 import 'package:chat_client/shared/sdk/core_events_provider.dart';
+import 'package:chat_client/shared/sdk/media_cache_state.dart';
 import 'package:chat_client/shared/sdk/sdk_chat_types.dart';
 import 'package:chat_client/shared/sdk/sdk_errors.dart';
 import 'package:chat_client/shared/sdk/sdk_events.dart';
@@ -29,8 +30,17 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         _handleEvent(event);
       }
     });
+    ref.listen<int>(mediaCacheEpochProvider, (prev, next) {
+      if (prev != null && prev != next) clearCachedMediaPaths();
+    });
     unawaited(Future<void>.microtask(_loadInitial));
     return ChatRoomState(highlightedRowId: args.anchorRowId);
+  }
+
+  /// Clears cached local media and thumbnail paths after storage cleanup eviction.
+  void clearCachedMediaPaths() {
+    if (state.downloadedMediaPaths.isEmpty && state.thumbnailPaths.isEmpty) return;
+    state = state.withoutCachedMediaPaths();
   }
 
   Future<void> loadOlderMessages() async {
@@ -163,6 +173,11 @@ class ChatRoomController extends Notifier<ChatRoomState> {
 
   Future<String?> downloadMedia(String mediaId) async {
     _cancelledTransferIds.remove(mediaId);
+    final cached = state.downloadedMediaPaths[mediaId];
+    if (cached != null) {
+      if (!isEvictedLocalMediaPath(cached)) return cached;
+      state = state.withEvictedMediaPath(mediaId, removeFull: true);
+    }
     if (state.failedMediaIds.contains(mediaId)) {
       state = state.copyWith(failedMediaIds: Set<String>.of(state.failedMediaIds)..remove(mediaId));
     }
@@ -178,15 +193,29 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       unawaited(_probeStorageHealthBestEffort());
       return localPath;
     } on Object catch (error) {
-      if (ref.mounted) _recordMediaError(mediaId, error, surfaceError: true);
+      if (ref.mounted) state = state.withMediaError(mediaId, error, surfaceError: true);
       return null;
     }
   }
 
   Future<String?> loadMediaThumbnail(String mediaId) async {
     if (mediaId.isEmpty || state.mediaExpiredIds.contains(mediaId)) return null;
-    final cached = state.downloadedMediaPaths[mediaId] ?? state.thumbnailPaths[mediaId];
-    if (cached != null || _inFlightThumbnails.contains(mediaId)) return cached;
+    final fullCached = state.downloadedMediaPaths[mediaId];
+    final thumbCached = state.thumbnailPaths[mediaId];
+    var evictFull = false;
+    var evictThumb = false;
+    if (fullCached != null) {
+      if (!isEvictedLocalMediaPath(fullCached)) return fullCached;
+      evictFull = true;
+    }
+    if (thumbCached != null) {
+      if (!isEvictedLocalMediaPath(thumbCached)) return thumbCached;
+      evictThumb = true;
+    }
+    if (evictFull || evictThumb) {
+      state = state.withEvictedMediaPath(mediaId, removeFull: evictFull, removeThumb: evictThumb);
+    }
+    if (_inFlightThumbnails.contains(mediaId)) return null;
     final extendedSdk = ref.read(chatMediaExtendedSdkProvider);
     if (extendedSdk == null) return null;
 
@@ -200,7 +229,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       );
       return thumbPath;
     } on Object catch (error) {
-      if (ref.mounted) _recordMediaError(mediaId, error, surfaceError: false);
+      if (ref.mounted) state = state.withMediaError(mediaId, error, surfaceError: false);
       return null;
     } finally {
       _inFlightThumbnails.remove(mediaId);
@@ -239,23 +268,6 @@ class ChatRoomController extends Notifier<ChatRoomState> {
       );
     }
     return canceled;
-  }
-
-  void _recordMediaError(String mediaId, Object error, {required bool surfaceError}) {
-    final isExpired = error is CoreError && error.code == CoreErrorCode.mediaExpired;
-    final nextExpired =
-        isExpired ? (Set<String>.of(state.mediaExpiredIds)..add(mediaId)) : state.mediaExpiredIds;
-    final nextFailed = Set<String>.of(state.failedMediaIds);
-    if (isExpired) {
-      nextFailed.remove(mediaId);
-    } else {
-      nextFailed.add(mediaId);
-    }
-    state = state.copyWith(
-      mediaExpiredIds: nextExpired,
-      failedMediaIds: nextFailed,
-      errorMessage: surfaceError ? resolveCoreErrorMessage(error) : null,
-    );
   }
 
   Future<void> _loadInitial() async {
@@ -311,7 +323,7 @@ class ChatRoomController extends Notifier<ChatRoomState> {
         state = state.copyWith(messages: markMessageRevoked(state.messages, serverMsgId, nowMs));
       case TimelineMarkerInsertedEvent(:final conversationId, :final kind)
           when conversationId == args.conversationId:
-        _appendTimelineMarker(kind);
+        state = state.withTimelineMarker(kind, args.conversationId);
       case ConversationRemovedEvent(:final conversationId)
           when conversationId == args.conversationId:
         state = state.copyWith(conversationRemoved: true);
@@ -322,46 +334,12 @@ class ChatRoomController extends Notifier<ChatRoomState> {
     }
   }
 
-  void _appendTimelineMarker(TimelineMarkerKind kind) {
-    final last = state.messages.isNotEmpty ? state.messages.last : null;
-    if (last?.markerKind == kind) {
-      return;
-    }
-    final nextRowId = state.messages.isEmpty ? -1 : state.messages.last.localRowId - 1000000;
-    final markerMsg = MessageDto(
-      localRowId: nextRowId,
-      conversationId: args.conversationId,
-      senderId: 'system',
-      seqSubOrder: 1,
-      sendStatus: 'SENT',
-      createdAtMs: DateTime.now().millisecondsSinceEpoch,
-      markerKind: kind,
-    );
-    state = state.copyWith(messages: <MessageDto>[...state.messages, markerMsg]);
-  }
-
   void _updateMediaProgress(MediaTransferProgressEvent event) {
     if (event.state == MediaTransferStateDto.failed &&
         _cancelledTransferIds.contains(event.mediaId)) {
       return;
     }
-    final nextProgress = Map<String, MediaTransferProgressEvent>.of(state.mediaProgress)
-      ..[event.mediaId] = event;
-    final nextPaths = Map<String, String>.of(state.downloadedMediaPaths);
-    final nextFailed = Set<String>.of(state.failedMediaIds);
-    if (event.state == MediaTransferStateDto.failed) {
-      nextFailed.add(event.mediaId);
-    } else {
-      nextFailed.remove(event.mediaId);
-      if (event.state == MediaTransferStateDto.completed && event.localPath != null) {
-        nextPaths[event.mediaId] = event.localPath!;
-      }
-    }
-    state = state.copyWith(
-      mediaProgress: nextProgress,
-      downloadedMediaPaths: nextPaths,
-      failedMediaIds: nextFailed,
-    );
+    state = state.withMediaProgressEvent(event);
   }
 
   Future<void> _markLatestRead(List<MessageDto> items) async {

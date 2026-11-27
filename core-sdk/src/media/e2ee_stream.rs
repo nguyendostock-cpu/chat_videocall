@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use sha2::{Digest as _, Sha256};
-use zeroize::Zeroize as _;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::transport::{CoreErrorCode, TransportError};
 
@@ -138,27 +138,22 @@ pub fn encrypt_file_streaming(
     nonce: &[u8; 8],
     max_bytes: u64,
 ) -> Result<EncryptedStreamResult, TransportError> {
-    let res = run_encrypt(src, dst, key, *nonce, max_bytes);
-    if res.is_err() {
+    run_encrypt(src, dst, key, *nonce, max_bytes).inspect_err(|_| {
         let _ = fs::remove_file(dst);
-    }
-    res
+    })
 }
 
 pub async fn encrypt_file_streaming_async(
     src: PathBuf,
     dst: PathBuf,
-    mut key: [u8; 32],
+    key: [u8; 32],
     nonce: [u8; 8],
     max_bytes: u64,
 ) -> Result<EncryptedStreamResult, TransportError> {
-    tokio::task::spawn_blocking(move || {
-        let res = encrypt_file_streaming(&src, &dst, &key, &nonce, max_bytes);
-        key.zeroize();
-        res
-    })
-    .await
-    .map_err(|e| err(CoreErrorCode::Internal, &format!("encrypt task: {e}")))?
+    let (key, nonce) = (Zeroizing::new(key), Zeroizing::new(nonce));
+    tokio::task::spawn_blocking(move || encrypt_file_streaming(&src, &dst, &key, &nonce, max_bytes))
+        .await
+        .map_err(|e| err(CoreErrorCode::Internal, &format!("encrypt task: {e}")))?
 }
 
 pub fn decrypt_file_streaming(
@@ -169,26 +164,22 @@ pub fn decrypt_file_streaming(
     expected_sha: Option<&str>,
     max_bytes: u64,
 ) -> Result<DecryptedStreamResult, TransportError> {
-    let res = run_decrypt(src, dst, key, *nonce, expected_sha, max_bytes);
-    if res.is_err() {
+    run_decrypt(src, dst, key, *nonce, expected_sha, max_bytes).inspect_err(|_| {
         let _ = fs::remove_file(dst);
-    }
-    res
+    })
 }
 
 pub async fn decrypt_file_streaming_async(
     src: PathBuf,
     dst: PathBuf,
-    mut key: [u8; 32],
+    key: [u8; 32],
     nonce: [u8; 8],
     expected_sha: Option<String>,
     max_bytes: u64,
 ) -> Result<DecryptedStreamResult, TransportError> {
+    let (key, nonce) = (Zeroizing::new(key), Zeroizing::new(nonce));
     tokio::task::spawn_blocking(move || {
-        let res =
-            decrypt_file_streaming(&src, &dst, &key, &nonce, expected_sha.as_deref(), max_bytes);
-        key.zeroize();
-        res
+        decrypt_file_streaming(&src, &dst, &key, &nonce, expected_sha.as_deref(), max_bytes)
     })
     .await
     .map_err(|e| err(CoreErrorCode::Internal, &format!("decrypt task: {e}")))?
@@ -206,10 +197,7 @@ fn run_encrypt(
         return Err(inv("cannot encrypt empty file"));
     }
     if len > max_bytes {
-        return Err(err(
-            CoreErrorCode::PayloadTooLarge,
-            "plaintext exceeds size limit",
-        ));
+        return Err(too_large("plaintext exceeds size limit"));
     }
     let ctx = Cme1Cipher::new(key, prefix)?;
     let mut r = BufReader::new(File::open(src).map_err(|_| inv("open plaintext"))?);
@@ -242,24 +230,18 @@ fn encrypt_chunks(
     max_bytes: u64,
 ) -> Result<(u64, u64), TransportError> {
     let (mut p_bytes, mut c_bytes, mut idx) = (0_u64, 16_u64, 0_u32);
-    let mut buf = vec![0_u8; CME1_CHUNK_PLAIN_CAP_USIZE + 1];
-    let mut work = Vec::with_capacity(CME1_CHUNK_PLAIN_CAP_USIZE + CME1_TAG_LEN);
+    let mut buf = Zeroizing::new(vec![0_u8; CME1_CHUNK_PLAIN_CAP_USIZE + 1]);
+    let mut work = Zeroizing::new(Vec::with_capacity(CME1_CHUNK_PLAIN_CAP_USIZE + 16));
     let mut filled = read_fill(r, &mut buf)?;
     if filled == 0 {
         return Err(inv("cannot encrypt empty file"));
     }
     loop {
-        let (len, more) = (
-            filled.min(CME1_CHUNK_PLAIN_CAP_USIZE),
-            filled > CME1_CHUNK_PLAIN_CAP_USIZE,
-        );
+        let len = filled.min(CME1_CHUNK_PLAIN_CAP_USIZE);
+        let more = filled > CME1_CHUNK_PLAIN_CAP_USIZE;
         p_bytes = p_bytes.saturating_add(u64::try_from(len).unwrap_or(0));
         if p_bytes > max_bytes {
-            buf.zeroize();
-            return Err(err(
-                CoreErrorCode::PayloadTooLarge,
-                "plaintext exceeds size limit",
-            ));
+            return Err(too_large("plaintext exceeds size limit"));
         }
         let slice = buf.get(..len).unwrap_or_default();
         p_hash.update(slice);
@@ -273,16 +255,16 @@ fn encrypt_chunks(
         if !more {
             break;
         }
-        let carry = buf.get(CME1_CHUNK_PLAIN_CAP_USIZE).copied();
-        if let (Some(c), Some(first)) = (carry, buf.first_mut()) {
+        if let Some(c) = buf.get(CME1_CHUNK_PLAIN_CAP_USIZE).copied()
+            && let Some(first) = buf.first_mut()
+        {
             *first = c;
         }
         filled = 1_usize.saturating_add(read_fill(r, buf.get_mut(1..).unwrap_or_default())?);
         idx = idx
             .checked_add(1)
-            .ok_or_else(|| err(CoreErrorCode::PayloadTooLarge, "chunk overflow"))?;
+            .ok_or_else(|| too_large("chunk overflow"))?;
     }
-    buf.zeroize();
     Ok((p_bytes, c_bytes))
 }
 
@@ -305,7 +287,9 @@ fn run_decrypt(
     }
     let mut w = BufWriter::new(File::create(dst).map_err(|_| inv("create plaintext"))?);
     let (mut hash, mut p_bytes, mut idx) = (Sha256::new(), 0_u64, 0_u32);
-    let mut work = Vec::with_capacity(CME1_CHUNK_PLAIN_CAP_USIZE + CME1_TAG_LEN);
+    let mut work = Zeroizing::new(Vec::with_capacity(
+        CME1_CHUNK_PLAIN_CAP_USIZE + CME1_TAG_LEN,
+    ));
     loop {
         let (is_final, len) = read_chunk_frame(&mut r)?;
         p_bytes = p_bytes
@@ -314,8 +298,7 @@ fn run_decrypt(
             .ok_or_else(|| inv("plaintext bound"))?;
         ctx.open_chunk((idx, is_final, len), &mut r, &mut work, &mut w, &mut hash)?;
         if is_final == 0x01 {
-            let mut extra = [0_u8; 1];
-            if r.read(&mut extra).map_err(|_| inv("eof check"))? != 0 {
+            if r.read(&mut [0_u8; 1]).map_err(|_| inv("eof check"))? != 0 {
                 return Err(inv("trailing bytes after final chunk"));
             }
             break;
@@ -325,8 +308,10 @@ fn run_decrypt(
     w.flush().map_err(|_| inv("flush failed"))?;
     drop(w);
     let sha = hex::encode(hash.finalize());
-    if let Some(exp) = expected_sha.map(str::trim).filter(|s| !s.is_empty())
-        && !sha.eq_ignore_ascii_case(exp)
+    if expected_sha
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|exp| !sha.eq_ignore_ascii_case(exp))
     {
         return Err(inv("decrypted plaintext sha256 mismatch"));
     }
@@ -352,20 +337,17 @@ fn read_chunk_frame(r: &mut impl Read) -> Result<(u8, usize), TransportError> {
 fn write_hash(
     w: &mut impl Write,
     h: &mut Sha256,
-    bytes: &[u8],
-    code: CoreErrorCode,
+    b: &[u8],
+    c: CoreErrorCode,
 ) -> Result<(), TransportError> {
-    w.write_all(bytes).map_err(|_| err(code, "write failed"))?;
-    h.update(bytes);
+    w.write_all(b).map_err(|_| err(c, "write failed"))?;
+    h.update(b);
     Ok(())
 }
 
 fn read_fill(r: &mut impl Read, buf: &mut [u8]) -> Result<usize, TransportError> {
     let mut total = 0_usize;
-    while total < buf.len() {
-        let Some(slice) = buf.get_mut(total..) else {
-            break;
-        };
+    while let Some(slice) = buf.get_mut(total..).filter(|s| !s.is_empty()) {
         let n = r
             .read(slice)
             .map_err(|_| err(CoreErrorCode::Internal, "read failed"))?;
@@ -378,7 +360,11 @@ fn read_fill(r: &mut impl Read, buf: &mut [u8]) -> Result<usize, TransportError>
 }
 
 fn inv(msg: &str) -> TransportError {
-    TransportError::new(CoreErrorCode::InvalidInput, msg)
+    err(CoreErrorCode::InvalidInput, msg)
+}
+
+fn too_large(msg: &str) -> TransportError {
+    err(CoreErrorCode::PayloadTooLarge, msg)
 }
 
 fn err(code: CoreErrorCode, msg: &str) -> TransportError {

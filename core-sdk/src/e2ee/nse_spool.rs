@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use crate::storage::{NewMessageRecord, SqliteWriterHandle};
+use crate::sync::outbox::e2ee_media_meta::{
+    build_bound_e2ee_media_metadata, parse_e2ee_media_cipher_payload,
+};
 
 use super::IOS_NSE_SPOOL_EXTENSION;
 use super::crypto::{
@@ -52,6 +55,28 @@ impl NseSpoolEntry {
     /// Converts this authenticated spool entry into a `NewMessageRecord` for `SqliteWriterHandle`.
     #[must_use]
     pub fn to_new_message_record(&self) -> NewMessageRecord {
+        const BASE_META: &str =
+            r#"{"source":"ios_nse_spool","is_e2ee":true,"e2ee":true,"e2ee_state":"DECRYPTED"}"#;
+        let parsed_media = parse_e2ee_media_cipher_payload(&self.body_text);
+        let (msg_type, body_text, metadata_json) = if let Some(ref payload) = parsed_media {
+            (
+                "MEDIA".to_owned(),
+                (!payload.caption.is_empty()).then(|| payload.caption.clone()),
+                build_bound_e2ee_media_metadata(Some(BASE_META), None, payload),
+            )
+        } else if self.msg_type.eq_ignore_ascii_case("MEDIA") {
+            (
+                "MEDIA".to_owned(),
+                (!self.body_text.is_empty()).then(|| self.body_text.clone()),
+                BASE_META.to_owned(),
+            )
+        } else {
+            (
+                self.msg_type.clone(),
+                Some(self.body_text.clone()),
+                BASE_META.to_owned(),
+            )
+        };
         NewMessageRecord {
             server_msg_id: Some(self.server_msg_id.clone()),
             client_msg_id: self.client_msg_id.clone(),
@@ -60,12 +85,11 @@ impl NseSpoolEntry {
             seq_id: Some(self.seq_id),
             seq_sub_order: 0,
             sender_id: self.sender_id.clone(),
-            msg_type: self.msg_type.clone(),
-            body_text: Some(self.body_text.clone()),
+            msg_type,
+            body_text,
             media_id: None,
             reply_to_msg_id: None,
-            metadata_json: r#"{"source":"ios_nse_spool","is_e2ee":true,"e2ee_state":"DECRYPTED"}"#
-                .to_owned(),
+            metadata_json,
             send_status: "SENT".to_owned(),
             edited_at_ms: None,
             revoked_at_ms: None,

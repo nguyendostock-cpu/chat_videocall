@@ -10,7 +10,9 @@ use chat_common::error::AppError;
 use chat_proto::v1 as proto;
 use chat_proto::v1::wire_payload;
 use chat_sync_engine::group_fanout::GroupFanoutStore;
-use chat_sync_engine::seq_allocator::{AllocateMessageInput, AllocatedMessage, SeqStore};
+use chat_sync_engine::seq_allocator::{
+    AllocateMessageInput, AllocatedMessage, MessageKind, SeqStore,
+};
 use chat_sync_engine::tombstone::{EditMessageInput, RevokeMessageInput, TombstoneStore};
 use chat_sync_engine::watermark::WatermarkStore;
 
@@ -46,6 +48,15 @@ where
         let conv_state = e2ee
             .get_conversation_e2ee_state(input.conversation_id)
             .await?;
+        if conv_state.e2ee_enabled
+            && matches!(input.msg_type, MessageKind::Text | MessageKind::Media)
+        {
+            return Err(AppError::InvalidInput {
+                message:
+                    "e2ee_ciphertext is required for TEXT and MEDIA messages in an E2EE conversation"
+                        .to_owned(),
+            });
+        }
         validate_e2ee_message_constraints(
             conv_state.e2ee_enabled,
             input.body_text.as_deref().unwrap_or(""),
@@ -57,6 +68,11 @@ where
     let validated_media =
         validate_message_media(deps, session.user_id, input.conversation_id, input.media_id)
             .await?;
+    if validated_media.as_ref().is_some_and(|r| r.is_encrypted) {
+        return Err(AppError::InvalidInput {
+            message: "encrypted media object requires e2ee_ciphertext".to_owned(),
+        });
+    }
 
     let allocated = deps.seq_allocator.allocate_message(&input).await?;
     if !allocated.is_duplicate {

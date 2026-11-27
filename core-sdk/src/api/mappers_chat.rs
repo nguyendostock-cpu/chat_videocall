@@ -20,6 +20,8 @@ struct StoredMetadataJson {
     media: Option<StoredMediaMetadata>,
     #[serde(default)]
     system_event: Option<StoredSystemEvent>,
+    #[serde(default)]
+    e2ee_desync: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -270,12 +272,20 @@ pub(super) fn map_message_row(row: MessageRow) -> MessageDto {
     };
     let timeline_epoch = u32::try_from(row.timeline_epoch.max(1)).unwrap_or(1);
     let seq_id = row.seq_id.and_then(|s| u64::try_from(s).ok());
-    let (media, system_event) = parse_stored_metadata(
+    let (mut media, system_event, meta_desync) = parse_stored_metadata(
         &row.metadata_json,
         &row.conversation_id,
         timeline_epoch,
         seq_id.unwrap_or(0),
     );
+    let is_desync =
+        (meta_desync || row.send_status == "E2EE_DESYNC") && row.revoked_at_ms.is_none();
+    let (body_text, media_id, send_status) = if is_desync {
+        media = None;
+        (None, None, "E2EE_DESYNC".to_owned())
+    } else {
+        (row.body_text, row.media_id, row.send_status)
+    };
     MessageDto {
         local_rowid: row.local_rowid,
         server_msg_id: row.server_msg_id,
@@ -286,11 +296,11 @@ pub(super) fn map_message_row(row: MessageRow) -> MessageDto {
         timeline_epoch,
         seq_id,
         seq_sub_order: u32::try_from(row.seq_sub_order.max(0)).unwrap_or(0),
-        body_text: row.body_text,
-        media_id: row.media_id,
+        body_text,
+        media_id,
         media,
         reply_to_msg_id: row.reply_to_msg_id,
-        send_status: row.send_status,
+        send_status,
         created_at_ms: row.created_at_ms,
         edited_at_ms: row.edited_at_ms,
         revoked_at_ms: row.revoked_at_ms,
@@ -317,9 +327,9 @@ fn parse_stored_metadata(
     conversation_id: &str,
     timeline_epoch: u32,
     seq_id: u64,
-) -> (Option<MediaMetadataDto>, Option<ConversationEventDto>) {
+) -> (Option<MediaMetadataDto>, Option<ConversationEventDto>, bool) {
     let Ok(parsed) = serde_json::from_str::<StoredMetadataJson>(raw_json) else {
-        return (None, None);
+        return (None, None, false);
     };
     let media = parsed.media.map(|m| MediaMetadataDto {
         media_id: m.media_id,
@@ -340,5 +350,5 @@ fn parse_stored_metadata(
         timeline_epoch,
         seq_id,
     });
-    (media, system_event)
+    (media, system_event, parsed.e2ee_desync)
 }
