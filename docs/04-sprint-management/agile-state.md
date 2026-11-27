@@ -3,7 +3,7 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Linux, Android, iOS)
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: `2026-11-27`
-- **Chặng hiện tại**: `Wave 5.3 (M3 — E2EE Streaming Media) — CHỜ DUYỆT GATE 3 (main cục bộ @ 8c978b2, chưa push origin/main)`
+- **Chặng hiện tại**: `Wave 5.3 (M3) Gate 3 APPROVED — Đang thu hoạch tri thức & đóng gói Stage 4 5-OS (M2 + M3) cục bộ trên main`
 - **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · `0` tiến trình `chat-gateway` chạy nền · Cây mã nguồn sạch (`0` vi phạm policy, `0` diff tệp khóa vs `f29d536`)
 - **Lưu trữ lịch sử GĐ1–Wave 5**: [agile-state-archive-phase1-to-wave5.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/archive/agile-state-archive-phase1-to-wave5.md)
 
@@ -19,7 +19,7 @@
 | **Wave 5.2 Gate 2** | Kế thừa nguyên vẹn thiết kế Wave 5.1 Gate 2 (`M2` + `S-Phase 2`, đã `[APPROVED FOR GATE]`) | `APPROVED (2026-11-27)` | Người dùng chốt `A1` (làm cục bộ trên `main`, không `git push`) & `A2` (vào thẳng Wave 5.2) |
 | **Wave 5.2 Gate 3** | `M2` (Offline `SEND_MEDIA`, EXIF/HD, GIF, SHA-256, DnD/Paste/Avatar) + `S-Phase 2` | `APPROVED (2026-11-27)` | Chốt `A1` (hoãn Stage 4 5-OS gộp sau M3) & `A2` (làm cục bộ, không `git push`); `ac8e2b1` |
 | **Wave 5.3 Gate 2** | Kế thừa thiết kế `M3` (E2EE Streaming Media) từ `media-attachment-review.md` §2.4.3 & §4–§5 | `APPROVED (2026-11-27)` | `ChaCha20-Poly1305` `64 KiB` (`ring`), khóa cục bộ + server `is_encrypted` |
-| **Wave 5.3 Gate 3** | `M3` — E2EE Streaming Media (`CME1`, Local Key Persistence, Server `is_encrypted`) | `CHỜ DUYỆT GATE 3` | QA V2 `[PASS - ĐẠT DoD]`, AppSec V2 `[SECURITY PASS]`, Critic V2 `[APPROVED FOR GATE]`; chờ duyệt để chạy `agile-retro-harvester` & đóng gói 5-OS gộp `M2+M3` |
+| **Wave 5.3 Gate 3** | `M3` — E2EE Streaming Media (`CME1`, Local Key Persistence, Server `is_encrypted`) | `APPROVED (2026-11-27)` | Chốt `A1` (chạy `agile-retro-harvester` & đóng gói gộp 5-OS Stage 4 `M2+M3` cục bộ, không `git push`); `8c978b2` |
 
 ## 2. Bất Biến Kiến Trúc (`A1`–`A4`) & Chuỗi Commit Cục Bộ Trên `main`
 
