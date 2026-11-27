@@ -49,7 +49,8 @@ bool FlutterWindow::Create(const wchar_t* title, int width, int height) {
       registrar ? registrar->texture_registrar() : nullptr,
       hwnd_);
   platform_storage_channel_ = std::make_unique<PlatformStorageChannel>(messenger);
-  media_picker_channel_ = std::make_unique<MediaPickerChannel>(messenger, hwnd_);
+  media_picker_channel_ = std::make_unique<MediaPickerChannel>(
+      messenger, hwnd_, flutter_controller_->view()->GetNativeWindow());
 
   SetParent(flutter_controller_->view()->GetNativeWindow(), hwnd_);
   ShowWindow(hwnd_, SW_SHOW);
@@ -87,6 +88,10 @@ LRESULT FlutterWindow::MessageHandler(
     HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   if (desktop_call_bridge_ &&
       desktop_call_bridge_->HandleWindowMessage(message, wparam, lparam)) {
+    return 0;
+  }
+  if (media_picker_channel_ &&
+      media_picker_channel_->HandleWindowMessage(message, wparam, lparam)) {
     return 0;
   }
   if (flutter_controller_) {

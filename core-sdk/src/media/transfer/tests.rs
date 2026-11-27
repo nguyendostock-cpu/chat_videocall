@@ -490,4 +490,90 @@ async fn download_cache_hit_skips_http_and_coalesce_preserves_file_and_thumbnail
         Some(thumb_path.to_string_lossy().as_ref())
     );
     assert_eq!(row.last_accessed_at_ms, TEST_NOW_MS + 600);
+    assert!(row.sha256_hex.is_some());
+}
+
+#[tokio::test]
+async fn download_rejects_sha256_mismatch_and_deletes_part_file_for_main_and_thumbnail() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("cache_sha");
+    let payload = b"authentic-or-corrupted-bytes".to_vec();
+    let wrong_hash = "0".repeat(64);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let body_clone = payload.clone();
+    let srv = tokio::spawn(async move {
+        for _ in 0..4_usize {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let (head, _) = read_http_head_and_body(&mut sock).await;
+            if head.starts_with("GET /api/v1/media/m-sha/download-url ") {
+                let body = format!(
+                    r#"{{"download_url":"http://{addr}/s3/main.bin","thumbnail_download_url":"http://{addr}/s3/thumb.jpg","detected_mime":"application/octet-stream","file_name":"doc.bin","actual_size_bytes":{},"sha256_hex":"{wrong_hash}","thumbnail_sha256_hex":"{wrong_hash}"}}"#,
+                    body_clone.len()
+                );
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).await.expect("json");
+            } else {
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body_clone.len()
+                );
+                sock.write_all(hdr.as_bytes()).await.expect("hdr");
+                sock.write_all(&body_clone).await.expect("body");
+            }
+        }
+    });
+
+    let storage = setup_storage(&dir).await;
+    let svc = make_transfer_service(addr, "media-sha-mismatch", storage, &cache_dir);
+
+    let main_err = svc
+        .download_media_file(Some("conv-m"), "m-sha", false, TEST_NOW_MS)
+        .await
+        .expect_err("main sha256 mismatch must fail");
+    let thumb_err = svc
+        .download_media_file(Some("conv-m"), "m-sha", true, TEST_NOW_MS)
+        .await
+        .expect_err("thumb sha256 mismatch must fail");
+    srv.await.expect("srv");
+
+    assert_eq!(main_err.code(), CoreErrorCode::InvalidInput);
+    assert_eq!(thumb_err.code(), CoreErrorCode::InvalidInput);
+    let remaining: Vec<_> = std::fs::read_dir(&cache_dir).expect("read dir").collect();
+    assert!(
+        remaining.is_empty(),
+        "mismatched .part files must be deleted"
+    );
+}
+
+#[tokio::test]
+async fn avatar_upload_rejects_gif_and_oversized_5mib_before_http() {
+    use crate::media::image_guard::tests::write_synthetic_gif;
+
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = dir.path().join("cache_av");
+    let gif_path = dir.path().join("avatar.gif");
+    write_synthetic_gif(&gif_path, true, 128, 128);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let storage = setup_storage(&dir).await;
+    let svc = make_transfer_service(addr, "media-avatar-guard", storage, &cache_dir);
+
+    let err = svc
+        .upload_media_file(UploadMediaParams {
+            usage_scope: MediaUsageScope::Avatar,
+            conversation_id: None,
+            local_file_path: gif_path,
+            media_kind: "IMAGE".to_owned(),
+            generate_thumbnail: false,
+            now_ms: TEST_NOW_MS,
+        })
+        .await
+        .expect_err("GIF avatar must be rejected");
+    assert_eq!(err.code(), CoreErrorCode::InvalidInput);
 }

@@ -5,6 +5,9 @@ import 'package:chat_client/entities/call/call_notification_prefs.dart';
 import 'package:chat_client/entities/e2ee/e2ee_gateway.dart';
 import 'package:chat_client/entities/session/session_provider.dart';
 import 'package:chat_client/entities/transport/telemetry_transport_gateway.dart';
+import 'package:chat_client/features/call/call_controller.dart';
+import 'package:chat_client/features/call/group_call_controller.dart';
+import 'package:chat_client/features/storage/sqlite_auto_idle_scheduler.dart';
 import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/shared/sdk/sdk_bridge_provider.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
@@ -55,25 +58,42 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
     super.dispose();
   }
 
+  void _syncCallActivityToScheduler() {
+    if (!mounted) return;
+    final hasCall = ref.read(callControllerProvider).isActiveSession ||
+        ref.read(groupCallControllerProvider).isLiveSession;
+    ref.read(sqliteAutoIdleSchedulerProvider.notifier).setActiveCall(hasCall);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final phase = mapAppLifecycleState(state);
-    if (phase == null || phase == _lastLifecyclePhase) {
-      return;
-    }
+    if (phase == null || phase == _lastLifecyclePhase) return;
     _lastLifecyclePhase = phase;
     ref.read(appIsForegroundProvider.notifier).setForeground(phase == AppLifecyclePhase.foreground);
+    _syncCallActivityToScheduler();
+    ref.read(sqliteAutoIdleSchedulerProvider.notifier).onLifecycleChanged(
+          phase,
+          isAuthenticated: ref.read(authSessionProvider) != null,
+        );
     unawaited(_dispatchLifecycleChange(phase));
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(sqliteAutoIdleSchedulerProvider.select((s) => s.hasPendingTimer));
+    ref.listen<bool>(
+      callControllerProvider.select((s) => s.isActiveSession),
+      (_, __) => _syncCallActivityToScheduler(),
+    );
+    ref.listen<bool>(
+      groupCallControllerProvider.select((s) => s.isLiveSession),
+      (_, __) => _syncCallActivityToScheduler(),
+    );
     ref.listen<AsyncValue<List<ConnectivityResult>>>(connectivityStreamProvider, (_, next) {
       if (next case AsyncData<List<ConnectivityResult>>(value: final results)) {
         final status = mapConnectivityToNetworkStatus(results);
-        if (status == _lastNetworkStatus) {
-          return;
-        }
+        if (status == _lastNetworkStatus) return;
         _lastNetworkStatus = status;
         unawaited(_dispatchNetworkChange(status));
       }
@@ -114,9 +134,7 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
   }
 
   Future<void> _onForegroundPhase4Sync() async {
-    if (!mounted || ref.read(authSessionProvider) == null) {
-      return;
-    }
+    if (!mounted || ref.read(authSessionProvider) == null) return;
     try {
       await ref.read(e2eeGatewayProvider).ingestIosNseSpool();
     } on Object catch (error, stackTrace) {
@@ -127,9 +145,7 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
         stackTrace: stackTrace,
       );
     }
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
     try {
       await ref.read(storagePressureControllerProvider.notifier).refresh();
     } on Object catch (error, stackTrace) {
@@ -143,9 +159,7 @@ class _AppLifecycleObserverState extends ConsumerState<AppLifecycleObserver>
   }
 
   Future<void> _flushTelemetryIfOptedIn() async {
-    if (!mounted || ref.read(authSessionProvider) == null) {
-      return;
-    }
+    if (!mounted || ref.read(authSessionProvider) == null) return;
     try {
       await ref.read(telemetryTransportGatewayProvider).flushTelemetryIfOptedIn();
     } on Object catch (error, stackTrace) {

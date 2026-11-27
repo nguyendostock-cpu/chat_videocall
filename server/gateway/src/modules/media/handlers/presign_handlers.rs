@@ -16,9 +16,7 @@ use chat_common::storage::{DEFAULT_PRESIGN_TTL_SECS, PresignedUploadRequest, Sto
 use crate::middleware::auth_jwt::{AuthPrincipal, HttpError, RequestId};
 use crate::middleware::rate_limit::RateLimitBucket;
 
-use super::super::domain::{
-    build_local_stream_url, build_media_object_keys, headers_to_map, validate_sha256_hex,
-};
+use super::super::domain::{build_local_stream_url, build_media_object_keys, headers_to_map};
 use super::super::types::{
     MediaUsageScope, NewMediaObject, PresignUploadRequest, PresignUploadResponse,
     ValidatedPresignMeta,
@@ -135,6 +133,7 @@ async fn execute_presign_after_quota(
         media_id,
         backend_kind,
         body,
+        meta,
         thumbnail_object_key.as_deref(),
     )
     .await?;
@@ -198,6 +197,7 @@ async fn persist_uploading_media_object(
             file_name: meta.file_name.clone(),
             declared_size_bytes: body.declared_size_bytes,
             sha256_hex: meta.sha256_hex.clone(),
+            thumbnail_sha256_hex: meta.thumbnail_sha256_hex.clone(),
             media_kind: body.media_kind,
             width: body.width,
             height: body.height,
@@ -213,15 +213,16 @@ async fn presign_thumbnail_put(
     media_id: Uuid,
     backend_kind: StorageBackendKind,
     body: &PresignUploadRequest,
+    meta: &ValidatedPresignMeta,
     thumbnail_object_key: Option<&str>,
 ) -> Result<(Option<String>, Option<BTreeMap<String, String>>), AppError> {
     let Some(thumb_key) = thumbnail_object_key else {
         return Ok((None, None));
     };
-    let thumb_sha = match body.thumbnail_sha256_hex.as_deref() {
-        Some(raw) => validate_sha256_hex(raw)?,
-        None => "UNSIGNED-PAYLOAD".to_owned(),
-    };
+    let thumb_sha = meta
+        .thumbnail_sha256_hex
+        .clone()
+        .unwrap_or_else(|| "UNSIGNED-PAYLOAD".to_owned());
     let thumb_req = PresignedUploadRequest {
         object_key: thumb_key.to_owned(),
         content_length: body.thumbnail_size_bytes.unwrap_or(0),

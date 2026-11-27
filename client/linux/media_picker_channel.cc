@@ -17,6 +17,10 @@ struct _LinuxMediaPickerChannel {
   FlMethodChannel* picker_channel = nullptr;
   FlMethodChannel* actions_channel = nullptr;
   gboolean dialog_active = FALSE;
+  gboolean drag_inside = FALSE;
+  gulong drag_motion_id = 0;
+  gulong drag_leave_id = 0;
+  gulong drag_data_id = 0;
 };
 
 namespace {
@@ -82,17 +86,18 @@ FlValue* build_payload(const char* path, const char* mime, int64_t size_bytes, b
   return map;
 }
 
+FlMethodResponse* err_resp(const char* code, const char* msg) {
+  return FL_METHOD_RESPONSE(fl_method_error_response_new(code, msg, nullptr));
+}
+
 FlMethodResponse* run_open_dialog(LinuxMediaPickerChannel* self, bool visual_only,
                                   bool allow_video, int64_t max_bytes) {
-  if (self->dialog_active) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "ALREADY_ACTIVE", "A file dialog is already open", nullptr));
-  }
+  if (self->dialog_active) return err_resp("ALREADY_ACTIVE", "A file dialog is already open");
   DialogActiveGuard dialog_guard(&self->dialog_active);
 
-  const char* title = visual_only ? "Select Media" : "Select Document";
   GtkFileChooserNative* native = gtk_file_chooser_native_new(
-      title, self->window, GTK_FILE_CHOOSER_ACTION_OPEN, "_Open", "_Cancel");
+      visual_only ? "Select Media" : "Select Document",
+      self->window, GTK_FILE_CHOOSER_ACTION_OPEN, "_Open", "_Cancel");
   GtkFileFilter* filter = gtk_file_filter_new();
   if (visual_only) {
     gtk_file_filter_set_name(filter, allow_video ? "Images & Videos" : "Images");
@@ -117,13 +122,11 @@ FlMethodResponse* run_open_dialog(LinuxMediaPickerChannel* self, bool visual_onl
   }
   struct stat st {};
   if (stat(chosen, &st) != 0 || !S_ISREG(st.st_mode)) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "IO_ERROR", "Unable to inspect selected file", nullptr));
+    return err_resp("IO_ERROR", "Unable to inspect selected file");
   }
   const int64_t size_bytes = static_cast<int64_t>(st.st_size);
   if (size_bytes > max_bytes) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "PAYLOAD_TOO_LARGE", "Selected file exceeds maxBytes limit", nullptr));
+    return err_resp("PAYLOAD_TOO_LARGE", "Selected file exceeds maxBytes limit");
   }
   const std::string mime = guess_mime_type(chosen);
   g_autoptr(FlValue) payload = build_payload(chosen, mime.c_str(), size_bytes, false);
@@ -145,20 +148,17 @@ FlMethodResponse* handle_read_clipboard_image(int64_t max_bytes) {
   g_object_unref(pixbuf);
   if (!saved) {
     g_unlink(dest_path);
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "IO_ERROR", "Unable to encode clipboard image", nullptr));
+    return err_resp("IO_ERROR", "Unable to encode clipboard image");
   }
   struct stat st {};
   if (stat(dest_path, &st) != 0 || !S_ISREG(st.st_mode)) {
     g_unlink(dest_path);
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "IO_ERROR", "Unable to inspect staged clipboard image", nullptr));
+    return err_resp("IO_ERROR", "Unable to inspect staged clipboard image");
   }
   const int64_t size_bytes = static_cast<int64_t>(st.st_size);
   if (size_bytes > max_bytes) {
     g_unlink(dest_path);
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "PAYLOAD_TOO_LARGE", "Clipboard image exceeds maxBytes limit", nullptr));
+    return err_resp("PAYLOAD_TOO_LARGE", "Clipboard image exceeds maxBytes limit");
   }
   g_autoptr(FlValue) payload = build_payload(dest_path, "image/png", size_bytes, true);
   return FL_METHOD_RESPONSE(fl_method_success_response_new(payload));
@@ -168,9 +168,7 @@ bool cleanup_staging_file(const std::string& raw_path) {
   g_autofree gchar* staging_dir = linux_platform_storage_ensure_staging_dir();
   if (!staging_dir) return false;
   std::string canon;
-  if (!linux_media_guard::ResolveContainedRegularFile(staging_dir, raw_path, &canon)) {
-    return false;
-  }
+  if (!linux_media_guard::ResolveContainedRegularFile(staging_dir, raw_path, &canon)) return false;
   return g_unlink(canon.c_str()) == 0;
 }
 
@@ -178,22 +176,13 @@ bool stream_copy_file(const char* src, const char* dst) {
   FILE* in = std::fopen(src, "rb");
   if (!in) return false;
   FILE* out = std::fopen(dst, "wb");
-  if (!out) {
-    std::fclose(in);
-    return false;
-  }
+  if (!out) { std::fclose(in); return false; }
   std::vector<char> buf(kCopyChunkBytes);
   bool ok = true;
   while (true) {
     const size_t n = std::fread(buf.data(), 1, buf.size(), in);
-    if (n > 0 && std::fwrite(buf.data(), 1, n, out) != n) {
-      ok = false;
-      break;
-    }
-    if (n < buf.size()) {
-      ok = (std::ferror(in) == 0);
-      break;
-    }
+    if (n > 0 && std::fwrite(buf.data(), 1, n, out) != n) { ok = false; break; }
+    if (n < buf.size()) { ok = (std::ferror(in) == 0); break; }
   }
   std::fclose(out);
   std::fclose(in);
@@ -201,19 +190,12 @@ bool stream_copy_file(const char* src, const char* dst) {
 }
 
 FlMethodResponse* handle_save_as_file(LinuxMediaPickerChannel* self, FlValue* args) {
-  if (self->dialog_active) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "ALREADY_ACTIVE", "A file dialog is already open", nullptr));
-  }
+  if (self->dialog_active) return err_resp("ALREADY_ACTIVE", "A file dialog is already open");
   const std::string source = arg_str(args, "sourcePath");
-  if (source.empty()) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "INVALID_ARGUMENT", "Source file path is required", nullptr));
-  }
+  if (source.empty()) return err_resp("INVALID_ARGUMENT", "Source file path is required");
   std::string canon_source;
   if (!linux_media_guard::ResolveAllowedActionFile(source, &canon_source)) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "PERMISSION_DENIED", "Source file is outside allowed media directories", nullptr));
+    return err_resp("PERMISSION_DENIED", "Source file is outside allowed media directories");
   }
 
   DialogActiveGuard dialog_guard(&self->dialog_active);
@@ -236,19 +218,54 @@ FlMethodResponse* handle_save_as_file(LinuxMediaPickerChannel* self, FlValue* ar
     return FL_METHOD_RESPONSE(fl_method_success_response_new(null_val));
   }
   if (!stream_copy_file(canon_source.c_str(), dest)) {
-    return FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "SAVE_FAILED", "Unable to write destination file", nullptr));
+    return err_resp("SAVE_FAILED", "Unable to write destination file");
   }
   g_autoptr(FlValue) val = fl_value_new_string(dest);
   return FL_METHOD_RESPONSE(fl_method_success_response_new(val));
 }
 
-bool launch_file_uri(const std::string& canon_path) {
-  if (canon_path.empty() || !g_file_test(canon_path.c_str(), G_FILE_TEST_IS_REGULAR)) return false;
-  g_autoptr(GError) err = nullptr;
-  g_autofree gchar* uri = g_filename_to_uri(canon_path.c_str(), nullptr, &err);
-  if (!uri) return false;
-  return g_app_info_launch_default_for_uri(uri, nullptr, &err) == TRUE;
+gboolean on_drag_motion(GtkWidget*, GdkDragContext*, gint, gint, guint, gpointer user_data) {
+  auto* self = static_cast<LinuxMediaPickerChannel*>(user_data);
+  if (!self->drag_inside && self->picker_channel) {
+    self->drag_inside = TRUE;
+    fl_method_channel_invoke_method(self->picker_channel, "onDragEntered", nullptr, nullptr, nullptr, nullptr);
+  }
+  return FALSE;
+}
+
+void on_drag_leave(GtkWidget*, GdkDragContext*, guint, gpointer user_data) {
+  auto* self = static_cast<LinuxMediaPickerChannel*>(user_data);
+  if (self->drag_inside && self->picker_channel) {
+    self->drag_inside = FALSE;
+    fl_method_channel_invoke_method(self->picker_channel, "onDragExited", nullptr, nullptr, nullptr, nullptr);
+  }
+}
+
+void on_drag_data_received(GtkWidget*, GdkDragContext*, gint, gint,
+                           GtkSelectionData* selection_data, guint, guint, gpointer user_data) {
+  auto* self = static_cast<LinuxMediaPickerChannel*>(user_data);
+  if (self->drag_inside && self->picker_channel) {
+    self->drag_inside = FALSE;
+    fl_method_channel_invoke_method(self->picker_channel, "onDragExited", nullptr, nullptr, nullptr, nullptr);
+  }
+  if (!self->picker_channel || !selection_data) return;
+
+  gchar** uris = gtk_selection_data_get_uris(selection_data);
+  if (!uris) return;
+  g_autoptr(FlValue) dropped = fl_value_new_list();
+  for (gsize i = 0; uris[i] != nullptr; ++i) {
+    g_autofree gchar* local_path = g_filename_from_uri(uris[i], nullptr, nullptr);
+    if (!local_path) continue;
+    std::string canon;
+    int64_t size_bytes = 0;
+    if (!linux_media_guard::ResolveDroppedRegularFile(local_path, &canon, &size_bytes)) continue;
+    const std::string mime = guess_mime_type(canon.c_str());
+    fl_value_append_take(dropped, build_payload(canon.c_str(), mime.c_str(), size_bytes, false));
+  }
+  g_strfreev(uris);
+  if (fl_value_get_length(dropped) > 0) {
+    fl_method_channel_invoke_method(self->picker_channel, "onFilesDropped", dropped, nullptr, nullptr, nullptr);
+  }
 }
 
 void handle_picker_method(FlMethodChannel*, FlMethodCall* call, gpointer user_data) {
@@ -262,8 +279,7 @@ void handle_picker_method(FlMethodChannel*, FlMethodCall* call, gpointer user_da
   } else if (method == "pickDocument") {
     res = run_open_dialog(self, false, false, arg_max_bytes(args));
   } else if (method == "capturePhoto") {
-    res = FL_METHOD_RESPONSE(fl_method_error_response_new(
-        "UNAVAILABLE", "Camera capture is unavailable on desktop", nullptr));
+    res = err_resp("UNAVAILABLE", "Camera capture is unavailable on desktop");
   } else if (method == "readClipboardImage") {
     res = handle_read_clipboard_image(arg_max_bytes(args));
   } else if (method == "cleanupStagingFile") {
@@ -284,25 +300,21 @@ void handle_actions_method(FlMethodChannel*, FlMethodCall* call, gpointer user_d
 
   if (method == "openWithSystemApp" || method == "shareFile") {
     const std::string raw_path = arg_str(args, "path");
+    std::string canon;
     if (raw_path.empty()) {
-      res = FL_METHOD_RESPONSE(fl_method_error_response_new(
-          "INVALID_ARGUMENT", "File path is required", nullptr));
+      res = err_resp("INVALID_ARGUMENT", "File path is required");
+    } else if (!linux_media_guard::ResolveAllowedActionFile(raw_path, &canon)) {
+      res = err_resp("PERMISSION_DENIED", "File path is outside allowed media directories");
+    } else if (linux_media_guard::IsBlockedExecutablePath(raw_path) ||
+               linux_media_guard::IsBlockedExecutablePath(canon)) {
+      res = err_resp("BLOCKED_EXECUTABLE_TYPE",
+                     "Opening or sharing executable files directly is blocked; use Save As instead");
     } else {
-      std::string canon;
-      if (!linux_media_guard::ResolveAllowedActionFile(raw_path, &canon)) {
-        res = FL_METHOD_RESPONSE(fl_method_error_response_new(
-            "PERMISSION_DENIED", "File path is outside allowed media directories", nullptr));
-      } else if (method == "openWithSystemApp" &&
-                 (linux_media_guard::IsBlockedExecutablePath(raw_path) ||
-                  linux_media_guard::IsBlockedExecutablePath(canon))) {
-        res = FL_METHOD_RESPONSE(fl_method_error_response_new(
-            "BLOCKED_EXECUTABLE_TYPE",
-            "Opening executable or script files directly is blocked; use Save As instead",
-            nullptr));
-      } else {
-        g_autoptr(FlValue) val = fl_value_new_bool(launch_file_uri(canon) ? TRUE : FALSE);
-        res = FL_METHOD_RESPONSE(fl_method_success_response_new(val));
-      }
+      const bool ok = (method == "shareFile")
+          ? linux_media_guard::ShowItemInFileManager(canon)
+          : linux_media_guard::LaunchFileUri(canon);
+      g_autoptr(FlValue) val = fl_value_new_bool(ok ? TRUE : FALSE);
+      res = FL_METHOD_RESPONSE(fl_method_success_response_new(val));
     }
   } else if (method == "saveAsFile") {
     res = handle_save_as_file(self, args);
@@ -318,7 +330,6 @@ LinuxMediaPickerChannel* linux_media_picker_channel_new(
     FlBinaryMessenger* messenger, GtkWindow* window) {
   auto* self = new LinuxMediaPickerChannel();
   self->window = window;
-  self->dialog_active = FALSE;
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->picker_channel = fl_method_channel_new(
       messenger, "chat.videocall/media_picker", FL_METHOD_CODEC(codec));
@@ -328,11 +339,30 @@ LinuxMediaPickerChannel* linux_media_picker_channel_new(
       messenger, "chat.videocall/media_actions", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->actions_channel, handle_actions_method, self, nullptr);
+
+  if (self->window) {
+    GtkWidget* widget = GTK_WIDGET(self->window);
+    static const GtkTargetEntry kDropTargets[] = {
+        {const_cast<gchar*>("text/uri-list"), 0, 0},
+    };
+    gtk_drag_dest_set(widget, GTK_DEST_DEFAULT_ALL, kDropTargets, 1, GDK_ACTION_COPY);
+    self->drag_motion_id = g_signal_connect(widget, "drag-motion", G_CALLBACK(on_drag_motion), self);
+    self->drag_leave_id = g_signal_connect(widget, "drag-leave", G_CALLBACK(on_drag_leave), self);
+    self->drag_data_id =
+        g_signal_connect(widget, "drag-data-received", G_CALLBACK(on_drag_data_received), self);
+  }
   return self;
 }
 
 void linux_media_picker_channel_dispose(LinuxMediaPickerChannel* self) {
   if (!self) return;
+  if (self->window && GTK_IS_WIDGET(self->window)) {
+    GtkWidget* widget = GTK_WIDGET(self->window);
+    if (self->drag_motion_id != 0) g_signal_handler_disconnect(widget, self->drag_motion_id);
+    if (self->drag_leave_id != 0) g_signal_handler_disconnect(widget, self->drag_leave_id);
+    if (self->drag_data_id != 0) g_signal_handler_disconnect(widget, self->drag_data_id);
+    gtk_drag_dest_unset(widget);
+  }
   if (self->picker_channel) {
     fl_method_channel_set_method_call_handler(self->picker_channel, nullptr, nullptr, nullptr);
   }

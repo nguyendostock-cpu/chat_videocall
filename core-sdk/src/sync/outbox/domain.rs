@@ -25,7 +25,8 @@ pub const OUTBOX_STATUS_IN_FLIGHT: &str = "IN_FLIGHT";
 pub const OUTBOX_STATUS_FAILED_PERMANENT: &str = "FAILED_PERMANENT";
 
 pub(super) const PAYLOAD_TYPE_SEND_TEXT: &str = "SEND_TEXT";
-pub(super) const PAYLOAD_TYPE_SEND_MEDIA: &str = "SEND_MEDIA";
+/// Outbox `payload_type` for media messages (reused for offline-first staged uploads, `BLK-W51-01`).
+pub const PAYLOAD_TYPE_SEND_MEDIA: &str = "SEND_MEDIA";
 pub(super) const PAYLOAD_TYPE_EDIT_MSG: &str = "EDIT_MSG";
 pub(super) const PAYLOAD_TYPE_REVOKE_MSG: &str = "REVOKE_MSG";
 
@@ -39,6 +40,53 @@ pub struct EnqueuedMessage {
     pub timeline_epoch: i64,
     pub send_status: String,
     pub created_at_ms: i64,
+}
+
+/// Metadata for an uploaded outbound media attachment persisted into `messages.metadata_json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundMediaMeta {
+    pub media_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub width: u32,
+    pub height: u32,
+    pub has_thumbnail: bool,
+    pub local_file_path: Option<String>,
+}
+
+/// Metadata for a locally staged offline-first `SEND_MEDIA` attachment (`req.media_id = ""`,
+/// `local_file_path = Some(staged_file_path)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedOutboundMedia {
+    pub client_msg_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub width: u32,
+    pub height: u32,
+    pub has_thumbnail: bool,
+    pub staged_file_path: String,
+}
+
+pub(super) fn build_outbound_media_metadata(media: &OutboundMediaMeta, is_e2ee: bool) -> String {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "media".to_owned(),
+        serde_json::json!({
+            "media_id": media.media_id,
+            "file_name": media.file_name,
+            "mime_type": media.mime_type,
+            "size_bytes": media.size_bytes,
+            "width": media.width,
+            "height": media.height,
+            "has_thumbnail": media.has_thumbnail,
+        }),
+    );
+    if is_e2ee {
+        map.insert("e2ee".to_owned(), serde_json::Value::Bool(true));
+    }
+    serde_json::Value::Object(map).to_string()
 }
 
 /// Summary metrics returned by a single [`super::OutboxDispatcher::drain_ready`] pass.
@@ -55,6 +103,7 @@ pub(super) enum DispatchOutcome {
     Sent,
     PermanentFailure,
     RetryScheduled,
+    Cancelled,
 }
 
 pub(super) fn validate_non_empty_text(
@@ -84,6 +133,24 @@ pub(super) fn validate_media_enqueue(
             "media_id must not be empty",
         ));
     }
+    validate_optional_caption(caption)
+}
+
+pub(super) fn validate_staged_media_enqueue(
+    client_msg_id: &str,
+    staged_file_path: &str,
+    caption: Option<&str>,
+) -> Result<(), TransportError> {
+    if client_msg_id.trim().is_empty() || staged_file_path.trim().is_empty() {
+        return Err(TransportError::new(
+            CoreErrorCode::InvalidInput,
+            "client_msg_id and staged_file_path must not be empty",
+        ));
+    }
+    validate_optional_caption(caption)
+}
+
+fn validate_optional_caption(caption: Option<&str>) -> Result<(), TransportError> {
     if let Some(cap) = caption
         && cap.len() > MAX_TEXT_MESSAGE_BYTES
     {
@@ -93,6 +160,30 @@ pub(super) fn validate_media_enqueue(
         ));
     }
     Ok(())
+}
+
+/// Returns `true` when an outbox `SEND_MEDIA` entry still requires HTTP presign/PUT/complete
+/// before its `SendMessageRequest` can be sent over WebSocket (`req.media_id == ""` and
+/// `local_file_path.is_some()`).
+#[must_use]
+pub(super) fn needs_staged_media_upload(
+    item: &OutboxItemRow,
+    payload: &proto::WirePayload,
+) -> bool {
+    if item.payload_type != PAYLOAD_TYPE_SEND_MEDIA {
+        return false;
+    }
+    let has_local_file = item
+        .local_file_path
+        .as_deref()
+        .is_some_and(|p| !p.trim().is_empty());
+    if !has_local_file {
+        return false;
+    }
+    matches!(
+        &payload.body,
+        Some(wire_payload::Body::SendMessageRequest(req)) if req.media_id.trim().is_empty()
+    )
 }
 
 pub(super) fn group_items_per_room_fifo(

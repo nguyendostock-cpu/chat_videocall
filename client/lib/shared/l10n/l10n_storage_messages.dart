@@ -39,6 +39,38 @@ abstract final class L10nStorageMessages {
   static const String backupFileLabel = 'storage.backup.file_label';
   static const String actionRetry = 'storage.action.retry';
 
+  // Wave 5.2 S-Phase 2 Dashboard, Policy, Per-Room Cleanup & SQLite Labels
+  static const String dashboardTitle = 'storage.dashboard.title';
+  static const String dashboardSubtitle = 'storage.dashboard.subtitle';
+  static const String dashboardNavShort = 'storage.dashboard.nav_short';
+  static const String actionFreeSpace = 'storage.action.free_space';
+  static const String actionOptimizeSqlite = 'storage.action.optimize_sqlite';
+  static const String actionOptimizingSqlite = 'storage.action.optimizing_sqlite';
+  static const String sqliteReclaimedSummary = 'storage.sqlite.reclaimed_summary';
+  static const String breakdownTitle = 'storage.breakdown.title';
+  static const String breakdownAppUsed = 'storage.breakdown.app_used';
+  static const String breakdownProbeSource = 'storage.breakdown.probe_source';
+  static const String groupSqlite = 'storage.breakdown.group.sqlite';
+  static const String groupImages = 'storage.breakdown.group.images';
+  static const String groupVideos = 'storage.breakdown.group.videos';
+  static const String groupAudio = 'storage.breakdown.group.audio';
+  static const String groupDocuments = 'storage.breakdown.group.documents';
+  static const String groupTempOrphans = 'storage.breakdown.group.temp_orphans';
+  static const String badgeRecoverable14d = 'storage.breakdown.badge.recoverable_14d';
+  static const String badgeLocalOnly14d = 'storage.breakdown.badge.local_only_14d';
+  static const String breakdownEmpty = 'storage.breakdown.empty';
+  static const String breakdownError = 'storage.breakdown.error';
+  static const String policyTitle = 'storage.policy.title';
+  static const String policyQuotaLabel = 'storage.policy.quota_label';
+  static const String policyAutoCleanTitle = 'storage.policy.auto_clean.title';
+  static const String policyAutoCleanSubtitle = 'storage.policy.auto_clean.subtitle';
+  static const String policySaving = 'storage.policy.saving';
+  static const String perRoomTitle = 'storage.per_room.title';
+  static const String perRoomEmpty = 'storage.per_room.empty';
+  static const String perRoomItemMeta = 'storage.per_room.item_meta';
+  static const String perRoomCleanAction = 'storage.per_room.clean_action';
+  static const String perRoomFilterLabel = 'storage.per_room.filter_label';
+
   static const Map<String, String> vi = <String, String>{
     errorInsufficientHeadroom: 'Bộ nhớ trống thiết bị không đủ cho thao tác này. '
         'Hãy giải phóng thêm dung lượng rồi thử lại.',
@@ -84,6 +116,37 @@ abstract final class L10nStorageMessages {
         'Toàn bộ tin nhắn & chỉ mục FTS5 sẽ được mã hóa tại chỗ, giữ nguyên 100% lịch sử.',
     backupFileLabel: 'Tệp sao lưu (.cchatbak)',
     actionRetry: 'Thử lại',
+    dashboardTitle: 'Quản lý dung lượng & Dữ liệu',
+    dashboardSubtitle: 'Phân tích SQLite, bộ nhớ đệm media, hạn mức & dọn từng phòng.',
+    dashboardNavShort: 'Quản lý dung lượng',
+    actionFreeSpace: 'Giải phóng dung lượng...',
+    actionOptimizeSqlite: 'Tối ưu CSDL SQLite (không xóa tin nhắn)',
+    actionOptimizingSqlite: 'Đang tối ưu SQLite...',
+    sqliteReclaimedSummary: 'Đã thu hồi {size} (WAL checkpoint: {wal}).',
+    breakdownTitle: 'Phân tích dung lượng ứng dụng',
+    breakdownAppUsed: 'Ứng dụng đang dùng {used} • Thiết bị còn {free}',
+    breakdownProbeSource: 'Nguồn đo: {source}',
+    groupSqlite: 'SQLite+WAL',
+    groupImages: 'Hình ảnh',
+    groupVideos: 'Video',
+    groupAudio: 'Âm thanh',
+    groupDocuments: 'Tài liệu',
+    groupTempOrphans: 'Tệp tạm/mồ côi',
+    badgeRecoverable14d: '< 14 ngày (khôi phục được): {size}',
+    badgeLocalOnly14d: '>= 14 ngày (chỉ còn trên máy): {size}',
+    breakdownEmpty: 'Chưa có dữ liệu bộ nhớ đệm.',
+    breakdownError: 'Không tải được phân tích dung lượng.',
+    policyTitle: 'Hạn mức đệm & Tự động dọn',
+    policyQuotaLabel: 'Hạn mức đệm mềm media',
+    policyAutoCleanTitle: 'Tự dọn ảnh & tệp < 14 ngày khi vượt hạn mức',
+    policyAutoCleanSubtitle:
+        'Mặc định tắt (luôn hỏi trước khi giải phóng). Không bao giờ xóa tin nhắn chữ hay >= 14 ngày.',
+    policySaving: 'Đang lưu chính sách...',
+    perRoomTitle: 'Dung lượng theo cuộc trò chuyện',
+    perRoomEmpty: 'Không có tệp media cục bộ theo từng phòng.',
+    perRoomItemMeta: '{count} tệp • < 14d: {rec} • >= 14d: {local}',
+    perRoomCleanAction: 'Dọn phòng...',
+    perRoomFilterLabel: 'Lọc dọn riêng phòng: {room}',
   };
 
   static const Map<String, String> en = <String, String>{
@@ -132,5 +195,36 @@ abstract final class L10nStorageMessages {
         'All messages & FTS5 index will be encrypted in place, preserving 100% of history.',
     backupFileLabel: 'Backup file (.cchatbak)',
     actionRetry: 'Retry',
+    dashboardTitle: 'Storage & Data Management',
+    dashboardSubtitle: 'Inspect SQLite, media cache, soft quota & per-room cleanup.',
+    dashboardNavShort: 'Manage storage',
+    actionFreeSpace: 'Free up space...',
+    actionOptimizeSqlite: 'Optimize SQLite database (keeps messages)',
+    actionOptimizingSqlite: 'Optimizing SQLite...',
+    sqliteReclaimedSummary: 'Reclaimed {size} (WAL checkpoint: {wal}).',
+    breakdownTitle: 'App storage breakdown',
+    breakdownAppUsed: 'App using {used} • Device free {free}',
+    breakdownProbeSource: 'Probe: {source}',
+    groupSqlite: 'SQLite+WAL',
+    groupImages: 'Images',
+    groupVideos: 'Videos',
+    groupAudio: 'Audio',
+    groupDocuments: 'Documents',
+    groupTempOrphans: 'Temp/orphans',
+    badgeRecoverable14d: '< 14 days (recoverable): {size}',
+    badgeLocalOnly14d: '>= 14 days (local only): {size}',
+    breakdownEmpty: 'No cached storage data yet.',
+    breakdownError: 'Failed to load storage breakdown.',
+    policyTitle: 'Cache quota & Auto-cleanup',
+    policyQuotaLabel: 'Soft media cache quota',
+    policyAutoCleanTitle: 'Auto-clean < 14 day media over quota',
+    policyAutoCleanSubtitle:
+        'Off by default (always ask before freeing). Never deletes text messages or >= 14d files.',
+    policySaving: 'Saving policy...',
+    perRoomTitle: 'Storage by conversation',
+    perRoomEmpty: 'No locally cached media per conversation.',
+    perRoomItemMeta: '{count} files • < 14d: {rec} • >= 14d: {local}',
+    perRoomCleanAction: 'Clean room...',
+    perRoomFilterLabel: 'Filtering cleanup for room: {room}',
   };
 }

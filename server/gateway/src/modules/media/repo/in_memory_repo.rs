@@ -182,6 +182,7 @@ fn record_from_new_object(obj: &NewMediaObject) -> MediaObjectRecord {
         actual_size_bytes: None,
         detected_mime: None,
         sha256_hex: Some(obj.sha256_hex.clone()),
+        thumbnail_sha256_hex: obj.thumbnail_sha256_hex.clone(),
         media_kind: obj.media_kind.as_db_str().to_owned(),
         width: obj.width.and_then(|w| i32::try_from(w).ok()),
         height: obj.height.and_then(|h| i32::try_from(h).ok()),

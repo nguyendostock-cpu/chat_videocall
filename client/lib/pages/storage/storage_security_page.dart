@@ -6,8 +6,10 @@ import 'package:chat_client/features/storage/encrypted_db_controller.dart';
 import 'package:chat_client/features/storage/storage_pressure_controller.dart';
 import 'package:chat_client/pages/storage/encrypted_backup_wizard_page.dart';
 import 'package:chat_client/pages/storage/lan_qr_transfer_page.dart';
+import 'package:chat_client/pages/storage/storage_management_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
+import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
@@ -20,6 +22,7 @@ import 'package:chat_client/widgets/storage/storage_banner_host_scope.dart';
 import 'package:chat_client/widgets/storage/storage_cleanup_consent_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// Local SQLite Encrypted VFS (`Encrypt-in-Place`), AEAD Backup, LAN QR, and `< 50 MB` page.
 class StorageSecurityPage extends ConsumerWidget {
@@ -68,10 +71,31 @@ class StorageSecurityPage extends ConsumerWidget {
                             health: storageHealth,
                             locale: effectiveLocale,
                             onQuickClearMediaCache: () => unawaited(storage.quickClearMediaCache()),
+                            onOpenStorageManagement: () => _openDashboard(context, effectiveLocale),
                             onRefresh: () => unawaited(storage.refresh()),
                           ),
                           if (storageHealth.isLowStorage) const SizedBox(height: AppSpacing.md),
                         ],
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.pie_chart_outline),
+                            title: Text(
+                              L10nKeys.resolve(
+                                L10nStorageMessages.dashboardTitle,
+                                locale: effectiveLocale,
+                              ),
+                            ),
+                            subtitle: Text(
+                              L10nKeys.resolve(
+                                L10nStorageMessages.dashboardSubtitle,
+                                locale: effectiveLocale,
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _openDashboard(context, effectiveLocale),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
                         Card(
                           child: ListTile(
                             leading: const Icon(Icons.cleaning_services_outlined),
@@ -210,6 +234,15 @@ class StorageSecurityPage extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  void _openDashboard(BuildContext context, String effectiveLocale) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      unawaited(router.push(AppRoutes.storageManagement));
+      return;
+    }
+    _openPage(context, StorageManagementPage(locale: effectiveLocale));
   }
 
   void _openPage(BuildContext context, Widget page) {

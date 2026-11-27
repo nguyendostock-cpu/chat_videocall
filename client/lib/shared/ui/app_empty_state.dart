@@ -94,9 +94,11 @@ class AppEmptyState extends StatelessWidget {
         : Padding(padding: padding, child: content);
 
     return Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: compact ? 340 : 420),
-        child: boxed,
+      child: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: compact ? 340 : 420),
+          child: boxed,
+        ),
       ),
     );
   }

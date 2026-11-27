@@ -225,3 +225,94 @@ async fn spoofed_svg_main_image_deletes_both_main_and_valid_thumbnail() -> TestR
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn presign_rejects_invalid_thumbnail_sha256_inputs() -> TestResult {
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+
+    // Act 1: Reject thumbnail_sha256_hex when has_thumbnail == false
+    let (st_no_thumb, body_no_thumb) = send_authed(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        Some(json!({
+            "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo.png",
+            "declared_size_bytes": 128, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+            "has_thumbnail": false, "thumbnail_sha256_hex": "b".repeat(64)
+        })),
+    )
+    .await?;
+
+    // Act 2: Reject invalid thumbnail_sha256_hex when has_thumbnail == true
+    let (st_bad_hex, body_bad_hex) = send_authed(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        Some(json!({
+            "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo.png",
+            "declared_size_bytes": 128, "media_kind": "IMAGE", "sha256_hex": "a".repeat(64),
+            "has_thumbnail": true, "thumbnail_size_bytes": 64, "thumbnail_sha256_hex": "not-64-hex"
+        })),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(st_no_thumb, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_no_thumb["error_code"],
+        ErrorCode::InvalidInput.as_str()
+    );
+    assert_eq!(st_bad_hex, StatusCode::BAD_REQUEST);
+    assert_eq!(body_bad_hex["error_code"], ErrorCode::InvalidInput.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn presign_persists_normalized_thumbnail_sha256_hex() -> TestResult {
+    // Arrange
+    let harness = build_local_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&harness.jwt, &harness.clock, user_id)?;
+    let upper_thumb_sha = "AbCd".repeat(16);
+
+    // Act
+    let (st_ok, body_ok) = send_authed(
+        &harness.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        Some(json!({
+            "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo.png",
+            "declared_size_bytes": 128, "media_kind": "IMAGE", "sha256_hex": "A".repeat(64),
+            "has_thumbnail": true, "thumbnail_size_bytes": 64,
+            "thumbnail_sha256_hex": upper_thumb_sha
+        })),
+    )
+    .await?;
+    let media_id = Uuid::parse_str(
+        body_ok["media_id"]
+            .as_str()
+            .ok_or_else(|| "missing media_id".to_owned())?,
+    )?;
+    let stored = harness
+        .repo
+        .get_media_object(media_id)
+        .await?
+        .ok_or_else(|| "missing stored media".to_owned())?;
+
+    // Assert
+    assert_eq!(st_ok, StatusCode::CREATED);
+    assert_eq!(stored.sha256_hex.as_deref(), Some("a".repeat(64).as_str()));
+    assert_eq!(
+        stored.thumbnail_sha256_hex.as_deref(),
+        Some(upper_thumb_sha.to_ascii_lowercase().as_str())
+    );
+    Ok(())
+}

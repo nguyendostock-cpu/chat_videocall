@@ -140,6 +140,8 @@ pub struct DownloadUrlResponse {
     pub file_name: String,
     pub actual_size_bytes: u64,
     pub expires_at: Option<DateTime<Utc>>,
+    pub sha256_hex: Option<String>,
+    pub thumbnail_sha256_hex: Option<String>,
 }
 
 /// Optional stream part query (`?part=main` or `?part=thumbnail`) for `LocalFsStorage` endpoints.
@@ -163,6 +165,7 @@ pub struct MediaObjectRecord {
     pub actual_size_bytes: Option<i64>,
     pub detected_mime: Option<String>,
     pub sha256_hex: Option<String>,
+    pub thumbnail_sha256_hex: Option<String>,
     pub media_kind: String,
     pub width: Option<i32>,
     pub height: Option<i32>,
@@ -198,6 +201,7 @@ pub struct NewMediaObject {
     pub file_name: String,
     pub declared_size_bytes: u64,
     pub sha256_hex: String,
+    pub thumbnail_sha256_hex: Option<String>,
     pub media_kind: MediaKindDto,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -210,16 +214,12 @@ pub struct NewMediaObject {
 pub(crate) struct ValidatedPresignMeta {
     pub(crate) file_name: String,
     pub(crate) sha256_hex: String,
+    pub(crate) thumbnail_sha256_hex: Option<String>,
     pub(crate) total_reserved_bytes: u64,
 }
 
 impl ValidatedPresignMeta {
     pub(crate) fn parse(req: &PresignUploadRequest) -> Result<Self, AppError> {
-        let (file_name, sha256_hex, total_reserved_bytes) = validate_presign_input(req)?;
-        Ok(Self {
-            file_name,
-            sha256_hex,
-            total_reserved_bytes,
-        })
+        validate_presign_input(req)
     }
 }

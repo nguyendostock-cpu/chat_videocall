@@ -4,6 +4,7 @@ mod complete_handlers;
 mod download_handlers;
 mod presign_handlers;
 mod stream_handlers;
+mod stream_io;
 
 use std::sync::Arc;
 

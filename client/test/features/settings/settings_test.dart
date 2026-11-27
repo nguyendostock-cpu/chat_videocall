@@ -2,13 +2,30 @@ import 'dart:async';
 
 import 'package:chat_client/features/settings/settings_controller.dart';
 import 'package:chat_client/pages/settings/settings_page.dart';
+import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
 import 'package:chat_client/shared/sdk/sdk_interface.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _MockChatCoreSdk extends Mock implements ChatCoreSdk {}
+
+class _TestViMaterialLocalizationsDelegate extends LocalizationsDelegate<MaterialLocalizations> {
+  const _TestViMaterialLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) =>
+      DefaultMaterialLocalizations.load(const Locale('en', 'US'));
+
+  @override
+  bool shouldReload(_TestViMaterialLocalizationsDelegate old) => false;
+}
 
 void main() {
   late _MockChatCoreSdk sdk;
@@ -85,7 +102,18 @@ void main() {
               chatCoreSdkProvider.overrideWithValue(sdk),
               linuxKeyringMissingProvider.overrideWithValue(true),
             ],
-            child: const MaterialApp(home: SettingsPage()),
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Localizations.override(
+                  context: context,
+                  locale: const Locale('vi'),
+                  delegates: const <LocalizationsDelegate<dynamic>>[
+                    _TestViMaterialLocalizationsDelegate(),
+                  ],
+                  child: const SettingsPage(),
+                ),
+              ),
+            ),
           ),
         );
 
@@ -96,8 +124,9 @@ void main() {
         );
 
         // Act: trigger maintenance, log export, and theme toggle
-        await tester.ensureVisible(find.text('Chạy bảo trì bộ nhớ đệm'));
-        await tester.tap(find.text('Chạy bảo trì bộ nhớ đệm'));
+        final optimizeLabel = L10nKeys.resolve(L10nStorageMessages.actionOptimizeSqlite);
+        await tester.ensureVisible(find.text(optimizeLabel));
+        await tester.tap(find.text(optimizeLabel));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Xuất log'));
         await tester.tap(find.text('Xuất log'));
@@ -107,9 +136,31 @@ void main() {
         await tester.pumpAndSettle();
 
         // Assert
-        expect(find.textContaining('8192 bytes'), findsOneWidget);
+        expect(find.textContaining(formatFileSize(8192)), findsOneWidget);
         expect(find.text('Đã xuất nhật ký tại: /var/tmp/diagnostic_logs.jsonl'), findsOneWidget);
       },
     );
+
+    testWidgets('should localize SQLite optimize label in EN locale', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [chatCoreSdkProvider.overrideWithValue(sdk)],
+          child: const MaterialApp(
+            locale: Locale('en'),
+            home: SettingsPage(),
+          ),
+        ),
+      );
+
+      expect(
+        find.text(
+          L10nKeys.resolve(
+            L10nStorageMessages.actionOptimizeSqlite,
+            locale: L10nKeys.localeEn,
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
   });
 }

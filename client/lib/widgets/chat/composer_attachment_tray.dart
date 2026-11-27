@@ -12,9 +12,8 @@ import 'package:flutter/material.dart';
 
 /// Immutable composer staging draft pairing a picked file with validation & quality state.
 class ComposerAttachmentDraft {
-  ComposerAttachmentDraft.fromFile(this.file)
-      : validation = validateAttachmentCandidate(file),
-        preserveOriginalQuality = false;
+  ComposerAttachmentDraft.fromFile(this.file, {this.preserveOriginalQuality = false})
+      : validation = validateAttachmentCandidate(file);
 
   const ComposerAttachmentDraft._({
     required this.file,
@@ -53,48 +52,65 @@ class ComposerAttachmentDraft {
   }
 }
 
-/// Composer staging tray displaying selected attachment preview, validation, quality toggle,
-/// and E2EE M1 transparency notice (zero system path disclosure, zero BackdropFilter).
+/// Composer staging tray supporting 1..5 staged attachments with total size (`tabularFigures`),
+/// per-item validation & removal (`×`), quality toggle, and E2EE notice (zero path disclosure).
 class ComposerAttachmentTray extends StatelessWidget {
-  const ComposerAttachmentTray({
-    required this.attachment,
-    required this.validation,
-    required this.preserveOriginalQuality,
+  ComposerAttachmentTray({
+    required PickedMediaFile attachment,
+    required AttachmentValidationResult validation,
+    required bool preserveOriginalQuality,
     required this.e2eeEnabled,
     required this.onPreserveOriginalChanged,
-    required this.onRemove,
+    required VoidCallback onRemove,
     this.isSending = false,
     super.key,
-  });
+  })  : drafts = <ComposerAttachmentDraft>[
+          ComposerAttachmentDraft._(
+            file: attachment,
+            validation: validation,
+            preserveOriginalQuality: preserveOriginalQuality,
+          ),
+        ],
+        onRemoveAt = ((_) => onRemove());
 
   ComposerAttachmentTray.fromDraft({
     required ComposerAttachmentDraft draft,
     required this.e2eeEnabled,
     required this.onPreserveOriginalChanged,
-    required this.onRemove,
+    required VoidCallback onRemove,
     this.isSending = false,
     super.key,
-  })  : attachment = draft.file,
-        validation = draft.validation,
-        preserveOriginalQuality = draft.preserveOriginalQuality;
+  })  : drafts = <ComposerAttachmentDraft>[draft],
+        onRemoveAt = ((_) => onRemove());
 
-  final PickedMediaFile attachment;
-  final AttachmentValidationResult validation;
-  final bool preserveOriginalQuality;
+  const ComposerAttachmentTray.fromDrafts({
+    required this.drafts,
+    required this.e2eeEnabled,
+    required this.onPreserveOriginalChanged,
+    required this.onRemoveAt,
+    this.isSending = false,
+    super.key,
+  });
+
+  final List<ComposerAttachmentDraft> drafts;
   final bool e2eeEnabled;
   final ValueChanged<bool> onPreserveOriginalChanged;
-  final VoidCallback onRemove;
+  final ValueChanged<int> onRemoveAt;
   final bool isSending;
+
+  int get _totalBytes => drafts.fold<int>(0, (sum, item) => sum + item.file.sizeBytes);
+  bool get _allValid => drafts.isNotEmpty && drafts.every((d) => d.validation.isValid);
+  bool get _hasValidImage => drafts.any((d) => d.file.isImage && d.validation.isValid);
+  bool get _preserveOriginal =>
+      drafts.any((d) => d.file.isImage && d.validation.isValid && d.preserveOriginalQuality);
 
   @override
   Widget build(BuildContext context) {
+    if (drafts.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final semantic = AppSemanticColors.of(context);
     final locale = resolveAppLocale(context);
-    final cleanName = attachment.cleanFileName.isNotEmpty
-        ? attachment.cleanFileName
-        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName, locale: locale);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, 0),
@@ -102,7 +118,7 @@ class ComposerAttachmentTray extends StatelessWidget {
         decoration: BoxDecoration(
           color: colors.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(AppRadii.md),
-          border: Border.all(color: validation.isValid ? colors.outlineVariant : colors.error),
+          border: Border.all(color: _allValid ? colors.outlineVariant : colors.error),
         ),
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.sm),
@@ -110,41 +126,21 @@ class ComposerAttachmentTray extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  _buildThumbnail(colors),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          cleanName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        if (attachment.sizeBytes > 0)
-                          Text(
-                            formatFileSize(attachment.sizeBytes),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-                            ),
-                          ),
+              if (drafts.length > 1) _buildBatchSummaryHeader(theme, colors, locale),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (var i = 0; i < drafts.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(height: AppSpacing.xs),
+                        _buildItemRow(context, theme, colors, locale, drafts[i], i),
                       ],
-                    ),
+                    ],
                   ),
-                  IconButton(
-                    tooltip: L10nMediaMessages.resolve(
-                      L10nMediaMessages.stagingRemoveTooltip,
-                      locale: locale,
-                    ),
-                    onPressed: isSending ? null : onRemove,
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
+                ),
               ),
               if (isSending) ...<Widget>[
                 const SizedBox(height: AppSpacing.xs),
@@ -155,17 +151,7 @@ class ComposerAttachmentTray extends StatelessWidget {
                   style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
                 ),
               ],
-              if (!validation.isValid && validation.messageKey != null) ...<Widget>[
-                const SizedBox(height: AppSpacing.xs),
-                _buildNoticeChip(
-                  context,
-                  bg: colors.errorContainer,
-                  fg: colors.onErrorContainer,
-                  icon: Icons.error_outline,
-                  message: L10nMediaMessages.resolve(validation.messageKey!, locale: locale),
-                ),
-              ],
-              if (attachment.isImage && validation.isValid) ...<Widget>[
+              if (_hasValidImage) ...<Widget>[
                 const SizedBox(height: AppSpacing.xs),
                 Row(
                   children: <Widget>[
@@ -179,7 +165,7 @@ class ComposerAttachmentTray extends StatelessWidget {
                       ),
                     ),
                     Switch.adaptive(
-                      value: preserveOriginalQuality,
+                      value: _preserveOriginal,
                       onChanged: isSending ? null : onPreserveOriginalChanged,
                     ),
                   ],
@@ -205,27 +191,110 @@ class ComposerAttachmentTray extends StatelessWidget {
     );
   }
 
-  Widget _buildThumbnail(ColorScheme colors) {
-    if (attachment.isImage && validation.isValid) {
+  Widget _buildBatchSummaryHeader(ThemeData theme, ColorScheme colors, String locale) {
+    final unit = L10nMediaMessages.resolve(L10nMediaMessages.stagingFilesUnit, locale: locale);
+    final totalLabel =
+        L10nMediaMessages.resolve(L10nMediaMessages.stagingTotalSizeLabel, locale: locale);
+    final sizeText = _totalBytes > 0 ? ' · $totalLabel: ${formatFileSize(_totalBytes)}' : '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Text(
+        '${drafts.length}/$kMaxBatchAttachmentCount $unit$sizeText',
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: colors.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItemRow(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme colors,
+    String locale,
+    ComposerAttachmentDraft item,
+    int index,
+  ) {
+    final cleanName = item.file.cleanFileName.isNotEmpty
+        ? item.file.cleanFileName
+        : L10nMediaMessages.resolve(L10nMediaMessages.bubbleDefaultFileName, locale: locale);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _buildThumbnail(colors, item),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    cleanName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  if (item.file.sizeBytes > 0)
+                    Text(
+                      formatFileSize(item.file.sizeBytes),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: L10nMediaMessages.resolve(
+                L10nMediaMessages.stagingRemoveTooltip,
+                locale: locale,
+              ),
+              onPressed: isSending ? null : () => onRemoveAt(index),
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
+        if (!item.validation.isValid && item.validation.messageKey != null) ...<Widget>[
+          const SizedBox(height: AppSpacing.xs),
+          _buildNoticeChip(
+            context,
+            bg: colors.errorContainer,
+            fg: colors.onErrorContainer,
+            icon: Icons.error_outline,
+            message: L10nMediaMessages.resolve(item.validation.messageKey!, locale: locale),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildThumbnail(ColorScheme colors, ComposerAttachmentDraft item) {
+    if (item.file.isImage && item.validation.isValid) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(AppRadii.sm),
         child: Image.file(
-          File(attachment.path),
+          File(item.file.path),
           width: 48,
           height: 48,
           fit: BoxFit.cover,
           cacheWidth: 144,
-          errorBuilder: (_, __, ___) => _buildMimeBadge(colors),
+          errorBuilder: (_, __, ___) => _buildMimeBadge(colors, item),
         ),
       );
     }
-    return _buildMimeBadge(colors);
+    return _buildMimeBadge(colors, item);
   }
 
-  Widget _buildMimeBadge(ColorScheme colors) {
-    final bg = validation.isValid ? colors.primaryContainer : colors.errorContainer;
-    final fg = validation.isValid ? colors.onPrimaryContainer : colors.onErrorContainer;
-    final icon = validation.isValid ? resolveMediaMimeIcon(attachment.mimeType) : Icons.block;
+  Widget _buildMimeBadge(ColorScheme colors, ComposerAttachmentDraft item) {
+    final bg = item.validation.isValid ? colors.primaryContainer : colors.errorContainer;
+    final fg = item.validation.isValid ? colors.onPrimaryContainer : colors.onErrorContainer;
+    final icon = item.validation.isValid ? resolveMediaMimeIcon(item.file.mimeType) : Icons.block;
     return SizedBox(
       width: 48,
       height: 48,

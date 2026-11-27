@@ -1,5 +1,6 @@
 //! `LocalFs` media test harness and HTTP request fixtures for `modules::media` unit tests.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
@@ -8,6 +9,7 @@ use axum::extract::FromRef;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::{TimeZone, Utc};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tempfile::{TempDir, tempdir};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -58,7 +60,7 @@ impl FromRef<TestState> for AuthJwtState {
 }
 
 pub(super) struct LocalHarness {
-    _dir: TempDir,
+    pub(super) dir: TempDir,
     pub(super) app: Router,
     pub(super) jwt: AuthJwtState,
     pub(super) clock: Arc<FixedClock>,
@@ -105,13 +107,37 @@ pub(super) fn build_local_harness() -> Result<LocalHarness, Box<dyn std::error::
         jwt: jwt.clone(),
     });
     Ok(LocalHarness {
-        _dir: dir,
+        dir,
         app,
         jwt,
         clock,
         repo,
         local_fs,
     })
+}
+
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+pub(super) fn count_part_files(root: &Path) -> Result<usize, std::io::Error> {
+    let mut total = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains(".part."))
+            {
+                total += 1;
+            }
+        }
+    }
+    Ok(total)
 }
 
 pub(super) fn issue_token(
@@ -159,6 +185,27 @@ pub(super) async fn presign_image_with_thumb(
     main_len: u64,
     thumb_len: u64,
 ) -> Result<Uuid, Box<dyn std::error::Error>> {
+    presign_image_with_thumb_hashes(
+        app,
+        jwt,
+        conv_id,
+        main_len,
+        &"d".repeat(64),
+        thumb_len,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn presign_image_with_thumb_hashes(
+    app: &Router,
+    jwt: &str,
+    conv_id: Uuid,
+    main_len: u64,
+    main_sha256: &str,
+    thumb_len: u64,
+    thumb_sha256: Option<&str>,
+) -> Result<Uuid, Box<dyn std::error::Error>> {
     let (st, json) = send_authed(
         app,
         Method::POST,
@@ -170,11 +217,12 @@ pub(super) async fn presign_image_with_thumb(
             "file_name": "valid.png",
             "declared_size_bytes": main_len,
             "media_kind": "IMAGE",
-            "sha256_hex": "d".repeat(64),
+            "sha256_hex": main_sha256,
             "width": 1,
             "height": 1,
             "has_thumbnail": true,
-            "thumbnail_size_bytes": thumb_len
+            "thumbnail_size_bytes": thumb_len,
+            "thumbnail_sha256_hex": thumb_sha256
         })),
     )
     .await?;

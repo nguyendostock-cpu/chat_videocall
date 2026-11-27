@@ -292,22 +292,23 @@ fn build_sync_and_media_services(
         Arc::clone(secret_store),
         Arc::clone(current_user_id),
     ));
+    let media = MediaTransferService::new(
+        http.clone(),
+        storage.clone(),
+        &config.media_cache_dir_path,
+        Some(sdk_tx.clone()),
+    )?;
     let outbox = OutboxDispatcher::new(
         storage.clone(),
         BackoffConfig::default(),
         Some(sdk_tx.clone()),
     )
     .with_e2ee_encryptor(Arc::clone(&e2ee_bridge) as Arc<dyn crate::sync::OutboxE2eeEncryptor>)
+    .with_media_service(media.clone())
     .with_current_user_id(Arc::clone(current_user_id));
-    let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx.clone()))
+    let sync = WatermarkSyncEngine::new(storage.clone(), Some(sdk_tx))
         .with_e2ee_decryptor(e2ee_bridge)
         .with_current_user_id(Arc::clone(current_user_id));
-    let media = MediaTransferService::new(
-        http.clone(),
-        storage.clone(),
-        &config.media_cache_dir_path,
-        Some(sdk_tx),
-    )?;
     Ok((outbox, sync, media))
 }
 

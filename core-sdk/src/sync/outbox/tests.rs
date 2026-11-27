@@ -515,3 +515,155 @@ async fn outbox_edit_ack_refreshes_preview_and_emits_conversation_upserted() {
     }
     assert!(saw_room_b_upsert);
 }
+
+async fn spawn_mock_staged_upload_server(
+    listener: tokio::net::TcpListener,
+    addr: std::net::SocketAddr,
+    presign_hits: Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    for _ in 0..3_usize {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let mut buf = vec![0_u8; 4096];
+        let n = sock.read(&mut buf).await.expect("read");
+        let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+        if head.starts_with("POST /api/v1/media/presign-upload ") {
+            presign_hits.fetch_add(1, Ordering::SeqCst);
+            assert!(
+                head.to_ascii_lowercase()
+                    .contains("idempotency-key: cli-offline-media-1")
+            );
+            let body = format!(
+                r#"{{"media_id":"srv-media-77","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://{addr}/api/v1/media/srv-media-77/stream","required_headers":{{}},"expires_at":"2026-12-01T00:00:00Z"}}"#
+            );
+            let resp = format!(
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).await.expect("presign");
+        } else if head.starts_with("PUT /api/v1/media/srv-media-77/stream ") {
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .expect("put");
+        } else if head.starts_with("POST /api/v1/media/srv-media-77/complete ") {
+            let body = r#"{"media_id":"srv-media-77","detected_mime":"application/pdf","actual_size_bytes":30,"status":"READY"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).await.expect("complete");
+        }
+    }
+}
+
+async fn stage_and_enqueue_test_pdf(
+    dir: &std::path::Path,
+    media_svc: &crate::media::MediaTransferService,
+    dispatcher: &OutboxDispatcher,
+) {
+    use super::StagedOutboundMedia;
+    use crate::media::StageOutboundMediaParams;
+
+    let src_pdf = dir.join("contract.pdf");
+    tokio::fs::write(&src_pdf, b"%PDF-1.7 offline-media-payload")
+        .await
+        .expect("pdf");
+    let staged = media_svc
+        .stage_outbound_media(StageOutboundMediaParams {
+            client_msg_id: "cli-offline-media-1".to_owned(),
+            conversation_id: "room-a".to_owned(),
+            local_file_path: src_pdf,
+            preserve_original_quality: false,
+            now_ms: 10_000,
+        })
+        .await
+        .expect("stage");
+    let _ = dispatcher
+        .enqueue_staged_media_message(
+            "room-a",
+            "u1",
+            StagedOutboundMedia {
+                client_msg_id: "cli-offline-media-1".to_owned(),
+                file_name: staged.file_name,
+                mime_type: staged.mime_type,
+                size_bytes: staged.size_bytes,
+                width: 0,
+                height: 0,
+                has_thumbnail: false,
+                staged_file_path: staged.staged_path.to_string_lossy().into_owned(),
+            },
+            Some("retry-once".to_owned()),
+            None,
+            10_000,
+        )
+        .await
+        .expect("enqueue staged");
+}
+
+#[tokio::test]
+async fn outbox_staged_media_uploads_once_binds_media_id_and_retries_ws_without_reupload() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    use crate::media::MediaTransferService;
+    use crate::secrets::{KeyringSecretStore, SecretString};
+    use crate::transport::{HttpClient, HttpClientConfig};
+
+    let (dir, storage) = setup_storage().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let presign_hits = Arc::new(AtomicUsize::new(0));
+    let srv = tokio::spawn(spawn_mock_staged_upload_server(
+        listener,
+        addr,
+        Arc::clone(&presign_hits),
+    ));
+
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback(
+        "outbox-media-test",
+    ));
+    let http =
+        HttpClient::new(&HttpClientConfig::new(format!("http://{addr}")), secrets).expect("http");
+    http.set_session_credentials(Some(SecretString::new("jwt-o")), Some("dev-o".to_owned()));
+    let media_svc =
+        MediaTransferService::new(http, storage.clone(), dir.path().join("cache"), None)
+            .expect("ms");
+    let dispatcher = OutboxDispatcher::new(storage.clone(), BackoffConfig::default(), None)
+        .with_media_service(media_svc.clone());
+    stage_and_enqueue_test_pdf(dir.path(), &media_svc, &dispatcher).await;
+
+    let transport = Arc::new(MockOutboxTransport::default());
+    transport.set_failure_for_body("retry-once", CoreErrorCode::ServiceUnavailable);
+    let r1 = dispatcher
+        .drain_ready(transport.as_ref(), 10_500, 10)
+        .await
+        .expect("drain 1");
+    srv.await.expect("srv");
+    assert_eq!(
+        (
+            r1.sent_count,
+            r1.retry_scheduled_count,
+            presign_hits.load(Ordering::SeqCst)
+        ),
+        (0, 1, 1)
+    );
+
+    transport.fail_for_body.lock().expect("lock").clear();
+    let r2 = dispatcher
+        .drain_ready(transport.as_ref(), 20_000, 10)
+        .await
+        .expect("drain 2");
+    assert_eq!((r2.sent_count, presign_hits.load(Ordering::SeqCst)), (1, 1));
+    let msg = storage
+        .reader()
+        .get_message_by_client_id("room-a", "cli-offline-media-1")
+        .await
+        .expect("q")
+        .expect("msg");
+    assert_eq!(
+        (msg.media_id.as_deref(), msg.send_status.as_str()),
+        (Some("srv-media-77"), SEND_STATUS_SENT)
+    );
+}

@@ -139,6 +139,7 @@ impl ObjectStorage for S3PresignedStorage {
 
     async fn presign_put(&self, req: &PresignedUploadRequest) -> Result<PresignedUpload, AppError> {
         validate_object_key(&req.object_key)?;
+        let content_sha256 = resolve_content_sha256(&req.sha256_hex)?;
         let content_length = req.content_length.to_string();
         let mut action = PutObject::new(
             self.signing_bucket(),
@@ -150,17 +151,14 @@ impl ObjectStorage for S3PresignedStorage {
             .insert("content-length", &content_length);
         action
             .headers_mut()
-            .insert("x-amz-content-sha256", "UNSIGNED-PAYLOAD");
+            .insert("x-amz-content-sha256", &content_sha256);
         let ttl = Duration::from_secs(req.expires_in_secs.clamp(60, 900));
         let signed_url = action.sign(ttl);
         Ok(PresignedUpload {
             url: signed_url.to_string(),
             required_headers: vec![
                 ("Content-Length".to_owned(), content_length),
-                (
-                    "x-amz-content-sha256".to_owned(),
-                    "UNSIGNED-PAYLOAD".to_owned(),
-                ),
+                ("x-amz-content-sha256".to_owned(), content_sha256),
             ],
             expires_in_secs: ttl.as_secs(),
         })
@@ -264,4 +262,18 @@ impl ObjectStorage for S3PresignedStorage {
         }
         Ok(())
     }
+}
+
+fn resolve_content_sha256(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed == "UNSIGNED-PAYLOAD" {
+        return Ok("UNSIGNED-PAYLOAD".to_owned());
+    }
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(trimmed.to_ascii_lowercase());
+    }
+    Err(AppError::InvalidInput {
+        message: "sha256_hex must be a 64-character hexadecimal string or UNSIGNED-PAYLOAD"
+            .to_owned(),
+    })
 }

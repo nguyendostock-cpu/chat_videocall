@@ -7,13 +7,17 @@ import 'package:chat_client/features/settings/permission_health_controller.dart'
 import 'package:chat_client/features/settings/settings_controller.dart';
 import 'package:chat_client/features/settings/telemetry_transport_controller.dart';
 import 'package:chat_client/pages/storage/lan_qr_transfer_page.dart';
+import 'package:chat_client/pages/storage/storage_management_page.dart';
 import 'package:chat_client/pages/storage/storage_security_page.dart';
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
+import 'package:chat_client/shared/l10n/l10n_storage_messages.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/ui/adaptive_controls.dart';
 import 'package:chat_client/shared/ui/app_breakpoints.dart';
+import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_notice_banner.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
+import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:chat_client/widgets/platform/permission_health_wizard_card.dart';
 import 'package:chat_client/widgets/safety/delete_account_dialog.dart';
 import 'package:chat_client/widgets/settings/settings_section_card.dart';
@@ -64,7 +68,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  void _openRouteOrPage(BuildContext context, String route, Widget fallbackPage) {
+  void _open(BuildContext context, String route, Widget fallbackPage) {
     if (GoRouter.maybeOf(context) != null) {
       unawaited(context.push(route));
       return;
@@ -107,6 +111,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final permHealth = ref.watch(permissionHealthProvider).value;
     final permNotifier = ref.read(permissionHealthProvider.notifier);
     final colors = Theme.of(context).colorScheme;
+    final locale = resolveAppLocale(context);
+    void nav(String route, Widget page) => _open(context, route, page);
 
     return Scaffold(
       appBar: AppBar(
@@ -199,22 +205,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               onTap: () => unawaited(context.push(AppRoutes.contacts)),
                             ),
                           _navTile(
-                            icon: Icons.enhanced_encryption,
-                            title: L10nKeys.resolve(L10nKeys.storageSecurityTitle),
-                            onTap: () => _openRouteOrPage(
-                              context,
-                              AppRoutes.storageSecurity,
-                              const StorageSecurityPage(),
+                            icon: Icons.pie_chart_outline,
+                            title: L10nKeys.resolve(
+                              L10nStorageMessages.dashboardTitle,
+                              locale: locale,
                             ),
+                            onTap: () => nav(
+                              AppRoutes.storageManagement,
+                              StorageManagementPage(locale: locale),
+                            ),
+                          ),
+                          _navTile(
+                            icon: Icons.enhanced_encryption,
+                            title: L10nKeys.resolve(L10nKeys.storageSecurityTitle, locale: locale),
+                            onTap: () =>
+                                nav(AppRoutes.storageSecurity, const StorageSecurityPage()),
                           ),
                           _navTile(
                             icon: Icons.qr_code_2,
                             title: L10nKeys.resolve(L10nKeys.lanTransferTitle),
-                            onTap: () => _openRouteOrPage(
-                              context,
-                              AppRoutes.lanTransfer,
-                              const LanQrTransferPage(),
-                            ),
+                            onTap: () => nav(AppRoutes.lanTransfer, const LanQrTransferPage()),
                           ),
                         ],
                       ),
@@ -265,18 +275,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 ? const AdaptiveLoadingIndicator(size: 16)
                                 : const Icon(Icons.cleaning_services),
                             label: Text(
-                              isRunningMaintenance
-                                  ? 'Đang bảo trì SQLite...'
-                                  : 'Chạy bảo trì bộ nhớ đệm',
+                              L10nKeys.resolve(
+                                isRunningMaintenance
+                                    ? L10nStorageMessages.actionOptimizingSqlite
+                                    : L10nStorageMessages.actionOptimizeSqlite,
+                                locale: locale,
+                              ),
                             ),
                           ),
                           if (maintenanceReport != null)
                             Padding(
                               padding: const EdgeInsets.only(top: AppSpacing.sm),
                               child: Text(
-                                'Đã thu hồi ${maintenanceReport.reclaimedBytes} bytes '
-                                '(WAL checkpoint: '
-                                '${maintenanceReport.walCheckpointed ? 'OK' : 'Skipped'}).',
+                                L10nKeys.resolveParams(
+                                  L10nStorageMessages.sqliteReclaimedSummary,
+                                  <String, String>{
+                                    'size': formatFileSize(maintenanceReport.reclaimedBytes),
+                                    'wal': maintenanceReport.walCheckpointed ? 'OK' : 'Skipped',
+                                  },
+                                  locale: locale,
+                                ),
                               ),
                             ),
                           const SizedBox(height: AppSpacing.md),

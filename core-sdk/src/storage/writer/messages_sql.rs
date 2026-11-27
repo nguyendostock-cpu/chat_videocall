@@ -1,9 +1,11 @@
 //! `SQLite` write operations for `messages`, timeline markers, and `outbox_queue`.
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
 
+use crate::storage::preview_backfill::recompute_conversation_preview_in_tx;
 use crate::storage::{NewMessageRecord, NewOutboxItem, StorageError};
 
+use super::commands::CancelledOutboxItem;
 use super::conversations_sql::exec_immediate;
 
 const SQL_INSERT_MESSAGE: &str = r"
@@ -85,6 +87,32 @@ WHERE client_msg_id = ?5
 ";
 
 const SQL_DELETE_OUTBOX_ITEM: &str = "DELETE FROM outbox_queue WHERE client_msg_id = ?1";
+
+const SQL_BIND_OUTBOX_MEDIA_PAYLOAD: &str = r"
+UPDATE outbox_queue
+SET payload_blob = ?1,
+    local_file_path = NULL
+WHERE client_msg_id = ?2 AND conversation_id = ?3
+";
+
+const SQL_BIND_MESSAGE_MEDIA: &str = r"
+UPDATE messages
+SET media_id = ?1,
+    metadata_json = ?2
+WHERE conversation_id = ?3 AND client_msg_id = ?4
+";
+
+const SQL_DELETE_TEMP_MEDIA_CACHE: &str =
+    "DELETE FROM media_cache WHERE media_id = ?1 AND media_id != ?2";
+
+const SQL_SELECT_OUTBOX_FOR_CANCEL: &str = "SELECT conversation_id, payload_type, local_file_path FROM outbox_queue WHERE client_msg_id = ?1";
+const SQL_SELECT_MSG_SEQ_FOR_CANCEL: &str =
+    "SELECT seq_id FROM messages WHERE conversation_id = ?1 AND client_msg_id = ?2";
+const SQL_SELECT_TEMP_CACHE_PATHS: &str =
+    "SELECT local_path, thumbnail_path FROM media_cache WHERE media_id = ?1";
+const SQL_DELETE_UNCOMMITTED_MESSAGE: &str =
+    "DELETE FROM messages WHERE conversation_id = ?1 AND client_msg_id = ?2 AND seq_id IS NULL";
+const SQL_DELETE_MEDIA_CACHE_BY_ID: &str = "DELETE FROM media_cache WHERE media_id = ?1";
 
 pub(super) fn insert_message(
     conn: &mut Connection,
@@ -190,7 +218,6 @@ pub(super) fn insert_timeline_marker(
             ));
         }
         if marker.seq_id.is_none() {
-            // Attempt direct INSERT so SQLite `chk_messages_marker_seq` enforces the DB rule.
             insert_message_sql(tx, marker)?;
         }
         let changed = tx.execute(SQL_INSERT_OR_IGNORE_MARKER, message_params(marker))?;
@@ -249,6 +276,94 @@ pub(super) fn delete_outbox_item(
     exec_immediate(conn, |tx| {
         let changed = tx.execute(SQL_DELETE_OUTBOX_ITEM, params![client_msg_id])?;
         Ok(changed > 0)
+    })
+}
+
+pub(super) fn bind_uploaded_media_to_outbox(
+    conn: &mut Connection,
+    conversation_id: &str,
+    client_msg_id: &str,
+    media_id: &str,
+    metadata_json: &str,
+    payload_blob: &[u8],
+) -> Result<bool, StorageError> {
+    exec_immediate(conn, |tx| {
+        let outbox_changed = tx.execute(
+            SQL_BIND_OUTBOX_MEDIA_PAYLOAD,
+            params![payload_blob, client_msg_id, conversation_id],
+        )?;
+        if outbox_changed == 0 {
+            return Ok(false);
+        }
+        let _ = tx.execute(
+            SQL_BIND_MESSAGE_MEDIA,
+            params![media_id, metadata_json, conversation_id, client_msg_id],
+        )?;
+        let _ = tx.execute(
+            SQL_DELETE_TEMP_MEDIA_CACHE,
+            params![client_msg_id, media_id],
+        )?;
+        Ok(true)
+    })
+}
+
+pub(super) fn cancel_pending_outbox_message(
+    conn: &mut Connection,
+    client_msg_id: &str,
+    current_user_id: Option<&str>,
+    payload_type_filter: Option<&str>,
+) -> Result<Option<CancelledOutboxItem>, StorageError> {
+    exec_immediate(conn, |tx| {
+        let Some((conversation_id, payload_type, local_file_path)) = tx
+            .query_row(SQL_SELECT_OUTBOX_FOR_CANCEL, params![client_msg_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        if let Some(expected) = payload_type_filter
+            && payload_type != expected
+        {
+            return Ok(None);
+        }
+        let committed_seq: Option<Option<i64>> = tx
+            .query_row(
+                SQL_SELECT_MSG_SEQ_FOR_CANCEL,
+                params![&conversation_id, client_msg_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if matches!(committed_seq, Some(Some(_))) {
+            return Ok(None);
+        }
+
+        let cache_paths: Option<(Option<String>, Option<String>)> = tx
+            .query_row(SQL_SELECT_TEMP_CACHE_PATHS, params![client_msg_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+
+        let _ = tx.execute(SQL_DELETE_OUTBOX_ITEM, params![client_msg_id])?;
+        let _ = tx.execute(
+            SQL_DELETE_UNCOMMITTED_MESSAGE,
+            params![&conversation_id, client_msg_id],
+        )?;
+        let _ = tx.execute(SQL_DELETE_MEDIA_CACHE_BY_ID, params![client_msg_id])?;
+        let _ = recompute_conversation_preview_in_tx(tx, &conversation_id, current_user_id)?;
+
+        let (media_cache_local_path, media_cache_thumbnail_path) =
+            cache_paths.unwrap_or((None, None));
+        Ok(Some(CancelledOutboxItem {
+            conversation_id,
+            local_file_path,
+            media_cache_local_path,
+            media_cache_thumbnail_path,
+        }))
     })
 }
 

@@ -159,6 +159,7 @@ async fn seed_media_object(
             file_name: "contract.png".to_owned(),
             declared_size_bytes: 12_345,
             sha256_hex: "a".repeat(64),
+            thumbnail_sha256_hex: None,
             media_kind: MediaKindDto::Image,
             width: Some(1280),
             height: Some(720),

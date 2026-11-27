@@ -1,5 +1,7 @@
 //! Command types and batching configuration for the Single-Writer `SQLite` OS thread.
 
+use std::sync::mpsc as std_mpsc;
+
 use tokio::sync::oneshot;
 
 use crate::storage::{
@@ -25,6 +27,15 @@ pub const DEFAULT_INCREMENTAL_VACUUM_PAGES: u32 = 200;
 
 /// Default write count between automatic `PRAGMA wal_checkpoint(PASSIVE)` runs.
 pub const DEFAULT_AUTO_CHECKPOINT_WRITES: usize = 1_000;
+
+/// Details returned when a pending outbox item is atomically cancelled before WS ACK.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelledOutboxItem {
+    pub conversation_id: String,
+    pub local_file_path: Option<String>,
+    pub media_cache_local_path: Option<String>,
+    pub media_cache_thumbnail_path: Option<String>,
+}
 
 /// Configuration for the Single-Writer OS thread batching and WAL maintenance cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +157,26 @@ pub(super) enum WriteCommand {
     DeleteOutboxItem {
         client_msg_id: String,
         reply: oneshot::Sender<Result<bool, StorageError>>,
+    },
+    BindUploadedMediaToOutbox {
+        conversation_id: String,
+        client_msg_id: String,
+        media_id: String,
+        metadata_json: String,
+        payload_blob: Vec<u8>,
+        reply: oneshot::Sender<Result<bool, StorageError>>,
+    },
+    CancelPendingOutboxMessage {
+        client_msg_id: String,
+        current_user_id: Option<String>,
+        payload_type_filter: Option<String>,
+        reply: oneshot::Sender<Result<Option<CancelledOutboxItem>, StorageError>>,
+    },
+    CancelPendingOutboxMessageSync {
+        client_msg_id: String,
+        current_user_id: Option<String>,
+        payload_type_filter: Option<String>,
+        reply: std_mpsc::SyncSender<Result<Option<CancelledOutboxItem>, StorageError>>,
     },
     UpsertMediaCache {
         media: Box<MediaCacheRow>,

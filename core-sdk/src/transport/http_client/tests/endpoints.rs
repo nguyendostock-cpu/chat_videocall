@@ -308,3 +308,70 @@ async fn serve_sfu_token_mock(listener: TcpListener) {
         write_json_response(&mut sock, status, body).await;
     }
 }
+
+#[tokio::test]
+async fn http_client_media_presign_sends_thumbnail_sha256_and_download_parses_hashes() {
+    use super::super::{MediaUsageScope, PresignMediaUploadRequest};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let (mut s1, _) = listener.accept().await.expect("accept 1");
+        let req1 = read_http_request(&mut s1).await;
+        assert!(req1.contains("\"thumbnail_sha256_hex\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\""));
+        assert!(
+            req1.to_ascii_lowercase()
+                .contains("idempotency-key: idem-media-1")
+        );
+        write_json_response(
+            &mut s1,
+            "201 Created",
+            r#"{"media_id":"m-1","storage_backend":"LOCAL_FS","upload_method":"PUT","upload_url":"http://127.0.0.1/up","required_headers":{},"thumbnail_upload_url":null,"thumbnail_required_headers":null,"expires_at":"2026-12-01T00:00:00Z"}"#,
+        )
+        .await;
+
+        let (mut s2, _) = listener.accept().await.expect("accept 2");
+        let _req2 = read_http_request(&mut s2).await;
+        write_json_response(
+            &mut s2,
+            "200 OK",
+            r#"{"download_url":"http://127.0.0.1/dl","thumbnail_download_url":"http://127.0.0.1/th","detected_mime":"image/jpeg","file_name":"a.jpg","actual_size_bytes":123,"sha256_hex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","thumbnail_sha256_hex":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+        )
+        .await;
+    });
+
+    let secrets = Arc::new(KeyringSecretStore::new_volatile_fallback("http-media-sha"));
+    let client =
+        HttpClient::new(&HttpClientConfig::new(format!("http://{addr}")), secrets).expect("http");
+    client.set_session_credentials(Some(SecretString::new("jwt-m")), Some("dev-m".to_owned()));
+
+    let presign = client
+        .presign_media_upload(
+            &PresignMediaUploadRequest {
+                usage_scope: MediaUsageScope::Message,
+                conversation_id: Some("c-1".to_owned()),
+                file_name: "a.jpg".to_owned(),
+                declared_size_bytes: 123,
+                media_kind: "IMAGE".to_owned(),
+                sha256_hex: "a".repeat(64),
+                width: Some(100),
+                height: Some(80),
+                has_thumbnail: true,
+                thumbnail_size_bytes: Some(45),
+                thumbnail_sha256_hex: Some("b".repeat(64)),
+            },
+            "idem-media-1",
+        )
+        .await
+        .expect("presign ok");
+    let dl = client.get_media_download_url("m-1").await.expect("dl ok");
+    srv.await.expect("srv join");
+
+    assert_eq!(presign.media_id, "m-1");
+    assert!(presign.thumbnail_required_headers.is_empty());
+    assert_eq!(dl.sha256_hex.as_deref(), Some("a".repeat(64).as_str()));
+    assert_eq!(
+        dl.thumbnail_sha256_hex.as_deref(),
+        Some("b".repeat(64).as_str())
+    );
+}

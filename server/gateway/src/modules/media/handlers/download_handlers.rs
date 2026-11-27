@@ -61,6 +61,8 @@ pub async fn get_download_url(
             file_name: record.file_name,
             actual_size_bytes: u64::try_from(actual_size).unwrap_or(0),
             expires_at: record.expires_at,
+            sha256_hex: record.sha256_hex,
+            thumbnail_sha256_hex: record.thumbnail_sha256_hex,
         }),
     ))
 }

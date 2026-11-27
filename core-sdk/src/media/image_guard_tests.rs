@@ -1,4 +1,5 @@
-//! Unit tests and synthetic PNG header fixture for the 2-way Image Bomb Guard.
+//! Unit tests and synthetic header fixtures for the 2-way Image Bomb Guard, `Avatar` scope, and
+//! pure-Rust 10-byte `GIF87a`/`GIF89a` header parser (`HRK-G2-01`, Wave 5.2 `M2`).
 
 use std::fs;
 use std::path::Path;
@@ -9,8 +10,8 @@ use tempfile::tempdir;
 use crate::transport::CoreErrorCode;
 
 use super::{
-    ImageGuardScope, ImageTransferDirection, MAX_THUMBNAIL_BYTES, generate_safe_thumbnail,
-    validate_image_dimensions,
+    ImageGuardScope, ImageTransferDirection, MAX_AVATAR_FILE_BYTES, MAX_THUMBNAIL_BYTES,
+    generate_safe_thumbnail, is_gif_file, parse_gif_header_dimensions, validate_image_dimensions,
 };
 
 /// Writes a minimal valid PNG signature + `IHDR` chunk claiming arbitrary `(width, height)`
@@ -44,6 +45,16 @@ pub(crate) fn write_synthetic_png_header(path: &Path, width: u32, height: u32) {
     fs::write(path, bytes).expect("write synthetic png header");
 }
 
+/// Writes a minimal 14-byte `GIF89a` (or `GIF87a`) file with arbitrary `(width, height)`.
+pub(crate) fn write_synthetic_gif(path: &Path, version89: bool, width: u16, height: u16) {
+    let mut bytes = Vec::with_capacity(14);
+    bytes.extend_from_slice(if version89 { b"GIF89a" } else { b"GIF87a" });
+    bytes.extend_from_slice(&width.to_le_bytes());
+    bytes.extend_from_slice(&height.to_le_bytes());
+    bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x3B]);
+    fs::write(path, bytes).expect("write synthetic gif");
+}
+
 fn crc32_ieee(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFF_u32;
     for &byte in data {
@@ -61,12 +72,10 @@ fn crc32_ieee(data: &[u8]) -> u32 {
 
 #[test]
 fn image_bomb_8193x100_is_rejected_before_decode_on_both_upload_and_download() {
-    // Arrange: synthetic PNG claiming 8193 x 100 px
     let dir = tempdir().expect("tempdir");
     let bomb_path = dir.path().join("bomb_8193x100.png");
     write_synthetic_png_header(&bomb_path, 8_193, 100);
 
-    // Act
     let upload_err = validate_image_dimensions(
         &bomb_path,
         ImageGuardScope::MainImage,
@@ -80,7 +89,6 @@ fn image_bomb_8193x100_is_rejected_before_decode_on_both_upload_and_download() {
     )
     .expect_err("download bomb must be rejected");
 
-    // Assert
     assert_eq!(upload_err.code(), CoreErrorCode::InvalidInput);
     assert_eq!(
         upload_err.user_hint_key(),
@@ -95,12 +103,10 @@ fn image_bomb_8193x100_is_rejected_before_decode_on_both_upload_and_download() {
 
 #[test]
 fn thumbnail_bomb_1025x100_is_rejected_on_both_upload_and_download() {
-    // Arrange
     let dir = tempdir().expect("tempdir");
     let thumb_bomb = dir.path().join("thumb_1025x100.png");
     write_synthetic_png_header(&thumb_bomb, 1_025, 100);
 
-    // Act
     let upload_err = validate_image_dimensions(
         &thumb_bomb,
         ImageGuardScope::Thumbnail,
@@ -114,7 +120,6 @@ fn thumbnail_bomb_1025x100_is_rejected_on_both_upload_and_download() {
     )
     .expect_err("thumbnail download > 1024px must be rejected");
 
-    // Assert
     assert_eq!(upload_err.code(), CoreErrorCode::InvalidInput);
     assert_eq!(
         upload_err.user_hint_key(),
@@ -129,7 +134,6 @@ fn thumbnail_bomb_1025x100_is_rejected_on_both_upload_and_download() {
 
 #[test]
 fn valid_image_passes_guard_and_generates_bounded_thumbnail() {
-    // Arrange
     let dir = tempdir().expect("tempdir");
     let src_path = dir.path().join("photo.png");
     let thumb_path = dir.path().join("thumbs").join("photo_thumb.jpg");
@@ -138,7 +142,6 @@ fn valid_image_passes_guard_and_generates_bounded_thumbnail() {
     });
     img.save(&src_path).expect("save sample png");
 
-    // Act
     let dims = validate_image_dimensions(
         &src_path,
         ImageGuardScope::MainImage,
@@ -148,11 +151,101 @@ fn valid_image_passes_guard_and_generates_bounded_thumbnail() {
     let generated =
         generate_safe_thumbnail(&src_path, &thumb_path, 512).expect("generate thumbnail");
 
-    // Assert
     assert_eq!(dims.width, 1_600);
     assert_eq!(dims.height, 900);
     assert!(generated.width <= 512);
     assert!(generated.height <= 512);
     assert!(generated.size_bytes > 0 && generated.size_bytes <= MAX_THUMBNAIL_BYTES);
     assert!(thumb_path.exists());
+}
+
+#[test]
+fn avatar_scope_enforces_5_mib_ceiling_and_8192_dimension_cap() {
+    let dir = tempdir().expect("tempdir");
+    let oversized_avatar = dir.path().join("huge_avatar.png");
+    write_synthetic_png_header(&oversized_avatar, 512, 512);
+    let mut bytes = fs::read(&oversized_avatar).expect("read png");
+    bytes.resize(usize::try_from(MAX_AVATAR_FILE_BYTES).expect("fits") + 1, 0);
+    fs::write(&oversized_avatar, bytes).expect("write oversized avatar");
+
+    let bomb_avatar = dir.path().join("bomb_avatar.png");
+    write_synthetic_png_header(&bomb_avatar, 8_193, 512);
+
+    let size_err = validate_image_dimensions(
+        &oversized_avatar,
+        ImageGuardScope::Avatar,
+        ImageTransferDirection::Upload,
+    )
+    .expect_err("avatar > 5 MiB must fail");
+    let dim_err = validate_image_dimensions(
+        &bomb_avatar,
+        ImageGuardScope::Avatar,
+        ImageTransferDirection::Upload,
+    )
+    .expect_err("avatar > 8192px must fail");
+
+    assert_eq!(size_err.code(), CoreErrorCode::PayloadTooLarge);
+    assert_eq!(dim_err.code(), CoreErrorCode::InvalidInput);
+    assert_eq!(
+        dim_err.user_hint_key(),
+        "error.media.image_dimensions_exceeded"
+    );
+}
+
+#[test]
+fn gif_10byte_parser_allows_valid_main_image_rejects_bomb_and_rejects_avatar() {
+    let dir = tempdir().expect("tempdir");
+    let ok_gif89 = dir.path().join("dance.gif");
+    let ok_gif87 = dir.path().join("retro.gif");
+    let bomb_gif = dir.path().join("bomb.gif");
+    write_synthetic_gif(&ok_gif89, true, 640, 480);
+    write_synthetic_gif(&ok_gif87, false, 320, 240);
+    write_synthetic_gif(&bomb_gif, true, 9_000, 9_000);
+
+    assert_eq!(
+        parse_gif_header_dimensions(b"GIF89a\x80\x02\xE0\x01"),
+        Some((640, 480))
+    );
+    assert_eq!(parse_gif_header_dimensions(b"PNG89a\x01\x00\x01\x00"), None);
+    assert!(is_gif_file(&ok_gif89));
+
+    let dims89 = validate_image_dimensions(
+        &ok_gif89,
+        ImageGuardScope::MainImage,
+        ImageTransferDirection::Upload,
+    )
+    .expect("valid GIF89a passes MainImage");
+    let dims87 = validate_image_dimensions(
+        &ok_gif87,
+        ImageGuardScope::MainImage,
+        ImageTransferDirection::Download,
+    )
+    .expect("valid GIF87a passes MainImage");
+    let bomb_err = validate_image_dimensions(
+        &bomb_gif,
+        ImageGuardScope::MainImage,
+        ImageTransferDirection::Upload,
+    )
+    .expect_err("9000x9000 GIF bomb must fail");
+    let avatar_err = validate_image_dimensions(
+        &ok_gif89,
+        ImageGuardScope::Avatar,
+        ImageTransferDirection::Upload,
+    )
+    .expect_err("GIF in Avatar scope must be rejected");
+    let thumb_err = validate_image_dimensions(
+        &ok_gif89,
+        ImageGuardScope::Thumbnail,
+        ImageTransferDirection::Download,
+    )
+    .expect_err("GIF in Thumbnail scope must be rejected");
+
+    assert_eq!((dims89.width, dims89.height), (640, 480));
+    assert_eq!((dims87.width, dims87.height), (320, 240));
+    assert_eq!(
+        bomb_err.user_hint_key(),
+        "error.media.image_dimensions_exceeded"
+    );
+    assert_eq!(avatar_err.code(), CoreErrorCode::InvalidInput);
+    assert_eq!(thumb_err.code(), CoreErrorCode::InvalidInput);
 }

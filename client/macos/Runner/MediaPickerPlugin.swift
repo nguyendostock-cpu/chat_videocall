@@ -3,8 +3,48 @@ import FlutterMacOS
 import Foundation
 import UniformTypeIdentifiers
 
+/// Transparent NSView overlay capturing `.fileURL` drag-and-drop without blocking pointer input.
+private final class MediaDropOverlayView: NSView {
+  var onDragEntered: (() -> Void)?
+  var onDragExited: (() -> Void)?
+  var onFilesDropped: (([URL]) -> Bool)?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    autoresizingMask = [.width, .height]
+    registerForDraggedTypes([.fileURL])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+    guard sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: opts) else {
+      return []
+    }
+    onDragEntered?()
+    return .copy
+  }
+
+  override func draggingExited(_ sender: NSDraggingInfo?) {
+    onDragExited?()
+  }
+
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    onDragExited?()
+    let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+    guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: opts) as? [URL],
+          !urls.isEmpty else {
+      return false
+    }
+    return onFilesDropped?(urls) ?? false
+  }
+}
+
 /// Zero-plugin macOS bridge for `chat.videocall/media_picker` and `chat.videocall/media_actions`.
-/// Uses NSOpenPanel, NSSavePanel, NSPasteboard, NSWorkspace, and canonical containment guards.
+/// Uses NSOpenPanel, NSSavePanel, NSPasteboard, NSView `.fileURL` DnD, NSWorkspace, and canonical guards.
 final class MediaPickerPlugin: NSObject {
   private static let defaultMaxBytes: Int64 = 25 * 1024 * 1024
   private static let chunkBytes = 64 * 1024
@@ -17,6 +57,7 @@ final class MediaPickerPlugin: NSObject {
   ]
 
   private weak var window: NSWindow?
+  private weak var dropOverlayView: MediaDropOverlayView?
   private let pickerChannel: FlutterMethodChannel
   private let actionsChannel: FlutterMethodChannel
 
@@ -31,11 +72,55 @@ final class MediaPickerPlugin: NSObject {
     actionsChannel.setMethodCallHandler { [weak self] call, result in
       self?.handleActionsMethod(call, result: result)
     }
+    attachDropOverlay(to: window)
   }
 
   deinit {
+    dropOverlayView?.removeFromSuperview()
     pickerChannel.setMethodCallHandler(nil)
     actionsChannel.setMethodCallHandler(nil)
+  }
+
+  private func attachDropOverlay(to window: NSWindow) {
+    guard let contentView = window.contentView else { return }
+    let overlay = MediaDropOverlayView(frame: contentView.bounds)
+    overlay.onDragEntered = { [weak self] in
+      self?.pickerChannel.invokeMethod("onDragEntered", arguments: nil)
+    }
+    overlay.onDragExited = { [weak self] in
+      self?.pickerChannel.invokeMethod("onDragExited", arguments: nil)
+    }
+    overlay.onFilesDropped = { [weak self] urls in
+      self?.dispatchDroppedURLs(urls) ?? false
+    }
+    contentView.addSubview(overlay)
+    dropOverlayView = overlay
+  }
+
+  private func dispatchDroppedURLs(_ urls: [URL]) -> Bool {
+    let fm = FileManager.default
+    var payloads: [[String: Any]] = []
+    for url in urls {
+      guard url.isFileURL, !url.path.contains("\0") else { continue }
+      guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+            (attrs[.type] as? FileAttributeType) == .typeRegular,
+            let sizeNum = attrs[.size] as? NSNumber,
+            sizeNum.int64Value >= 0 else {
+        continue
+      }
+      let mime = UTType(filenameExtension: url.pathExtension.lowercased())?.preferredMIMEType
+        ?? "application/octet-stream"
+      payloads.append([
+        "path": url.path,
+        "fileName": url.lastPathComponent,
+        "mimeType": mime,
+        "sizeBytes": sizeNum.int64Value,
+        "isStaging": false,
+      ])
+    }
+    guard !payloads.isEmpty else { return false }
+    pickerChannel.invokeMethod("onFilesDropped", arguments: payloads)
+    return true
   }
 
   private func handlePickerMethod(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -115,15 +200,10 @@ final class MediaPickerPlugin: NSObject {
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
-    if !allowedTypes.isEmpty {
-      panel.allowedContentTypes = allowedTypes
-    }
+    if !allowedTypes.isEmpty { panel.allowedContentTypes = allowedTypes }
     let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
       guard let self else { return }
-      guard response == .OK, let url = panel.url else {
-        result(nil)
-        return
-      }
+      guard response == .OK, let url = panel.url else { result(nil); return }
       self.resolvePickedURL(url, maxBytes: maxBytes, result: result)
     }
     if let window {
@@ -165,14 +245,10 @@ final class MediaPickerPlugin: NSObject {
     var pngData: Data?
     if let rawPng = pb.data(forType: .png) {
       pngData = rawPng
-    } else if let rawTiff = pb.data(forType: .tiff),
-              let rep = NSBitmapImageRep(data: rawTiff) {
+    } else if let rawTiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: rawTiff) {
       pngData = rep.representation(using: .png, properties: [:])
     }
-    guard let data = pngData, !data.isEmpty else {
-      result(nil)
-      return
-    }
+    guard let data = pngData, !data.isEmpty else { result(nil); return }
     if Int64(data.count) > maxBytes {
       result(FlutterError(code: "PAYLOAD_TOO_LARGE", message: "Clipboard image exceeds maxBytes limit", details: nil))
       return
@@ -208,10 +284,7 @@ final class MediaPickerPlugin: NSObject {
     panel.nameFieldStringValue = (suggested?.isEmpty == false) ? suggested! : sourceURL.lastPathComponent
     let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
       guard let self else { return }
-      guard response == .OK, let destURL = panel.url else {
-        result(nil)
-        return
-      }
+      guard response == .OK, let destURL = panel.url else { result(nil); return }
       if self.streamCopyFile(from: sourceURL, to: destURL) {
         result(destURL.path)
       } else {
@@ -242,22 +315,15 @@ final class MediaPickerPlugin: NSObject {
 
   private func resolveContainedRegularFileURL(root: URL, rawPath: String?) -> URL? {
     guard let raw = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !raw.isEmpty,
-          !raw.hasPrefix("\\\\"),
-          !raw.hasPrefix("//"),
-          !raw.contains("\0") else {
+          !raw.isEmpty, !raw.hasPrefix("\\\\"), !raw.hasPrefix("//"), !raw.contains("\0") else {
       return nil
     }
     let fm = FileManager.default
     var rootIsDir: ObjCBool = false
-    guard fm.fileExists(atPath: root.path, isDirectory: &rootIsDir), rootIsDir.boolValue else {
-      return nil
-    }
+    guard fm.fileExists(atPath: root.path, isDirectory: &rootIsDir), rootIsDir.boolValue else { return nil }
     let candidate = URL(fileURLWithPath: raw)
     guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
-          (attrs[.type] as? FileAttributeType) == .typeRegular else {
-      return nil
-    }
+          (attrs[.type] as? FileAttributeType) == .typeRegular else { return nil }
     let rootCanon = root.resolvingSymlinksInPath().standardizedFileURL.path
     let candCanon = candidate.resolvingSymlinksInPath().standardizedFileURL.path
     let prefix = rootCanon.hasSuffix("/") ? rootCanon : rootCanon + "/"
@@ -267,9 +333,7 @@ final class MediaPickerPlugin: NSObject {
       return nil
     }
     guard let canonAttrs = try? fm.attributesOfItem(atPath: candCanon),
-          (canonAttrs[.type] as? FileAttributeType) == .typeRegular else {
-      return nil
-    }
+          (canonAttrs[.type] as? FileAttributeType) == .typeRegular else { return nil }
     return URL(fileURLWithPath: candCanon)
   }
 
@@ -278,13 +342,10 @@ final class MediaPickerPlugin: NSObject {
     var cursor = candidate
     var checkedAny = false
     for _ in 0..<Self.maxPathSegments {
-      let curCanon = cursor.resolvingSymlinksInPath().standardizedFileURL.path
-      if curCanon == rootCanon { return !checkedAny }
+      if cursor.resolvingSymlinksInPath().standardizedFileURL.path == rootCanon { return !checkedAny }
       guard let attrs = try? fm.attributesOfItem(atPath: cursor.path),
             let fileType = attrs[.type] as? FileAttributeType,
-            fileType != .typeSymbolicLink else {
-        return true
-      }
+            fileType != .typeSymbolicLink else { return true }
       checkedAny = true
       let parent = cursor.deletingLastPathComponent()
       if parent.path == cursor.path { break }
@@ -296,8 +357,7 @@ final class MediaPickerPlugin: NSObject {
   private func isBlockedExecutablePath(_ path: String) -> Bool {
     let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
     guard let dot = name.lastIndex(of: ".") else { return false }
-    let ext = String(name[dot...])
-    return Self.blockedExecutableExtensions.contains(ext)
+    return Self.blockedExecutableExtensions.contains(String(name[dot...]))
   }
 
   private func streamCopyFile(from src: URL, to dst: URL) -> Bool {
@@ -322,8 +382,7 @@ final class MediaPickerPlugin: NSObject {
   }
 
   private func ensureMediaCacheDir() -> URL? {
-    PlatformStorageChannel.resolveAppFilesURL()?
-      .appendingPathComponent("media_cache", isDirectory: true)
+    PlatformStorageChannel.resolveAppFilesURL()?.appendingPathComponent("media_cache", isDirectory: true)
   }
 
   private func fileSizeBytes(url: URL) -> Int64? {

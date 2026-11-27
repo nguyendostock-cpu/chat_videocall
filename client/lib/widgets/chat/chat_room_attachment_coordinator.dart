@@ -12,9 +12,11 @@ import 'package:chat_client/shared/ui/app_breakpoints.dart';
 import 'package:chat_client/shared/ui/app_formatters.dart';
 import 'package:chat_client/shared/ui/app_spacing.dart';
 import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
+import 'package:chat_client/widgets/chat/composer_attachment_tray.dart';
 import 'package:chat_client/widgets/chat/media_lightbox_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const String _kVisual = 'visual_media';
@@ -59,6 +61,108 @@ List<MessageDto> filterActiveMediaMessages(List<MessageDto> messages) {
   return messages
       .where((m) => (m.mediaId ?? m.media?.mediaId) != null && m.revokedAtMs == null)
       .toList();
+}
+
+/// Pure result of merging incoming attachments into the staging tray (`<= 5` files).
+class StagingBatchMergeResult {
+  const StagingBatchMergeResult({
+    required this.drafts,
+    required this.droppedExcess,
+  });
+
+  final List<ComposerAttachmentDraft> drafts;
+  final List<PickedMediaFile> droppedExcess;
+
+  int get truncatedCount => droppedExcess.length;
+}
+
+/// Merges [incoming] files into [existing] staging drafts, capping at [maxCount] (`5`).
+StagingBatchMergeResult mergeStagedAttachments({
+  required List<ComposerAttachmentDraft> existing,
+  required List<PickedMediaFile> incoming,
+  int maxCount = kMaxBatchAttachmentCount,
+}) {
+  final preserveOriginal =
+      existing.any((d) => d.file.isImage && d.validation.isValid && d.preserveOriginalQuality);
+  final next = List<ComposerAttachmentDraft>.of(existing);
+  final excess = <PickedMediaFile>[];
+  for (final file in incoming) {
+    if (next.length < maxCount) {
+      next.add(ComposerAttachmentDraft.fromFile(file, preserveOriginalQuality: preserveOriginal));
+    } else {
+      excess.add(file);
+    }
+  }
+  return StagingBatchMergeResult(drafts: next, droppedExcess: excess);
+}
+
+/// Attempts to paste an image from OS clipboard via [bridge]; falls back to pasting plain text into
+/// [textController] when clipboard holds no image.
+Future<void> handleComposerClipboardPaste({
+  required BuildContext context,
+  required MediaPickerBridge bridge,
+  required TextEditingController textController,
+  required ValueChanged<PickedMediaFile> onImagePasted,
+}) async {
+  final locale = resolveAppLocale(context);
+  try {
+    final image = await bridge.readClipboardImage();
+    if (!context.mounted) return;
+    if (image != null) {
+      onImagePasted(image);
+      return;
+    }
+  } on MediaPickerException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(L10nMediaMessages.resolve(error.messageKey, locale: locale))),
+      );
+    }
+    return;
+  }
+  final clipData = await Clipboard.getData(Clipboard.kTextPlain);
+  if (!context.mounted) return;
+  final pastedText = clipData?.text;
+  if (pastedText == null || pastedText.isEmpty) return;
+  final value = textController.value;
+  final sel = value.selection;
+  final start = sel.isValid ? sel.start : value.text.length;
+  final end = sel.isValid ? sel.end : value.text.length;
+  textController.value = TextEditingValue(
+    text: value.text.replaceRange(start, end, pastedText),
+    selection: TextSelection.collapsed(offset: start + pastedText.length),
+  );
+}
+
+/// Sends a batch of 1..5 staged attachments sequentially, attaching [rawCaption] to the first item,
+/// cleaning up each sent staging file, and returning unsent drafts + whether caption was consumed.
+Future<({List<ComposerAttachmentDraft> remaining, bool captionConsumed})>
+    dispatchAttachmentBatchSend({
+  required List<ComposerAttachmentDraft> drafts,
+  required Future<bool> Function(String, {String? caption, bool preserveOriginalQuality}) send,
+  required MediaPickerBridge bridge,
+  required String rawCaption,
+}) async {
+  final remaining = List<ComposerAttachmentDraft>.of(drafts);
+  var captionConsumed = false;
+  var index = 0;
+  while (remaining.isNotEmpty) {
+    final current = remaining.first;
+    final sent = await current.dispatchSend(
+      send: send,
+      bridge: bridge,
+      rawCaption: index == 0 ? rawCaption : '',
+    );
+    if (!sent) {
+      break;
+    }
+    if (index == 0) {
+      captionConsumed = true;
+    }
+    remaining.removeAt(0);
+    index++;
+  }
+  return (remaining: remaining, captionConsumed: captionConsumed);
 }
 
 /// Downloads (if not cached) and opens a media message from ChatRoom, Desktop Inspector,

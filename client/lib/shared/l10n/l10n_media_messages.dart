@@ -1,6 +1,6 @@
 import 'package:chat_client/shared/l10n/l10n_keys.dart';
 
-/// Bilingual (VI + EN) labels for Media Attachment M1 (picker, staging tray, bubble, lightbox).
+/// Bilingual (VI + EN) labels for Media Attachment M1/M2 (picker, DnD, tray, avatar, lightbox).
 abstract final class L10nMediaMessages {
   static const String pickerTitle = 'media.picker.title';
   static const String pickerVisualMedia = 'media.picker.visual_media';
@@ -13,6 +13,25 @@ abstract final class L10nMediaMessages {
   static const String stagingRemoveTooltip = 'media.staging.remove_tooltip';
   static const String stagingCaptionHint = 'media.staging.caption_hint';
   static const String stagingUploading = 'media.staging.uploading';
+  static const String stagingTotalSizeLabel = 'media.staging.total_size';
+  static const String stagingFilesUnit = 'media.staging.files_unit';
+
+  static const String dndOverlayTitle = 'media.dnd.overlay_title';
+  static const String dndOverlaySubtitle = 'media.dnd.overlay_subtitle';
+  static const String multiDropSingleNotice = 'media.dnd.single_notice';
+  static const String multiDropLimitNotice = 'media.dnd.limit_5_notice';
+
+  static const String avatarChoosePhoto = 'media.avatar.choose_photo';
+  static const String avatarRemovePhoto = 'media.avatar.remove_photo';
+  static const String avatarLimitNote = 'media.avatar.limit_note';
+  static const String avatarErrorFormat = 'media.avatar.error_format';
+  static const String avatarErrorTooLarge = 'media.avatar.error_too_large';
+  static const String profileDialogTitle = 'media.avatar.profile_dialog_title';
+  static const String profileDisplayNameLabel = 'media.avatar.profile_display_name';
+  static const String groupDialogTitle = 'media.avatar.group_dialog_title';
+  static const String groupTitleLabel = 'media.avatar.group_title';
+  static const String dialogCancel = 'media.dialog.cancel';
+  static const String dialogSave = 'media.dialog.save';
 
   static const String composerInputHint = 'media.composer.input_hint';
   static const String composerSendTooltip = 'media.composer.send_tooltip';
@@ -51,7 +70,6 @@ abstract final class L10nMediaMessages {
   static const String lightboxSaved = 'media.lightbox.saved';
   static const String lightboxActionFailed = 'media.lightbox.action_failed';
   static const String fileReadyHint = 'media.file.ready_hint';
-  static const String multiDropSingleNotice = 'media.dnd.single_notice';
 
   static const Map<String, String> vi = <String, String>{
     pickerTitle: 'Đính kèm tệp',
@@ -64,6 +82,23 @@ abstract final class L10nMediaMessages {
     stagingRemoveTooltip: 'Gỡ tệp đính kèm',
     stagingCaptionHint: 'Thêm chú thích...',
     stagingUploading: 'Đang tải tệp lên...',
+    stagingTotalSizeLabel: 'Tổng dung lượng',
+    stagingFilesUnit: 'tệp',
+    dndOverlayTitle: 'Thả tệp vào đây để đính kèm',
+    dndOverlaySubtitle: 'Tối đa 5 tệp/lần · 25 MB/tệp',
+    multiDropSingleNotice: 'Chỉ nhận tệp đầu tiên ở phiên bản M1.',
+    multiDropLimitNotice: 'Chỉ giữ tối đa 5 tệp/lần. Các tệp vượt quá đã được bỏ qua.',
+    avatarChoosePhoto: 'Chọn ảnh...',
+    avatarRemovePhoto: 'Gỡ ảnh',
+    avatarLimitNote: 'Tối đa 5 MB · Chỉ hỗ trợ JPEG, PNG, WebP',
+    avatarErrorFormat: 'Ảnh đại diện chỉ hỗ trợ định dạng JPEG, PNG hoặc WebP.',
+    avatarErrorTooLarge: 'Ảnh đại diện vượt quá giới hạn tối đa 5 MB.',
+    profileDialogTitle: 'Cập nhật hồ sơ',
+    profileDisplayNameLabel: 'Tên hiển thị',
+    groupDialogTitle: 'Cập nhật thông tin nhóm',
+    groupTitleLabel: 'Tên nhóm',
+    dialogCancel: 'Hủy',
+    dialogSave: 'Lưu',
     composerInputHint: 'Nhập tin nhắn...',
     composerSendTooltip: 'Gửi',
     composerSendDesktopTooltip: 'Gửi (Enter · Shift+Enter xuống dòng)',
@@ -96,7 +131,6 @@ abstract final class L10nMediaMessages {
     lightboxSaved: 'Đã lưu tệp thành công.',
     lightboxActionFailed: 'Không thể hoàn tất thao tác trên thiết bị này.',
     fileReadyHint: 'Tệp đã sẵn sàng để lưu, chia sẻ hoặc mở bằng ứng dụng ngoài.',
-    multiDropSingleNotice: 'Chỉ nhận tệp đầu tiên ở phiên bản M1.',
   };
 
   static const Map<String, String> en = <String, String>{
@@ -110,6 +144,23 @@ abstract final class L10nMediaMessages {
     stagingRemoveTooltip: 'Remove attachment',
     stagingCaptionHint: 'Add a caption...',
     stagingUploading: 'Uploading attachment...',
+    stagingTotalSizeLabel: 'Total size',
+    stagingFilesUnit: 'files',
+    dndOverlayTitle: 'Drop files here to attach',
+    dndOverlaySubtitle: 'Up to 5 files at once · 25 MB/file',
+    multiDropSingleNotice: 'Only the first file is attached in M1.',
+    multiDropLimitNotice: 'Maximum 5 files per batch. Extra files were ignored.',
+    avatarChoosePhoto: 'Choose photo...',
+    avatarRemovePhoto: 'Remove photo',
+    avatarLimitNote: 'Max 5 MB · JPEG, PNG, WebP only',
+    avatarErrorFormat: 'Avatar must be a JPEG, PNG, or WebP image.',
+    avatarErrorTooLarge: 'Avatar exceeds the 5 MB maximum size limit.',
+    profileDialogTitle: 'Update profile',
+    profileDisplayNameLabel: 'Display name',
+    groupDialogTitle: 'Update group info',
+    groupTitleLabel: 'Group name',
+    dialogCancel: 'Cancel',
+    dialogSave: 'Save',
     composerInputHint: 'Type a message...',
     composerSendTooltip: 'Send',
     composerSendDesktopTooltip: 'Send (Enter · Shift+Enter for new line)',
@@ -142,7 +193,6 @@ abstract final class L10nMediaMessages {
     lightboxSaved: 'File saved successfully.',
     lightboxActionFailed: 'Could not complete action on this device.',
     fileReadyHint: 'File is ready to save, share, or open with an external app.',
-    multiDropSingleNotice: 'Only the first file is attached in M1.',
   };
 
   static bool supports(String key) => vi.containsKey(key) || en.containsKey(key);

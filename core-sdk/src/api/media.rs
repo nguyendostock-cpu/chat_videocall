@@ -1,5 +1,6 @@
-//! Disk-streaming Media upload/download (file-path only across FFI; zero 25 MiB buffer copies),
-//! thumbnail retrieval, transfer cancellation, and recoverable LRU eviction (`M1`, `US-012`).
+//! Offline-First disk-streaming Media upload/download (file-path only across FFI; zero 25 MiB
+//! buffer copies), EXIF/Orientation sanitization, thumbnail retrieval, transfer cancellation,
+//! and recoverable LRU eviction (`M1`, Wave 5.2 `M2`, `US-012`).
 // FRB v2 requires owned parameters at the FFI boundary.
 #![allow(clippy::needless_pass_by_value)]
 
@@ -7,11 +8,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
 
 use crate::media::transfer::validation::validate_media_id;
-use crate::media::{UploadMediaParams, is_raster_image_extension};
-use crate::sync::OutboundMediaMeta;
-use crate::transport::MediaUsageScope;
+use crate::media::{StageOutboundMediaParams, StagedMediaArtifact};
+use crate::storage::safe_remove_sandboxed_file;
+use crate::sync::{PAYLOAD_TYPE_SEND_MEDIA, StagedOutboundMedia};
 
 use super::dto_chat::{MediaMetadataDto, MessageDto, MessageTypeDto};
 use super::error::CoreError;
@@ -22,8 +24,8 @@ const SQL_FIND_MEDIA_CONV_IN_CACHE: &str =
 const SQL_FIND_MEDIA_CONV_IN_MESSAGES: &str =
     "SELECT conversation_id FROM messages WHERE media_id = ?1 LIMIT 1";
 
-/// Uploads a local file from disk (2-way Image Bomb Guard + `<= 64 KiB` HTTP/2 streaming) and
-/// enqueues a `MEDIA` message into the offline outbox (`US-012`).
+/// Stages and enqueues a local file into the offline-first `SEND_MEDIA` outbox at `0 ms`
+/// (standard quality: EXIF/GPS strip + orientation bake + `<= 2048px`).
 pub async fn send_media_file(
     conv_id: String,
     local_file_path: String,
@@ -32,85 +34,104 @@ pub async fn send_media_file(
     send_media_file_with_options(conv_id, local_file_path, caption, false).await
 }
 
-/// Uploads a local file with explicit quality preference (`preserve_original_quality`), copying
-/// into the app sandbox cache before recording `media_cache.local_path` (`ATT-06`, `ATT-12`).
+/// Offline-first `SEND_MEDIA` entrypoint (`0 ms` perceived latency even when offline):
+/// sanitizes/stages the file into `media_cache/`, persists temp `media_cache`, `messages`
+/// (`SENDING`, real `timeline_epoch`), and `outbox_queue` (`SEND_MEDIA`, `req.media_id = ""`,
+/// `local_file_path = Some(...)`), triggers `spawn_outbox_drain()`, and returns `MessageDto`.
 pub async fn send_media_file_with_options(
     conv_id: String,
     local_file_path: String,
     caption: Option<String>,
-    _preserve_original_quality: bool,
+    preserve_original_quality: bool,
 ) -> Result<MessageDto, CoreError> {
     if conv_id.trim().is_empty() || local_file_path.trim().is_empty() {
         return Err(CoreError::invalid_input("error.common.invalid_input"));
     }
     let rt = get_runtime()?;
     let now_ms = Utc::now().timestamp_millis();
-    let path_buf = PathBuf::from(&local_file_path);
-    let is_image = is_raster_image_extension(&path_buf);
-
-    let uploaded = rt
+    let client_msg_id = Uuid::now_v7().to_string();
+    let staged = rt
         .media()
-        .upload_media_file(UploadMediaParams {
-            usage_scope: MediaUsageScope::Message,
-            conversation_id: Some(conv_id.clone()),
-            local_file_path: path_buf.clone(),
-            media_kind: infer_media_kind(&path_buf).to_owned(),
-            generate_thumbnail: is_image,
+        .stage_outbound_media(StageOutboundMediaParams {
+            client_msg_id: client_msg_id.clone(),
+            conversation_id: conv_id.clone(),
+            local_file_path: PathBuf::from(&local_file_path),
+            preserve_original_quality,
             now_ms,
         })
         .await?;
 
     let sender_id = rt.current_user_id().unwrap_or_else(|| "self".to_owned());
-    let file_name = path_buf
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("attachment.bin")
-        .to_owned();
-    let sandbox_path = uploaded.local_path.to_string_lossy().into_owned();
-    let outbound_meta = OutboundMediaMeta {
-        media_id: uploaded.media_id.clone(),
-        file_name,
-        mime_type: uploaded.detected_mime.clone(),
-        size_bytes: uploaded.actual_size_bytes,
-        width: uploaded.width.unwrap_or(0),
-        height: uploaded.height.unwrap_or(0),
-        has_thumbnail: uploaded.thumbnail_path.is_some(),
-        local_file_path: Some(sandbox_path),
+    let staged_meta = StagedOutboundMedia {
+        client_msg_id: client_msg_id.clone(),
+        file_name: staged.file_name.clone(),
+        mime_type: staged.mime_type.clone(),
+        size_bytes: staged.size_bytes,
+        width: staged.width.unwrap_or(0),
+        height: staged.height.unwrap_or(0),
+        has_thumbnail: staged.thumbnail_path.is_some(),
+        staged_file_path: staged.staged_path.to_string_lossy().into_owned(),
     };
     let enqueued = rt
         .outbox()
-        .enqueue_media_message(
+        .enqueue_staged_media_message(
             &conv_id,
             &sender_id,
-            outbound_meta,
+            staged_meta,
             caption.clone(),
             None,
             now_ms,
         )
         .await?;
     rt.spawn_outbox_drain();
-    Ok(build_media_message_dto(
-        &path_buf, conv_id, sender_id, caption, uploaded, enqueued,
+    Ok(build_staged_media_message_dto(
+        conv_id, sender_id, caption, staged, enqueued,
     ))
 }
 
-/// Downloads a media object directly to the local sandbox cache via streaming HTTP/2 + Image Bomb
-/// Guard (zero silent auto-eviction, cache-hit short-circuit, nullable `conversation_id`).
+/// Downloads a media object directly to the local sandbox cache via streaming HTTP/2 + SHA-256
+/// verification + Image Bomb Guard (cache-hit short-circuit, nullable `conversation_id`).
 pub async fn download_media_file(media_id: String) -> Result<String, CoreError> {
     download_media_internal(media_id, false).await
 }
 
-/// Downloads a media thumbnail directly to the local sandbox cache via streaming HTTP/2 + Image
-/// Bomb Guard (cache-hit short-circuit, preserves `local_path` via `COALESCE`).
+/// Downloads a media thumbnail directly to the local sandbox cache via streaming HTTP/2 + SHA-256
+/// verification + Image Bomb Guard (cache-hit short-circuit, preserves `local_path` via `COALESCE`).
 pub async fn download_media_thumbnail(media_id: String) -> Result<String, CoreError> {
     download_media_internal(media_id, true).await
 }
 
-/// Cancels an active upload or download transfer by `transfer_id` (`media_id`).
+/// Cancels an active upload/download transfer token by `transfer_id` (`media_id` or
+/// `client_msg_id`) and, if `transfer_id` matches a pending `SEND_MEDIA` outbox entry not yet
+/// committed over WS, atomically deletes it + its uncommitted message + recomputes preview.
 pub fn cancel_media_transfer(transfer_id: String) -> Result<bool, CoreError> {
     validate_media_id(&transfer_id)?;
     let rt = get_runtime()?;
-    Ok(rt.media().cancel_transfer(&transfer_id))
+    let cancelled_in_flight = rt.media().cancel_transfer(&transfer_id);
+    let cancelled_outbox = rt.storage().writer().cancel_pending_outbox_message_sync(
+        &transfer_id,
+        rt.current_user_id(),
+        Some(PAYLOAD_TYPE_SEND_MEDIA.to_owned()),
+    )?;
+
+    if let Some(info) = cancelled_outbox {
+        let cache_dir = rt.media().cache_dir();
+        for maybe_path in [
+            info.local_file_path.as_deref(),
+            info.media_cache_local_path.as_deref(),
+            info.media_cache_thumbnail_path.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = safe_remove_sandboxed_file(cache_dir, Path::new(maybe_path));
+        }
+        rt.outbox()
+            .notify_conversation_upserted(&info.conversation_id);
+        return Ok(true);
+    }
+
+    Ok(cancelled_in_flight)
 }
 
 /// Evicts oldest recoverable (`< 14d` / `AVATAR`) unpinned cached media files from disk in LRU
@@ -166,27 +187,22 @@ async fn resolve_media_conversation_id(
     Ok(conv_id)
 }
 
-fn build_media_message_dto(
-    path_buf: &Path,
+fn build_staged_media_message_dto(
     conv_id: String,
     sender_id: String,
     caption: Option<String>,
-    uploaded: crate::media::UploadedMediaResult,
+    staged: StagedMediaArtifact,
     enqueued: crate::sync::EnqueuedMessage,
 ) -> MessageDto {
-    let file_name = path_buf
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("attachment.bin")
-        .to_owned();
+    let temp_media_id = enqueued.client_msg_id.clone();
     let media_meta = MediaMetadataDto {
-        media_id: uploaded.media_id.clone(),
-        file_name,
-        mime_type: uploaded.detected_mime,
-        size_bytes: uploaded.actual_size_bytes,
-        width: uploaded.width.unwrap_or(0),
-        height: uploaded.height.unwrap_or(0),
-        has_thumbnail: uploaded.thumbnail_path.is_some(),
+        media_id: temp_media_id.clone(),
+        file_name: staged.file_name,
+        mime_type: staged.mime_type,
+        size_bytes: staged.size_bytes,
+        width: staged.width.unwrap_or(0),
+        height: staged.height.unwrap_or(0),
+        has_thumbnail: staged.thumbnail_path.is_some(),
     };
 
     MessageDto {
@@ -200,7 +216,7 @@ fn build_media_message_dto(
         seq_id: None,
         seq_sub_order: 0,
         body_text: caption,
-        media_id: Some(uploaded.media_id),
+        media_id: Some(temp_media_id),
         media: Some(media_meta),
         reply_to_msg_id: None,
         send_status: enqueued.send_status,
@@ -209,20 +225,5 @@ fn build_media_message_dto(
         revoked_at_ms: None,
         system_event: None,
         marker_kind: None,
-    }
-}
-
-fn infer_media_kind(path: &Path) -> &'static str {
-    if is_raster_image_extension(path) {
-        return "IMAGE";
-    }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("mp4" | "mov" | "webm" | "mkv") => "VIDEO",
-        Some("mp3" | "ogg" | "opus" | "wav" | "m4a") => "AUDIO",
-        _ => "FILE",
     }
 }

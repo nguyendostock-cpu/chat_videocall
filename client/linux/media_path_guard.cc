@@ -1,5 +1,6 @@
 #include "media_path_guard.h"
 
+#include <gio/gio.h>
 #include <glib.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -123,6 +124,59 @@ bool ResolveAllowedActionFile(const std::string& raw_path,
   }
   g_autofree gchar* cache_dir = linux_platform_storage_get_media_cache_dir();
   return cache_dir && ResolveContainedRegularFile(cache_dir, raw_path, out_canonical);
+}
+
+bool ResolveDroppedRegularFile(const std::string& raw_path,
+                               std::string* out_canonical,
+                               int64_t* out_size_bytes) {
+  if (raw_path.empty() || raw_path.find('\0') != std::string::npos) return false;
+  if (raw_path.rfind("\\\\", 0) == 0 || raw_path[0] != '/') return false;
+
+  // Reject symlinks, directories, FIFOs, sockets, and special files.
+  struct stat lst {};
+  if (lstat(raw_path.c_str(), &lst) != 0 || !S_ISREG(lst.st_mode)) return false;
+
+  char real_buf[PATH_MAX];
+  if (!realpath(raw_path.c_str(), real_buf)) return false;
+  const std::string canon(real_buf);
+
+  struct stat cst {};
+  if (lstat(canon.c_str(), &cst) != 0 || !S_ISREG(cst.st_mode)) return false;
+  if (cst.st_size < 0) return false;
+
+  if (out_canonical) *out_canonical = canon;
+  if (out_size_bytes) *out_size_bytes = static_cast<int64_t>(cst.st_size);
+  return true;
+}
+
+bool LaunchFileUri(const std::string& canon_path) {
+  if (canon_path.empty() || !g_file_test(canon_path.c_str(), G_FILE_TEST_IS_REGULAR)) return false;
+  g_autoptr(GError) err = nullptr;
+  g_autofree gchar* uri = g_filename_to_uri(canon_path.c_str(), nullptr, &err);
+  if (!uri) return false;
+  return g_app_info_launch_default_for_uri(uri, nullptr, &err) == TRUE;
+}
+
+bool ShowItemInFileManager(const std::string& canon_path) {
+  if (canon_path.empty() || !g_file_test(canon_path.c_str(), G_FILE_TEST_IS_REGULAR)) return false;
+  g_autoptr(GError) uri_err = nullptr;
+  g_autofree gchar* uri = g_filename_to_uri(canon_path.c_str(), nullptr, &uri_err);
+  if (!uri) return false;
+  g_autoptr(GError) bus_err = nullptr;
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &bus_err);
+  if (bus) {
+    GVariantBuilder uris_builder;
+    g_variant_builder_init(&uris_builder, G_VARIANT_TYPE("as"));
+    g_variant_builder_add(&uris_builder, "s", uri);
+    g_autoptr(GError) call_err = nullptr;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+        bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+        "org.freedesktop.FileManager1", "ShowItems",
+        g_variant_new("(ass)", &uris_builder, ""),
+        nullptr, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, &call_err);
+    if (reply) return true;
+  }
+  return LaunchFileUri(canon_path);
 }
 
 bool IsBlockedExecutablePath(const std::string& path) {

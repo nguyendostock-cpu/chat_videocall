@@ -1,9 +1,9 @@
-//! Media Presign / Complete / Download URL REST endpoints & DTOs (`US-012`).
+//! Media Presign / Complete / Download URL REST endpoints & DTOs (`US-012`, Wave 5.2 `M2`).
 
 use std::collections::HashMap;
 
 use reqwest::Method;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::media::transfer::validation::validate_media_id;
 use crate::transport::TransportError;
@@ -35,6 +35,8 @@ pub struct PresignMediaUploadRequest {
     pub has_thumbnail: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_size_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_sha256_hex: Option<String>,
 }
 
 /// `POST /api/v1/media/presign-upload` response.
@@ -44,11 +46,11 @@ pub struct PresignMediaUploadResponse {
     pub storage_backend: String,
     pub upload_method: String,
     pub upload_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_map")]
     pub required_headers: HashMap<String, String>,
     #[serde(default)]
     pub thumbnail_upload_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_map")]
     pub thumbnail_required_headers: HashMap<String, String>,
     pub expires_at: String,
 }
@@ -75,6 +77,10 @@ pub struct MediaDownloadUrlResponse {
     pub actual_size_bytes: u64,
     #[serde(default)]
     pub expires_at: Option<String>,
+    #[serde(default)]
+    pub sha256_hex: Option<String>,
+    #[serde(default)]
+    pub thumbnail_sha256_hex: Option<String>,
 }
 
 impl HttpClient {
@@ -114,4 +120,11 @@ impl HttpClient {
         self.send_json_authed(Method::GET, &path, Option::<&()>::None, None)
             .await
     }
+}
+
+fn deserialize_null_map<'de, D>(deserializer: D) -> Result<HashMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<HashMap<String, String>>::deserialize(deserializer)?.unwrap_or_default())
 }

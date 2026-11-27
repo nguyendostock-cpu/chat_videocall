@@ -5,7 +5,8 @@ import 'package:chat_client/shared/ui/conversation_preview_formatter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Bottom tonal composer bar with attachment staging tray and desktop `Enter`/`Shift+Enter`.
+/// Bottom tonal composer bar with attachment staging tray, desktop `Enter`/`Shift+Enter`,
+/// and `Ctrl/Cmd+V` clipboard image paste delegation.
 class MessageComposerBar extends StatefulWidget {
   const MessageComposerBar({
     required this.controller,
@@ -17,6 +18,7 @@ class MessageComposerBar extends StatefulWidget {
     this.hasPendingAttachment = false,
     this.canSendPendingAttachment = false,
     this.attachmentTray,
+    this.onPasteShortcut,
     super.key,
   });
 
@@ -29,6 +31,7 @@ class MessageComposerBar extends StatefulWidget {
   final bool hasPendingAttachment;
   final bool canSendPendingAttachment;
   final Widget? attachmentTray;
+  final VoidCallback? onPasteShortcut;
 
   @override
   State<MessageComposerBar> createState() => _MessageComposerBarState();
@@ -53,18 +56,35 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
     return text.trim().isNotEmpty;
   }
 
-  KeyEventResult _handleDesktopKeyEvent(FocusNode node, KeyEvent event) {
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event, {required bool isDesktop}) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+
+    if (widget.enabled && widget.onPasteShortcut != null && key == LogicalKeyboardKey.keyV) {
+      final isApple = AppBreakpoints.isApplePlatform(Theme.of(context).platform);
+      final hasPrimary = isApple
+          ? (keys.contains(LogicalKeyboardKey.metaLeft) ||
+              keys.contains(LogicalKeyboardKey.metaRight))
+          : (keys.contains(LogicalKeyboardKey.controlLeft) ||
+              keys.contains(LogicalKeyboardKey.controlRight));
+      final hasExtra = keys.contains(LogicalKeyboardKey.altLeft) ||
+          keys.contains(LogicalKeyboardKey.altRight) ||
+          keys.contains(LogicalKeyboardKey.shiftLeft) ||
+          keys.contains(LogicalKeyboardKey.shiftRight);
+      if (hasPrimary && !hasExtra) {
+        widget.onPasteShortcut!();
+        return KeyEventResult.handled;
+      }
+    }
+
+    if (!isDesktop) return KeyEventResult.ignored;
     final isEnter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
     if (!isEnter) return KeyEventResult.ignored;
 
-    final keys = HardwareKeyboard.instance.logicalKeysPressed;
     final hasShift =
         keys.contains(LogicalKeyboardKey.shiftLeft) || keys.contains(LogicalKeyboardKey.shiftRight);
-    if (hasShift) {
-      return KeyEventResult.ignored;
-    }
+    if (hasShift) return KeyEventResult.ignored;
 
     if (_canSubmit(widget.controller.text)) {
       widget.onSendText();
@@ -152,6 +172,7 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
             },
     );
 
+    final interceptKeys = isDesktop || widget.onPasteShortcut != null;
     return ListenableBuilder(
       listenable: _effectiveFocusNode,
       builder: (context, child) {
@@ -168,7 +189,12 @@ class _MessageComposerBarState extends State<MessageComposerBar> {
           child: child,
         );
       },
-      child: isDesktop ? Focus(onKeyEvent: _handleDesktopKeyEvent, child: textField) : textField,
+      child: interceptKeys
+          ? Focus(
+              onKeyEvent: (node, event) => _handleKeyEvent(node, event, isDesktop: isDesktop),
+              child: textField,
+            )
+          : textField,
     );
   }
 

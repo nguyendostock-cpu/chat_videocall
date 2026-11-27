@@ -7,6 +7,18 @@ const int kStorageInfoThresholdBytes = 500 * 1024 * 1024;
 /// Default media cache soft quota (`500 MiB`, `ADR-S2`).
 const int kDefaultMediaCacheQuotaBytes = 500 * 1024 * 1024;
 
+/// Preset soft media cache quota options (`250 MB`, `500 MB`, `1 GB`, `2 GB`).
+const int kMediaQuota250Mb = 250 * 1024 * 1024;
+const int kMediaQuota500Mb = 500 * 1024 * 1024;
+const int kMediaQuota1Gb = 1024 * 1024 * 1024;
+const int kMediaQuota2Gb = 2 * 1024 * 1024 * 1024;
+const List<int> kMediaCacheQuotaOptionsBytes = <int>[
+  kMediaQuota250Mb,
+  kMediaQuota500Mb,
+  kMediaQuota1Gb,
+  kMediaQuota2Gb,
+];
+
 /// Snooze window (`24h`) for Tier-1 info alerts.
 const int kStorageInfoDismissDurationMs = 24 * 60 * 60 * 1000;
 
@@ -111,6 +123,34 @@ class StorageBreakdown {
       tempAndThumbnailsBytes + recoverableUnder14dBytes + sqliteReclaimableBytes;
 
   bool get isFallbackProbe => probeSource.trim().toUpperCase() == 'FALLBACK';
+
+  StorageBreakdown copyWith({
+    int? mediaCacheQuotaBytes,
+    StorageCleanupMode? cleanupMode,
+  }) {
+    return StorageBreakdown(
+      availableBytes: availableBytes,
+      probeSource: probeSource,
+      alertLevel: alertLevel,
+      sqliteDbBytes: sqliteDbBytes,
+      sqliteWalBytes: sqliteWalBytes,
+      sqliteShmBytes: sqliteShmBytes,
+      sqliteKeymetaBytes: sqliteKeymetaBytes,
+      sqliteReclaimableBytes: sqliteReclaimableBytes,
+      imagesBytes: imagesBytes,
+      videosBytes: videosBytes,
+      audioBytes: audioBytes,
+      documentsBytes: documentsBytes,
+      thumbnailsBytes: thumbnailsBytes,
+      orphansAndTempBytes: orphansAndTempBytes,
+      recoverableUnder14dBytes: recoverableUnder14dBytes,
+      localOnlyOver14dBytes: localOnlyOver14dBytes,
+      totalAppBytes: totalAppBytes,
+      mediaCacheQuotaBytes: mediaCacheQuotaBytes ?? this.mediaCacheQuotaBytes,
+      cleanupMode: cleanupMode ?? this.cleanupMode,
+      perConversation: perConversation,
+    );
+  }
 }
 
 /// Consent-gated cleanup plan submitted by the user (`S-Phase 1`).
@@ -147,19 +187,20 @@ class StorageCleanupPlan {
     if (breakdown == null) {
       return cleanRecoverableMediaUnder14d ? fallbackRecoverableBytes : 0;
     }
+    final room = conversationIdFilter == null
+        ? null
+        : breakdown.perConversation
+            .where((c) => c.conversationId == conversationIdFilter)
+            .firstOrNull;
     var total = 0;
-    if (cleanOrphansAndTemp) {
-      total += breakdown.tempAndThumbnailsBytes;
-    }
+    if (cleanOrphansAndTemp && room == null) total += breakdown.tempAndThumbnailsBytes;
     if (cleanRecoverableMediaUnder14d) {
-      total += breakdown.recoverableUnder14dBytes;
+      total += room?.recoverableUnder14dBytes ?? breakdown.recoverableUnder14dBytes;
     }
     if (cleanLocalOnlyMediaOver14d) {
-      total += breakdown.localOnlyOver14dBytes;
+      total += room?.localOnlyOver14dBytes ?? breakdown.localOnlyOver14dBytes;
     }
-    if (optimizeSqliteInPlace) {
-      total += breakdown.sqliteReclaimableBytes;
-    }
+    if (optimizeSqliteInPlace) total += breakdown.sqliteReclaimableBytes;
     return total;
   }
 

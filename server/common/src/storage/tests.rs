@@ -68,6 +68,7 @@ async fn s3_presign_put_includes_content_length_and_sha256_headers() {
         .expect("presign_put");
 
     // Assert
+    let expected_sha = "0".repeat(64);
     assert!(upload.url.contains("X-Amz-Signature="));
     assert!(
         upload
@@ -84,8 +85,97 @@ async fn s3_presign_put_includes_content_length_and_sha256_headers() {
         upload
             .required_headers
             .iter()
+            .any(|(k, v)| k == "x-amz-content-sha256" && v == &expected_sha)
+    );
+}
+
+#[tokio::test]
+async fn s3_presign_put_normalizes_hex_and_only_falls_back_on_unsigned_payload() {
+    // Arrange
+    let storage = S3PresignedStorage::new(&S3StorageConfig {
+        endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: None,
+        region: "auto".to_owned(),
+        bucket: "chat-media".to_owned(),
+        access_key_id: Redacted::new("key".to_owned()),
+        secret_access_key: Redacted::new("secret".to_owned()),
+        path_style: true,
+    })
+    .expect("s3 storage init");
+    let upper_hex = "AbCd".repeat(16);
+    let lower_hex = upper_hex.to_ascii_lowercase();
+
+    // Act
+    let upper_upload = storage
+        .presign_put(&PresignedUploadRequest {
+            object_key: "msg/2026-11-27/img.png".to_owned(),
+            content_length: 2048,
+            sha256_hex: upper_hex,
+            expires_in_secs: 300,
+        })
+        .await
+        .expect("presign_put with uppercase hex");
+    let unsigned_upload = storage
+        .presign_put(&PresignedUploadRequest {
+            object_key: "msg/2026-11-27/img_thumb".to_owned(),
+            content_length: 512,
+            sha256_hex: "UNSIGNED-PAYLOAD".to_owned(),
+            expires_in_secs: 300,
+        })
+        .await
+        .expect("presign_put with UNSIGNED-PAYLOAD");
+
+    // Assert
+    assert!(
+        upper_upload
+            .required_headers
+            .iter()
+            .any(|(k, v)| k == "x-amz-content-sha256" && v == &lower_hex)
+    );
+    assert!(
+        unsigned_upload
+            .required_headers
+            .iter()
             .any(|(k, v)| k == "x-amz-content-sha256" && v == "UNSIGNED-PAYLOAD")
     );
+    assert_ne!(upper_upload.url, unsigned_upload.url);
+}
+
+#[tokio::test]
+async fn s3_presign_put_rejects_malformed_sha256_hex() {
+    // Arrange
+    let storage = S3PresignedStorage::new(&S3StorageConfig {
+        endpoint: "http://127.0.0.1:9000".to_owned(),
+        public_endpoint: None,
+        region: "auto".to_owned(),
+        bucket: "chat-media".to_owned(),
+        access_key_id: Redacted::new("key".to_owned()),
+        secret_access_key: Redacted::new("secret".to_owned()),
+        path_style: true,
+    })
+    .expect("s3 storage init");
+
+    // Act & Assert
+    for invalid in [
+        "",
+        "abcd",
+        &"g".repeat(64),
+        "unsigned-payload",
+        "not-a-hash",
+    ] {
+        let res = storage
+            .presign_put(&PresignedUploadRequest {
+                object_key: "msg/2026-11-27/bad.bin".to_owned(),
+                content_length: 64,
+                sha256_hex: invalid.to_owned(),
+                expires_in_secs: 300,
+            })
+            .await;
+        assert!(
+            matches!(res, Err(AppError::InvalidInput { .. })),
+            "expected InvalidInput for sha256_hex={invalid:?}"
+        );
+    }
 }
 
 #[tokio::test]

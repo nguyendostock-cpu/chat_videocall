@@ -37,18 +37,18 @@ const SQL_INSERT_MEDIA_OBJECT: &str = "\
 INSERT INTO media_objects (
     id, usage_scope, conversation_id, uploader_id, storage_backend,
     object_key, thumbnail_object_key, file_name, declared_size_bytes,
-    sha256_hex, media_kind, width, height, status, expires_at, created_at
+    sha256_hex, thumbnail_sha256_hex, media_kind, width, height, status, expires_at, created_at
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13, 'UPLOADING', $14, $15
+    $10, $11, $12, $13, $14, 'UPLOADING', $15, $16
 )";
 
 const SQL_GET_MEDIA_OBJECT: &str = "\
 SELECT id, usage_scope, conversation_id, uploader_id, storage_backend,
        object_key, thumbnail_object_key, file_name, declared_size_bytes,
-       actual_size_bytes, detected_mime, sha256_hex, media_kind, width, height,
-       status, expires_at, created_at, completed_at
+       actual_size_bytes, detected_mime, sha256_hex, thumbnail_sha256_hex,
+       media_kind, width, height, status, expires_at, created_at, completed_at
 FROM media_objects
 WHERE id = $1";
 
@@ -152,6 +152,7 @@ impl MediaRepository for PgMediaRepository {
             .bind(&obj.file_name)
             .bind(declared_i64)
             .bind(&obj.sha256_hex)
+            .bind(obj.thumbnail_sha256_hex.as_deref())
             .bind(obj.media_kind.as_db_str())
             .bind(width_i32)
             .bind(height_i32)

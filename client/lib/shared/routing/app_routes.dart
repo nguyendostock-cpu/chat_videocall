@@ -16,6 +16,7 @@ abstract final class AppRoutes {
   static const String changePassword = '/settings/change-password';
   static const String devices = '/settings/devices';
   static const String storageSecurity = '/settings/storage-security';
+  static const String storageManagement = '/settings/storage-management';
   static const String lanTransfer = '/settings/lan-transfer';
   static const String call = '/calls/:callId';
 

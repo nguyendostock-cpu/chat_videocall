@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:chat_client/shared/l10n/l10n_media_messages.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,52 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 const String kMediaPickerChannelName = 'chat.videocall/media_picker';
 const String kMediaActionsChannelName = 'chat.videocall/media_actions';
 const int kMaxMediaAttachmentBytes = 25 * 1024 * 1024;
+const int kMaxAvatarBytes = 5 * 1024 * 1024;
+const int kMaxBatchAttachmentCount = 5;
 
-const Set<String> kForbiddenAttachmentExtensions = <String>{
-  '.exe',
-  '.com',
-  '.bat',
-  '.cmd',
-  '.ps1',
-  '.psm1',
-  '.vbs',
-  '.vbe',
-  '.js',
-  '.jse',
-  '.wsf',
-  '.wsh',
-  '.hta',
-  '.msi',
-  '.msp',
-  '.scr',
-  '.pif',
-  '.lnk',
-  '.url',
-  '.scf',
-  '.reg',
-  '.cpl',
-  '.msc',
-  '.jar',
-  '.py',
-  '.sh',
-  '.desktop',
-  '.command',
-  '.terminal',
-  '.pkg',
-  '.dmg',
-  '.app',
-  '.appimage',
-  '.run',
-  '.bin',
-  '.elf',
-  '.dll',
-  '.so',
-  '.dylib',
-  '.html',
-  '.htm',
-  '.svg',
-  '.wasm',
-};
+const Set<String> kAllowedAvatarExtensions = <String>{'.jpg', '.jpeg', '.png', '.webp'};
+const Set<String> kAllowedAvatarMimes = <String>{'image/jpeg', 'image/png', 'image/webp'};
+
+final Set<String> kForbiddenAttachmentExtensions = Set<String>.unmodifiable(
+  '.exe .com .bat .cmd .ps1 .psm1 .vbs .vbe .js .jse .wsf .wsh .hta .msi .msp .scr .pif .lnk '
+          '.url .scf .reg .cpl .msc .jar .py .sh .desktop .command .terminal .pkg .dmg .app '
+          '.appimage .run .bin .elf .dll .so .dylib .html .htm .svg .wasm'
+      .split(' '),
+);
 
 const Set<String> _kForbiddenMimes = <String>{
   'image/svg+xml',
@@ -143,6 +111,15 @@ class PickedMediaFile {
   }
 }
 
+enum DesktopDropEventType { dragEntered, dragExited, filesDropped }
+
+class DesktopDropEvent {
+  const DesktopDropEvent({required this.type, this.files = const <PickedMediaFile>[]});
+
+  final DesktopDropEventType type;
+  final List<PickedMediaFile> files;
+}
+
 enum AttachmentValidationIssue { none, invalidPath, tooLarge, forbiddenExtension }
 
 class AttachmentValidationResult {
@@ -185,6 +162,47 @@ AttachmentValidationResult validateAttachmentCandidate(
   return AttachmentValidationResult.valid;
 }
 
+/// Validates an avatar candidate (`<= 5 MiB`, strictly JPEG/PNG/WebP; rejects GIF, video, exec).
+AttachmentValidationResult validateAvatarCandidate(
+  PickedMediaFile candidate, {
+  int maxBytes = kMaxAvatarBytes,
+}) {
+  if (candidate.path.trim().isEmpty) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.invalidPath,
+      messageKey: L10nMediaMessages.errorInvalidFile,
+    );
+  }
+  final mime = candidate.mimeType.trim().toLowerCase();
+  final nameExt = _ext(candidate.cleanFileName);
+  final pathExt = _ext(candidate.path);
+  if (_kForbiddenMimes.contains(mime) ||
+      kForbiddenAttachmentExtensions.contains(nameExt) ||
+      kForbiddenAttachmentExtensions.contains(pathExt)) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.forbiddenExtension,
+      messageKey: L10nMediaMessages.errorForbiddenExtension,
+    );
+  }
+  if (candidate.sizeBytes > maxBytes) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.tooLarge,
+      messageKey: L10nMediaMessages.avatarErrorTooLarge,
+    );
+  }
+  final hasAllowedExt =
+      kAllowedAvatarExtensions.contains(nameExt) || kAllowedAvatarExtensions.contains(pathExt);
+  final hasAllowedMime =
+      kAllowedAvatarMimes.contains(mime) || (mime == 'application/octet-stream' && hasAllowedExt);
+  if (!hasAllowedExt || !hasAllowedMime) {
+    return const AttachmentValidationResult(
+      issue: AttachmentValidationIssue.forbiddenExtension,
+      messageKey: L10nMediaMessages.avatarErrorFormat,
+    );
+  }
+  return AttachmentValidationResult.valid;
+}
+
 /// Extracts only the final filename segment, stripping any Unix/Windows directory prefixes.
 String extractCleanFileName(String rawValue) {
   final normalized = rawValue.trim().replaceAll('\\', '/');
@@ -220,6 +238,54 @@ class MediaPickerBridge {
 
   final MethodChannel _picker;
   final MethodChannel _actions;
+  final StreamController<DesktopDropEvent> _dropController =
+      StreamController<DesktopDropEvent>.broadcast();
+  bool _dropHandlerBound = false;
+
+  /// Broadcast stream of native desktop drag-and-drop events on `chat.videocall/media_picker`.
+  Stream<DesktopDropEvent> get dropEvents {
+    if (!_dropHandlerBound) {
+      _dropHandlerBound = true;
+      _picker.setMethodCallHandler(_handleIncomingPickerCall);
+    }
+    return _dropController.stream;
+  }
+
+  Future<void> _handleIncomingPickerCall(MethodCall call) async {
+    final controller = _dropController;
+    if (controller.isClosed) return;
+    switch (call.method) {
+      case 'onDragEntered':
+        controller.add(const DesktopDropEvent(type: DesktopDropEventType.dragEntered));
+      case 'onDragExited':
+        controller.add(const DesktopDropEvent(type: DesktopDropEventType.dragExited));
+      case 'onFilesDropped':
+        final rawArgs = call.arguments;
+        if (rawArgs is! List<Object?>) return;
+        final files = <PickedMediaFile>[];
+        for (final entry in rawArgs) {
+          if (entry is Map<Object?, Object?>) {
+            final parsed = PickedMediaFile.fromChannelMap(entry);
+            if (parsed != null) files.add(parsed);
+          }
+        }
+        if (files.isNotEmpty) {
+          controller.add(DesktopDropEvent(type: DesktopDropEventType.filesDropped, files: files));
+        }
+      default:
+        break;
+    }
+  }
+
+  void dispose() {
+    if (_dropHandlerBound) {
+      _dropHandlerBound = false;
+      _picker.setMethodCallHandler(null);
+    }
+    if (!_dropController.isClosed) {
+      unawaited(_dropController.close());
+    }
+  }
 
   Future<PickedMediaFile?> pickVisualMedia({
     int maxBytes = kMaxMediaAttachmentBytes,
@@ -311,4 +377,8 @@ class MediaPickerBridge {
   }
 }
 
-final mediaPickerBridgeProvider = Provider<MediaPickerBridge>((ref) => MediaPickerBridge());
+final mediaPickerBridgeProvider = Provider<MediaPickerBridge>((ref) {
+  final bridge = MediaPickerBridge();
+  ref.onDispose(bridge.dispose);
+  return bridge;
+});

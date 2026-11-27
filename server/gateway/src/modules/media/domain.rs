@@ -10,7 +10,7 @@ use chat_common::error::AppError;
 
 use super::types::{
     MAX_AVATAR_BYTES, MAX_IMAGE_DIMENSION, MAX_THUMBNAIL_BYTES, MediaKindDto, MediaUsageScope,
-    PresignUploadRequest,
+    PresignUploadRequest, ValidatedPresignMeta,
 };
 
 /// Generates canonical object keys: `msg/YYYY-MM-DD/<id>` vs `avatar/<owner>/<id>`.
@@ -125,25 +125,72 @@ pub(crate) fn validate_sha256_hex(raw: &str) -> Result<String, AppError> {
 /// Validates all presign request constraints (name, sha256, scope size cap, dimensions & thumbnail).
 pub(crate) fn validate_presign_input(
     req: &PresignUploadRequest,
-) -> Result<(String, String, u64), AppError> {
+) -> Result<ValidatedPresignMeta, AppError> {
     let clean_name = req.file_name.trim().to_owned();
     if clean_name.is_empty() || clean_name.chars().count() > 255 {
         return Err(AppError::InvalidInput {
             message: "file_name must be 1..=255 characters".to_owned(),
         });
     }
-    let sha256 = validate_sha256_hex(&req.sha256_hex)?;
+    let sha256_hex = validate_sha256_hex(&req.sha256_hex)?;
     validate_scope_and_size(req)?;
     validate_image_dimensions(req.width, req.height)?;
-    let thumb_bytes = validate_thumbnail_size(req.has_thumbnail, req.thumbnail_size_bytes)?;
+    let (thumb_bytes, thumbnail_sha256_hex) = validate_thumbnail_input(
+        req.has_thumbnail,
+        req.thumbnail_size_bytes,
+        req.thumbnail_sha256_hex.as_deref(),
+    )?;
 
-    let total_bytes = req
+    let total_reserved_bytes = req
         .declared_size_bytes
         .checked_add(thumb_bytes)
         .ok_or_else(|| AppError::PayloadTooLarge {
             message: "total media size overflow".to_owned(),
         })?;
-    Ok((clean_name, sha256, total_bytes))
+    Ok(ValidatedPresignMeta {
+        file_name: clean_name,
+        sha256_hex,
+        thumbnail_sha256_hex,
+        total_reserved_bytes,
+    })
+}
+
+/// Parses optional `x-amz-content-sha256`; returns `Ok(None)` when absent or `UNSIGNED-PAYLOAD`.
+pub(crate) fn parse_content_sha256_header(
+    raw_header: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let Some(raw) = raw_header else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed == "UNSIGNED-PAYLOAD" {
+        return Ok(None);
+    }
+    Ok(Some(validate_sha256_hex(trimmed)?))
+}
+
+/// Verifies streamed payload SHA-256 against persisted metadata and optional request header digest.
+pub(crate) fn verify_upload_sha256(
+    actual_sha256_hex: &str,
+    expected_record_sha256: Option<&str>,
+    expected_header_sha256: Option<&str>,
+) -> Result<(), AppError> {
+    if let Some(expected_rec) = expected_record_sha256
+        && actual_sha256_hex != expected_rec.trim().to_ascii_lowercase()
+    {
+        return Err(AppError::InvalidInput {
+            message: "Uploaded payload SHA-256 does not match declared digest".to_owned(),
+        });
+    }
+    if let Some(expected_hdr) = expected_header_sha256
+        && actual_sha256_hex != expected_hdr
+    {
+        return Err(AppError::InvalidInput {
+            message: "Uploaded payload SHA-256 does not match x-amz-content-sha256 header"
+                .to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Builds a `LocalFsStorage` upload or download stream URL.
@@ -211,10 +258,11 @@ fn validate_image_dimensions(width: Option<u32>, height: Option<u32>) -> Result<
     Ok(())
 }
 
-fn validate_thumbnail_size(
+fn validate_thumbnail_input(
     has_thumbnail: bool,
     thumbnail_size_bytes: Option<u64>,
-) -> Result<u64, AppError> {
+    thumbnail_sha256_hex: Option<&str>,
+) -> Result<(u64, Option<String>), AppError> {
     if !has_thumbnail {
         if thumbnail_size_bytes.is_some() {
             return Err(AppError::InvalidInput {
@@ -222,7 +270,13 @@ fn validate_thumbnail_size(
                     .to_owned(),
             });
         }
-        return Ok(0);
+        if thumbnail_sha256_hex.is_some() {
+            return Err(AppError::InvalidInput {
+                message: "thumbnail_sha256_hex must be omitted when has_thumbnail is false"
+                    .to_owned(),
+            });
+        }
+        return Ok((0, None));
     }
     let size = thumbnail_size_bytes.ok_or_else(|| AppError::InvalidInput {
         message: "thumbnail_size_bytes is required when has_thumbnail is true".to_owned(),
@@ -237,7 +291,8 @@ fn validate_thumbnail_size(
             message: format!("thumbnail exceeds maximum {MAX_THUMBNAIL_BYTES} bytes"),
         });
     }
-    Ok(size)
+    let normalized_sha = thumbnail_sha256_hex.map(validate_sha256_hex).transpose()?;
+    Ok((size, normalized_sha))
 }
 
 fn contains_dangerous_magic_or_markup(bytes: &[u8]) -> bool {

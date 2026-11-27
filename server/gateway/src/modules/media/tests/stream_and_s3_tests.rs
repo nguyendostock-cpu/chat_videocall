@@ -1,18 +1,22 @@
-//! Unit tests for `LocalFsStorage` upload/stream range downloads, 410 expiration, and S3 `SigV4` signing.
+//! Unit tests for `LocalFsStorage` upload/stream range downloads, SHA-256 integrity, 410 expiration, and S3 `SigV4` signing.
 
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::{TimeZone, Utc};
+use serde_json::json;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use chat_common::clock::FixedClock;
+use chat_common::clock::{Clock as _, FixedClock};
 use chat_common::config::{RuntimeConfig, RuntimeConfigStore};
 use chat_common::error::ErrorCode;
 use chat_common::security::{Ed25519JwtCodec, Redacted};
-use chat_common::storage::{S3PresignedStorage, S3StorageConfig, StorageBackendKind};
+use chat_common::storage::{
+    ObjectStorage as _, S3PresignedStorage, S3StorageConfig, StorageBackendKind,
+};
 use chat_sync_engine::ttl_gc::NoopDiskUsageProbe;
 
 use crate::circuit_breaker::{CircuitBreaker, CircuitBreakerConfig, ExternalService};
@@ -25,8 +29,8 @@ use super::super::{
     NewMediaObject, router,
 };
 use super::fixtures::{
-    TestResult, TestState, VALID_JPEG_BYTES, VALID_PNG_BYTES, build_local_harness, issue_token,
-    presign_image_with_thumb, send_authed,
+    TestResult, TestState, VALID_JPEG_BYTES, VALID_PNG_BYTES, build_local_harness,
+    count_part_files, issue_token, presign_image_with_thumb_hashes, send_authed, sha256_hex,
 };
 
 #[tokio::test]
@@ -50,20 +54,32 @@ async fn full_local_stream_upload_idempotent_complete_range_download_and_410_med
         u64::try_from(VALID_PNG_BYTES.len())?,
         u64::try_from(VALID_JPEG_BYTES.len())?,
     );
-    let media_id =
-        presign_image_with_thumb(&harness.app, &uploader_jwt, conv_id, main_len, thumb_len).await?;
+    let main_sha = sha256_hex(VALID_PNG_BYTES);
+    let thumb_sha = sha256_hex(VALID_JPEG_BYTES);
+    let media_id = presign_image_with_thumb_hashes(
+        &harness.app,
+        &uploader_jwt,
+        conv_id,
+        main_len,
+        &main_sha,
+        thumb_len,
+        Some(&thumb_sha),
+    )
+    .await?;
 
-    // Act 1: PUT upload-stream for main and thumbnail
-    for (uri, len, payload) in [
+    // Act 1: PUT upload-stream for main and thumbnail with matching x-amz-content-sha256
+    for (uri, len, payload, digest) in [
         (
             format!("/api/v1/media/{media_id}/upload-stream"),
             main_len,
             VALID_PNG_BYTES,
+            main_sha.as_str(),
         ),
         (
             format!("/api/v1/media/{media_id}/upload-stream?part=thumbnail"),
             thumb_len,
             VALID_JPEG_BYTES,
+            thumb_sha.as_str(),
         ),
     ] {
         let req = Request::builder()
@@ -71,6 +87,7 @@ async fn full_local_stream_upload_idempotent_complete_range_download_and_410_med
             .uri(uri)
             .header(header::AUTHORIZATION, format!("Bearer {uploader_jwt}"))
             .header(header::CONTENT_LENGTH, len.to_string())
+            .header("x-amz-content-sha256", digest)
             .body(Body::from(payload))?;
         assert_eq!(
             harness.app.clone().oneshot(req).await?.status(),
@@ -96,7 +113,15 @@ async fn full_local_stream_upload_idempotent_complete_range_download_and_410_med
     )
     .await?;
 
-    // Act 3: Outsider denied 403; Peer downloads Range bytes=0-7 with nosniff header
+    // Act 3: Peer download-url returns sha256_hex & thumbnail_sha256_hex; Outsider denied 403
+    let (dl_st, dl_json) = send_authed(
+        &harness.app,
+        Method::GET,
+        &format!("/api/v1/media/{media_id}/download-url"),
+        &peer_jwt,
+        None,
+    )
+    .await?;
     let (idor_st, _) = send_authed(
         &harness.app,
         Method::GET,
@@ -135,6 +160,9 @@ async fn full_local_stream_upload_idempotent_complete_range_download_and_410_med
     assert_eq!(comp_st_1, StatusCode::OK);
     assert_eq!(comp_st_2, StatusCode::OK);
     assert_eq!(comp_json_1["detected_mime"], "image/png");
+    assert_eq!(dl_st, StatusCode::OK);
+    assert_eq!(dl_json["sha256_hex"], main_sha);
+    assert_eq!(dl_json["thumbnail_sha256_hex"], thumb_sha);
     assert_eq!(idor_st, StatusCode::FORBIDDEN);
     assert_eq!(range_st, StatusCode::PARTIAL_CONTENT);
     assert_eq!(nosniff.as_deref(), Some("nosniff"));
@@ -144,14 +172,276 @@ async fn full_local_stream_upload_idempotent_complete_range_download_and_410_med
     );
     assert_eq!(exp_st, StatusCode::GONE);
     assert_eq!(exp_json["error_code"], ErrorCode::MediaExpired.as_str());
+    assert_eq!(count_part_files(harness.dir.path())?, 0);
     Ok(())
 }
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
+async fn local_upload_stream_enforces_sha256_on_main_thumbnail_header_and_multi_chunk_and_cleans_tmp()
+-> TestResult {
+    // Arrange
+    let harness = build_local_harness()?;
+    let (uploader, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    harness.repo.add_member(conv_id, uploader, "MEMBER").await;
+    let jwt = issue_token(&harness.jwt, &harness.clock, uploader)?;
+
+    let mut multi_chunk = Vec::with_capacity(150 * 1024);
+    multi_chunk.extend_from_slice(VALID_PNG_BYTES);
+    multi_chunk.resize(150 * 1024, 0x5A);
+    let main_sha = sha256_hex(&multi_chunk);
+    let thumb_sha = sha256_hex(VALID_JPEG_BYTES);
+    let media_id = presign_image_with_thumb_hashes(
+        &harness.app,
+        &jwt,
+        conv_id,
+        u64::try_from(multi_chunk.len())?,
+        &main_sha,
+        u64::try_from(VALID_JPEG_BYTES.len())?,
+        Some(&thumb_sha),
+    )
+    .await?;
+    let rec = harness
+        .repo
+        .get_media_object(media_id)
+        .await?
+        .ok_or_else(|| "missing record".to_owned())?;
+    let thumb_key = rec
+        .thumbnail_object_key
+        .clone()
+        .ok_or_else(|| "missing thumb key".to_owned())?;
+
+    // Act 1: Corrupted 1-byte main payload rejected with 400 + no final file + no .part.*
+    let mut bad_main = multi_chunk.clone();
+    if let Some(last) = bad_main.last_mut() {
+        *last ^= 0x01;
+    }
+    let bad_main_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/api/v1/media/{media_id}/upload-stream"))
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(header::CONTENT_LENGTH, bad_main.len().to_string())
+                .body(Body::from(bad_main))?,
+        )
+        .await?;
+    assert_eq!(bad_main_resp.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        harness
+            .local_fs
+            .head_object(&rec.object_key)
+            .await?
+            .is_none()
+    );
+    assert_eq!(count_part_files(harness.dir.path())?, 0);
+
+    // Act 2: Corrupted thumbnail payload rejected with 400 + no final thumb + no .part.*
+    let mut bad_thumb = VALID_JPEG_BYTES.to_vec();
+    if let Some(last) = bad_thumb.last_mut() {
+        *last ^= 0xFF;
+    }
+    let bad_thumb_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!(
+                    "/api/v1/media/{media_id}/upload-stream?part=thumbnail"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(header::CONTENT_LENGTH, bad_thumb.len().to_string())
+                .body(Body::from(bad_thumb))?,
+        )
+        .await?;
+    assert_eq!(bad_thumb_resp.status(), StatusCode::BAD_REQUEST);
+    assert!(harness.local_fs.head_object(&thumb_key).await?.is_none());
+    assert_eq!(count_part_files(harness.dir.path())?, 0);
+
+    // Act 3: Valid main body with mismatched x-amz-content-sha256 header rejected with 400
+    let bad_hdr_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/api/v1/media/{media_id}/upload-stream"))
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(header::CONTENT_LENGTH, multi_chunk.len().to_string())
+                .header("x-amz-content-sha256", "f".repeat(64))
+                .body(Body::from(multi_chunk.clone()))?,
+        )
+        .await?;
+    assert_eq!(bad_hdr_resp.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        harness
+            .local_fs
+            .head_object(&rec.object_key)
+            .await?
+            .is_none()
+    );
+    assert_eq!(count_part_files(harness.dir.path())?, 0);
+
+    // Act 4: Valid multi-chunk main body with UNSIGNED-PAYLOAD header succeeds (verified vs record)
+    let ok_main_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri(format!("/api/v1/media/{media_id}/upload-stream"))
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(header::CONTENT_LENGTH, multi_chunk.len().to_string())
+                .header("x-amz-content-sha256", "UNSIGNED-PAYLOAD")
+                .body(Body::from(multi_chunk.clone()))?,
+        )
+        .await?;
+    assert_eq!(ok_main_resp.status(), StatusCode::OK);
+    assert_eq!(
+        harness
+            .local_fs
+            .head_object(&rec.object_key)
+            .await?
+            .map(|h| h.content_length),
+        Some(u64::try_from(multi_chunk.len())?)
+    );
+    assert_eq!(count_part_files(harness.dir.path())?, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_nosniff()
 -> TestResult {
     // Arrange
+    let s3 = build_s3_harness()?;
+    let start = s3.clock.now_utc();
+    let (user_id, conv_id, media_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    s3.repo.add_member(conv_id, user_id, "MEMBER").await;
+    s3.repo
+        .insert_media_object(&NewMediaObject {
+            id: media_id,
+            usage_scope: MediaUsageScope::Message,
+            conversation_id: Some(conv_id),
+            uploader_id: user_id,
+            storage_backend: StorageBackendKind::S3R2,
+            object_key: format!("msg/2026-11-22/{media_id}"),
+            thumbnail_object_key: None,
+            file_name: "report.pdf".to_owned(),
+            declared_size_bytes: 128,
+            sha256_hex: "e".repeat(64),
+            thumbnail_sha256_hex: None,
+            media_kind: MediaKindDto::File,
+            width: None,
+            height: None,
+            expires_at: Some(start + chrono::Duration::days(14)),
+            created_at: start,
+        })
+        .await?;
+    s3.repo
+        .mark_ready(media_id, "application/pdf", 128, start)
+        .await?;
+    let token = issue_token(&s3.jwt, &s3.clock, user_id)?;
+
+    // Act
+    let (st, json) = send_authed(
+        &s3.app,
+        Method::GET,
+        &format!("/api/v1/media/{media_id}/download-url"),
+        &token,
+        None,
+    )
+    .await?;
+    let url = json["download_url"]
+        .as_str()
+        .ok_or_else(|| "missing download_url".to_owned())?;
+
+    // Assert
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(json["sha256_hex"], "e".repeat(64));
+    assert!(json["thumbnail_sha256_hex"].is_null());
+    assert!(url.contains("response-content-disposition="));
+    assert!(url.contains("response-content-type="));
+    assert!(url.contains("X-Amz-Signature="));
+    assert!(!url.to_ascii_lowercase().contains("x-content-type-options"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn s3_presign_upload_signs_real_sha256_for_main_and_thumbnail_with_unsigned_fallback()
+-> TestResult {
+    // Arrange
+    let s3 = build_s3_harness()?;
+    let (user_id, conv_id) = (Uuid::now_v7(), Uuid::now_v7());
+    s3.repo.add_member(conv_id, user_id, "MEMBER").await;
+    let token = issue_token(&s3.jwt, &s3.clock, user_id)?;
+    let main_sha = sha256_hex(VALID_PNG_BYTES);
+    let thumb_sha_upper = sha256_hex(VALID_JPEG_BYTES).to_ascii_uppercase();
+    let thumb_sha_lower = thumb_sha_upper.to_ascii_lowercase();
+
+    // Act 1: With thumbnail_sha256_hex -> both headers carry 64-lowercase-hex
+    let (st_with_thumb_sha, with_thumb_sha) = send_authed(
+        &s3.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        Some(json!({
+            "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo.png",
+            "declared_size_bytes": VALID_PNG_BYTES.len(), "media_kind": "IMAGE",
+            "sha256_hex": main_sha, "has_thumbnail": true,
+            "thumbnail_size_bytes": VALID_JPEG_BYTES.len(),
+            "thumbnail_sha256_hex": thumb_sha_upper
+        })),
+    )
+    .await?;
+
+    // Act 2: Without thumbnail_sha256_hex -> main carries hex, thumbnail falls back to UNSIGNED-PAYLOAD
+    let (st_no_thumb_sha, no_thumb_sha) = send_authed(
+        &s3.app,
+        Method::POST,
+        "/api/v1/media/presign-upload",
+        &token,
+        Some(json!({
+            "usage_scope": "MESSAGE", "conversation_id": conv_id, "file_name": "photo2.png",
+            "declared_size_bytes": VALID_PNG_BYTES.len(), "media_kind": "IMAGE",
+            "sha256_hex": main_sha, "has_thumbnail": true,
+            "thumbnail_size_bytes": VALID_JPEG_BYTES.len()
+        })),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(st_with_thumb_sha, StatusCode::CREATED);
+    assert_eq!(
+        with_thumb_sha["required_headers"]["x-amz-content-sha256"],
+        main_sha
+    );
+    assert_eq!(
+        with_thumb_sha["thumbnail_required_headers"]["x-amz-content-sha256"],
+        thumb_sha_lower
+    );
+    assert_eq!(st_no_thumb_sha, StatusCode::CREATED);
+    assert_eq!(
+        no_thumb_sha["required_headers"]["x-amz-content-sha256"],
+        main_sha
+    );
+    assert_eq!(
+        no_thumb_sha["thumbnail_required_headers"]["x-amz-content-sha256"],
+        "UNSIGNED-PAYLOAD"
+    );
+    Ok(())
+}
+
+struct S3Harness {
+    app: Router,
+    jwt: AuthJwtState,
+    clock: Arc<FixedClock>,
+    repo: Arc<InMemoryMediaRepository>,
+}
+
+fn build_s3_harness() -> Result<S3Harness, Box<dyn std::error::Error>> {
     let start = Utc
         .with_ymd_and_hms(2026, 11, 22, 12, 0, 0)
         .single()
@@ -177,29 +467,6 @@ async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_n
         path_style: true,
     })?);
     let repo = Arc::new(InMemoryMediaRepository::new());
-    let (user_id, conv_id, media_id) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    repo.add_member(conv_id, user_id, "MEMBER").await;
-    repo.insert_media_object(&NewMediaObject {
-        id: media_id,
-        usage_scope: MediaUsageScope::Message,
-        conversation_id: Some(conv_id),
-        uploader_id: user_id,
-        storage_backend: StorageBackendKind::S3R2,
-        object_key: format!("msg/2026-11-22/{media_id}"),
-        thumbnail_object_key: None,
-        file_name: "report.pdf".to_owned(),
-        declared_size_bytes: 128,
-        sha256_hex: "e".repeat(64),
-        media_kind: MediaKindDto::File,
-        width: None,
-        height: None,
-        expires_at: Some(start + chrono::Duration::days(14)),
-        created_at: start,
-    })
-    .await?;
-    repo.mark_ready(media_id, "application/pdf", 128, start)
-        .await?;
-
     let breaker = Arc::new(CircuitBreaker::with_clock(
         CircuitBreakerConfig::default_for(ExternalService::ObjectStorage),
         Arc::clone(&clock) as Arc<dyn chat_common::clock::Clock>,
@@ -219,26 +486,10 @@ async fn s3_download_url_signs_only_sigv4_disposition_and_content_type_without_n
         media,
         jwt: jwt.clone(),
     });
-    let token = issue_token(&jwt, &clock, user_id)?;
-
-    // Act
-    let (st, json) = send_authed(
-        &app,
-        Method::GET,
-        &format!("/api/v1/media/{media_id}/download-url"),
-        &token,
-        None,
-    )
-    .await?;
-    let url = json["download_url"]
-        .as_str()
-        .ok_or_else(|| "missing download_url".to_owned())?;
-
-    // Assert
-    assert_eq!(st, StatusCode::OK);
-    assert!(url.contains("response-content-disposition="));
-    assert!(url.contains("response-content-type="));
-    assert!(url.contains("X-Amz-Signature="));
-    assert!(!url.to_ascii_lowercase().contains("x-content-type-options"));
-    Ok(())
+    Ok(S3Harness {
+        app,
+        jwt,
+        clock,
+        repo,
+    })
 }

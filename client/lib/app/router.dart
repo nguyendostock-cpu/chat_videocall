@@ -19,6 +19,7 @@ import 'package:chat_client/pages/contacts/contacts_page.dart';
 import 'package:chat_client/pages/e2ee/safety_number_dialog.dart';
 import 'package:chat_client/pages/settings/settings_page.dart';
 import 'package:chat_client/pages/storage/lan_qr_transfer_page.dart';
+import 'package:chat_client/pages/storage/storage_management_page.dart';
 import 'package:chat_client/pages/storage/storage_security_page.dart';
 import 'package:chat_client/shared/routing/app_routes.dart';
 import 'package:chat_client/shared/sdk/sdk_types.dart';
@@ -168,6 +169,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: AppRoutes.storageSecurity,
             name: 'storageSecurity',
             builder: (context, state) => const StorageSecurityPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.storageManagement,
+            name: 'storageManagement',
+            builder: (context, state) => const StorageManagementPage(),
           ),
           GoRoute(
             path: AppRoutes.lanTransfer,

@@ -9,24 +9,12 @@ use crate::transport::{CoreErrorCode, SdkEvent, TransportError};
 
 use super::dispatcher::OutboxDispatcher;
 use super::domain::{
-    EnqueuedMessage, MAX_TEXT_MESSAGE_BYTES, OUTBOX_STATUS_PENDING, PAYLOAD_TYPE_EDIT_MSG,
-    PAYLOAD_TYPE_REVOKE_MSG, PAYLOAD_TYPE_SEND_MEDIA, PAYLOAD_TYPE_SEND_TEXT, SEND_STATUS_SENDING,
-    build_edit_request, build_revoke_request, validate_media_enqueue, validate_non_empty_text,
+    EnqueuedMessage, MAX_TEXT_MESSAGE_BYTES, OUTBOX_STATUS_PENDING, OutboundMediaMeta,
+    PAYLOAD_TYPE_EDIT_MSG, PAYLOAD_TYPE_REVOKE_MSG, PAYLOAD_TYPE_SEND_MEDIA,
+    PAYLOAD_TYPE_SEND_TEXT, SEND_STATUS_SENDING, StagedOutboundMedia, build_edit_request,
+    build_outbound_media_metadata, build_revoke_request, validate_media_enqueue,
+    validate_non_empty_text, validate_staged_media_enqueue,
 };
-
-/// Metadata for an uploaded outbound media attachment persisted into `messages.metadata_json`
-/// at `0 ms` so optimistic previews and bubbles render exact media kind & filename immediately.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutboundMediaMeta {
-    pub media_id: String,
-    pub file_name: String,
-    pub mime_type: String,
-    pub size_bytes: u64,
-    pub width: u32,
-    pub height: u32,
-    pub has_thumbnail: bool,
-    pub local_file_path: Option<String>,
-}
 
 struct OptimisticMessageParams<'a> {
     conv_id: &'a str,
@@ -41,8 +29,19 @@ struct OptimisticMessageParams<'a> {
     now_ms: i64,
 }
 
+struct MediaEnqueueSpec {
+    conv_id: String,
+    sender: String,
+    client_msg_id: String,
+    media: OutboundMediaMeta,
+    wire_media_id: String,
+    caption: Option<String>,
+    reply_to_msg_id: Option<String>,
+    now_ms: i64,
+}
+
 impl OutboxDispatcher {
-    /// Generates a `UUIDv7` `client_msg_id`, persists an optimistic `SENDING` message row plus a
+    /// Generates a `UUIDv7` `client_msg_id`, persists an optimistic `SENDING` text message plus a
     /// `PENDING` `outbox_queue` entry, and emits `SdkEvent::MessageUpserted`.
     pub async fn enqueue_text_message(
         &self,
@@ -56,7 +55,6 @@ impl OutboxDispatcher {
         validate_non_empty_text(&body, "message body_text must not be empty", |len| {
             format!("message body_text ({len} bytes) exceeds {MAX_TEXT_MESSAGE_BYTES} byte limit")
         })?;
-
         let client_msg_id = Uuid::now_v7().to_string();
         let current_epoch = self.current_room_epoch(&conv_id).await?;
         let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &body).await?;
@@ -96,8 +94,7 @@ impl OutboxDispatcher {
         .await
     }
 
-    /// Enqueues an already-uploaded media message (`media_id` confirmed via `/complete`) with
-    /// structured [`OutboundMediaMeta`] and optional caption (never storing 25 MiB blobs in `SQLite`).
+    /// Enqueues an already-uploaded media message (`media_id` confirmed via `/complete`).
     pub async fn enqueue_media_message(
         &self,
         conversation_id: impl Into<String>,
@@ -107,50 +104,62 @@ impl OutboxDispatcher {
         reply_to_msg_id: Option<String>,
         now_ms: i64,
     ) -> Result<EnqueuedMessage, TransportError> {
-        let (conv_id, sender) = (conversation_id.into(), sender_id.into());
         validate_media_enqueue(&media.media_id, caption.as_deref())?;
-
-        let client_msg_id = Uuid::now_v7().to_string();
-        let current_epoch = self.current_room_epoch(&conv_id).await?;
-        let raw_caption = caption.clone().unwrap_or_default();
-        let (wire_body, wire_ciphertext) = self.prepare_wire_body(&conv_id, &raw_caption).await?;
-        let metadata_json = build_outbound_media_metadata(&media, !wire_ciphertext.is_empty());
-        let local_file_path = media.local_file_path;
-        let media_id = media.media_id;
-
-        let req = proto::SendMessageRequest {
-            conversation_id: conv_id.clone(),
-            client_msg_id: client_msg_id.clone(),
-            msg_type: proto::MessageType::Media as i32,
-            body_text: wire_body,
-            media_id: media_id.clone(),
-            reply_to_msg_id: reply_to_msg_id.clone().unwrap_or_default(),
-            e2ee_ciphertext: wire_ciphertext,
-        };
-        let msg = build_optimistic_message(OptimisticMessageParams {
-            conv_id: &conv_id,
-            client_msg_id: &client_msg_id,
-            current_epoch,
-            sender_id: sender,
-            msg_type: "MEDIA",
-            body_text: caption,
-            media_id: Some(media_id),
+        let wire_media_id = media.media_id.clone();
+        self.enqueue_media_inner(MediaEnqueueSpec {
+            conv_id: conversation_id.into(),
+            sender: sender_id.into(),
+            client_msg_id: Uuid::now_v7().to_string(),
+            media,
+            wire_media_id,
+            caption,
             reply_to_msg_id,
-            metadata_json,
             now_ms,
-        });
-        self.persist_optimistic_and_outbox(
-            msg,
-            PAYLOAD_TYPE_SEND_MEDIA,
-            req.encode_to_vec(),
-            local_file_path,
-            now_ms,
-        )
+        })
         .await
     }
 
-    /// Enqueues an `EditMessageRequest` populated with `(timeline_epoch, seq_id, created_at_ms)`
-    /// read from `SQLite` so the server hits the partitioned primary key directly (`BLK-G2-03`).
+    /// Enqueues an offline-first locally staged `SEND_MEDIA` message at `0 ms` (`req.media_id = ""`,
+    /// `local_file_path = Some(staged_file_path)`) for asynchronous upload in `drain_ready`.
+    pub async fn enqueue_staged_media_message(
+        &self,
+        conversation_id: impl Into<String>,
+        sender_id: impl Into<String>,
+        staged: StagedOutboundMedia,
+        caption: Option<String>,
+        reply_to_msg_id: Option<String>,
+        now_ms: i64,
+    ) -> Result<EnqueuedMessage, TransportError> {
+        validate_staged_media_enqueue(
+            &staged.client_msg_id,
+            &staged.staged_file_path,
+            caption.as_deref(),
+        )?;
+        let client_msg_id = staged.client_msg_id;
+        let media = OutboundMediaMeta {
+            media_id: client_msg_id.clone(),
+            file_name: staged.file_name,
+            mime_type: staged.mime_type,
+            size_bytes: staged.size_bytes,
+            width: staged.width,
+            height: staged.height,
+            has_thumbnail: staged.has_thumbnail,
+            local_file_path: Some(staged.staged_file_path),
+        };
+        self.enqueue_media_inner(MediaEnqueueSpec {
+            conv_id: conversation_id.into(),
+            sender: sender_id.into(),
+            client_msg_id,
+            media,
+            wire_media_id: String::new(),
+            caption,
+            reply_to_msg_id,
+            now_ms,
+        })
+        .await
+    }
+
+    /// Enqueues an `EditMessageRequest` populated with `(timeline_epoch, seq_id, created_at_ms)`.
     pub async fn enqueue_edit_message(
         &self,
         conversation_id: impl Into<String>,
@@ -166,25 +175,20 @@ impl OutboxDispatcher {
         validate_non_empty_text(&new_body, "edited message body must not be empty", |_| {
             format!("edited body exceeds {MAX_TEXT_MESSAGE_BYTES} byte limit")
         })?;
-
         let target = self
             .storage
             .reader()
             .get_message_by_server_id(&conv_id, &srv_id)
             .await?
             .ok_or_else(|| {
-                TransportError::new(
-                    CoreErrorCode::NotFound,
-                    "cannot edit message: not found in local SQLite",
-                )
+                TransportError::new(CoreErrorCode::NotFound, "edit target not found in SQLite")
             })?;
         let req = build_edit_request(&target, srv_id, new_body)?;
         self.enqueue_mutation_op(conv_id, PAYLOAD_TYPE_EDIT_MSG, req.encode_to_vec(), now_ms)
             .await
     }
 
-    /// Enqueues a `RevokeMessageRequest` populated with `(timeline_epoch, seq_id, created_at_ms)`
-    /// read from `SQLite` (`BLK-G2-03`).
+    /// Enqueues a `RevokeMessageRequest` populated with `(timeline_epoch, seq_id, created_at_ms)`.
     pub async fn enqueue_revoke_message(
         &self,
         conversation_id: impl Into<String>,
@@ -198,10 +202,7 @@ impl OutboxDispatcher {
             .get_message_by_server_id(&conv_id, &srv_id)
             .await?
             .ok_or_else(|| {
-                TransportError::new(
-                    CoreErrorCode::NotFound,
-                    "cannot revoke message: not found in local SQLite",
-                )
+                TransportError::new(CoreErrorCode::NotFound, "revoke target not found in SQLite")
             })?;
         let req = build_revoke_request(&target, srv_id)?;
         self.enqueue_mutation_op(
@@ -229,6 +230,49 @@ impl OutboxDispatcher {
                 .await?;
         }
         Ok(updated)
+    }
+
+    async fn enqueue_media_inner(
+        &self,
+        spec: MediaEnqueueSpec,
+    ) -> Result<EnqueuedMessage, TransportError> {
+        let current_epoch = self.current_room_epoch(&spec.conv_id).await?;
+        let raw_caption = spec.caption.clone().unwrap_or_default();
+        let (wire_body, wire_ciphertext) =
+            self.prepare_wire_body(&spec.conv_id, &raw_caption).await?;
+        let metadata_json = build_outbound_media_metadata(&spec.media, !wire_ciphertext.is_empty());
+        let local_file_path = spec.media.local_file_path;
+        let display_media_id = spec.media.media_id;
+
+        let req = proto::SendMessageRequest {
+            conversation_id: spec.conv_id.clone(),
+            client_msg_id: spec.client_msg_id.clone(),
+            msg_type: proto::MessageType::Media as i32,
+            body_text: wire_body,
+            media_id: spec.wire_media_id,
+            reply_to_msg_id: spec.reply_to_msg_id.clone().unwrap_or_default(),
+            e2ee_ciphertext: wire_ciphertext,
+        };
+        let msg = build_optimistic_message(OptimisticMessageParams {
+            conv_id: &spec.conv_id,
+            client_msg_id: &spec.client_msg_id,
+            current_epoch,
+            sender_id: spec.sender,
+            msg_type: "MEDIA",
+            body_text: spec.caption,
+            media_id: Some(display_media_id),
+            reply_to_msg_id: spec.reply_to_msg_id,
+            metadata_json,
+            now_ms: spec.now_ms,
+        });
+        self.persist_optimistic_and_outbox(
+            msg,
+            PAYLOAD_TYPE_SEND_MEDIA,
+            req.encode_to_vec(),
+            local_file_path,
+            spec.now_ms,
+        )
+        .await
     }
 
     async fn persist_optimistic_and_outbox(
@@ -327,26 +371,6 @@ impl OutboxDispatcher {
         }
         Ok((plaintext.to_owned(), Vec::new()))
     }
-}
-
-fn build_outbound_media_metadata(media: &OutboundMediaMeta, is_e2ee: bool) -> String {
-    let mut map = serde_json::Map::new();
-    map.insert(
-        "media".to_owned(),
-        serde_json::json!({
-            "media_id": media.media_id,
-            "file_name": media.file_name,
-            "mime_type": media.mime_type,
-            "size_bytes": media.size_bytes,
-            "width": media.width,
-            "height": media.height,
-            "has_thumbnail": media.has_thumbnail,
-        }),
-    );
-    if is_e2ee {
-        map.insert("e2ee".to_owned(), serde_json::Value::Bool(true));
-    }
-    serde_json::Value::Object(map).to_string()
 }
 
 fn build_optimistic_message(p: OptimisticMessageParams<'_>) -> NewMessageRecord {

@@ -14,14 +14,14 @@ use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::storage::{
-    ConversationMemberRow, ConversationRow, IncrementalVacuumStepStats, MaintenanceStats,
-    MediaCacheRow, NewMessageRecord, NewOutboxItem, StorageError, SyncStateRow, UserCacheRecord,
-    WalCheckpointStats,
+    ConversationMemberRow, ConversationRow, NewMessageRecord, NewOutboxItem, StorageError,
+    SyncStateRow, UserCacheRecord,
 };
 
 pub use commands::{
-    DEFAULT_AUTO_CHECKPOINT_WRITES, DEFAULT_BATCH_CHUNK_SIZE, DEFAULT_INCREMENTAL_VACUUM_PAGES,
-    DEFAULT_WRITER_QUEUE_CAPACITY, MAX_BATCH_CHUNK_SIZE, MIN_BATCH_CHUNK_SIZE, WriteBatchConfig,
+    CancelledOutboxItem, DEFAULT_AUTO_CHECKPOINT_WRITES, DEFAULT_BATCH_CHUNK_SIZE,
+    DEFAULT_INCREMENTAL_VACUUM_PAGES, DEFAULT_WRITER_QUEUE_CAPACITY, MAX_BATCH_CHUNK_SIZE,
+    MIN_BATCH_CHUNK_SIZE, WriteBatchConfig,
 };
 
 use commands::WriteCommand;
@@ -46,13 +46,10 @@ impl fmt::Debug for SqliteWriterHandle {
 impl SqliteWriterHandle {
     /// Spawns the dedicated Single-Writer OS thread owning `conn`.
     pub fn spawn(conn: Connection, config: WriteBatchConfig) -> Result<Self, StorageError> {
-        let capacity = config.queue_capacity.max(1);
-        let (tx, rx) = mpsc::channel::<WriteCommand>(capacity);
-
+        let (tx, rx) = mpsc::channel::<WriteCommand>(config.queue_capacity.max(1));
         thread::Builder::new()
             .name("core-sdk-sqlite-writer".to_owned())
             .spawn(move || writer_thread_loop(conn, rx, config))?;
-
         Ok(Self { tx, config })
     }
 
@@ -131,29 +128,23 @@ impl SqliteWriterHandle {
 
     /// Inserts a single message inside a `BEGIN IMMEDIATE` transaction, returning `local_rowid`.
     pub async fn insert_message(&self, msg: NewMessageRecord) -> Result<i64, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::InsertMessage {
+        self.call(|reply| WriteCommand::InsertMessage {
             msg: Box::new(msg),
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
-    /// Inserts or upserts a batch of messages chunked into `500..=1_000` rows per `BEGIN IMMEDIATE`
-    /// transaction, returning the total number of rows processed.
+    /// Inserts or upserts a batch of messages chunked into `500..=1_000` rows per transaction.
     pub async fn upsert_messages_batch(
         &self,
         messages: Vec<NewMessageRecord>,
     ) -> Result<usize, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpsertMessagesBatch { messages, reply })
-            .await?;
-        recv_reply(rx).await
+        self.call(|reply| WriteCommand::UpsertMessagesBatch { messages, reply })
+            .await
     }
 
-    /// Transitions a locally created optimistic message to `SENT` once the server assigns
-    /// `(server_msg_id, timeline_epoch, seq_id)`.
+    /// Transitions a locally created optimistic message to `SENT`.
     pub async fn ack_optimistic_message(
         &self,
         conversation_id: impl Into<String>,
@@ -162,21 +153,23 @@ impl SqliteWriterHandle {
         timeline_epoch: i64,
         seq_id: i64,
     ) -> Result<bool, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::AckOptimisticMessage {
-            conversation_id: conversation_id.into(),
-            client_msg_id: client_msg_id.into(),
-            server_msg_id: server_msg_id.into(),
+        let (cid, cli, srv) = (
+            conversation_id.into(),
+            client_msg_id.into(),
+            server_msg_id.into(),
+        );
+        self.call(|reply| WriteCommand::AckOptimisticMessage {
+            conversation_id: cid,
+            client_msg_id: cli,
+            server_msg_id: srv,
             timeline_epoch,
             seq_id,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
-    /// Updates a message body, `edited_at_ms`, and optional `metadata_json`, triggering
-    /// `trg_messages_au` to refresh or clear `FTS5`.
+    /// Updates a message body, `edited_at_ms`, and optional `metadata_json`.
     pub async fn edit_message(
         &self,
         conversation_id: impl Into<String>,
@@ -185,67 +178,57 @@ impl SqliteWriterHandle {
         edited_at_ms: i64,
         new_metadata_json: Option<String>,
     ) -> Result<bool, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::EditMessage {
-            conversation_id: conversation_id.into(),
-            server_msg_id: server_msg_id.into(),
+        let (cid, srv) = (conversation_id.into(), server_msg_id.into());
+        self.call(|reply| WriteCommand::EditMessage {
+            conversation_id: cid,
+            server_msg_id: srv,
             new_body_text,
             edited_at_ms,
             new_metadata_json,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
-    /// Marks a message revoked (`revoked_at_ms` non-NULL), triggering `trg_messages_au` to remove
-    /// it from `fts_messages`.
+    /// Marks a message revoked (`revoked_at_ms` non-NULL).
     pub async fn revoke_message(
         &self,
         conversation_id: impl Into<String>,
         server_msg_id: impl Into<String>,
         revoked_at_ms: i64,
     ) -> Result<bool, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::RevokeMessage {
-            conversation_id: conversation_id.into(),
-            server_msg_id: server_msg_id.into(),
+        let (cid, srv) = (conversation_id.into(), server_msg_id.into());
+        self.call(|reply| WriteCommand::RevokeMessage {
+            conversation_id: cid,
+            server_msg_id: srv,
             revoked_at_ms,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
     /// Idempotently inserts a timeline marker (`SYSTEM_SYNC_GAP` or `SYSTEM_EPOCH_RESET`).
-    ///
-    /// Returns `Ok(true)` if inserted, `Ok(false)` if already present (`uq_messages_markers`),
-    /// or `Err` if `chk_messages_marker_seq` (`seq_id IS NOT NULL` for `seq_sub_order = 1`) fails.
     pub async fn insert_timeline_marker(
         &self,
         marker: NewMessageRecord,
     ) -> Result<bool, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::InsertTimelineMarker {
+        self.call(|reply| WriteCommand::InsertTimelineMarker {
             marker: Box::new(marker),
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
     /// Enqueues an offline outbox operation into `outbox_queue`.
     pub async fn enqueue_outbox(&self, item: NewOutboxItem) -> Result<i64, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::EnqueueOutbox {
+        self.call(|reply| WriteCommand::EnqueueOutbox {
             item: Box::new(item),
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
-    /// Updates retry state/status of an outbox entry (e.g. `FAILED_PERMANENT` on HTTP `403`).
+    /// Updates retry state/status of an outbox entry.
     pub async fn update_outbox_state(
         &self,
         client_msg_id: impl Into<String>,
@@ -254,17 +237,16 @@ impl SqliteWriterHandle {
         next_retry_at_ms: i64,
         last_error_code: Option<String>,
     ) -> Result<bool, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpdateOutboxState {
-            client_msg_id: client_msg_id.into(),
-            status: status.into(),
+        let (client_msg_id, status) = (client_msg_id.into(), status.into());
+        self.call(|reply| WriteCommand::UpdateOutboxState {
+            client_msg_id,
+            status,
             attempt_count,
             next_retry_at_ms,
             last_error_code,
             reply,
         })
-        .await?;
-        recv_reply(rx).await
+        .await
     }
 
     /// Deletes a completed outbox entry by `client_msg_id`.
@@ -272,93 +254,54 @@ impl SqliteWriterHandle {
         &self,
         client_msg_id: impl Into<String>,
     ) -> Result<bool, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::DeleteOutboxItem {
-            client_msg_id: client_msg_id.into(),
-            reply,
-        })
-        .await?;
-        recv_reply(rx).await
-    }
-
-    /// Upserts a local media cache metadata row into `media_cache`.
-    pub async fn upsert_media_cache(&self, media: MediaCacheRow) -> Result<(), StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::UpsertMediaCache {
-            media: Box::new(media),
-            reply,
-        })
-        .await?;
-        recv_reply(rx).await
-    }
-
-    /// Marks evicted `media_cache` entries as `NOT_DOWNLOADED` and clears local/thumbnail paths
-    /// while preserving all messages and conversation history (`US-031` AC#3).
-    pub async fn evict_media_cache_entries(
-        &self,
-        media_ids: Vec<String>,
-    ) -> Result<usize, StorageError> {
-        let (reply, rx) = oneshot::channel();
-        self.send_cmd(WriteCommand::EvictMediaCacheEntries { media_ids, reply })
-            .await?;
-        recv_reply(rx).await
-    }
-
-    /// Runs `PRAGMA wal_checkpoint(PASSIVE)` on the writer connection.
-    pub async fn checkpoint_passive(&self) -> Result<WalCheckpointStats, StorageError> {
-        self.call(|reply| WriteCommand::CheckpointPassive { reply })
-            .await
-    }
-
-    /// Runs idle maintenance: `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA incremental_vacuum(N)`.
-    pub async fn run_idle_maintenance(
-        &self,
-        vacuum_pages: u32,
-    ) -> Result<MaintenanceStats, StorageError> {
-        self.call(|reply| WriteCommand::RunIdleMaintenance {
-            vacuum_pages,
+        let client_msg_id = client_msg_id.into();
+        self.call(|reply| WriteCommand::DeleteOutboxItem {
+            client_msg_id,
             reply,
         })
         .await
     }
 
-    /// Runs a single short `PRAGMA incremental_vacuum(pages)` step (with optional `TRUNCATE`
-    /// checkpoint) so callers can yield between steps and abort on active calls (`MED-W51-04`).
-    pub async fn run_incremental_vacuum_step(
-        &self,
-        pages: u32,
-        run_checkpoint: bool,
-    ) -> Result<IncrementalVacuumStepStats, StorageError> {
-        self.call(|reply| WriteCommand::RunIncrementalVacuumStep {
-            pages,
-            run_checkpoint,
-            reply,
-        })
-        .await
-    }
-
-    /// Runs the idempotent cold-start legacy preview self-heal once per database (`Sub-Wave 5.1A`).
-    pub async fn heal_legacy_conversation_previews(
-        &self,
-        current_user_id: Option<String>,
-    ) -> Result<usize, StorageError> {
-        self.call(|reply| WriteCommand::HealLegacyConversationPreviews {
-            current_user_id,
-            reply,
-        })
-        .await
-    }
-
-    /// Recomputes `conversations.last_message_preview` from the latest stored message in `conversation_id`.
-    pub async fn refresh_conversation_preview(
+    /// Atomically binds a confirmed server `media_id` to `messages` and `outbox_queue` (clearing
+    /// `local_file_path` so WS retries never re-upload) and removes the temp `media_cache` row.
+    pub async fn bind_uploaded_media_to_outbox(
         &self,
         conversation_id: impl Into<String>,
+        client_msg_id: impl Into<String>,
+        media_id: impl Into<String>,
+        metadata_json: impl Into<String>,
+        payload_blob: Vec<u8>,
+    ) -> Result<bool, StorageError> {
+        let (cid, cli, mid, meta) = (
+            conversation_id.into(),
+            client_msg_id.into(),
+            media_id.into(),
+            metadata_json.into(),
+        );
+        self.call(|reply| WriteCommand::BindUploadedMediaToOutbox {
+            conversation_id: cid,
+            client_msg_id: cli,
+            media_id: mid,
+            metadata_json: meta,
+            payload_blob,
+            reply,
+        })
+        .await
+    }
+
+    /// Atomically cancels a pending outbox item, deletes its uncommitted message (`seq_id IS NULL`)
+    /// + temp `media_cache`, and recomputes `conversations.last_message_preview` (`None` if empty).
+    pub async fn cancel_pending_outbox_message(
+        &self,
+        client_msg_id: impl Into<String>,
         current_user_id: Option<String>,
-    ) -> Result<Option<String>, StorageError> {
-        let conversation_id = conversation_id.into();
-        self.call(|reply| WriteCommand::RefreshConversationPreview {
-            conversation_id,
+        payload_type_filter: Option<String>,
+    ) -> Result<Option<CancelledOutboxItem>, StorageError> {
+        let client_msg_id = client_msg_id.into();
+        self.call(|reply| WriteCommand::CancelPendingOutboxMessage {
+            client_msg_id,
             current_user_id,
+            payload_type_filter,
             reply,
         })
         .await
@@ -374,20 +317,12 @@ impl SqliteWriterHandle {
         build: impl FnOnce(oneshot::Sender<Result<T, StorageError>>) -> WriteCommand,
     ) -> Result<T, StorageError> {
         let (reply, rx) = oneshot::channel();
-        self.send_cmd(build(reply)).await?;
-        recv_reply(rx).await
-    }
-
-    async fn send_cmd(&self, cmd: WriteCommand) -> Result<(), StorageError> {
         self.tx
-            .send(cmd)
+            .send(build(reply))
             .await
-            .map_err(|_| StorageError::WriterClosed)
+            .map_err(|_| StorageError::WriterClosed)?;
+        rx.await.map_err(|_| StorageError::WriterClosed)?
     }
-}
-
-async fn recv_reply<T>(rx: oneshot::Receiver<Result<T, StorageError>>) -> Result<T, StorageError> {
-    rx.await.map_err(|_| StorageError::WriterClosed)?
 }
 
 #[cfg(test)]

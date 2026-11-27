@@ -9,16 +9,28 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 class MediaPickerChannel {
  public:
-  MediaPickerChannel(flutter::BinaryMessenger* messenger, HWND window_handle);
+  MediaPickerChannel(flutter::BinaryMessenger* messenger,
+                     HWND window_handle,
+                     HWND drop_view_handle = nullptr);
   ~MediaPickerChannel();
 
   MediaPickerChannel(const MediaPickerChannel&) = delete;
   MediaPickerChannel& operator=(const MediaPickerChannel&) = delete;
 
+  bool HandleWindowMessage(UINT message, WPARAM wparam, LPARAM lparam);
+
+  void NotifyDragEntered();
+  void NotifyDragExited();
+  void DispatchDroppedPaths(const std::vector<std::wstring>& paths);
+
  private:
+  class OleDropTarget;
+
   void HandlePickerMethod(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
@@ -42,6 +54,10 @@ class MediaPickerChannel {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   HWND hwnd_ = nullptr;
+  HWND drop_target_hwnd_ = nullptr;
+  bool ole_initialized_ = false;
+  bool drop_registered_ = false;
+  OleDropTarget* drop_target_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> picker_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> actions_channel_;
 };

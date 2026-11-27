@@ -1,6 +1,6 @@
-//! Disk-streaming HTTP/2 PUT/GET I/O (`<= 64 KiB` chunks), throttled progress reporting
-//! (`>= 128 KiB` or `>= 100 ms`), `watch`-based transfer cancellation, and sandbox file staging
-//! (`ATT-04`, `ATT-06`, `ATT-08`, `BLK-W51-03`).
+//! Disk-streaming HTTP/2 PUT/GET I/O (`<= 64 KiB` chunks), streaming `Sha256` digest verification,
+//! throttled progress reporting (`>= 128 KiB` or `>= 100 ms`), and `watch`-based transfer
+//! cancellation (`ATT-04`, `ATT-08`, `ATT-11`, Wave 5.2 `M2`).
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
+use sha2::{Digest as _, Sha256};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
@@ -20,9 +21,7 @@ use crate::transport::{CoreErrorCode, MediaTransferState, TransportError};
 use super::origin_auth::maybe_gateway_bearer_header;
 use super::{MediaTransferService, STREAM_CHUNK_BYTES};
 
-/// Minimum byte delta between consecutive `InProgress` progress events (`128 KiB`).
 pub(super) const PROGRESS_MIN_DELTA_BYTES: u64 = 128 * 1024;
-/// Minimum wall-clock interval between consecutive `InProgress` progress events (`100 ms`).
 pub(super) const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Thread-safe cancellation registry backed purely by `tokio::sync::watch` (`0` extra crates).
@@ -32,43 +31,37 @@ pub(super) struct TransferCancelRegistry {
 }
 
 impl TransferCancelRegistry {
-    pub(super) fn register(
-        &self,
-        transfer_id: &str,
-    ) -> (watch::Receiver<bool>, TransferCancelGuard) {
+    pub(super) fn register(&self, id: &str) -> (watch::Receiver<bool>, TransferCancelGuard) {
         let (tx, rx) = watch::channel(false);
         if let Ok(mut guard) = self.tokens.lock() {
-            guard.insert(transfer_id.to_owned(), tx);
+            guard.insert(id.to_owned(), tx);
         }
         (
             rx,
             TransferCancelGuard {
                 registry: self.clone(),
-                transfer_id: transfer_id.to_owned(),
+                transfer_id: id.to_owned(),
             },
         )
     }
 
-    pub(super) fn cancel(&self, transfer_id: &str) -> bool {
+    pub(super) fn cancel(&self, id: &str) -> bool {
         let Ok(guard) = self.tokens.lock() else {
             return false;
         };
-        if let Some(tx) = guard.get(transfer_id) {
+        guard.get(id).is_some_and(|tx| {
             let _ = tx.send(true);
             true
-        } else {
-            false
-        }
+        })
     }
 
-    fn unregister(&self, transfer_id: &str) {
+    fn unregister(&self, id: &str) {
         if let Ok(mut guard) = self.tokens.lock() {
-            guard.remove(transfer_id);
+            guard.remove(id);
         }
     }
 }
 
-/// RAII guard removing a transfer entry from [`TransferCancelRegistry`] on completion/abort.
 pub(super) struct TransferCancelGuard {
     registry: TransferCancelRegistry,
     transfer_id: String,
@@ -95,16 +88,14 @@ impl ProgressThrottle {
 
     fn should_emit(&mut self, transferred: u64, total: u64) -> bool {
         let now = Instant::now();
-        let reached_end = total > 0 && transferred >= total;
-        let enough_bytes = transferred.saturating_sub(self.last_bytes) >= PROGRESS_MIN_DELTA_BYTES;
-        let enough_time = now.duration_since(self.last_emit) >= PROGRESS_MIN_INTERVAL;
-        if reached_end || enough_bytes || enough_time {
+        let hit = (total > 0 && transferred >= total)
+            || transferred.saturating_sub(self.last_bytes) >= PROGRESS_MIN_DELTA_BYTES
+            || now.duration_since(self.last_emit) >= PROGRESS_MIN_INTERVAL;
+        if hit {
             self.last_bytes = transferred;
             self.last_emit = now;
-            true
-        } else {
-            false
         }
+        hit
     }
 }
 
@@ -133,13 +124,9 @@ pub(super) async fn stream_put_file(
     {
         headers.insert(AUTHORIZATION, bearer);
     }
-
-    let file = File::open(file_path).await.map_err(|err| {
-        TransportError::new(
-            CoreErrorCode::InvalidInput,
-            format!("cannot open file for streaming PUT: {err}"),
-        )
-    })?;
+    let file = File::open(file_path)
+        .await
+        .map_err(|e| err_code(CoreErrorCode::InvalidInput, format!("open PUT: {e}")))?;
 
     svc.emit_progress(
         media_id,
@@ -148,7 +135,6 @@ pub(super) async fn stream_put_file(
         MediaTransferState::InProgress,
         None,
     );
-
     let state = PutStreamState {
         file,
         cancel_rx: cancel_rx.clone(),
@@ -159,7 +145,6 @@ pub(super) async fn stream_put_file(
         throttle: ProgressThrottle::new(),
     };
     let stream = futures_util::stream::try_unfold(state, read_next_put_chunk);
-
     let resp = svc
         .stream_client
         .put(upload_url)
@@ -168,15 +153,12 @@ pub(super) async fn stream_put_file(
         .body(reqwest::Body::wrap_stream(stream))
         .send()
         .await
-        .map_err(|err| map_put_transport_error(&err, *cancel_rx.borrow()))?;
+        .map_err(|e| map_put_transport_error(&e, *cancel_rx.borrow()))?;
 
     if !resp.status().is_success() {
-        return Err(TransportError::new(
+        return Err(err_code(
             CoreErrorCode::from_http_status(resp.status().as_u16()),
-            format!(
-                "presigned upload rejected with HTTP {}",
-                resp.status().as_u16()
-            ),
+            format!("presigned upload HTTP {}", resp.status().as_u16()),
         ));
     }
     svc.emit_progress(
@@ -217,6 +199,8 @@ async fn read_next_put_chunk(
     Ok(Some((Bytes::from(buf), st)))
 }
 
+/// Streams HTTP GET body directly to `dest_part_path` in `<= 64 KiB` chunks while computing
+/// incremental `Sha256`, returning `(bytes_written, lowercase_sha256_hex)`.
 pub(super) async fn stream_get_to_disk(
     svc: &MediaTransferService,
     media_id: &str,
@@ -225,34 +209,36 @@ pub(super) async fn stream_get_to_disk(
     expected_total: u64,
     max_bytes: u64,
     cancel_rx: watch::Receiver<bool>,
-) -> Result<u64, TransportError> {
+) -> Result<(u64, String), TransportError> {
     if *cancel_rx.borrow() {
         return Err(cancelled_error("download"));
     }
     let resp = send_download_request(svc, download_url).await?;
-    let mut out_file = File::create(dest_part_path).await.map_err(|err| {
-        TransportError::new(
-            CoreErrorCode::Internal,
-            format!("failed to create download temp file: {err}"),
-        )
-    })?;
-
+    let mut out_file = File::create(dest_part_path)
+        .await
+        .map_err(|e| err_code(CoreErrorCode::Internal, format!("create part: {e}")))?;
     let mut stream = resp.bytes_stream();
-    let mut written = 0_u64;
-    let mut throttle = ProgressThrottle::new();
+    let (mut written, mut hasher, mut throttle) = (0_u64, Sha256::new(), ProgressThrottle::new());
 
     while let Some(chunk_res) = stream.next().await {
         if *cancel_rx.borrow() {
             return Err(cancelled_error("download"));
         }
-        let chunk = chunk_res.map_err(|err| {
-            TransportError::new(
+        let chunk = chunk_res.map_err(|e| {
+            err_code(
                 CoreErrorCode::ServiceUnavailable,
-                format!("media stream read error: {err}"),
+                format!("stream read: {e}"),
             )
         })?;
-        written =
-            write_bounded_chunk(&mut out_file, &chunk, written, max_bytes, &cancel_rx).await?;
+        written = write_bounded_chunk(
+            &mut out_file,
+            &mut hasher,
+            &chunk,
+            written,
+            max_bytes,
+            &cancel_rx,
+        )
+        .await?;
         let total = expected_total.max(written);
         if throttle.should_emit(written, total) {
             svc.emit_progress(
@@ -264,14 +250,11 @@ pub(super) async fn stream_get_to_disk(
             );
         }
     }
-
-    out_file.flush().await.map_err(|err| {
-        TransportError::new(
-            CoreErrorCode::Internal,
-            format!("failed to flush downloaded media file: {err}"),
-        )
-    })?;
-    Ok(written)
+    out_file
+        .flush()
+        .await
+        .map_err(|e| err_code(CoreErrorCode::Internal, format!("flush: {e}")))?;
+    Ok((written, hex::encode(hasher.finalize())))
 }
 
 async fn send_download_request(
@@ -282,25 +265,24 @@ async fn send_download_request(
     if let Some(bearer) = maybe_gateway_bearer_header(&svc.http, download_url).await? {
         req = req.header(AUTHORIZATION, bearer);
     }
-    let resp = req.send().await.map_err(|err| {
-        let code = if err.is_timeout() || err.is_connect() {
+    let resp = req.send().await.map_err(|e| {
+        let code = if e.is_timeout() || e.is_connect() {
             CoreErrorCode::ServiceUnavailable
         } else {
             CoreErrorCode::Internal
         };
-        TransportError::new(code, format!("streaming media GET failed: {err}"))
+        err_code(code, format!("streaming media GET failed: {e}"))
     })?;
-
     if resp.status() == reqwest::StatusCode::GONE {
-        return Err(TransportError::new(
+        return Err(err_code(
             CoreErrorCode::MediaExpired,
             "media expired during download",
         ));
     }
     if !resp.status().is_success() {
-        return Err(TransportError::new(
+        return Err(err_code(
             CoreErrorCode::from_http_status(resp.status().as_u16()),
-            format!("media download failed with HTTP {}", resp.status().as_u16()),
+            format!("media download HTTP {}", resp.status().as_u16()),
         ));
     }
     Ok(resp)
@@ -308,6 +290,7 @@ async fn send_download_request(
 
 async fn write_bounded_chunk(
     out_file: &mut File,
+    hasher: &mut Sha256,
     chunk: &[u8],
     mut written: u64,
     max_bytes: u64,
@@ -317,22 +300,50 @@ async fn write_bounded_chunk(
         if *cancel_rx.borrow() {
             return Err(cancelled_error("download"));
         }
-        let next_written = written.saturating_add(u64::try_from(slice.len()).unwrap_or(0));
-        if next_written > max_bytes {
-            return Err(TransportError::new(
+        let next = written.saturating_add(u64::try_from(slice.len()).unwrap_or(0));
+        if next > max_bytes {
+            return Err(err_code(
                 CoreErrorCode::PayloadTooLarge,
-                format!("downloaded media exceeded {max_bytes} byte ceiling"),
+                format!("exceeded {max_bytes} B"),
             ));
         }
-        out_file.write_all(slice).await.map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::Internal,
-                format!("failed to write media chunk to disk: {err}"),
-            )
-        })?;
-        written = next_written;
+        hasher.update(slice);
+        out_file
+            .write_all(slice)
+            .await
+            .map_err(|e| err_code(CoreErrorCode::Internal, format!("write: {e}")))?;
+        written = next;
     }
     Ok(written)
+}
+
+pub(super) async fn stream_copy_to_part(src: &Path, dst_part: &Path) -> Result<(), TransportError> {
+    let mut reader = File::open(src)
+        .await
+        .map_err(|e| err_code(CoreErrorCode::InvalidInput, format!("open src: {e}")))?;
+    let mut writer = File::create(dst_part)
+        .await
+        .map_err(|e| err_code(CoreErrorCode::Internal, format!("create part: {e}")))?;
+    let mut buf = vec![0_u8; STREAM_CHUNK_BYTES];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .await
+            .map_err(|e| err_code(CoreErrorCode::Internal, format!("read: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if let Some(chunk) = buf.get(..n) {
+            writer
+                .write_all(chunk)
+                .await
+                .map_err(|e| err_code(CoreErrorCode::Internal, format!("write: {e}")))?;
+        }
+    }
+    writer
+        .flush()
+        .await
+        .map_err(|e| err_code(CoreErrorCode::Internal, format!("flush: {e}")))
 }
 
 pub(super) fn sanitize_cache_filename(name: &str) -> String {
@@ -349,22 +360,14 @@ pub(super) fn sanitize_cache_filename(name: &str) -> String {
 }
 
 fn build_presigned_headers(
-    required_headers: &HashMap<String, String>,
+    required: &HashMap<String, String>,
 ) -> Result<HeaderMap, TransportError> {
     let mut headers = HeaderMap::new();
-    for (k, v) in required_headers {
-        let name = HeaderName::from_bytes(k.as_bytes()).map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::InvalidInput,
-                format!("invalid presigned header name {k}: {err}"),
-            )
-        })?;
-        let val = HeaderValue::from_str(v).map_err(|err| {
-            TransportError::new(
-                CoreErrorCode::InvalidInput,
-                format!("invalid presigned header value: {err}"),
-            )
-        })?;
+    for (k, v) in required {
+        let name = HeaderName::from_bytes(k.as_bytes())
+            .map_err(|e| err_code(CoreErrorCode::InvalidInput, format!("bad header {k}: {e}")))?;
+        let val = HeaderValue::from_str(v)
+            .map_err(|e| err_code(CoreErrorCode::InvalidInput, format!("bad header val: {e}")))?;
         headers.insert(name, val);
     }
     Ok(headers)
@@ -379,12 +382,13 @@ fn map_put_transport_error(err: &reqwest::Error, cancelled: bool) -> TransportEr
     } else {
         CoreErrorCode::Internal
     };
-    TransportError::new(code, format!("streaming media PUT failed: {err}"))
+    err_code(code, format!("streaming media PUT failed: {err}"))
 }
 
-fn cancelled_error(direction: &str) -> TransportError {
-    TransportError::new(
-        CoreErrorCode::Conflict,
-        format!("media {direction} cancelled"),
-    )
+fn cancelled_error(dir: &str) -> TransportError {
+    err_code(CoreErrorCode::Conflict, format!("media {dir} cancelled"))
+}
+
+fn err_code(code: CoreErrorCode, msg: impl Into<String>) -> TransportError {
+    TransportError::new(code, msg)
 }
