@@ -3,8 +3,8 @@
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Linux, Android, iOS)
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: `2026-12-03`
-- **Chặng hiện tại**: `PHÁT HÀNH v0.4.0 LÊN GITHUB (ĐANG VÁ 4 ĐIỂM ĐÓNG GÓI 5-OS & KIỂM CHỨNG LOCAL/DOCKER TRƯỚC KHI PUSH)`
-- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · CI `main` xanh (`47037003960`, `10/10`) · Linux `.deb`/AppImage & Server Bundle xanh (`47037918298`); đã vá động `$ReleaseDir` Windows, `registrar(forPlugin:)` macOS, ngân sách multi-ABI `.aab <= 65 MiB`, và bỏ `strip -x` trước link trên iOS `.a`
+- **Chặng hiện tại**: `PHÁT HÀNH v0.4.0 LÊN GITHUB (4/6 JOB ĐÓNG GÓI ĐÃ XANH; ĐANG VÁ ANDROID GRADLE MIRROR & iOS DEPLOYMENT TARGET 15.0)`
+- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · CI `main` xanh (`47041137616`, `10/10`) · Run `47041863719` PASS `4/6` (`Windows`, `macOS`, `Linux .deb/AppImage`, `Server`); đã thêm GCS Maven Central mirror + Gradle cache cho Android & `IPHONEOS_DEPLOYMENT_TARGET=15.0` cho iOS `core-sdk`
 - **Lưu trữ lịch sử GĐ1–Wave 5**: [agile-state-archive-phase1-to-wave5.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/archive/agile-state-archive-phase1-to-wave5.md)
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)

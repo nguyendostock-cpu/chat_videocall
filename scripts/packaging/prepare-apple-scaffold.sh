@@ -199,7 +199,9 @@ runner_target.build_configurations.each do |cfg|
       '-framework', 'UniformTypeIdentifiers',
       '-framework', 'UserNotifications',
       '-framework', 'PhotosUI',
-      '-framework', 'ImageIO'
+      '-framework', 'ImageIO',
+      '-framework', 'CoreFoundation',
+      '-framework', 'SystemConfiguration'
     ]
     required_flags.each_with_index do |flag, idx|
       if flag == '-force_load' || flag == '-framework'
@@ -239,7 +241,7 @@ if [[ -f "${PLAT_DIR}/Podfile" ]]; then
   echo "==> [${PLATFORM}] Running pod install..."
   (
     cd "$PLAT_DIR"
-    pod install --repo-update
+    pod install --repo-update || (sleep 10 && pod install)
   )
 fi
 

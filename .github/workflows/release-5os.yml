@@ -187,6 +187,35 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Cache Gradle dependencies & wrapper
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-pkg-${{ hashFiles('client/android/**/*.gradle*', 'client/android/**/gradle-wrapper.properties', 'client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-pkg-
+      - name: Configure GCS Maven Central mirror & Gradle HTTP retries
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-central-mirror.init.gradle.kts <<'EOF'
+          val gcsMavenCentral = java.net.URI("https://maven-central.storage-download.googleapis.com/maven2/")
+
+          beforeSettings {
+              pluginManagement.repositories {
+                  google()
+                  maven { url = gcsMavenCentral }
+                  gradlePluginPortal()
+                  mavenCentral()
+              }
+              dependencyResolutionManagement.repositories {
+                  google()
+                  maven { url = gcsMavenCentral }
+              }
+          }
+          EOF
+          echo "GRADLE_OPTS=-Dorg.gradle.internal.http.retry.max.attempts=6 -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000" >> "$GITHUB_ENV"
       - name: Configure Android NDK toolchains & JDK 17
         run: |
           if [[ -n "${JAVA_HOME_17_X64:-}" && -d "${JAVA_HOME_17_X64}" ]]; then
@@ -257,6 +286,9 @@ jobs:
     name: iOS Unsigned/Ad-Hoc IPA (<= 35 MB) & NSE 0-WAL Guard
     needs: [package-macos]
     runs-on: macos-15
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+      CMAKE_OSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Rust 1.94.1
@@ -267,7 +299,7 @@ jobs:
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
-          prefix-key: "v1-rust-pkg-ios"
+          prefix-key: "v2-rust-pkg-ios"
       - name: Select Xcode 26+ SDK
         run: |
           xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"

@@ -53,6 +53,25 @@ write_sha256() {
   )
 }
 
+run_with_retry() {
+  local max_attempts=3
+  local attempt=1
+  local delay=15
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [[ "$attempt" -ge "$max_attempts" ]]; then
+      echo "[FAIL] Command failed after ${max_attempts} attempts: $*" >&2
+      return 1
+    fi
+    echo "[WARN] Attempt ${attempt}/${max_attempts} failed; retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+}
+
 mkdir -p "${OUTPUT_DIR}/android" "${OUTPUT_DIR}/ios" "${SYMBOLS_DIR}/android" "${SYMBOLS_DIR}/ios"
 
 build_android() {
@@ -81,7 +100,7 @@ build_android() {
     (
       cd "$CLIENT_DIR"
       flutter pub get
-      flutter build apk --release \
+      run_with_retry flutter build apk --release \
         --split-per-abi \
         --target-platform android-arm,android-arm64 \
         --obfuscate \
@@ -90,7 +109,7 @@ build_android() {
         --dart-define="CHAT_SERVER_URL=${SERVER_URL}" \
         --dart-define="CHAT_WS_URL=${WS_URL}" \
         --dart-define="CHAT_APP_VERSION=${VERSION}"
-      flutter build appbundle --release \
+      run_with_retry flutter build appbundle --release \
         --target-platform android-arm,android-arm64 \
         --obfuscate \
         --split-debug-info="${SYMBOLS_DIR}/android" \
@@ -142,7 +161,13 @@ build_ios() {
   if [[ "$SKIP_BUILD" != "true" ]]; then
     bash "${ROOT_DIR}/scripts/packaging/prepare-apple-scaffold.sh" --platform ios
 
-    echo "==> [iOS] Building core-sdk (aarch64-apple-ios)..."
+    export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
+    export CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-15.0}"
+    if command -v xcrun >/dev/null 2>&1; then
+      export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+    fi
+
+    echo "==> [iOS] Building core-sdk (aarch64-apple-ios, iOS >= ${IPHONEOS_DEPLOYMENT_TARGET})..."
     (
       cd "$ROOT_DIR"
       cargo build -p core-sdk --release --target aarch64-apple-ios
