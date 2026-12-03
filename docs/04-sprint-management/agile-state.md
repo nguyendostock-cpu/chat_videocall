@@ -2,9 +2,9 @@
 
 - **Dự án**: Hệ thống Chat & Video Call Hiệu năng cao — Tiết kiệm tài nguyên đa nền tảng (Windows, macOS, Linux, Android, iOS)
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
-- **Cập nhật lần cuối**: `2026-11-27`
-- **Chặng hiện tại**: `HOÀN TẤT WAVE 5.3 (M3) & ĐÓNG GÓI STAGE 4 5-OS (M2 + M3) — SẴN SÀNG NGHIỆM THU THỰC ĐỊA (main cục bộ, chưa push origin/main)`
-- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · Backend giả lập cục bộ `chat-gateway.exe` đang chạy (`0.0.0.0:8080`, PG18 `:15432` migrations `000001..000006`, MinIO `0.0.0.0:9000`) · `0` vi phạm policy, `0` diff tệp khóa vs `f29d536`
+- **Cập nhật lần cuối**: `2026-12-03`
+- **Chặng hiện tại**: `PHÁT HÀNH v0.4.0 LÊN GITHUB (ĐÃ PASS 100% LOCAL + DOCKER CI 2026-12-03) & LÊN KẾ HOẠCH WAVE 5.4 (OPT-W54-01..04)`
+- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · Local + Docker CI 100% PASS (Rust fmt/clippy/641 unit+sdk tests, Live PG18+MinIO sync-engine & 23 gateway test suites, Linux x86_64 cross-compile, Flutter analyze + 274/274 tests, FRB/Proto 0-drift)
 - **Lưu trữ lịch sử GĐ1–Wave 5**: [agile-state-archive-phase1-to-wave5.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/archive/agile-state-archive-phase1-to-wave5.md)
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)
@@ -48,3 +48,10 @@
 | `linux/chat-videocall_0.4.0_amd64.deb` / `.tar.gz` | `11.36` / `15.36 MiB` | `≤ 45 MiB` | `7c108a0c...` / `2c058d3b...` |
 | `server/windows-x64/{chat-gateway,chat-admin-cli}.exe` / `core_sdk.dll` | `11.50` / `0.62` / `9.99 MiB` | `≤ 45 MiB` | `851a9673...` / `e5f10796...` / `606959d6...` |
 | `server/linux-x64/{chat-gateway,chat-admin-cli}` / `libcore_sdk.so` | `14.12` / `0.95` / `13.06 MiB` | — | `fb43bd95...` / `7f5e2c5f...` / `02d398c0...` |
+
+## 5. Kế Hoạch Đợt Tiếp Theo: Wave 5.4 — Tối Ưu Vi Mô Tài Nguyên & Tiết Kiệm Pin (`OPT-W54-01`..`OPT-W54-04`)
+
+- **`OPT-W54-01` (UI Call Timer Zero-Wakeup)**: Tạm dừng `Timer.periodic(1s)` đếm giây cuộc gọi trong `client/lib/pages/call/call_page.dart` và `client/lib/widgets/call/active_call_return_bar.dart` khi `appIsForegroundProvider == false`; tính lại thời lượng từ mốc `startedAt` khi quay lại foreground (`0` UI isolate wake-up/giây khi tắt màn hình).
+- **`OPT-W54-02` (Mobile SQLite Reader Pool & Tokio Threads)**: Hạ mặc định `reader_pool_size` của `DeviceMemoryProfile::Mobile` trong `core-sdk/src/storage/factory.rs` từ `4` xuống `2` kết nối đọc (giảm trần page cache từ `32 MiB` xuống `16 MiB`) và giới hạn worker thread Tokio của `core-sdk` trên Mobile ở `2` luồng.
+- **`OPT-W54-03` (Lightbox Image Decode Cap)**: Áp trần `cacheWidth` theo độ phân giải vật lý màn hình (`× 2–3` `devicePixelRatio`) cho `Image.file` trong `client/lib/pages/chat/media_lightbox_page.dart` để ngăn vọt RAM đột biến với ảnh gốc `4K`–`8K`.
+- **`OPT-W54-04` (Live Resource & Idle Battery Benchmark Gate)**: Xây dựng kịch bản đo thực nghiệm tự động RSS RAM, `% CPU Idle` và số gói mạng/timer nền thực tế của `chat-gateway` + Client đối chiếu trực tiếp với SLO tại [vision-statement.md](file:///D:/Project/Idea/chat_videocall/docs/01-discovery/vision-statement.md) (`Desktop Idle <= 120 MB`, `Mobile <= 90 MB`, `CPU Idle < 0.5%–1%`).

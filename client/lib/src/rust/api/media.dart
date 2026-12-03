@@ -9,17 +9,19 @@ import 'dto_chat.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_media_message_dto`, `download_media_internal`, `infer_media_kind`, `resolve_media_conversation_id`
+// These functions are ignored because they are not marked as `pub`: `build_staged_media_message_dto`, `cleanup_failed_staged_enqueue`, `download_media_internal`, `resolve_media_conversation_id`
 
-/// Uploads a local file from disk (2-way Image Bomb Guard + `<= 64 KiB` HTTP/2 streaming) and
-/// enqueues a `MEDIA` message into the offline outbox (`US-012`).
+/// Stages and enqueues a local file into the offline-first `SEND_MEDIA` outbox at `0 ms`
+/// (standard quality: EXIF/GPS strip + orientation bake + `<= 2048px`).
 Future<MessageDto> sendMediaFile(
         {required String convId, required String localFilePath, String? caption}) =>
     RustLib.instance.api
         .crateApiMediaSendMediaFile(convId: convId, localFilePath: localFilePath, caption: caption);
 
-/// Uploads a local file with explicit quality preference (`preserve_original_quality`), copying
-/// into the app sandbox cache before recording `media_cache.local_path` (`ATT-06`, `ATT-12`).
+/// Offline-first `SEND_MEDIA` entrypoint (`0 ms` perceived latency even when offline):
+/// sanitizes/stages the file into `media_cache/`, persists temp `media_cache`, `messages`
+/// (`SENDING`, real `timeline_epoch`), and `outbox_queue` (`SEND_MEDIA`, `req.media_id = ""`,
+/// `local_file_path = Some(...)`), triggers `spawn_outbox_drain()`, and returns `MessageDto`.
 Future<MessageDto> sendMediaFileWithOptions(
         {required String convId,
         required String localFilePath,
@@ -31,17 +33,19 @@ Future<MessageDto> sendMediaFileWithOptions(
         caption: caption,
         preserveOriginalQuality: preserveOriginalQuality);
 
-/// Downloads a media object directly to the local sandbox cache via streaming HTTP/2 + Image Bomb
-/// Guard (zero silent auto-eviction, cache-hit short-circuit, nullable `conversation_id`).
+/// Downloads a media object directly to the local sandbox cache via streaming HTTP/2 + SHA-256
+/// verification + Image Bomb Guard (cache-hit short-circuit, nullable `conversation_id`).
 Future<String> downloadMediaFile({required String mediaId}) =>
     RustLib.instance.api.crateApiMediaDownloadMediaFile(mediaId: mediaId);
 
-/// Downloads a media thumbnail directly to the local sandbox cache via streaming HTTP/2 + Image
-/// Bomb Guard (cache-hit short-circuit, preserves `local_path` via `COALESCE`).
+/// Downloads a media thumbnail directly to the local sandbox cache via streaming HTTP/2 + SHA-256
+/// verification + Image Bomb Guard (cache-hit short-circuit, preserves `local_path` via `COALESCE`).
 Future<String> downloadMediaThumbnail({required String mediaId}) =>
     RustLib.instance.api.crateApiMediaDownloadMediaThumbnail(mediaId: mediaId);
 
-/// Cancels an active upload or download transfer by `transfer_id` (`media_id`).
+/// Cancels an active upload/download transfer token by `transfer_id` (`media_id` or
+/// `client_msg_id`) and, if `transfer_id` matches a pending `SEND_MEDIA` outbox entry not yet
+/// committed over WS, atomically deletes it + its uncommitted message + recomputes preview.
 Future<bool> cancelMediaTransfer({required String transferId}) =>
     RustLib.instance.api.crateApiMediaCancelMediaTransfer(transferId: transferId);
 

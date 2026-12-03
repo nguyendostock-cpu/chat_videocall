@@ -3170,7 +3170,7 @@ fn wire__crate__api__media__send_media_file_with_options_impl(
             let api_conv_id = <String>::sse_decode(&mut deserializer);
             let api_local_file_path = <String>::sse_decode(&mut deserializer);
             let api_caption = <Option<String>>::sse_decode(&mut deserializer);
-            let api__preserve_original_quality = <bool>::sse_decode(&mut deserializer);
+            let api_preserve_original_quality = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::error::CoreError>(
@@ -3179,7 +3179,7 @@ fn wire__crate__api__media__send_media_file_with_options_impl(
                             api_conv_id,
                             api_local_file_path,
                             api_caption,
-                            api__preserve_original_quality,
+                            api_preserve_original_quality,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)

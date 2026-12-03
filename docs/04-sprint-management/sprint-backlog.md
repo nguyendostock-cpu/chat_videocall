@@ -1544,3 +1544,16 @@ flowchart LR
 | **Wave 3** | `WP-40` *(đơn luồng)* | Độc quyền `core-sdk/src/api/**`, `core-sdk/src/frb_generated.rs`, `client/lib/{src/rust,shared/sdk,app}/**`, `client/test/integration/phase4_e2ee_backup_and_packaging_e2e_test.dart` (`FRB_DRIFT = 0`). | **0% (Tuần tự)** |
 | **Wave 4** | `WP-41` → `WP-42` → `WP-43` *(tuần tự trên `inherit`)* | `WP-41` ghi `security-design.md`, `security-audit-report.md`, `phase4_appsec_abuse_test.rs`; `WP-42` ghi `test-reports/phase-4-qa-report.md` + cập nhật bộ tài liệu QA chuẩn; `WP-43` ghi `critique-reviews/gate-3-phase-4-critique.md`. | **0% (Tuần tự)** |
 
+---
+
+## 10. Backlog Đợt Tiếp Theo: Wave 5.4 — Tối Ưu Vi Mô Tài Nguyên, RAM & Tiết Kiệm Pin (`OPT-W54-01`..`OPT-W54-04`)
+
+- **Mục tiêu**: Siết chặt hơn nữa mức tiêu thụ RAM, CPU nhàn rỗi và chu kỳ đánh thức UI/pin trên thiết bị người dùng dựa trên rà soát mã nguồn `v0.4.0` (2026-12-03), chuẩn bị triển khai ở đợt tiếp theo sau khi kiểm định CI và phát hành `v0.4.0`.
+
+| Mã | Hạng mục tối ưu | Tệp mục tiêu dự kiến | Tiêu chí hoàn thành (DoD) |
+| :--- | :--- | :--- | :--- |
+| **`OPT-W54-01`** | **UI Call Timer Zero-Wakeup** | `client/lib/pages/call/call_page.dart`, `client/lib/widgets/call/active_call_return_bar.dart` | Hủy/tạm dừng `Timer.periodic(1s)` khi `appIsForegroundProvider == false`; tính lại thời lượng từ mốc `startedAt` khi quay lại foreground (`0` UI wake-up/giây khi tắt màn hình), kèm widget test xác minh. |
+| **`OPT-W54-02`** | **Mobile SQLite Reader Pool & Tokio Threads** | `core-sdk/src/storage/factory.rs`, `core-sdk/src/api/runtime_bootstrap.rs` | Hạ mặc định `reader_pool_size` của `DeviceMemoryProfile::Mobile` từ `4` xuống `2` (trần page cache giảm từ `32 MiB` xuống `16 MiB`) và giới hạn worker thread Tokio của `core-sdk` trên Mobile ở `2` luồng, kèm unit test xác nhận. |
+| **`OPT-W54-03`** | **Lightbox Image Decode Cap** | `client/lib/pages/chat/media_lightbox_page.dart` | Áp trần `cacheWidth` theo độ phân giải vật lý màn hình (`× 2–3` `devicePixelRatio`) cho `Image.file` để ngăn vọt RAM đột biến khi mở ảnh gốc `4K`–`8K`, vẫn giữ độ sắc nét khi zoom, kèm widget test. |
+| **`OPT-W54-04`** | **Live Resource & Idle Battery Benchmark Gate** | `scripts/load-test/**`, `docs/05-quality-assurance/**` | Bổ sung script đo thực nghiệm RSS RAM, `% CPU Idle` và lưu lượng/timer nền thực tế cho `chat-gateway` + Client; đối chiếu đạt SLO trong `docs/01-discovery/vision-statement.md` (`Desktop Idle <= 120 MB`, `Mobile <= 90 MB`, `CPU Idle < 0.5%–1%`). |
+
