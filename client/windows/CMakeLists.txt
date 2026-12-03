@@ -61,6 +61,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/flutter/CMakeLists.txt")
   target_link_libraries(${BINARY_NAME} PRIVATE
     flutter
     flutter_wrapper_app
+    flutter_wrapper_plugin
     d3d11
     dxgi
     dwmapi

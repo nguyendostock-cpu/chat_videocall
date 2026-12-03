@@ -99,6 +99,11 @@ jobs:
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
           prefix-key: "v1-rust-pkg-macos"
+      - name: Select Xcode 26+ SDK
+        run: |
+          xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          [[ -n "$xc" ]] && sudo xcode-select -s "${xc}/Contents/Developer"
+          xcodebuild -version
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable
@@ -263,6 +268,11 @@ jobs:
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
           prefix-key: "v1-rust-pkg-ios"
+      - name: Select Xcode 26+ SDK
+        run: |
+          xc="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          [[ -n "$xc" ]] && sudo xcode-select -s "${xc}/Contents/Developer"
+          xcodebuild -version
       - uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           channel: stable

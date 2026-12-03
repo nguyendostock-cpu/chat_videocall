@@ -83,6 +83,7 @@ build_android() {
       flutter pub get
       flutter build apk --release \
         --split-per-abi \
+        --target-platform android-arm,android-arm64 \
         --obfuscate \
         --split-debug-info="${SYMBOLS_DIR}/android" \
         --tree-shake-icons \
@@ -90,6 +91,7 @@ build_android() {
         --dart-define="CHAT_WS_URL=${WS_URL}" \
         --dart-define="CHAT_APP_VERSION=${VERSION}"
       flutter build appbundle --release \
+        --target-platform android-arm,android-arm64 \
         --obfuscate \
         --split-debug-info="${SYMBOLS_DIR}/android" \
         --tree-shake-icons \

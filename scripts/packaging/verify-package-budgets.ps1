@@ -8,9 +8,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$BudgetDesktopBytes  = 47185920L  # 45 MiB
-$BudgetAppImageBytes = 78643200L  # 75 MiB
-$BudgetMobileBytes   = 36700160L  # 35 MiB
+$BudgetDesktopBytes  = [long]47185920  # 45 MiB
+$BudgetAppImageBytes = [long]78643200  # 75 MiB
+$BudgetMobileBytes   = [long]36700160  # 35 MiB
 
 function Test-PackageBudget {
     param(
