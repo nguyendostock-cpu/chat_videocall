@@ -12,7 +12,10 @@ $ErrorActionPreference = 'Stop'
 
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ClientDir = Join-Path $RootDir 'client'
-$ReleaseDir = Join-Path $ClientDir 'build\windows\x64\runner\Release'
+$CandidateReleaseDirs = @(
+    (Join-Path $ClientDir 'build\windows\x64\runner\Release'),
+    (Join-Path $ClientDir 'build\windows\x64\Release')
+)
 $SymbolsDir = Join-Path $RootDir 'dist\symbols\windows'
 $StageDir = Join-Path $RootDir 'dist\stage\windows'
 $OutPath = Join-Path $RootDir $OutputDir
@@ -52,9 +55,14 @@ if (-not $SkipBuild) {
     }
 }
 
-if (-not (Test-Path -LiteralPath $ReleaseDir)) {
-    throw "Windows Release output directory not found: $ReleaseDir"
+$ReleaseDir = $CandidateReleaseDirs | Where-Object {
+    Test-Path -LiteralPath (Join-Path $_ 'chat_client.exe') -PathType Leaf
+} | Select-Object -First 1
+
+if (-not $ReleaseDir) {
+    throw "Windows Release output directory with chat_client.exe not found in candidates: $($CandidateReleaseDirs -join ', ')"
 }
+Write-Host "==> [Windows] Using Release output directory: $ReleaseDir"
 
 Write-Host '==> [Windows] Staging payload & separating PDB symbols from installer payload...'
 Remove-Item -Path (Join-Path $StageDir '*') -Recurse -Force -ErrorAction SilentlyContinue
@@ -69,6 +77,9 @@ if (Test-Path -LiteralPath $CoreSdkDll) {
 Get-ChildItem -Path $StageDir -Recurse -Filter '*.pdb' | ForEach-Object {
     Move-Item -LiteralPath $_.FullName -Destination (Join-Path $SymbolsDir $_.Name) -Force
 }
+
+# Remove auxiliary MSVC linker files from installer payload
+Get-ChildItem -Path $StageDir -Recurse -Include '*.exp', '*.lib', '*.ilk' | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # Optional Authenticode signing of app binaries when SIGNING_PFX_PATH is set
 if ($env:SIGNING_PFX_PATH -and (Test-Path -LiteralPath $env:SIGNING_PFX_PATH)) {

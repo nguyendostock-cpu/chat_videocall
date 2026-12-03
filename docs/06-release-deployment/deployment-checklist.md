@@ -25,7 +25,7 @@
   - [ ] macOS single-arch `.dmg` **≤ 45 MB** (`codesign --options runtime`, Apple Notarization + `stapler validate`).
   - [ ] Ubuntu/Debian `.deb` **≤ 45 MB** (đủ `Depends:` gồm `libpipewire-0.3-0`, `xdg-desktop-portal`, `libsecret-1-0`).
   - [ ] Linux `AppImage` **≤ 75 MB** (`RPATH=$ORIGIN/lib` cho `libcore_sdk.so`, **0** file `libpipewire`/`libspa`/`libdbus`/`xdg-desktop-portal` trong AppDir).
-  - [ ] Android `.apk` (`arm64-v8a`, `armeabi-v7a`) & `.aab` **≤ 35 MB / ABI** (`--split-per-abi --obfuscate --split-debug-info --tree-shake-icons`, R8 `isMinifyEnabled=true`).
+  - [ ] Android `.apk` (`arm64-v8a`, `armeabi-v7a`) **≤ 35 MB / ABI** & multi-ABI `.aab` **≤ 65 MB** (`--split-per-abi --obfuscate --split-debug-info --tree-shake-icons`, R8 `isMinifyEnabled=true`).
   - [ ] iOS `.ipa` **≤ 35 MB** (`--obfuscate --split-debug-info --tree-shake-icons`).
 - [ ] **Apple App Store / macOS Notarization Compliance (`US-006`, `US-031`, `US-033`)**:
   - [ ] Cung cấp **In-App Account Deletion** (`DELETE /api/v1/users/me`, Apple Guideline 5.1.1(v)) và **Report Abuse / User Block** (`POST /api/v1/reports`, `POST /api/v1/users/blocks`, Guideline 1.2).

@@ -165,7 +165,8 @@ runner_target.build_configurations.each do |cfg|
 
   if platform == 'macos'
     bs['MACOSX_DEPLOYMENT_TARGET'] = '13.0'
-    ldflags = Array(bs['OTHER_LDFLAGS'] || ['$(inherited)'])
+    ldflags = Array(bs['OTHER_LDFLAGS']).map(&:to_s).reject(&:empty?)
+    ldflags.unshift('$(inherited)') unless ldflags.include?('$(inherited)')
     ldflags << '-Wl,-rpath,@executable_path/../Frameworks' unless ldflags.include?('-Wl,-rpath,@executable_path/../Frameworks')
     bs['OTHER_LDFLAGS'] = ldflags
 
@@ -181,7 +182,8 @@ runner_target.build_configurations.each do |cfg|
     bs['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
     bs['SWIFT_OBJC_BRIDGING_HEADER'] ||= 'Runner/Runner-Bridging-Header.h'
 
-    ldflags = Array(bs['OTHER_LDFLAGS'] || ['$(inherited)'])
+    ldflags = Array(bs['OTHER_LDFLAGS']).map(&:to_s).reject(&:empty?)
+    ldflags.unshift('$(inherited)') unless ldflags.include?('$(inherited)')
     required_flags = [
       '-force_load',
       '$(SRCROOT)/../../target/aarch64-apple-ios/release/libcore_sdk.a',

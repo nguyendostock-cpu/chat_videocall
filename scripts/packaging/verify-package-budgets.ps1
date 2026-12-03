@@ -1,6 +1,6 @@
 # Enforces Phase 4 5-OS package size budgets (US-030, US-031, ADR-010).
 param(
-    [ValidateSet('windows', 'macos', 'linux-deb', 'linux-appimage', 'android', 'ios', 'all')]
+    [ValidateSet('windows', 'macos', 'linux-deb', 'linux-appimage', 'android', 'android-aab', 'ios', 'all')]
     [string]$Platform = 'all',
     [string]$Artifact = '',
     [string]$DistDir = 'dist/packages'
@@ -8,9 +8,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$BudgetDesktopBytes  = [long]47185920  # 45 MiB
-$BudgetAppImageBytes = [long]78643200  # 75 MiB
-$BudgetMobileBytes   = [long]36700160  # 35 MiB
+$BudgetDesktopBytes    = [long]47185920  # 45 MiB
+$BudgetAppImageBytes   = [long]78643200  # 75 MiB
+$BudgetMobileBytes     = [long]36700160  # 35 MiB
+$BudgetAndroidAabBytes = [long]68157440  # 65 MiB (multi-ABI Android App Bundle)
 
 function Test-PackageBudget {
     param(
@@ -37,7 +38,16 @@ if ($Artifact -ne '') {
         'macos'          { Test-PackageBudget -Label 'macOS' -Path $Artifact -LimitBytes $BudgetDesktopBytes -LimitMiB 45 }
         'linux-deb'      { Test-PackageBudget -Label 'Linux .deb' -Path $Artifact -LimitBytes $BudgetDesktopBytes -LimitMiB 45 }
         'linux-appimage' { Test-PackageBudget -Label 'Linux AppImage' -Path $Artifact -LimitBytes $BudgetAppImageBytes -LimitMiB 75 }
-        'android'        { Test-PackageBudget -Label 'Android per-ABI' -Path $Artifact -LimitBytes $BudgetMobileBytes -LimitMiB 35 }
+        'android'        {
+            if ($Artifact -match 'universal.*\.apk$') {
+                throw "[FAIL] Universal APK forbidden (must use --split-per-abi): $Artifact"
+            } elseif ($Artifact -match '\.aab$') {
+                Test-PackageBudget -Label 'Android multi-ABI AAB' -Path $Artifact -LimitBytes $BudgetAndroidAabBytes -LimitMiB 65
+            } else {
+                Test-PackageBudget -Label 'Android per-ABI' -Path $Artifact -LimitBytes $BudgetMobileBytes -LimitMiB 35
+            }
+        }
+        'android-aab'    { Test-PackageBudget -Label 'Android multi-ABI AAB' -Path $Artifact -LimitBytes $BudgetAndroidAabBytes -LimitMiB 65 }
         'ios'            { Test-PackageBudget -Label 'iOS .ipa' -Path $Artifact -LimitBytes $BudgetMobileBytes -LimitMiB 35 }
         default          { throw "Specify concrete -Platform when using -Artifact (got: $Platform)" }
     }
@@ -69,7 +79,7 @@ foreach ($f in $artifacts) {
             }
             Test-PackageBudget -Label 'Android per-ABI' -Path $f.FullName -LimitBytes $BudgetMobileBytes -LimitMiB 35
         }
-        '.aab' { Test-PackageBudget -Label 'Android per-ABI' -Path $f.FullName -LimitBytes $BudgetMobileBytes -LimitMiB 35 }
+        '.aab' { Test-PackageBudget -Label 'Android multi-ABI AAB' -Path $f.FullName -LimitBytes $BudgetAndroidAabBytes -LimitMiB 65 }
         '.ipa' { Test-PackageBudget -Label 'iOS .ipa' -Path $f.FullName -LimitBytes $BudgetMobileBytes -LimitMiB 35 }
     }
 }

@@ -12,6 +12,7 @@ final class DesktopCallBridge: NSObject {
   private static let declineActionId = "DECLINE_CALL"
 
   private weak var window: NSWindow?
+  private let registrar: FlutterPluginRegistrar
   private let texturePool: MacOsGpuTexturePool
   private let mediaChannel: MacOsWebRtcMediaChannel
   private let screenShareChannel: MacOsScreenShareChannel
@@ -21,7 +22,9 @@ final class DesktopCallBridge: NSObject {
   init(controller: FlutterViewController, window: NSWindow) {
     self.window = window
     let messenger = controller.engine.binaryMessenger
-    let pool = MacOsGpuTexturePool(textureRegistry: controller.engine.textureRegistry)
+    let pluginRegistrar = controller.registrar(forPlugin: "DesktopCallBridge")
+    self.registrar = pluginRegistrar
+    let pool = MacOsGpuTexturePool(textureRegistry: pluginRegistrar.textures)
     self.texturePool = pool
     self.mediaChannel = MacOsWebRtcMediaChannel(messenger: messenger, texturePool: pool)
     self.screenShareChannel = MacOsScreenShareChannel(messenger: messenger, texturePool: pool)

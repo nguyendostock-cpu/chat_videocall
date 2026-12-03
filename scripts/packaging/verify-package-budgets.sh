@@ -6,7 +6,8 @@ set -euo pipefail
 
 BUDGET_DESKTOP_BYTES=47185920   # 45 MiB (Windows .msi/.exe, macOS .dmg, Linux .deb)
 BUDGET_APPIMAGE_BYTES=78643200  # 75 MiB (Linux AppImage)
-BUDGET_MOBILE_BYTES=36700160    # 35 MiB (Android per-ABI .apk/.aab, iOS .ipa)
+BUDGET_MOBILE_BYTES=36700160    # 35 MiB (Android per-ABI .apk, iOS .ipa)
+BUDGET_ANDROID_AAB_BYTES=68157440 # 65 MiB (multi-ABI Android App Bundle: arm64-v8a + armeabi-v7a)
 
 PLATFORM="all"
 ARTIFACT=""
@@ -16,7 +17,7 @@ APPDIR=""
 usage() {
   cat <<'EOF'
 Usage: verify-package-budgets.sh [OPTIONS]
-  --platform <windows|macos|linux-deb|linux-appimage|android|ios|all>
+  --platform <windows|macos|linux-deb|linux-appimage|android|android-aab|ios|all>
   --artifact <path>     Single package file to validate
   --dist-dir <dir>      Directory scanned when --platform all (default: dist/packages)
   --appdir <dir>        Optional Linux AppDir to scan for forbidden host ABI libs
@@ -99,7 +100,17 @@ if [[ -n "$ARTIFACT" ]]; then
     macos)          check_budget "macOS" "$ARTIFACT" "$BUDGET_DESKTOP_BYTES" "45" ;;
     linux-deb)      check_budget "Linux .deb" "$ARTIFACT" "$BUDGET_DESKTOP_BYTES" "45" ;;
     linux-appimage) check_budget "Linux AppImage" "$ARTIFACT" "$BUDGET_APPIMAGE_BYTES" "75" ;;
-    android)        check_budget "Android per-ABI" "$ARTIFACT" "$BUDGET_MOBILE_BYTES" "35" ;;
+    android)
+      if [[ "$ARTIFACT" == *universal*.apk ]]; then
+        echo "[FAIL] Universal APK forbidden (must use --split-per-abi): ${ARTIFACT}" >&2
+        exit 1
+      elif [[ "$ARTIFACT" == *.aab ]]; then
+        check_budget "Android multi-ABI AAB" "$ARTIFACT" "$BUDGET_ANDROID_AAB_BYTES" "65"
+      else
+        check_budget "Android per-ABI" "$ARTIFACT" "$BUDGET_MOBILE_BYTES" "35"
+      fi
+      ;;
+    android-aab)    check_budget "Android multi-ABI AAB" "$ARTIFACT" "$BUDGET_ANDROID_AAB_BYTES" "65" ;;
     ios)            check_budget "iOS .ipa" "$ARTIFACT" "$BUDGET_MOBILE_BYTES" "35" ;;
     *)
       echo "Specify concrete --platform with --artifact (got: ${PLATFORM})" >&2
@@ -131,8 +142,10 @@ while IFS= read -r -d '' file; do
     *universal*.apk)
       echo "[FAIL] Universal APK forbidden (must use --split-per-abi): ${file}" >&2
       FAILED=1 ;;
-    *.apk|*.aab)
+    *.apk)
       check_budget "Android per-ABI" "$file" "$BUDGET_MOBILE_BYTES" "35" || FAILED=1 ;;
+    *.aab)
+      check_budget "Android multi-ABI AAB" "$file" "$BUDGET_ANDROID_AAB_BYTES" "65" || FAILED=1 ;;
     *.ipa)
       check_budget "iOS .ipa" "$file" "$BUDGET_MOBILE_BYTES" "35" || FAILED=1 ;;
   esac

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Packages Mobile release builds (US-031, ADR-010):
-#   - Android: split-per-abi (.apk <= 35 MB/ABI + .aab <= 35 MB), obfuscated + tree-shaken icons
+#   - Android: split-per-abi (.apk <= 35 MB/ABI + multi-ABI .aab <= 65 MB), obfuscated + tree-shaken icons
 #   - iOS: signed .ipa when IOS_CODESIGN_ENABLED=true, or unsigned/ad-hoc .ipa (<= 35 MB, $0 mode),
 #          verifying 0 SQLite/WAL in NSE
 
@@ -119,7 +119,7 @@ build_android() {
   if [[ -f "$aab_file" ]]; then
     local aab_dest="${OUTPUT_DIR}/android/ChatVideoCall-${VERSION}-android-release.aab"
     cp -f "$aab_file" "$aab_dest"
-    bash "$VERIFY_SCRIPT" --platform android --artifact "$aab_dest"
+    bash "$VERIFY_SCRIPT" --platform android-aab --artifact "$aab_dest"
     write_sha256 "$aab_dest"
     checked=$((checked + 1))
   fi
@@ -147,9 +147,6 @@ build_ios() {
       cd "$ROOT_DIR"
       cargo build -p core-sdk --release --target aarch64-apple-ios
     )
-    if [[ -f "${ROOT_DIR}/target/aarch64-apple-ios/release/libcore_sdk.a" ]]; then
-      strip -x "${ROOT_DIR}/target/aarch64-apple-ios/release/libcore_sdk.a" || true
-    fi
 
     if [[ "$codesign_enabled" == "true" ]]; then
       echo "==> [iOS] Building signed .ipa (obfuscated + tree-shake-icons)..."
