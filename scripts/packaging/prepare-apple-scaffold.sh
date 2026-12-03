@@ -146,6 +146,30 @@ raise 'Runner target not found in Runner.xcodeproj' unless runner_target
 
 runner_group = project.main_group.children.find { |g| g.display_name == 'Runner' } || project.main_group
 
+# Prune compile sources whose file was removed (e.g. template SceneDelegate.swift on iOS)
+runner_target.source_build_phase.files.to_a.each do |bf|
+  ref = bf.file_ref
+  next unless ref
+  base = File.basename(ref.path.to_s)
+  next unless base.end_with?('.swift')
+  candidate = File.join(plat_dir, 'Runner', base)
+  real = begin
+    ref.real_path.to_s
+  rescue StandardError
+    ''
+  end
+  next if File.exist?(candidate) || (!real.empty? && File.exist?(real))
+  runner_target.source_build_phase.remove_build_file(bf)
+  ref.remove_from_project
+end
+
+runner_group.files.to_a.each do |ref|
+  base = File.basename(ref.path.to_s)
+  if base == 'SceneDelegate.swift' && !File.exist?(File.join(plat_dir, 'Runner', base))
+    ref.remove_from_project
+  end
+end
+
 # Ensure all custom Runner/*.swift files are registered in compile sources
 existing_basenames = runner_target.source_build_phase.files.filter_map do |bf|
   bf.file_ref&.path&.then { |p| File.basename(p) }
