@@ -66,8 +66,10 @@ jobs:
           }
           $dotnetTools = Join-Path $env:USERPROFILE '.dotnet\tools'
           if (-not (Test-Path (Join-Path $dotnetTools 'wix.exe'))) {
-            dotnet tool install --global wix --version 4.0.5
+            dotnet tool install --global wix --version 5.0.2
           }
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          Add-Content -Path $env:GITHUB_ENV -Value 'DOTNET_ROLL_FORWARD=Major'
           Add-Content -Path $env:GITHUB_PATH -Value $dotnetTools
       - name: Build & Package Windows (.exe/.msi)
         shell: pwsh
@@ -77,7 +79,7 @@ jobs:
           $rawVer = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { "${{ github.ref_name }}" }
           $ver = $rawVer.TrimStart('v')
           ./scripts/packaging/package-windows.ps1 -Version $ver -Format both
-      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-package
           path: dist/packages/windows/*
@@ -108,7 +110,7 @@ jobs:
         run: |
           ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
           bash scripts/packaging/package-macos.sh --version "${ver#v}" --arch arm64
-      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-package
           path: dist/packages/macos/*
@@ -131,7 +133,8 @@ jobs:
           (cd /tmp && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
           sudo rm -rf /opt/appimagetool
           sudo mv /tmp/squashfs-root /opt/appimagetool
-          sudo ln -sf /opt/appimagetool/AppRun /usr/local/bin/appimagetool
+          printf '#!/usr/bin/env bash\nexec /opt/appimagetool/AppRun "$@"\n' | sudo tee /usr/local/bin/appimagetool >/dev/null
+          sudo chmod +x /usr/local/bin/appimagetool
           rm -f /tmp/appimagetool.AppImage
           appimagetool --version
       - name: Install Rust 1.94.1
@@ -155,7 +158,7 @@ jobs:
           ver="${ver#v}"
           bash scripts/packaging/package-linux-deb.sh --version "$ver" --arch amd64
           bash scripts/packaging/package-linux-appimage.sh --version "$ver" --arch x86_64 --skip-build
-      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-packages
           path: dist/packages/linux/*
@@ -239,7 +242,7 @@ jobs:
         run: |
           ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
           bash scripts/packaging/package-mobile.sh --target android --version "${ver#v}"
-      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-packages
           path: dist/packages/mobile/android/*
@@ -247,6 +250,7 @@ jobs:
 
   package-ios:
     name: iOS Unsigned/Ad-Hoc IPA (<= 35 MB) & NSE 0-WAL Guard
+    needs: [package-macos]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -270,7 +274,7 @@ jobs:
         run: |
           ver="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
           bash scripts/packaging/package-mobile.sh --target ios --version "${ver#v}"
-      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-package
           path: dist/packages/mobile/ios/*
@@ -309,7 +313,7 @@ jobs:
           archive="${out_dir}/ChatVideoCall-${ver}-server-linux-x64.tar.gz"
           tar -czf "$archive" -C "dist/stage" "server-linux-x64"
           (cd "$out_dir" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
-      - uses: actions/upload-artifact@0377da823ab47bc0661077717467a30b1bc67c3b # v4.6.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: server-linux-x64-package
           path: dist/packages/server/*

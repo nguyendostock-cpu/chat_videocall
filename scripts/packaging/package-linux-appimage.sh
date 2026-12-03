@@ -70,9 +70,10 @@ fi
 
 APPDIR="${ROOT_DIR}/dist/stage/ChatVideoCall.AppDir"
 rm -rf "$APPDIR"
-mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applications"
+mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 
 cp -a "${BUNDLE_DIR}/chat_client" "${APPDIR}/usr/bin/chat_client"
+ln -sf chat_client "${APPDIR}/usr/bin/chat-videocall"
 if [[ -d "${BUNDLE_DIR}/data" ]]; then
   cp -a "${BUNDLE_DIR}/data" "${APPDIR}/usr/bin/data"
 fi
@@ -109,6 +110,12 @@ cp -f "${CLIENT_DIR}/linux/packaging/com.chatvideocall.client.desktop" \
   "${APPDIR}/com.chatvideocall.client.desktop"
 cp -f "${CLIENT_DIR}/linux/packaging/com.chatvideocall.client.desktop" \
   "${APPDIR}/usr/share/applications/com.chatvideocall.client.desktop"
+APP_ICON="${CLIENT_DIR}/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+if [[ -f "$APP_ICON" ]]; then
+  cp -f "$APP_ICON" "${APPDIR}/com.chatvideocall.client.png"
+  cp -f "$APP_ICON" "${APPDIR}/.DirIcon"
+  cp -f "$APP_ICON" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/com.chatvideocall.client.png"
+fi
 
 bash "$VERIFY_SCRIPT" --appdir "$APPDIR" --platform linux-appimage --artifact "${APPDIR}/usr/bin/chat_client" >/dev/null || true
 # Explicitly validate ABI isolation on AppDir before packing
@@ -122,7 +129,7 @@ fi
 
 APPIMAGE_PATH="${OUTPUT_DIR}/ChatVideoCall-${VERSION}-${ARCH}.AppImage"
 rm -f "$APPIMAGE_PATH"
-ARCH="$ARCH" "$APPIMAGETOOL" --comp xz "$APPDIR" "$APPIMAGE_PATH"
+ARCH="$ARCH" "$APPIMAGETOOL" --comp zstd "$APPDIR" "$APPIMAGE_PATH"
 chmod +x "$APPIMAGE_PATH"
 
 bash "$VERIFY_SCRIPT" --platform linux-appimage --artifact "$APPIMAGE_PATH"

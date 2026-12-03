@@ -4,7 +4,7 @@
 - **Không gian làm việc**: `D:\Project\Idea\chat_videocall`
 - **Cập nhật lần cuối**: `2026-12-03`
 - **Chặng hiện tại**: `PHÁT HÀNH v0.4.0 LÊN GITHUB (ĐÃ PASS 100% LOCAL + DOCKER CI 2026-12-03) & LÊN KẾ HOẠCH WAVE 5.4 (OPT-W54-01..04)`
-- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · Local + Docker CI 100% PASS (Rust fmt/clippy/641 unit+sdk tests, Live PG18+MinIO sync-engine & 23 gateway test suites, Linux x86_64 cross-compile, Flutter analyze + 274/274 tests, FRB/Proto 0-drift)
+- **Trạng thái Swarm & Tiến trình**: `0` Swarm worker hoạt động · Local + Docker CI 100% PASS (`cargo-audit` 0 CVE sau vá `RUSTSEC-2026-0620` `curve25519-dalek 5.1.0` + `pin-project-lite 0.2.19`, `upload-artifact` `v4.6.2`, Linux `.deb`/`AppImage` & `WiX v5.0.2` packaging PASS, Rust fmt/clippy/tests, Live PG18+MinIO, Flutter 274/274, FRB/Proto 0-drift)
 - **Lưu trữ lịch sử GĐ1–Wave 5**: [agile-state-archive-phase1-to-wave5.md](file:///D:/Project/Idea/chat_videocall/docs/04-sprint-management/archive/agile-state-archive-phase1-to-wave5.md)
 
 ## 1. Trạng thái các Cổng Duyệt (Gates)

@@ -102,6 +102,10 @@ find "${DEB_ROOT}/opt/chat-videocall/lib" -maxdepth 2 \( -name '*libpipewire*' -
 ln -sf /opt/chat-videocall/chat_client "${DEB_ROOT}/usr/bin/chat-videocall"
 cp -f "${CLIENT_DIR}/linux/packaging/com.chatvideocall.client.desktop" \
   "${DEB_ROOT}/usr/share/applications/com.chatvideocall.client.desktop"
+APP_ICON="${CLIENT_DIR}/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+if [[ -f "$APP_ICON" ]]; then
+  cp -f "$APP_ICON" "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps/com.chatvideocall.client.png"
+fi
 
 INSTALLED_KB="$(du -sk "${DEB_ROOT}/opt" | awk '{print $1}')"
 sed \

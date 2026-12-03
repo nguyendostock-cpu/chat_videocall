@@ -94,32 +94,33 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-            targets: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
+            check_targets: x86_64-pc-windows-msvc
           - name: Linux
             os: ubuntu-22.04
-            targets: x86_64-unknown-linux-gnu
+            rust_targets: x86_64-unknown-linux-gnu
+            check_targets: x86_64-unknown-linux-gnu
           - name: Android
             os: ubuntu-latest
-            targets: aarch64-linux-android
-          - name: macOS
+            rust_targets: aarch64-linux-android
+            check_targets: aarch64-linux-android
+          - name: Apple (macOS & iOS)
             os: macos-15
-            targets: aarch64-apple-darwin
-          - name: iOS
-            os: macos-15
-            targets: aarch64-apple-ios
+            rust_targets: "aarch64-apple-darwin, aarch64-apple-ios"
+            check_targets: "aarch64-apple-darwin aarch64-apple-ios"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Rust 1.94.1
         uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
           toolchain: "1.94.1"
-          target: ${{ matrix.targets }}
+          target: ${{ matrix.rust_targets }}
           cache: "false"
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
           prefix-key: "v1-rust-${{ matrix.name }}"
       - name: Configure Android NDK toolchain for Rust cc/linker
-        if: matrix.targets == 'aarch64-linux-android'
+        if: matrix.rust_targets == 'aarch64-linux-android'
         run: |
           NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
           if [[ -z "$NDK_HOME" ]]; then
@@ -143,10 +144,10 @@ jobs:
       - name: Check core-sdk target (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/ci-cross-compile-5os.ps1 -Targets ${{ matrix.targets }}
+        run: ./scripts/ci-cross-compile-5os.ps1 -Targets ${{ matrix.check_targets }}
       - name: Check core-sdk target (Unix)
         if: runner.os != 'Windows'
-        run: bash scripts/ci-cross-compile-5os.sh ${{ matrix.targets }}
+        run: bash scripts/ci-cross-compile-5os.sh ${{ matrix.check_targets }}
 
   rust-postgres-integration:
     name: Rust PG18 & MinIO Integration Tests
